@@ -4,6 +4,21 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>8Legs.ai</title>
+  <meta name="theme-color" content="#f2f4f8" />
+  <script>
+    /* The theme is decided before the first paint, from the choice this
+       browser remembers (Settings › Appearance): 'light', 'dark' or 'auto',
+       which follows the device. Kept tiny and dependency-free; the app's
+       themeApply() takes over once it loads. */
+    (function () {
+      var pref = 'light';
+      try { pref = localStorage.getItem('8legs_theme') || 'light'; } catch (e) { /* storage blocked */ }
+      var dark = pref === 'dark' ||
+        (pref === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      if (dark) document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0f1116');
+    })();
+  </script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='285 18 115 140'%3E%3Cellipse cx='340' cy='108' rx='21' ry='29' fill='%23EF9F27'/%3E%3Cellipse cx='340' cy='72' rx='14' ry='14' fill='%23EF9F27'/%3E%3Ccircle cx='335' cy='70' r='3.5' fill='%23854F0B'/%3E%3Ccircle cx='345' cy='70' r='3.5' fill='%23854F0B'/%3E%3Cpath d='M345,136 C372,138 390,122 390,98 C390,72 374,56 379,38' fill='none' stroke='%23EF9F27' stroke-width='8' stroke-linecap='round'/%3E%3Cpolygon points='375,40 382,24 389,40' fill='%23D85A30'/%3E%3Cpolyline points='319,95 293,80 278,72' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='319,105 291,102 276,100' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='319,115 291,119 276,124' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='319,125 293,136 281,146' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='361,95 387,80 402,72' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='361,105 389,102 404,100' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='361,115 389,119 404,124' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='361,125 387,136 399,146' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M328,62 L313,48' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round'/%3E%3Cpath d='M313,48 L304,40' fill='none' stroke='%23EF9F27' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M313,48 L309,57' fill='none' stroke='%23EF9F27' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M352,62 L367,48' fill='none' stroke='%23EF9F27' stroke-width='4.5' stroke-linecap='round'/%3E%3Cpath d='M367,48 L376,40' fill='none' stroke='%23EF9F27' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M367,48 L371,57' fill='none' stroke='%23EF9F27' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -105,6 +120,7 @@
       --scrim: rgba(13,15,20,0.42);          /* behind a dialog */
       --glass: rgba(255,255,255,0.6);        /* a see-through card over a tint */
       --terminal: #0d0f14;                   /* a code snippet's dark plate, in both themes */
+      --terminal-edge: transparent;          /* …which needs an edge only on a dark page */
       --graph-line: #aab3c5;                 /* an idle edge on the automation canvas */
       --grid-dot: rgba(138,151,176,0.35);    /* the canvas's dot grid */
       --watermark: 0.045;
@@ -155,9 +171,10 @@
       --scrim: rgba(4,5,8,0.66);
       --glass: rgba(255,255,255,0.03);
       --terminal: #090b0f;
+      --terminal-edge: #272c37;
       --graph-line: #4a5366;
       --grid-dot: rgba(138,151,176,0.16);
-      --watermark: 0.03;
+      --watermark: 0.022;
     }
     /* Placeholder text dimmer than a typed value, and a selection in the brand's amber. */
     :root[data-theme="dark"] input::placeholder,
@@ -492,6 +509,7 @@
     lock: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>,
     sun: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>,
     moon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>,
+    contrast: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>,
     email: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>,
     terminal: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 17l6-5-6-5"/><path d="M12 19h8"/></svg>,
     branch: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>,
@@ -697,6 +715,113 @@
   /** L('Delete', 'מחק') — the English first, because that is the default. */
   function L(en, he) { return UI_LANG === 'he' ? he : en; }
   function uiDir() { return UI_LANG === 'he' ? 'rtl' : 'ltr'; }
+
+  /* ── the theme ──
+     'light', 'dark', or 'auto': whatever the device is set to, followed live,
+     so a Mac that turns dark at sunset takes the app with it. It is this
+     browser's choice, kept in localStorage rather than on the account: it has
+     to be known before the first paint, long before the account's settings
+     arrive, and 'auto' only means something per device anyway. The script in
+     <head> has applied it already; this keeps it applied and tells the
+     screens that care (Settings, the code editor). */
+  const THEME_KEY = '8legs_theme';
+  const THEME_PREFS = ['light', 'dark', 'auto'];
+  const THEME_BAR = { light: '#f2f4f8', dark: '#0f1116' };   // the browser's own chrome, on a phone
+  const themeMedia = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  let THEME_PREF = (() => {
+    try { const v = localStorage.getItem(THEME_KEY); return THEME_PREFS.includes(v) ? v : 'light'; } catch (e) { return 'light'; }
+  })();
+  const themeListeners = new Set();
+  /** What is on screen: 'light' or 'dark'. */
+  function themeNow() {
+    return THEME_PREF === 'dark' || (THEME_PREF === 'auto' && !!themeMedia && !!themeMedia.matches) ? 'dark' : 'light';
+  }
+  function themeApply(animate) {
+    const root = document.documentElement;
+    /* Reads the choice when it runs, not when it was asked for: a paint that
+       arrives late must not undo a newer click. */
+    const paint = () => {
+      const now = themeNow();
+      root.setAttribute('data-theme', now);
+      const bar = document.querySelector && document.querySelector('meta[name="theme-color"]');
+      if (bar) bar.setAttribute('content', THEME_BAR[now]);
+      if (window.monaco && window.monaco.editor) window.monaco.editor.setTheme(monacoTheme());
+    };
+    const changes = root.getAttribute && root.getAttribute('data-theme') !== themeNow();
+    const still = !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!changes || !animate || still) paint();
+    else if (typeof document.startViewTransition === 'function') {
+      /* The cross-fade calls paint once it has a frame to start from. A page
+         that never gets that frame (a headless browser, a stalled tab) would
+         keep the old theme, so it is painted regardless after a moment. */
+      let done = false;
+      const once = () => { if (!done) { done = true; paint(); } };
+      try { document.startViewTransition(once); } catch (e) { once(); }
+      setTimeout(once, 400);
+    } else {
+      root.classList.add('theme-switching');
+      paint();
+      setTimeout(() => root.classList.remove('theme-switching'), 320);
+    }
+    themeListeners.forEach(fn => fn());
+  }
+  function setThemePref(pref) {
+    if (!THEME_PREFS.includes(pref) || pref === THEME_PREF) return;
+    THEME_PREF = pref;
+    try { localStorage.setItem(THEME_KEY, pref); } catch (e) { /* private mode: this tab only */ }
+    themeApply(true);
+  }
+  if (themeMedia) {
+    const followDevice = () => { if (THEME_PREF === 'auto') themeApply(true); };
+    if (themeMedia.addEventListener) themeMedia.addEventListener('change', followDevice);
+    else if (themeMedia.addListener) themeMedia.addListener(followDevice);
+  }
+  /* Changed in another tab of the same browser: follow it here too. */
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('storage', e => {
+      if (e.key !== THEME_KEY || !THEME_PREFS.includes(e.newValue)) return;
+      THEME_PREF = e.newValue;
+      themeApply(false);
+    });
+  }
+  /** [the choice, what is on screen]; re-renders when either changes. */
+  function useTheme() {
+    const [, bump] = useReducer(n => n + 1, 0);
+    useEffect(() => { themeListeners.add(bump); return () => { themeListeners.delete(bump); }; }, []);
+    return [THEME_PREF, themeNow()];
+  }
+
+  /* Monaco in the page's own surfaces, so the editor is not a different-coloured
+     hole in a dark card. Light keeps Monaco's stock theme, as before. */
+  let monacoDarkDefined = false;
+  function monacoTheme() {
+    const m = typeof window !== 'undefined' ? window.monaco : null;
+    if (themeNow() !== 'dark' || !m || !m.editor) return 'vs';
+    if (!monacoDarkDefined) {
+      monacoDarkDefined = true;
+      m.editor.defineTheme('legs-dark', {
+        base: 'vs-dark', inherit: true, rules: [],
+        colors: {
+          'editor.background': '#13161c',
+          'editorGutter.background': '#13161c',
+          'minimap.background': '#13161c',
+          'editor.lineHighlightBackground': '#1c2029',
+          'editor.lineHighlightBorder': '#00000000',
+          'editorLineNumber.foreground': '#4d5668',
+          'editorLineNumber.activeForeground': '#a9b2c4',
+          'editorCursor.foreground': '#EF9F27',
+          'editor.selectionBackground': '#EF9F2742',
+          'editor.inactiveSelectionBackground': '#EF9F2722',
+          'editorIndentGuide.background1': '#232833',
+          'editorWidget.background': '#171a21',
+          'editorWidget.border': '#272c37',
+          'scrollbarSlider.background': '#ffffff14',
+          'scrollbarSlider.hoverBackground': '#ffffff24',
+        },
+      });
+    }
+    return 'legs-dark';
+  }
   /* Models come from the platform; the server says whether it has set this
      organization up (a key, and a model chosen). */
   function accountApiUsable(cfg) {
@@ -1560,7 +1685,7 @@
 
     return (
       <div onClick={onCancel} style={{
-        position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.35)',
+        position: 'fixed', inset: 0, background: 'var(--scrim)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 400, padding: 20,
       }}>
         <div onClick={e => e.stopPropagation()} dir="rtl" style={{
@@ -1863,7 +1988,7 @@ function markSvgString(color, size = 30) {
         editor = monaco.editor.create(containerRef.current, {
           value: value || '',
           language: 'python',
-          theme: 'vs',
+          theme: monacoTheme(),
           fontSize: 14,
           fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
           lineNumbers: 'on',
@@ -5015,7 +5140,7 @@ function markSvgString(color, size = 30) {
 
     return (
       <div onClick={onClose} style={{
-        position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.35)',
+        position: 'fixed', inset: 0, background: 'var(--scrim)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 220,
       }}>
         <div onClick={e => e.stopPropagation()} dir="rtl" style={{
@@ -5924,6 +6049,9 @@ function markSvgString(color, size = 30) {
           <H3>The language of the interface</H3>
           <P>The first thing a new account sees is one screen: <Code>English</Code> or <Code>עברית</Code>. It is written in both, because nobody can read the one they have not picked yet. The answer is stored on the account, so it follows you to any browser and any machine, and it drives the whole interface and every assistant. It can be changed later under <strong>Settings → Interface language</strong>.</P>
           <P>This guide is in English either way. One document rather than two, because two would mean one of them quietly falling a release behind.</P>
+
+          <H3>Light, dark, or automatic</H3>
+          <P><strong>Settings → Appearance</strong> switches the interface between <strong>Light</strong>, <strong>Dark</strong> and <strong>Automatic</strong>, which follows the device and changes along with it, so a computer that goes dark in the evening takes the platform with it. It applies at once, with nothing to save. Unlike the language it is remembered by the browser, not the account: it has to be known before the page paints, and &ldquo;automatic&rdquo; only means something on one device. Previews of your apps, and the chat widget&rsquo;s own colours, stay as you designed them in either theme.</P>
         </div>
       ),
 
@@ -6901,7 +7029,7 @@ npm run migrate            # run it`}</Block>
 
     return (
       <div onClick={onCancel} style={{
-        position: 'fixed', inset: 0, background: 'rgba(13,15,20,0.45)', zIndex: 300,
+        position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300,
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30,
       }}>
         <div className="fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{
@@ -7832,7 +7960,7 @@ npm run migrate            # run it`}</Block>
         )}
 
         {curl !== null && (
-          <div onClick={() => setCurl(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(13,15,20,0.45)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
+          <div onClick={() => setCurl(null)} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
             <div className="fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{ width: 'min(640px, 100%)', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)' }}>
               <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', fontWeight: 800, fontSize: 16 }}>{L('Import a cURL command', 'ייבוא פקודת cURL')}</div>
               <div style={{ padding: '18px 20px' }}>
@@ -8893,7 +9021,7 @@ npm run migrate            # run it`}</Block>
         style={{
           position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', touchAction: 'none', userSelect: 'none',
           background: 'var(--bg-panel)', cursor: drag.current && drag.current.kind === 'pan' ? 'grabbing' : 'default',
-          backgroundImage: 'radial-gradient(circle, rgba(138,151,176,0.35) 1px, transparent 1px)',
+          backgroundImage: 'radial-gradient(circle, var(--grid-dot) 1px, transparent 1px)',
           backgroundSize: `${22 * view.k}px ${22 * view.k}px`, backgroundPosition: `${view.x}px ${view.y}px`,
         }}>
         <div style={{ position: 'absolute', left: 0, top: 0, transformOrigin: '0 0', transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
@@ -8906,7 +9034,7 @@ npm run migrate            # run it`}</Block>
                   <path d={x.d} fill="none" stroke="transparent" strokeWidth="16" style={{ cursor: 'pointer', pointerEvents: 'stroke' }}
                     onPointerDown={e => { e.stopPropagation(); setEdgeSel(x.key); onSelect(null); }} />
                   <path d={x.d} fill="none" strokeWidth={on ? 2.6 : 2} style={{ pointerEvents: 'none' }}
-                    stroke={on ? 'var(--primary)' : ran ? 'var(--success)' : '#aab3c5'} />
+                    stroke={on ? 'var(--primary)' : ran ? 'var(--success)' : 'var(--graph-line)'} />
                 </g>
               );
             })}
@@ -8969,7 +9097,7 @@ npm run migrate            # run it`}</Block>
                 ))}
 
                 {!isTrigger && (
-                  <span style={{ position: 'absolute', left: -6, top: AUTO_HEAD + AUTO_ROW / 2 - 6, width: 12, height: 12, borderRadius: 99, background: 'var(--bg-card)', border: '2px solid #aab3c5' }} />
+                  <span style={{ position: 'absolute', left: -6, top: AUTO_HEAD + AUTO_ROW / 2 - 6, width: 12, height: 12, borderRadius: 99, background: 'var(--bg-card)', border: '2px solid var(--graph-line)' }} />
                 )}
                 {ports.map((p, i) => (
                   <span key={p} onPointerDown={e => down(e, { kind: 'link', from: node.id, port: p })}
@@ -9018,7 +9146,7 @@ npm run migrate            # run it`}</Block>
       [L('Finish', 'לסיים'), ['output']],
     ];
     return (
-      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(13,15,20,0.35)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
+      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
         <div className="fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{ width: 'min(560px, 100%)', maxHeight: '86%', overflowY: 'auto', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)', padding: '16px 16px 18px' }}>
           <div style={{ fontWeight: 800, fontSize: 16, padding: '2px 4px 10px' }}>{L('Add a step', 'הוספת צעד')}</div>
           {groups.map(([title, types]) => (
@@ -9315,7 +9443,7 @@ npm run migrate            # run it`}</Block>
     try { parsed = JSON.parse(text || 'null'); } catch (err) { bad = err.message; }
     const hook = def.trigger.type === 'webhook';
     return (
-      <div onClick={onCancel} style={{ position: 'fixed', inset: 0, background: 'rgba(13,15,20,0.45)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
+      <div onClick={onCancel} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
         <div className="fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{ width: 'min(600px, 100%)', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)' }}>
           <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', fontWeight: 800, fontSize: 16 }}>{L('Test the draft', 'בדיקת הטיוטה')}</div>
           <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -9768,7 +9896,7 @@ npm run migrate            # run it`}</Block>
       catch (err) { setError(err.message); setBusy(false); }
     }
     return (
-      <div onClick={onCancel} style={{ position: 'fixed', inset: 0, background: 'rgba(13,15,20,0.45)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
+      <div onClick={onCancel} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
         <div className="fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{ width: 'min(600px, 100%)', maxHeight: '92%', display: 'flex', flexDirection: 'column', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)' }}>
           <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', fontWeight: 800, fontSize: 16 }}>{L('New automation', 'אוטומציה חדשה')}</div>
           <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' }}>
@@ -10129,7 +10257,7 @@ npm run migrate            # run it`}</Block>
 
     return (
       <div onClick={onCancel} style={{
-        position: 'fixed', inset: 0, background: 'rgba(13,15,20,0.45)', zIndex: 300,
+        position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300,
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30,
       }}>
         <div className="fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{
@@ -12107,7 +12235,7 @@ npm run migrate            # run it`}</Block>
                         {on && src.k === 'file' && (
                           <div style={{ marginTop: 13, paddingTop: 13, borderTop: '1px solid var(--border)' }}>
                             <button onClick={() => fileRef.current && fileRef.current.click()}
-                              style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: 17, borderRadius: 12, border: '2px dashed var(--primary)', background: 'rgba(255,255,255,0.6)' }}>
+                              style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: 17, borderRadius: 12, border: '2px dashed var(--primary)', background: 'var(--glass)' }}>
                               <span style={{ color: 'var(--warning)' }}>
                                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12" /><path d="m7 8 5-5 5 5" /><path d="M20 21H4a2 2 0 0 1-2-2v-4" /><path d="M22 15v4a2 2 0 0 1-2 2" /></svg>
                               </span>
@@ -12499,7 +12627,7 @@ npm run migrate            # run it`}</Block>
                 </div>
 
                 {w.channel === 'site' && (
-                  <div style={{ padding: '17px 20px', borderRadius: 16, background: 'var(--sel)' }}>
+                  <div style={{ padding: '17px 20px', borderRadius: 16, background: 'var(--terminal)', border: '1px solid var(--terminal-edge)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                       <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)' }}>{L('Paste before </body> on your site', 'להדביק לפני ‎</body>‎ באתר')}</span>
                       <Btn size="sm" onClick={() => navigator.clipboard && navigator.clipboard.writeText(apWidgetTag(built.id))}>{L('Copy', 'העתק')}</Btn>
@@ -16569,7 +16697,7 @@ npm run migrate            # run it`}</Block>
     const defaultInfo = all.find(m => m.id === defaultModel);
 
     return (
-      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(13,15,20,0.4)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'min(30px, 3vw)' }}>
+      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'min(30px, 3vw)' }}>
         <div className="fade-in" role="dialog" aria-label={title} data-model-picker onClick={e => e.stopPropagation()} dir={uiDir()} style={{
           width: 'min(860px, 100%)', height: 'min(760px, 100%)', display: 'flex', flexDirection: 'column', overflow: 'hidden',
           background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)',
@@ -16781,7 +16909,7 @@ npm run migrate            # run it`}</Block>
     const sub = { fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.6 };
 
     return (
-      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(13,15,20,0.4)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'min(30px, 3vw)' }}>
+      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'min(30px, 3vw)' }}>
         <div className="fade-in" role="dialog" aria-label={org.name} data-org-money-dialog={org.id} onClick={e => e.stopPropagation()} dir={uiDir()} style={{
           width: 'min(600px, 100%)', maxHeight: '100%', overflowY: 'auto',
           background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)',
@@ -18027,7 +18155,7 @@ npm run migrate            # run it`}</Block>
     const qr = detail && detail.state && detail.state.qr;
 
     return (
-      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 400, padding: 20 }}>
+      <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 400, padding: 20 }}>
         <div onClick={e => e.stopPropagation()} style={{ ...jvCard, width: 'min(760px, 100%)', boxShadow: 'var(--shadow-lg)', padding: 26, maxHeight: '90vh', overflowY: 'auto' }}>
           <Eyebrow style={{ marginBottom: 8 }}>{numberId ? 'Step 2 of 2' : 'Step 1 of 2'}</Eyebrow>
           <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em' }}>Link a WhatsApp number</div>
@@ -18174,7 +18302,7 @@ npm run migrate            # run it`}</Block>
           borderRadius: 14, color: 'var(--text)', cursor: 'pointer',
           border: `1.5px solid ${on ? 'var(--primary)' : 'var(--border)'}`, background: on ? 'rgba(239,159,39,0.07)' : 'var(--bg-card)',
         }}>
-          <span style={{ width: 18, height: 18, borderRadius: '50%', flexShrink: 0, marginTop: 1, boxSizing: 'border-box', background: '#fff', border: on ? '5px solid var(--primary)' : '1.5px solid var(--text-muted)' }} />
+          <span style={{ width: 18, height: 18, borderRadius: '50%', flexShrink: 0, marginTop: 1, boxSizing: 'border-box', background: 'var(--bg-card)', border: on ? '5px solid var(--primary)' : '1.5px solid var(--text-muted)' }} />
           <span>
             <span style={{ display: 'block', fontSize: 13.5, fontWeight: 700 }}>{title}</span>
             <span style={{ display: 'block', fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.55, marginTop: 4 }}>{text}</span>
@@ -19419,7 +19547,7 @@ npm run migrate            # run it`}</Block>
           borderRadius: 14, color: 'var(--text)', cursor: 'pointer',
           border: `1.5px solid ${on ? 'var(--primary)' : 'var(--border)'}`, background: on ? 'rgba(239,159,39,0.07)' : 'var(--bg-card)',
         }}>
-          <span style={{ width: 18, height: 18, borderRadius: '50%', flexShrink: 0, marginTop: 1, boxSizing: 'border-box', background: '#fff', border: on ? '5px solid var(--primary)' : '1.5px solid var(--text-muted)' }} />
+          <span style={{ width: 18, height: 18, borderRadius: '50%', flexShrink: 0, marginTop: 1, boxSizing: 'border-box', background: 'var(--bg-card)', border: on ? '5px solid var(--primary)' : '1.5px solid var(--text-muted)' }} />
           <span>
             <span style={{ display: 'block', fontSize: 13.5, fontWeight: 700 }}>{m.title}</span>
             <span style={{ display: 'block', fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.55, marginTop: 4 }}>{m.text}</span>
@@ -19972,7 +20100,7 @@ npm run migrate            # run it`}</Block>
             style={{ padding: '8px 14px', borderRadius: 'var(--r-sm)', cursor: 'pointer', flexShrink: 0,
                      background: copied ? 'var(--success)' : 'var(--bg-hover)',
                      border: '1px solid var(--border)',
-                     color: copied ? '#0a0a0a' : 'var(--text-1)', fontSize: 12, fontWeight: 700 }}>
+                     color: copied ? '#0a0a0a' : 'var(--text)', fontSize: 12, fontWeight: 700 }}>
             {copied ? '✓' : L('Copy', 'העתק')}
           </button>
         </div>
@@ -20128,6 +20256,97 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /* Each palette in miniature, drawn in its own colours rather than the page's:
+     a card has to show what it would look like, whichever theme is on now. */
+  const THEME_MINI = {
+    light: { app: '#f2f4f8', side: '#e8ecf2', card: '#ffffff', line: '#d8dde8', ink: '#0d0f14', soft: '#8a97b0' },
+    dark:  { app: '#0f1116', side: '#0b0d11', card: '#171a21', line: '#272c37', ink: '#e9ebf1', soft: '#7a859b' },
+  };
+  function ThemeMini({ mode }) {
+    const c = THEME_MINI[mode];
+    const bar = (width, color, opacity) => <div style={{ height: 4, width, borderRadius: 2, background: color, opacity }} />;
+    return (
+      <div dir="ltr" style={{ position: 'absolute', inset: 0, display: 'flex', background: c.app }}>
+        <div style={{ width: '28%', background: c.side, borderRight: `1px solid ${c.line}`, padding: '9px 7px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ width: 9, height: 9, borderRadius: '50%', background: '#EF9F27', marginBottom: 3 }} />
+          <div style={{ height: 7, borderRadius: 3, background: 'rgba(239,159,39,0.24)' }} />
+          {bar('82%', c.soft, 0.55)}
+          {bar('64%', c.soft, 0.55)}
+          {bar('74%', c.soft, 0.55)}
+        </div>
+        <div style={{ flex: 1, minWidth: 0, padding: '11px 10px', display: 'flex', flexDirection: 'column', gap: 7 }}>
+          {bar('46%', c.ink, 0.9)}
+          <div style={{ flex: 1, borderRadius: 6, background: c.card, border: `1px solid ${c.line}`, padding: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {bar('72%', c.ink, 0.5)}
+            {bar('52%', c.soft, 0.6)}
+            <div style={{ marginTop: 'auto', alignSelf: 'flex-end', width: 22, height: 7, borderRadius: 4, background: '#EF9F27' }} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /**
+   * Light, dark, or the device's. It takes effect on the click, with nothing
+   * to save, and is this browser's (see useTheme), so it lives apart from the
+   * account's settings and their Save button.
+   */
+  function AppearanceSection({ sectionStyle, sectionHeader }) {
+    const [pref, shown] = useTheme();
+    const options = [
+      { id: 'light', label: L('Light', 'בהיר'),      icon: Icons.sun },
+      { id: 'dark',  label: L('Dark', 'כהה'),        icon: Icons.moon },
+      { id: 'auto',  label: L('Automatic', 'אוטומטי'), icon: Icons.contrast },
+    ];
+    return (
+      <div id="set-appearance" style={sectionStyle}>
+        <div style={sectionHeader}>{L('Appearance', 'מראה')}</div>
+        <div style={{ padding: '16px 18px 18px' }}>
+          <div role="radiogroup" aria-label={L('Theme', 'ערכת צבעים')}
+               style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+            {options.map(o => {
+              const on = pref === o.id;
+              return (
+                <button key={o.id} role="radio" aria-checked={on} onClick={() => setThemePref(o.id)}
+                  style={{
+                    display: 'flex', flexDirection: 'column', gap: 10, padding: 7, cursor: 'pointer', textAlign: 'start',
+                    borderRadius: 'var(--r-md)', background: on ? 'var(--primary-dim)' : 'var(--bg-panel)',
+                    border: `1.5px solid ${on ? 'var(--primary)' : 'var(--border)'}`,
+                    boxShadow: on ? '0 0 0 3px var(--primary-dim)' : 'none',
+                    transition: 'border-color 0.16s, background 0.16s, box-shadow 0.16s',
+                  }}>
+                  <div style={{ position: 'relative', height: 92, borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border)' }}>
+                    {o.id === 'auto' ? (
+                      <>
+                        <ThemeMini mode="light" />
+                        <div style={{ position: 'absolute', inset: 0, clipPath: 'polygon(60% 0, 100% 0, 100% 100%, 40% 100%)' }}>
+                          <ThemeMini mode="dark" />
+                        </div>
+                      </>
+                    ) : <ThemeMini mode={o.id} />}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 5px 3px', width: '100%' }}>
+                    <span style={{ width: 16, height: 16, borderRadius: '50%', flexShrink: 0, boxSizing: 'border-box',
+                                   background: 'var(--bg-card)', border: on ? '5px solid var(--primary)' : '1.5px solid var(--text-muted)' }} />
+                    <span style={{ fontSize: 13, fontWeight: on ? 700 : 600, color: on ? 'var(--text)' : 'var(--text-2)' }}>{o.label}</span>
+                    <span style={{ marginInlineStart: 'auto', display: 'flex', color: on ? 'var(--primary)' : 'var(--text-muted)' }}>{o.icon}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 12, lineHeight: 1.6 }}>
+            {pref === 'auto'
+              ? L(`Follows this device's setting and changes along with it. Right now it is ${shown}.`,
+                  `עוקב אחרי ההגדרה של המכשיר ומשתנה איתה. כרגע: ${shown === 'dark' ? 'כהה' : 'בהיר'}.`)
+              : L('Applies at once, with nothing to save, and is remembered on this browser.',
+                  'חל מיד, בלי לשמור, ונזכר בדפדפן הזה.')}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   function SettingsPanel({ user, onLogout, settings, onSaveSettings, stacked }) {
     const [draft, setDraft] = useState(() => settings || accountApi());
     const [saving, setSaving] = useState(false);
@@ -20178,6 +20397,7 @@ npm run migrate            # run it`}</Block>
     };
     const SECTIONS = [
       { id: 'set-model',      label: L('Model & language', 'מודל ושפה') },
+      { id: 'set-appearance', label: L('Appearance', 'מראה') },
       ...(isOrgAdminNow() ? [{ id: 'set-usage', label: L('Model usage', 'שימוש במודלים') }] : []),
       { id: 'set-tokens',     label: 'Access tokens' },
       { id: 'set-password',   label: L('Password', 'סיסמה') },
@@ -20263,6 +20483,8 @@ npm run migrate            # run it`}</Block>
             </div>
           </div>
         </div>
+
+        <AppearanceSection sectionStyle={sectionStyle} sectionHeader={sectionHeader} />
 
         {isOrgAdminNow() && <OrgUsageSection sectionStyle={sectionStyle} sectionHeader={sectionHeader} />}
 
