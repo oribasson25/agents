@@ -1120,8 +1120,8 @@
     const rows = await r.json();
     return Array.isArray(rows) ? rows : [];
   }
-  async function apiCreateToken(name) {
-    const r = await apiFetch('/api/tokens', { method: 'POST', body: JSON.stringify({ name }) });
+  async function apiCreateToken(name, { mcp = false } = {}) {
+    const r = await apiFetch('/api/tokens', { method: 'POST', body: JSON.stringify({ name, ...(mcp ? { mcp: true } : {}) }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || `Could not create a token (${r.status})`);
     return d;
@@ -22606,7 +22606,7 @@ npm run migrate            # run it`}</Block>
    * token itself shown the only time it is ever shown. Used in Settings and
    * in the panel that walks you through working from an IDE.
    */
-  function TokenMinter({ onCreated, fieldWidth = 200, placeholder, note, wrap }) {
+  function TokenMinter({ onCreated, fieldWidth = 200, placeholder, note, wrap, mcp = false }) {
     const [name, setName] = useState('');
     const [busy, setBusy] = useState(false);
     const [fresh, setFresh] = useState(null);
@@ -22618,7 +22618,7 @@ npm run migrate            # run it`}</Block>
       setBusy(true);
       setError(null);
       try {
-        const created = await apiCreateToken(clean);
+        const created = await apiCreateToken(clean, { mcp });
         setFresh({ token: created.token, name: clean });
         setName('');
         if (onCreated) onCreated();
@@ -22722,6 +22722,10 @@ npm run migrate            # run it`}</Block>
             <div>
               <div style={{ fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span dir="auto">{t.name || 'CLI'}</span>
+                {t.kind !== 'oauth' && /(^|\s)mcp(\s|$)/.test(t.scope || '') && (
+                  <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 999,
+                                 background: 'var(--bg-panel)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>MCP</span>
+                )}
                 {t.kind === 'oauth' && (
                   <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 999,
                                  background: 'var(--bg-panel)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>
@@ -22813,7 +22817,7 @@ npm run migrate            # run it`}</Block>
               <CopyableCommand command={`claude mcp add --transport http 8legs ${url}`}
                 note={L('Then run /mcp inside Claude Code and choose Authenticate — an 8Legs page opens to sign in.', 'ואז הריצו /mcp בתוך Claude Code ובחרו Authenticate — ייפתח דף של 8Legs להתחברות.')} />
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Or with a token instead of signing in:', 'או עם טוקן במקום התחברות:')}</div>
-              <TokenMinter onCreated={onTokenCreated} placeholder={L('Token name — e.g. Claude Code', 'שם הטוקן — למשל Claude Code')}
+              <TokenMinter mcp onCreated={onTokenCreated} placeholder={L('Token name — e.g. Claude Code', 'שם הטוקן — למשל Claude Code')}
                 wrap={(t) => `claude mcp add --transport http 8legs ${url} --header "Authorization: Bearer ${t}"`}
                 note={L('Run this in a terminal.', 'הריצו את זה בטרמינל.')} />
             </React.Fragment>
@@ -22831,7 +22835,7 @@ npm run migrate            # run it`}</Block>
                 {L('Any MCP client that takes a header: make a token and paste the config into the client — ', 'כל לקוח MCP שמקבל header: צרו טוקן והדביקו את ההגדרה בלקוח — ')}
                 <code>~/.cursor/mcp.json</code>{L(' for Cursor, ', ' ב-Cursor, ')}<code>.vscode/mcp.json</code>{L(' for VS Code. Clients that support OAuth can take the address alone.', ' ב-VS Code. לקוחות שתומכים ב-OAuth יכולים לקבל רק את הכתובת.')}
               </div>
-              <TokenMinter onCreated={onTokenCreated} placeholder={L('Token name — e.g. Cursor', 'שם הטוקן — למשל Cursor')}
+              <TokenMinter mcp onCreated={onTokenCreated} placeholder={L('Token name — e.g. Cursor', 'שם הטוקן — למשל Cursor')}
                 wrap={mcpJson} note={L('Paste this into the client\'s MCP config.', 'הדביקו את זה בהגדרות ה-MCP של הלקוח.')} />
             </React.Fragment>
           )}

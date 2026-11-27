@@ -34,11 +34,14 @@ export default async function handler(req, res) {
 
   if (req.method === 'POST') {
     const name = String((req.body || {}).name || '').slice(0, 80).trim() || 'CLI';
+    /* Made for an MCP client (Settings > Connect an AI): only such a token is
+       let into /mcp, where it reaches far more than the CLI does. */
+    const scope = (req.body || {}).mcp === true ? 'mcp' : '';
     const { token, hash, prefix } = createToken();
     await sql`
-      insert into api_tokens (id, user_id, name, token_hash, token_prefix, expires_at)
+      insert into api_tokens (id, user_id, name, token_hash, token_prefix, expires_at, scope)
       values (${crypto.randomUUID()}, ${user.userId}, ${name}, ${hash}, ${prefix},
-              now() + ${TOKEN_DAYS}::int * interval '1 day')
+              now() + ${TOKEN_DAYS}::int * interval '1 day', ${scope})
     `;
     /* The only time the token itself is ever sent anywhere. */
     const expiresAt = new Date(Date.now() + TOKEN_DAYS * 86400000).toISOString();

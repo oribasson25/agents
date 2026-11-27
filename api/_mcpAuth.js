@@ -21,6 +21,8 @@ import { sql } from './_db.js';
 import { hashToken } from './_auth.js';
 
 export const PAT_PREFIX = '8legs_pat_';
+/** The scope a personal token carries when it was made for MCP (api/tokens.js). */
+export const PAT_MCP_SCOPE = 'mcp';
 export const ACCESS_PREFIX = '8legs_mcp_';
 export const REFRESH_PREFIX = '8legs_mcpr_';
 const CODE_PREFIX = '8legs_code_';
@@ -83,13 +85,19 @@ export async function mcpCaller(req) {
   if (!row || (row.kind || 'pat') !== kind) {
     return { status: 401, error: 'invalid_token', message: 'The token is unknown, expired or revoked.' };
   }
+  /* A personal token made for the CLI reaches the CLI's endpoints only. One
+     leaked from an old checkout must not wake up one day able to read every
+     conversation; /mcp takes the tokens made for it in Settings. */
+  const scopes = String(row.scope || '').split(/\s+/).filter(Boolean);
+  if (kind === 'pat' && !scopes.includes(PAT_MCP_SCOPE)) {
+    return { status: 401, error: 'invalid_token', message: 'This token was made for the CLI. Make one under Settings → Connect an AI, or connect through OAuth.' };
+  }
   if (row.must_change_password) {
     return { status: 403, error: 'insufficient_scope', message: 'Sign in to 8Legs and replace your temporary password first.' };
   }
   /* Best-effort, and at most once a minute: a busy conversation makes many calls. */
   sql`update api_tokens set last_used_at = now()
       where id = ${row.id} and (last_used_at is null or last_used_at < now() - interval '1 minute')`.catch(() => {});
-  const scopes = String(row.scope || '').split(/\s+/).filter(Boolean);
   return {
     userId: row.user_id,
     username: row.username,
@@ -101,8 +109,12 @@ export async function mcpCaller(req) {
 
 /* ─────────────────── clients (RFC 7591) ─────────────────── */
 
-const BANNED_SCHEMES = new Set(['javascript', 'data', 'file', 'vbscript', 'about', 'blob', 'ftp', 'ws', 'wss']);
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+/* Apps known to receive MCP sign-ins on a scheme of their own. Any other app
+   scheme must be in reverse-DNS form (com.example.app, RFC 8252 §7.1): a ban
+   list cannot keep up with the operating system's own handlers (ms-msdt:,
+   search-ms:, intent:), and those are exactly what a hostile client would name. */
+const APP_SCHEMES = new Set(['cursor', 'vscode', 'vscode-insiders', 'windsurf', 'claude', 'zed']);
 
 /**
  * Whether a client may be sent back here. https anywhere; http only to the
@@ -118,8 +130,8 @@ export function redirectProblem(uri) {
   const scheme = u.protocol.replace(/:$/, '').toLowerCase();
   if (scheme === 'https') return u.hostname ? null : 'needs a host';
   if (scheme === 'http') return LOOPBACK.has(u.hostname) ? null : 'must be https, or http to localhost';
-  if (BANNED_SCHEMES.has(scheme) || !/^[a-z][a-z0-9+.-]*$/.test(scheme)) return 'uses a scheme that is not allowed';
-  return null;
+  if (APP_SCHEMES.has(scheme) || /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/.test(scheme)) return null;
+  return 'uses a scheme that is not allowed (https, http to localhost, or an app\'s reverse-DNS scheme)';
 }
 
 /**
@@ -158,9 +170,15 @@ export async function registerClient(body = {}) {
   if (grants.some(g => !['authorization_code', 'refresh_token'].includes(g))) {
     return { error: 'invalid_client_metadata', error_description: 'Only authorization_code and refresh_token are supported.' };
   }
-  const name = String(body.client_name || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80) || 'An MCP client';
+  const name = cleanName(body.client_name) || 'An MCP client';
   const method = ['client_secret_post', 'client_secret_basic'].includes(body.token_endpoint_auth_method)
     ? body.token_endpoint_auth_method : 'none';
+  /* A registration nobody finished within a week is swept, now and then, as
+     new ones arrive — anyone may register, so nothing else would clear them. */
+  if (Math.random() < 0.05) {
+    sql`delete from oauth_clients c where c.last_used_at is null and c.created_at < now() - interval '7 days'
+        and not exists (select 1 from api_tokens t where t.client_id = c.id)`.catch(() => {});
+  }
   const id = random('mcp_', 18);
   const secret = method === 'none' ? null : random('8legs_cs_', 32);
   await sql`
@@ -178,6 +196,35 @@ export async function registerClient(body = {}) {
     token_endpoint_auth_method: method,
     scope: SCOPES.join(' '),
   };
+}
+
+/**
+ * A client's name as a person will read it: no control characters, and none
+ * of the invisible ones that reorder or hide text (a name that renders as
+ * "Claude" but is not).
+ */
+export function cleanName(value) {
+  return String(value || '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+
+/**
+ * Where a client sends people back, and whether that is a place 8Legs knows:
+ * Claude, ChatGPT, an app on this machine. Anything else is shown on the
+ * approval page as unrecognised, because a client may call itself anything.
+ */
+const KNOWN_HOSTS = ['claude.ai', 'claude.com', 'chatgpt.com', 'chat.openai.com', 'vscode.dev', 'insiders.vscode.dev'];
+export function destination(uri) {
+  let u;
+  try { u = new URL(uri); } catch { return { label: String(uri), known: false }; }
+  if (u.protocol === 'http:' && LOOPBACK.has(u.hostname)) return { label: 'an app on this computer', known: true };
+  if (u.protocol !== 'https:') {
+    const scheme = u.protocol.replace(/:$/, '');
+    return { label: `the ${scheme} app`, known: APP_SCHEMES.has(scheme) };
+  }
+  const host = u.hostname.toLowerCase();
+  return { label: host, known: KNOWN_HOSTS.some(k => host === k || host.endsWith(`.${k}`)) };
 }
 
 export async function getClient(id) {
@@ -241,12 +288,21 @@ export function verifierMatches(verifier, challenge) {
  */
 export async function redeemCode({ code, clientId, redirectUri, verifier }) {
   if (typeof code !== 'string' || !code.startsWith(CODE_PREFIX)) return null;
+  const h = hashToken(code);
   const [row] = await sql`
     update oauth_codes set used_at = now()
-    where code_hash = ${hashToken(code)} and used_at is null and expires_at > now()
-    returning client_id, user_id, redirect_uri, code_challenge, scope, resource
+    where code_hash = ${h} and used_at is null and expires_at > now()
+    returning code_hash, client_id, user_id, redirect_uri, code_challenge, scope, resource
   `;
-  if (!row) return null;
+  if (!row) {
+    /* A code seen twice was copied; whoever holds the grant made from it may
+       not be who was meant to (RFC 6749 §4.1.2). End that grant. */
+    await sql`
+      update api_tokens set revoked_at = now()
+      where revoked_at is null and id = (select grant_id from oauth_codes where code_hash = ${h} and used_at is not null)
+    `;
+    return null;
+  }
   if (row.client_id !== clientId) return null;
   if (row.redirect_uri !== redirectUri) return null;
   if (!verifierMatches(verifier, row.code_challenge)) return null;
@@ -270,18 +326,20 @@ const answer = (pair, scope) => ({
 });
 
 /** A new grant: one row, listed in Settings under the client's name. */
-export async function issueGrant({ userId, client, scope }) {
+export async function issueGrant({ userId, client, scope, codeHash }) {
   const pair = tokenPair();
+  const grantId = crypto.randomUUID();
   /* Settings marks the row as a connected AI; the name is the client's own. */
   const name = String(client.name || 'MCP client').slice(0, 80);
   await sql`
     insert into api_tokens (id, user_id, name, token_hash, token_prefix, expires_at,
                             kind, scope, client_id, refresh_hash, refresh_expires_at)
-    values (${crypto.randomUUID()}, ${userId}, ${name}, ${hashToken(pair.access)}, ${pair.prefix},
+    values (${grantId}, ${userId}, ${name}, ${hashToken(pair.access)}, ${pair.prefix},
             now() + ${ACCESS_SECONDS}::int * interval '1 second',
             'oauth', ${scope}, ${client.id}, ${hashToken(pair.refresh)},
             now() + ${REFRESH_DAYS}::int * interval '1 day')
   `;
+  if (codeHash) await sql`update oauth_codes set grant_id = ${grantId} where code_hash = ${codeHash}`;
   return answer(pair, scope);
 }
 
@@ -297,6 +355,7 @@ export async function refreshGrant({ refreshToken, client }) {
     update api_tokens
        set token_hash = ${hashToken(pair.access)}, token_prefix = ${pair.prefix},
            expires_at = now() + ${ACCESS_SECONDS}::int * interval '1 second',
+           prev_refresh_hash = refresh_hash,
            refresh_hash = ${hashToken(pair.refresh)},
            refresh_expires_at = now() + ${REFRESH_DAYS}::int * interval '1 day'
      where refresh_hash = ${hashToken(refreshToken)} and client_id = ${client.id} and kind = 'oauth'
@@ -304,7 +363,15 @@ export async function refreshGrant({ refreshToken, client }) {
        and user_id in (select id from users where not coalesce(must_change_password, false))
     returning scope
   `;
-  return row ? answer(pair, row.scope) : null;
+  if (row) return answer(pair, row.scope);
+  /* The refresh token this one replaced, presented again: either the client
+     or a thief has a copy, and there is no telling which. End the grant; the
+     person connects again (RFC 9700 §4.14.2). */
+  await sql`
+    update api_tokens set revoked_at = now()
+    where kind = 'oauth' and revoked_at is null and prev_refresh_hash = ${hashToken(refreshToken)}
+  `;
+  return null;
 }
 
 /** RFC 7009: either token of a grant ends the whole grant. Personal tokens are revoked in Settings. */

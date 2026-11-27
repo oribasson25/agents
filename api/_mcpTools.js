@@ -158,6 +158,22 @@ async function editable(ctx, ref) {
 
 const stripUi = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([k]) => !k.startsWith('_')));
 
+/**
+ * A chatbot's own secrets, blanked out of anything that comes back from
+ * running it. Reading a chatbot never shows them; without this, a tool that
+ * returns os.environ (written by the model, or by a page it was told to
+ * crawl) would hand them over in its output.
+ */
+export function maskSecrets(text, agent) {
+  const values = [];
+  for (const t of (agent && agent.tools) || []) for (const e of (t && t.envVars) || []) if (e && e.value && String(e.value).length >= 4) values.push(String(e.value));
+  const wa = (agent && agent.whatsapp) || {};
+  for (const k of ['accessToken', 'appSecret', 'verifyToken']) if (wa[k] && String(wa[k]).length >= 4) values.push(String(wa[k]));
+  let out = String(text == null ? '' : text);
+  for (const v of values.sort((a, b) => b.length - a.length)) out = out.split(v).join('••••');
+  return out;
+}
+
 /* ─────────────────── shaping a chatbot ─────────────────── */
 
 function shapeParams(params) {
@@ -537,7 +553,7 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     } catch (err) {
       throw new ToolError(`The chatbot could not answer: ${err.message}`);
     }
-    const reply = text || '(an empty reply)';
+    const reply = maskSecrets(text || '(an empty reply)', agent);
     await ctx.call('PUT', 'chat-sessions', {
       body: { id: conversationId, agentId: bot.id, messages: [...messages, { role: 'assistant', content: reply }] },
     }).catch(() => {});
@@ -558,7 +574,9 @@ def('run_chatbot_tool', 'Run a chatbot\'s tool', OUT,
         code: tool.code || '', packages: String(tool.packages || '').split(',').map(x => x.trim()).filter(Boolean), env_vars: {},
       },
     });
-    return out.error !== undefined ? untrusted(`tool ${tool.name} error`, String(out.error)) : untrusted(`tool ${tool.name} output`, String(out.result ?? ''));
+    return out.error !== undefined
+      ? untrusted(`tool ${tool.name} error`, maskSecrets(out.error, data))
+      : untrusted(`tool ${tool.name} output`, maskSecrets(out.result ?? '', data));
   });
 
 def('list_test_conversations', 'Read test conversations', R,

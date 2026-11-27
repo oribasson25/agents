@@ -943,15 +943,19 @@ Two tools go under the endpoints on purpose: `test_chatbot` runs a turn with `ru
 makes a GitHub repository on first read.
 
 **What reaches the model.** A chatbot's tool secrets and WhatsApp credentials are never returned
-(`update_chatbot` patches onto the stored record, so they are kept without being seen). What
+(`update_chatbot` patches onto the stored record, so they are kept without being seen), and are
+blanked out of what `run_chatbot_tool` and `test_chatbot` return, in case a tool prints its
+environment. Each connection is limited to 240 calls a minute. What
 visitors, table rows, crawled pages, tool output and error logs said comes back inside
 `<untrusted_data>`, as the platform assistant already does. Tool annotations mark what reads,
 what writes, what destroys and what reaches the outside world, so a client can ask first.
 
 **Signing in.** Two credentials reach `/mcp`, both rows in `api_tokens` (migration `040`):
 
-- `8legs_pat_…` — a personal access token from Settings, sent as a header. Claude Code, Cursor,
-  VS Code. Full access, like the CLI.
+- `8legs_pat_…` — a personal access token **made for MCP** in Settings → Connect an AI (scope
+  `mcp`), sent as a header. Claude Code, Cursor, VS Code. Full access. A token made for the CLI
+  is refused at `/mcp`: one leaked from an old checkout must not wake up able to read every
+  conversation.
 - `8legs_mcp_…` — OAuth 2.1, for clients that sign in on their own (claude.ai, Claude Desktop,
   ChatGPT, Claude Code's Authenticate). The client finds the server through
   `/.well-known/oauth-protected-resource/mcp` (named in the 401's `WWW-Authenticate`) and
@@ -965,13 +969,23 @@ what writes, what destroys and what reaches the outside world, so a client can a
   token rotate in place on each refresh; the refresh token lapses after 90 days unused.
   `/oauth/revoke` (RFC 7009) ends it.
 
+  Anyone may register a client, which shapes the rest. The approval page never redirects before
+  the person acts — every bad request is shown on the page — so this domain cannot be used to
+  bounce a browser anywhere. App schemes are an allow-list (known MCP apps, or reverse-DNS form),
+  never a ban-list. A client may call itself "Claude": the page says where access goes in its
+  heading and flags any destination it does not know, and names lose invisible and direction
+  characters. The approval POST takes exactly `application/json`, from this origin only. A
+  refresh token or a code presented a second time ends the grant made from it (migration
+  `041` keeps the replaced refresh hash, and the grant each code became), so a thief who
+  replays one loses it too. Registrations nobody finished within a week are swept.
+
 An OAuth token works only at `/mcp`: its prefix is not `8legs_pat_`, so the CLI endpoints'
 `checkAuthOrToken` never takes it. A read-only grant is offered only the read-only tools and is
 refused the others. Connected AIs are listed in Settings → Access tokens (`/api/tokens` returns
 `kind` and `scope`), marked as such, with **Disconnect**; a password change or reset revokes them
 with every other token.
 
-Apply `040` **before** deploying the code: `/api/tokens` and `/mcp` read its columns.
+Apply `040` and `041` **before** deploying the code: `/api/tokens` and `/mcp` read their columns.
 `npm run probe:mcp` covers the protocol, the catalogue, the access rules through the real
 endpoints, and the OAuth flow end to end.
 

@@ -1,4 +1,5 @@
 import { mcpCaller, originOf } from './_mcpAuth.js';
+import { rateLimit } from './_throttle.js';
 import { platformApi } from './_mcpDispatch.js';
 import { toolContext, toolByName, listedTools, ToolError } from './_mcpTools.js';
 import { SERVER_INSTRUCTIONS, GUIDES } from './_mcpGuide.js';
@@ -70,6 +71,13 @@ export default async function handler(req, res) {
       res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${metadata}"${caller ? `, error="${caller.error}"` : ''}`);
     }
     return res.status(status).json(rpcError(null, -32001, caller ? caller.message : 'Sign in: send an 8Legs token as "Authorization: Bearer …", or connect through OAuth.'));
+  }
+
+  /* A brake per connection: a model in a loop, or a leaked token, cannot
+     hammer the platform (each call may run tools and spend model credit). */
+  if (!(await rateLimit(`mcp:${caller.tokenId}`, 240, 60, { failOpen: true }))) {
+    res.setHeader('Retry-After', '60');
+    return res.status(429).json(rpcError(null, -32000, 'Too many requests on this connection. Wait a minute.'));
   }
 
   let body = req.body;

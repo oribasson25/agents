@@ -4,8 +4,14 @@ import { clientIp, rateLimit } from '../_throttle.js';
 import { markSvg } from '../_mark.js';
 import {
   originOf, registerClient, getClient, authenticateClient, redirectAllowed,
-  issueCode, redeemCode, issueGrant, refreshGrant, revokeGrant, scopeFor, SCOPES,
+  issueCode, redeemCode, issueGrant, refreshGrant, revokeGrant, scopeFor, SCOPES, cleanName, destination,
 } from '../_mcpAuth.js';
+
+/** An address's network: an IPv6 address by its /64, so rotating within one network does not reset a limit. */
+function networkOf(ip) {
+  const a = String(ip || '');
+  return a.includes(':') ? a.split(':').slice(0, 4).join(':') : a;
+}
 
 /**
  * OAuth 2.1 for the MCP server, so claude.ai, Claude Desktop and ChatGPT can
@@ -80,7 +86,7 @@ function metadata(req, res) {
 
 async function register(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
-  if (!(await rateLimit(`oauth-register:${clientIp(req)}`, 30, 3600))) {
+  if (!(await rateLimit(`oauth-register:${networkOf(clientIp(req))}`, 30, 3600))) {
     return res.status(429).json({ error: 'slow_down', error_description: 'Too many registrations from here. Try again later.' });
   }
   const body = bodyOf(req);
@@ -109,10 +115,12 @@ function authRequest(source) {
 }
 
 /**
- * Whether the request can be answered at all. Until the client and its
- * redirect are known good, a problem is shown on the page and nobody is sent
- * anywhere — redirecting to an unchecked address is how an open redirect is
- * made. After that, problems go back to the client in the redirect.
+ * Whether the request can be answered at all. Every problem is shown on the
+ * page and nobody is sent anywhere: anyone may register a client, so a
+ * redirect made before the person has done anything would let any link on
+ * this domain bounce a browser to any address the registrant named (RFC 9700
+ * §4.11.2). The only redirects are the ones a person causes, by allowing or
+ * cancelling.
  */
 async function checkRequest(ar) {
   const client = await getClient(ar.client_id);
@@ -120,9 +128,9 @@ async function checkRequest(ar) {
   if (!redirectAllowed(client.redirect_uris, ar.redirect_uri)) {
     return { fatal: 'This app asked to be sent back to an address it did not register. Start connecting again from the app.' };
   }
-  if (ar.response_type !== 'code') return { client, error: 'unsupported_response_type' };
+  if (ar.response_type !== 'code') return { fatal: 'This app asked for a kind of sign-in 8Legs does not offer. Start connecting again from the app.' };
   if (!ar.code_challenge || ar.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(ar.code_challenge)) {
-    return { client, error: 'invalid_request', description: 'PKCE with S256 is required.' };
+    return { fatal: 'This app did not secure its sign-in request (PKCE with S256 is required). Start connecting again from the app.' };
   }
   return { client };
 }
@@ -157,10 +165,6 @@ async function authorizePage(req, res) {
   if (req.method !== 'GET') return res.status(405).end();
   const ar = authRequest(req.query);
   const checked = await checkRequest(ar);
-  if (checked.error) {
-    res.setHeader('Location', backTo(ar, { error: checked.error, error_description: checked.description }));
-    return res.status(302).end();
-  }
   const nonce = crypto.randomBytes(16).toString('base64');
   securePage(res, nonce);
   if (checked.fatal) return res.status(400).send(page({ nonce, problem: checked.fatal }));
@@ -170,16 +174,19 @@ async function authorizePage(req, res) {
 
 async function authorizePost(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  /* JSON only: a plain form posted from another site cannot be JSON without
-     a preflight this endpoint never answers. A password is required anyway. */
-  if (!/application\/json/i.test(String(req.headers['content-type'] || ''))) {
-    return res.status(415).json({ error: 'Send JSON.' });
-  }
+  /* From this page only. A cross-site request can be JSON only after a
+     preflight this endpoint never answers, so the media type is compared
+     exactly (a "text/plain; x=application/json" is a simple request and gets
+     no preflight); and a browser that names its origin must name ours. A
+     password is required either way. */
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/json') return res.status(415).json({ error: 'Send JSON.' });
+  const from = req.headers.origin;
+  if (from && from !== originOf(req)) return res.status(403).json({ error: 'Approve on the 8Legs page itself.' });
   const body = bodyOf(req);
   const ar = authRequest(body);
   const checked = await checkRequest(ar);
   if (checked.fatal) return res.status(400).json({ error: checked.fatal });
-  if (checked.error) return res.json({ redirect: backTo(ar, { error: checked.error, error_description: checked.description }) });
 
   if (body.decision !== 'allow') return res.json({ redirect: backTo(ar, { error: 'access_denied' }) });
 
@@ -226,7 +233,7 @@ async function token(req, res) {
       code: body.code, clientId: client.id, redirectUri: String(body.redirect_uri || ''), verifier: body.code_verifier,
     });
     if (!grant) return oauthError(res, 400, 'invalid_grant', 'The code is wrong, used, expired, or was not issued to this client and redirect.');
-    return res.json(await issueGrant({ userId: grant.user_id, client, scope: grant.scope }));
+    return res.json(await issueGrant({ userId: grant.user_id, client, scope: grant.scope, codeHash: grant.code_hash }));
   }
 
   if (body.grant_type === 'refresh_token') {
@@ -260,12 +267,15 @@ function bodyOf(req) {
 
 function page({ nonce, problem, ar, client, readOnlyAsked }) {
   const mark = markSvg('#EF9F27', 44);
-  const name = client ? esc(client.name) : '';
+  const name = client ? esc(cleanName(client.name) || 'An MCP client') : '';
+  const dest = ar ? destination(ar.redirect_uri) : { label: '', known: true };
   const body = problem
     ? `<h1>Can't connect</h1><p class="lead">${esc(problem)}</p>`
     : `
       <h1>Connect <span class="who">${name}</span> to 8Legs</h1>
-      <p class="lead">${name} will work in your 8Legs account as you — with exactly the access you have in your organization.</p>
+      <p class="dest">Access goes to <b>${esc(dest.label)}</b></p>
+      ${dest.known ? '' : `<p class="warn"><b>8Legs does not recognise this app.</b> Any app can call itself anything. Allow it only if you started connecting from <b>${esc(dest.label)}</b> yourself, just now.</p>`}
+      <p class="lead">It will work in your 8Legs account as you — with exactly the access you have in your organization.</p>
       <ul class="can">
         <li>Build and change AI Chatbots, Tables, Automations and Apps</li>
         <li>Read your conversations, test runs, errors and usage</li>
@@ -329,6 +339,10 @@ function page({ nonce, problem, ar, client, readOnlyAsked }) {
   h1 { font-size:21px; line-height:1.3; margin:0 0 8px; letter-spacing:-.015em; }
   .who { color:var(--primary); }
   .lead { margin:0 0 12px; color:var(--soft); }
+  .dest { margin:-2px 0 12px; font-size:14px; color:var(--soft); }
+  .dest b { color:var(--ink); }
+  .warn { margin:0 0 14px; padding:10px 12px; border-radius:10px; font-size:13.5px; line-height:1.5;
+          background:rgba(220,38,38,.08); border:1px solid rgba(220,38,38,.35); color:var(--ink); }
   .can { margin:0 0 18px; padding-left:18px; color:var(--soft); font-size:14px; }
   .can li { margin:3px 0; }
   fieldset { border:0; padding:0; margin:0 0 14px; }

@@ -102,9 +102,19 @@ globalThis.__db = (text, p) => {
   if (t.startsWith('update api_tokens set token_hash =')) {
     const row = db.tokens.find(x => x.refresh_hash === p[5] && x.client_id === p[6] && x.kind === 'oauth' && !x.revoked_at && live(x.refresh_expires_at));
     if (!row) return [];
-    Object.assign(row, { token_hash: p[0], token_prefix: p[1], expires_at: future(p[2]), refresh_hash: p[3], refresh_expires_at: future(p[4] * 86400) });
+    Object.assign(row, { token_hash: p[0], token_prefix: p[1], expires_at: future(p[2]), prev_refresh_hash: row.refresh_hash, refresh_hash: p[3], refresh_expires_at: future(p[4] * 86400) });
     return [{ scope: row.scope }];
   }
+  if (t.startsWith('update api_tokens set revoked_at = now() where kind = \'oauth\' and revoked_at is null and prev_refresh_hash')) {
+    db.tokens.filter(x => x.kind === 'oauth' && !x.revoked_at && x.prev_refresh_hash === p[0]).forEach(x => { x.revoked_at = new Date(); });
+    return [];
+  }
+  if (t.startsWith('update api_tokens set revoked_at = now() where revoked_at is null and id = (select grant_id from oauth_codes')) {
+    const c = db.codes.find(x => x.code_hash === p[0] && x.used_at);
+    db.tokens.filter(x => !x.revoked_at && c && x.id === c.grant_id).forEach(x => { x.revoked_at = new Date(); });
+    return [];
+  }
+  if (t.startsWith('update oauth_codes set grant_id')) { const c = db.codes.find(x => x.code_hash === p[1]); if (c) c.grant_id = p[0]; return []; }
   if (t.startsWith('update api_tokens set revoked_at = now() where kind = \'oauth\'')) {
     db.tokens.filter(x => x.kind === 'oauth' && !x.revoked_at && (x.token_hash === p[0] || x.refresh_hash === p[1])).forEach(x => { x.revoked_at = new Date(); });
     return [];
@@ -192,9 +202,9 @@ const tool = async (auth, name, args = {}) => {
 };
 
 /* A personal access token, as Settings makes one. */
-function pat(userId) {
+function pat(userId, scope = 'mcp') {
   const { token, hash, prefix } = createToken();
-  db.tokens.push({ id: crypto.randomUUID(), user_id: userId, name: 'probe', token_hash: hash, token_prefix: prefix, expires_at: future(86400), kind: 'pat', scope: '' });
+  db.tokens.push({ id: crypto.randomUUID(), user_id: userId, name: 'probe', token_hash: hash, token_prefix: prefix, expires_at: future(86400), kind: 'pat', scope });
   return `Bearer ${token}`;
 }
 const DANA = pat('u1');
@@ -209,6 +219,8 @@ check('with the protected-resource address in WWW-Authenticate',
   /resource_metadata="https:\/\/platform\.test\/\.well-known\/oauth-protected-resource\/mcp"/.test(r.headers['www-authenticate'] || ''), r.headers['www-authenticate']);
 r = await mcp('Bearer 8legs_pat_nope', 'initialize', {});
 check('an unknown token: 401 invalid_token', r.statusCode === 401 && /invalid_token/.test(r.headers['www-authenticate'] || ''));
+r = await mcp(pat('u1', ''), 'initialize', {});
+check('a personal token made for the CLI is not let into /mcp', r.statusCode === 401 && /made for the CLI/.test(JSON.stringify(r.payload)));
 r = await mcp('Bearer eyJhbGciOi.session.jwt', 'initialize', {});
 check('a browser session token is not an MCP credential', r.statusCode === 401);
 
@@ -331,6 +343,10 @@ check('and the session it mints lasts five minutes', /exp: Math\.floor\(Date\.no
 const A = await import(`${ROOT}/api/_mcpAuth.js`);
 check('redirects: https, loopback http and an app scheme are allowed',
   !A.redirectProblem('https://claude.ai/api/mcp/auth_callback') && !A.redirectProblem('http://localhost:33418/callback') && !A.redirectProblem('cursor://anysphere.cursor-mcp/oauth/callback'));
+check('an operating system\'s own handlers are not, a reverse-DNS app scheme is',
+  !!A.redirectProblem('ms-msdt:/id PCWDiagnostic') && !!A.redirectProblem('search-ms:query=x') && !!A.redirectProblem('intent://x#Intent;end')
+  && !A.redirectProblem('com.example.app:/oauth/cb'));
+check('a client\'s name loses invisible and direction characters', A.cleanName('Cla\u202Eude\u200B AI') === 'Claude AI');
 check('plain http elsewhere, javascript: and fragments are not',
   !!A.redirectProblem('http://evil.example/cb') && !!A.redirectProblem('javascript:alert(1)') && !!A.redirectProblem('https://a.example/cb#x') && !!A.redirectProblem('data:text/html,hi'));
 check('a loopback redirect may change port, nothing else',
@@ -366,11 +382,23 @@ check('and cannot be framed', r.headers['x-frame-options'] === 'DENY' && /frame-
 r = await call('oauth/[step].js', 'GET', { query: { step: 'authorize', ...ask, redirect_uri: 'https://evil.example/steal' } });
 check('an unregistered redirect is shown as a problem, never followed', r.statusCode === 400 && !r.headers.location);
 r = await call('oauth/[step].js', 'GET', { query: { step: 'authorize', ...ask, code_challenge: '' } });
-check('no PKCE: sent back with invalid_request', r.statusCode === 302 && /error=invalid_request/.test(r.headers.location || '') && /state=st-1/.test(r.headers.location));
+check('no PKCE: shown on the page, nobody redirected', r.statusCode === 400 && !r.headers.location && /PKCE/.test(r.text || ''));
+r = await call('oauth/[step].js', 'GET', { query: { step: 'authorize', ...ask, response_type: 'token' } });
+check('a bad response_type: the same, never a bounce to the client', r.statusCode === 400 && !r.headers.location);
+r = await call('oauth/[step].js', 'POST', { query: { step: 'register' }, body: { client_name: 'Claude', redirect_uris: ['https://claude-ai.connect-mcp.example/cb'] } });
+const lookalike = r.payload;
+r = await call('oauth/[step].js', 'GET', { query: { step: 'authorize', ...ask, client_id: lookalike.client_id, redirect_uri: 'https://claude-ai.connect-mcp.example/cb' } });
+check('a client sending people somewhere unknown is flagged, whatever it calls itself', /does not recognise this app/.test(r.text) && /claude-ai\.connect-mcp\.example/.test(r.text));
+r = await call('oauth/[step].js', 'GET', { query: { step: 'authorize', ...ask } });
+check('the real claude.ai is not', !/does not recognise this app/.test(r.text) && /Access goes to <b>claude\.ai<\/b>/.test(r.text));
 
 const post = (body, headers = { 'content-type': 'application/json' }) => call('oauth/[step].js', 'POST', { query: { step: 'authorize' }, body, headers });
 r = await post({ ...ask, decision: 'allow', username: 'dana', password: 'dana-password-1' }, { 'content-type': 'application/x-www-form-urlencoded' });
 check('the approval only takes JSON', r.statusCode === 415);
+r = await post({ ...ask, decision: 'allow', username: 'dana', password: 'dana-password-1' }, { 'content-type': 'text/plain; x=application/json' });
+check('exactly JSON — a simple request dressed up as JSON is refused', r.statusCode === 415);
+r = await post({ ...ask, decision: 'allow', username: 'dana', password: 'dana-password-1' }, { 'content-type': 'application/json', origin: 'https://evil.example' });
+check('and only from this site\'s own page', r.statusCode === 403 && !r.payload.redirect);
 r = await post({ ...ask, decision: 'allow', username: 'dana', password: 'wrong' });
 check('a wrong password is refused, and no code is made', r.statusCode === 401 && !r.payload.redirect && db.codes.length === 0);
 r = await post({ ...ask, decision: 'deny' });
@@ -386,16 +414,18 @@ r = await tokenCall({ grant_type: 'authorization_code', code, redirect_uri: CB, 
 check('a wrong verifier gets invalid_grant', r.statusCode === 400 && r.payload.error === 'invalid_grant');
 check('and burns the code (one try)', !!db.codes[0].used_at);
 
-/* A second, honest run of the flow. */
-r = await post({ ...ask, decision: 'allow', username: 'dana', password: 'dana-password-1' });
-const code2 = new URL(r.payload.redirect).searchParams.get('code');
-r = await tokenCall({ grant_type: 'authorization_code', code: code2, redirect_uri: CB, client_id: client.client_id, code_verifier: verifier });
-const grant = r.payload;
-check('the right verifier gets an access and a refresh token', r.statusCode === 200 && grant.access_token.startsWith('8legs_mcp_') && grant.refresh_token.startsWith('8legs_mcpr_') && grant.token_type === 'Bearer');
+/* An honest run of the flow, then a refresh token stolen and replayed. */
+async function approveAndExchange(extra = {}) {
+  const a = await post({ ...ask, decision: 'allow', username: 'dana', password: 'dana-password-1', ...extra });
+  const c = new URL(a.payload.redirect).searchParams.get('code');
+  const t = await tokenCall({ grant_type: 'authorization_code', code: c, redirect_uri: CB, client_id: client.client_id, code_verifier: verifier });
+  return { code: c, grant: t.payload, status: t.statusCode };
+}
+const first = await approveAndExchange();
+const grant = first.grant;
+check('the right verifier gets an access and a refresh token', first.status === 200 && grant.access_token.startsWith('8legs_mcp_') && grant.refresh_token.startsWith('8legs_mcpr_') && grant.token_type === 'Bearer');
 check('scoped to read and change', grant.scope === 'mcp:read mcp:write');
 check('stored as one hashed grant row', db.tokens.filter(x => x.kind === 'oauth').length === 1 && !JSON.stringify(db.tokens).includes(grant.access_token));
-r = await tokenCall({ grant_type: 'authorization_code', code: code2, redirect_uri: CB, client_id: client.client_id, code_verifier: verifier });
-check('the same code cannot be used twice', r.payload.error === 'invalid_grant');
 
 const OAUTH = `Bearer ${grant.access_token}`;
 out = await tool(OAUTH, 'list_chatbots');
@@ -409,21 +439,37 @@ check('a refresh gives a new pair', r.statusCode === 200 && next.access_token &&
 check('still one grant row', db.tokens.filter(x => x.kind === 'oauth').length === 1);
 out = await tool(OAUTH, 'list_chatbots');
 check('the old access token stops working', /-32001|Unauthorized|unknown, expired or revoked/i.test(out.text));
-r = await tokenCall({ grant_type: 'refresh_token', refresh_token: grant.refresh_token, client_id: client.client_id });
-check('and so does the old refresh token', r.payload.error === 'invalid_grant');
+out = await tool(`Bearer ${next.access_token}`, 'list_chatbots');
+check('the new one works', !out.isError && /Support/.test(out.text));
 r = await tokenCall({ grant_type: 'refresh_token', refresh_token: next.refresh_token, client_id: 'mcp_someone_else' });
 check('a refresh token only works for its own client', r.statusCode === 401 || r.payload.error === 'invalid_grant');
-
-await call('oauth/[step].js', 'POST', { query: { step: 'revoke' }, body: { token: next.refresh_token } });
+r = await tokenCall({ grant_type: 'refresh_token', refresh_token: grant.refresh_token, client_id: client.client_id });
+check('the old refresh token, replayed, is refused', r.payload.error === 'invalid_grant');
 out = await tool(`Bearer ${next.access_token}`, 'list_chatbots');
+check('and ends the whole grant — whoever replayed it loses it too', /unknown, expired or revoked/i.test(out.text), out.text);
+
+/* A code replayed after it was exchanged. */
+const second = await approveAndExchange();
+r = await tokenCall({ grant_type: 'authorization_code', code: second.code, redirect_uri: CB, client_id: client.client_id, code_verifier: verifier });
+check('the same code cannot be used twice', r.payload.error === 'invalid_grant');
+out = await tool(`Bearer ${second.grant.access_token}`, 'list_chatbots');
+check('and the grant made from it is ended', /unknown, expired or revoked/i.test(out.text), out.text);
+
+/* Revocation. */
+const third = await approveAndExchange();
+await call('oauth/[step].js', 'POST', { query: { step: 'revoke' }, body: { token: third.grant.refresh_token } });
+out = await tool(`Bearer ${third.grant.access_token}`, 'list_chatbots');
 check('revoking either token ends the grant', /unknown, expired or revoked/i.test(out.text), out.text);
 
+/* What running a chatbot returns never carries its own secrets. */
+const { maskSecrets } = await import(`${ROOT}/api/_mcpTools.js`);
+check('a tool that prints its environment has the secret values blanked',
+  maskSecrets(`CRM_KEY=${SECRET_TOOL_VALUE} token=${SECRET_WA_TOKEN}`, db.agents[0].data) === 'CRM_KEY=•••• token=••••');
+
 /* A read-only grant. */
-r = await post({ ...ask, decision: 'allow', access: 'read', username: 'dana', password: 'dana-password-1' });
-const code3 = new URL(r.payload.redirect).searchParams.get('code');
-r = await tokenCall({ grant_type: 'authorization_code', code: code3, redirect_uri: CB, client_id: client.client_id, code_verifier: verifier });
-const READ = `Bearer ${r.payload.access_token}`;
-check('"Read only" gives a read-only scope', r.payload.scope === 'mcp:read');
+const ro = await approveAndExchange({ access: 'read' });
+const READ = `Bearer ${ro.grant.access_token}`;
+check('"Read only" gives a read-only scope', ro.grant.scope === 'mcp:read');
 r = await mcp(READ, 'tools/list');
 const readTools = r.payload.result.tools;
 check('a read-only connection is offered only the reading tools', readTools.length > 10 && readTools.every(x => x.annotations.readOnlyHint === true) && readTools.length < tools.length);
