@@ -15,7 +15,7 @@ const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathn
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
 
 /* Hand the probe the components it wants to render. */
-const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython'];
+const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -365,6 +365,50 @@ const phoneCode = render('PhoneCodeArea', React.createElement(probe.PhoneCodeAre
 for (const attr of [/spellcheck="false"/i, /autocapitalize="off"/i, /autocorrect="off"/i, /data-phone-code/]) {
   if (phoneCode && !attr.test(phoneCode)) { console.log(`✗ the phone code box is missing ${attr}`); failed++; }
 }
+
+/* ── the Personal Service Agents Group ── */
+const psaTeam = [
+  { id: 'c', parentId: null, name: 'Chief of Staff', role: 'Runs your team', avatar: '⭐', abilities: { web: true, schedule: true, memory: true, team: true }, depth: 0, unread: 2, busy: false, instructions: '', model: '', createdBy: 'user' },
+  { id: 'r', parentId: 'c', name: 'Researcher', role: 'Deep research', avatar: '🔎', abilities: { web: true, schedule: false, memory: true, team: false }, depth: 1, unread: 0, busy: true, instructions: '', model: '', createdBy: 'c' },
+];
+const psaTasks = [{ id: 't', agentId: 'c', title: 'Morning brief', instructions: 'Brief me', schedule: { mode: 'daily', time: '08:00', days: [0, 4] }, enabled: true, nextRunAt: new Date(Date.now() + 3600e3).toISOString(), lastRunAt: new Date().toISOString(), lastStatus: 'ok', lastResult: 'Done', runs: 1 }];
+render('PsaView (loading)', React.createElement(probe.PsaView, {}));
+render('PsaView on a phone (loading)', React.createElement(probe.PsaView, { stacked: true }));
+const setup = render('PsaSetup', React.createElement(probe.PsaSetup, { onDone() {} }));
+if (setup && !setup.includes('Personal Service Agents Group')) { console.log('✗ the first visit does not name the group'); failed++; }
+if (setup && !setup.includes('Morning briefer')) { console.log('✗ the first visit does not offer the starters'); failed++; }
+const tree = render('PsaTeamTree', React.createElement(probe.PsaTeamTree, { agents: psaTeam, selectedId: 'c', onSelect() {} }));
+if (tree && !(tree.indexOf('Chief of Staff') < tree.indexOf('Researcher'))) { console.log('✗ the team tree is not in tree order'); failed++; }
+if (tree && !tree.includes('2 unread')) { console.log('✗ the team tree does not show unread answers'); failed++; }
+const md = render('PsaMarkdown', React.createElement(probe.PsaMarkdown, { text: '## Heading\nSome **bold** and a [link](https://example.org/a) and <script>alert(1)</script>\n\n- one\n- two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```\ncode()\n```' }));
+if (md && (md.includes('<script>') || !md.includes('&lt;script&gt;'))) { console.log('✗ Markdown lets raw HTML through'); failed++; }
+if (md && !md.includes('<strong>bold</strong>')) { console.log('✗ Markdown drops bold'); failed++; }
+if (md && !md.includes('href="https://example.org/a"')) { console.log('✗ Markdown drops links'); failed++; }
+if (md && !md.includes('<table')) { console.log('✗ Markdown drops tables'); failed++; }
+if (md && !md.includes('code()')) { console.log('✗ Markdown drops code blocks'); failed++; }
+const jsLink = render('PsaMarkdown (a javascript: link)', React.createElement(probe.PsaMarkdown, { text: '[x](javascript:alert(1))' }));
+if (jsLink && jsLink.includes('href="javascript')) { console.log('✗ Markdown links a javascript: address'); failed++; }
+const answer = render('PsaMessage (answer with sources)', React.createElement(probe.PsaMessage, { msg: { id: 1, role: 'assistant', content: 'Hello', createdAt: new Date().toISOString(), meta: { sources: [{ url: 'https://example.org/x', title: 'Example' }], task: { id: 't', title: 'Morning brief' } } } }));
+if (answer && !(answer.includes('Sources') && answer.includes('example.org'))) { console.log('✗ an answer does not show its sources'); failed++; }
+const delegated = render('PsaMessage (a task from a manager)', React.createElement(probe.PsaMessage, { msg: { id: 2, role: 'user', content: 'Find X', meta: { from: { id: 'c', name: 'Chief of Staff' } } } }));
+if (delegated && !delegated.includes('Task from Chief of Staff')) { console.log('✗ a delegated task does not say who asked'); failed++; }
+const steps = render('PsaSteps', React.createElement(probe.PsaSteps, { steps: [
+  { id: 3, role: 'activity', content: 'haifa population', meta: { kind: 'web', status: 'done', sources: [{ url: 'https://example.org/h' }] } },
+  { id: 4, role: 'activity', content: 'Find X', meta: { kind: 'delegate', status: 'working', to: { id: 'r', name: 'Researcher' } } },
+  { id: 5, role: 'activity', content: 'Morning brief', meta: { kind: 'schedule', schedule: { mode: 'daily', time: '08:00', days: [] }, assignee: { name: 'Chief' } } },
+  { id: 6, role: 'activity', content: 'Analyst', meta: { kind: 'hire', role: 'Markets', agentId: 'a' } },
+], onOpenAgent() {} }));
+for (const words of ['Searched', 'Researcher is working on', 'Scheduled', 'Every day · 08:00', 'Hired']) {
+  if (steps && !steps.includes(words)) { console.log(`✗ the steps do not say "${words}"`); failed++; }
+}
+render('PsaChat', React.createElement(probe.PsaChat, { agent: psaTeam[0], agents: psaTeam, ready: true, onOpenAgent() {}, onChanged() {}, onProfile() {} }));
+render('PsaProfile', React.createElement(probe.PsaProfile, { agent: psaTeam[1], agents: psaTeam, tasks: psaTasks, memory: [{ id: 1, agentId: 'r', title: '', content: 'Likes rye', source: 'r' }], onSaved() {}, onDeleted() {}, onClose() {}, onNewTask() {}, onEditTask() {}, onChanged() {}, onOpenAgent() {} }));
+const sched = render('PsaSchedules', React.createElement(probe.PsaSchedules, { tasks: psaTasks, agents: psaTeam, onNew() {}, onEdit() {}, onChanged() {}, onOpenAgent() {} }));
+if (sched && !sched.includes('Sun, Thu · 08:00')) { console.log('✗ a schedule is not described'); failed++; }
+render('PsaKnowledge', React.createElement(probe.PsaKnowledge, { memory: [{ id: 1, agentId: null, title: 'About me', content: 'Baker', source: 'user' }, { id: 2, agentId: null, title: '', content: 'Likes rye', source: 'r' }], agents: psaTeam, onChanged() {} }));
+render('PsaTaskDialog', React.createElement(probe.PsaTaskDialog, { agentId: 'c', agents: psaTeam, onClose() {}, onSaved() {} }));
+render('PsaHireDialog', React.createElement(probe.PsaHireDialog, { agents: psaTeam, parentId: 'c', onClose() {}, onHired() {} }));
+if (probe.psaWhen({ mode: 'interval', every: 2, unit: 'hours' }) !== 'Every 2 hours') { console.log('✗ psaWhen does not describe an interval'); failed++; }
 
 console.log(`\n${failed ? `${failed} FAILURE(S)` : 'all green'}`);
 process.exit(failed ? 1 : 0);

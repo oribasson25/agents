@@ -810,10 +810,62 @@ probe:automations` checks the first three without a database.
 The HTTP step refuses addresses inside the platform's own network, resolving
 the name and checking each redirect.
 
+## Personal Service Agents Group
+
+One person's private team of AI agents (**Personal agents** in the sidebar; `api/_psa.js`,
+migration `040`). A chief they talk to, and assistants under it, each with a job, instructions,
+a thread and a memory; any of them can search and read the web, keep facts, put work on a
+schedule, and hand work to the agents below it. Nothing is shared: every row hangs off one
+`user_id`, every query is scoped by it, and nothing reaches `chat_sessions`, Interactions or an
+admin's view (the same rule as Jarvis).
+
+- **Tables** — `psa_agents` (a tree by `parent_id`; the chief has none), `psa_messages` (one
+  thread per agent: `user`, `assistant`, and an `activity` row for each step a turn takes),
+  `psa_memory` (no `agent_id` is the whole group's; a title makes it a note), `psa_tasks`
+  (schedules in the shape `_schedule.js` reads, plus `once`).
+- **A turn** (`runTurn`) records what came in, builds the prompt (who it is, its manager and the
+  agents below it, the group's notes and facts and its own, the schedules it can see, its
+  instructions last, the date), and loops over the model with the tools its abilities allow:
+  `web_search` (OpenRouter's `web` plugin, as Jarvis), `read_page` (`safeFetch` through
+  `_netGuard.js`), `remember`/`forget`/`read_note`, `schedule_task`/`cancel_task`,
+  `hire_assistant`/`update_assistant`, and `delegate` — which runs the other agent's turn there and
+  then and hands back its answer. Reading and delegating calls of one step run in parallel, so
+  several delegations work side by side; calls that write (hiring, scheduling, remembering) run
+  one at a time.
+- **Web content is data.** Search results, pages and delegated answers go back to the model marked
+  as information. `read_page` opens only an address that appeared in the person's or a manager's
+  message, a schedule's instructions, search results, or as a link on a page already read —
+  exactly, or without its query — so a page cannot have the agent carry data out in a URL.
+  Instructions an agent wrote (`instructions_by`, migration `041`) are given as a job description,
+  never with the person's last say; facts are shown by who wrote them, and an agent can forget
+  another's fact only when the person asks it directly. A hire never gets an ability its manager
+  lacks.
+- **Limits** (`LIMITS`) — 25 agents (checked by the insert itself) and three levels per group, one
+  chief (a unique index), 40 schedules, a repeat no more often than every 10 minutes (every gap of
+  a cron line, not only the first), 10 model calls and 6 delegations per turn, 8 tool calls per
+  step, 40 model calls for one message and everything under it, one turn at a time per agent and
+  six busy agents per person. A turn has 270 s (the chat function's `maxDuration` is 300); a
+  delegation needs 45 s left to start, and with under 30 s left the agent is made to answer.
+- **The screen** reads the thread every 1.5 s while a turn runs (`GET /api/psa/:id?after=&watch=`
+  returns new rows and the activity rows still `working`), so each step shows as it happens.
+- **Schedules** fire from `/api/cron/psa` every minute: the earliest due task of each person is
+  claimed (`claimed_until`, up to 12 a tick), moved on to its next run first, then run side by side; the answer lands in the agent's thread
+  with `meta.task` and counts as unread. A `once` task switches itself off.
+- **Billing** — every call is the person's, with `source: 'psa'` and their user id, so member
+  limits apply; Settings › Model usage lists it as "Personal Service Agents Group".
+
+`npm run probe:psa` runs the tree, schedules, prompts, scoping and whole turns (a chief
+delegating to a researcher who searches the web, hiring mid-turn, the cron) against a model played
+by `fetch` and a database in memory.
+
+Migrations `040` and `041` must be applied before this code goes live: the screen and the cron
+read their tables and columns.
+
 ## Scheduled work
 
 `vercel.json` registers two daily crons that re-crawl the configured sites (oldest first, each
-site once per run; refused without `CRON_SECRET`), and raises
+site once per run; refused without `CRON_SECRET`), the every-minute crons for automations,
+WhatsApp and the Personal Service Agents Group's schedules (`/api/cron/psa`), and raises
 `maxDuration` for the crawler, the browser scraper and the WhatsApp webhook.
 
 ## Security notes

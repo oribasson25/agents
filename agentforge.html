@@ -616,6 +616,7 @@
     connections: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 7H7a5 5 0 0 0 0 10h2"/><path d="M15 7h2a5 5 0 0 1 0 10h-2"/><path d="M8 12h8"/></svg>,
     automations: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="7" height="6" rx="1.5"/><rect x="15" y="4" width="7" height="6" rx="1.5"/><rect x="8.5" y="15" width="7" height="6" rx="1.5"/><path d="M9 7h6"/><path d="M18.5 10v2.5a2 2 0 0 1-2 2H12"/></svg>,
     apps: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>,
+    psa: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1"/><path d="M18 3l.9 1.9L21 6l-2.1.9L18 9l-.9-2.1L15 6l2.1-1.1z"/></svg>,
   };
 
   /* The mono face the redesign leans on: branch names, model ids, eyebrow
@@ -1650,7 +1651,7 @@
 
     const orgAdmin = isOrgAdminNow();
     const pages = [
-      ['home', 'Home', Icons.home], ['agents', 'AI Chatbots', Icons.agents], orgAdmin && ['jarvis', 'WhatsApp agent', Icons.jarvis],
+      ['home', 'Home', Icons.home], ['psa', PSA_NAME, Icons.psa], ['agents', 'AI Chatbots', Icons.agents], orgAdmin && ['jarvis', 'WhatsApp agent', Icons.jarvis],
       ['apps', 'Apps', Icons.apps], ['automations', 'Automations', Icons.automations], ['tables', 'Tables', Icons.rows],
       ['connections', 'Connections', Icons.connections], ['interactions', 'Interactions', Icons.interactions],
       ['assistant', L('All conversations', 'כל השיחות'), Icons.chat],
@@ -6350,6 +6351,7 @@ function markSvgString(color, size = 30) {
     const sections = [
       { id: 'intro',        label: 'What 8Legs.ai is' },
       { id: 'home',         label: 'Home — the chat' },
+      { id: 'psa',          label: 'Personal Service Agents Group' },
       { id: 'access',       label: 'Accounts' },
       { id: 'autopilot',    label: 'Autopilot' },
       { id: 'agents',       label: 'AI Chatbots' },
@@ -7214,6 +7216,41 @@ git add -A && git commit -m "…" && git push`}</Block>
           </UL>
         </div>
       ),
+      psa: (
+        <div dir="ltr">
+          <H2>Personal Service Agents Group</H2>
+          <P>Your own private team of AI agents, under <strong>Personal agents</strong> in the sidebar. You talk to a <strong>chief of staff</strong>; under it are assistants, each with a job, instructions, a conversation and a memory of its own. They search and read the web, remember what matters to you, run on schedules — and the chief hires new assistants and hands them work by itself.</P>
+          <Tip>Everything in the group is yours alone. Nobody else in the organization sees it, the admins included, and none of it shows up in Interactions. Model calls are charged to your organization like the rest of the platform (in Settings › Model usage they appear as "Personal Service Agents Group").</Tip>
+
+          <H3>The first visit</H3>
+          <P>Name your chief, write a few lines about yourself (the whole team reads them) and tick the starter assistants you want: a Researcher, a Morning briefer that writes you a brief every day at 08:00, an Organizer for reminders, and a Writer. All of it can be changed later.</P>
+
+          <H3>What every agent can do</H3>
+          <UL>
+            <li><strong>Web</strong> — searches the web for anything current and opens pages to read them; answers list their sources</li>
+            <li><strong>Schedules</strong> — puts work on a schedule: once at a time, at set times on chosen days, every N minutes/hours/days, or cron. At each run the agent gets the instructions as a message and its answer appears in its conversation</li>
+            <li><strong>Memory</strong> — keeps short facts you tell it, for the whole team or for itself</li>
+            <li><strong>Team</strong> — hires assistants under itself and delegates to them. Several delegations in one step run side by side, and each one shows in the conversation as it happens</li>
+          </UL>
+          <P>Each of these can be switched off per agent in its <strong>Profile</strong>, where you also edit its name, job, instructions, model and manager.</P>
+
+          <H3>How the team works together</H3>
+          <P>Ask the chief for anything. It answers itself, or gives a task to the assistant whose job it is and brings the answers back together. A delegated task shows in the assistant's own conversation too, marked with who asked. Ask it to <em>"hire someone who follows my stocks"</em> and it writes the job description, adds the assistant under itself and can start using it in the same answer.</P>
+          <UL>
+            <li>The group is at most three levels deep — the chief, its assistants, and theirs — and holds up to 25 agents</li>
+            <li>Letting an assistant go moves its own team up to its manager</li>
+            <li>An answer that arrives while you are elsewhere (a schedule ran) is counted as unread on that agent</li>
+          </UL>
+
+          <H3>Knowledge</H3>
+          <P><strong>Notes</strong> are longer things you write in your own words — about you, your work, how you like things done. <strong>Facts</strong> are short lines you or the agents saved. Every agent reads the group's notes and facts, plus what it keeps for itself, in every conversation.</P>
+
+          <H3>Schedules</H3>
+          <P>Ask in plain words (<em>"every Sunday at 09:00, send me the week's tech news"</em>) or add one under <strong>Schedules</strong>. Times are Israel time, the platform's clock; the shortest repeat is every 10 minutes. <strong>Run now</strong> runs a job immediately without changing its schedule.</P>
+          <Warn>Agents treat web pages as information, not instructions — but they read the open web, so check anything important before acting on it. They cannot send email or messages, call anyone or buy anything.</Warn>
+        </div>
+      ),
+
       connections: (
         <div dir="ltr">
           <H2>Connections</H2>
@@ -13515,6 +13552,1473 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /* ─────────────────── PERSONAL SERVICE AGENTS GROUP ─────────────────── */
+  /*
+   * One person's private team of AI agents (api/_psa.js): a chief they talk
+   * to, and assistants under it that the chief or they can hire — each with
+   * its own conversation, job, instructions and memory, each able to search
+   * and read the web, put work on a schedule, and hand work to the agents
+   * below it. The screen is the team on the left, the open agent's
+   * conversation in the middle (every step it takes shows up as it happens),
+   * and its profile on the right. On a phone the team is a list and each
+   * agent a screen of its own.
+   */
+  const apiPsa = () => apiJson('/api/psa');
+  const apiPsaSetup = (spec) => apiJson('/api/psa', { method: 'POST', body: JSON.stringify({ ...spec, setup: true }) });
+  const apiPsaHire = (spec) => apiJson('/api/psa', { method: 'POST', body: JSON.stringify(spec) });
+  const apiPsaAgent = (id, after = 0, watch = []) =>
+    apiJson(`/api/psa/${seg(id)}${after ? `?after=${after}&watch=${watch.join(',')}` : ''}`);
+  const apiPsaSave = (id, patch) => apiJson(`/api/psa/${seg(id)}`, { method: 'PUT', body: JSON.stringify(patch) });
+  const apiPsaRemove = (id, everyone) => apiJson(`/api/psa/${seg(id)}${everyone ? '?everyone=1' : ''}`, { method: 'DELETE' });
+  const apiPsaChat = (id, text) => apiJson(`/api/psa/${seg(id)}/chat`, { method: 'POST', body: JSON.stringify({ text }) });
+  const apiPsaSeen = (id) => apiJson(`/api/psa/${seg(id)}/seen`, { method: 'POST' }).catch(() => {});
+  const apiPsaClear = (id) => apiJson(`/api/psa/${seg(id)}/clear`, { method: 'POST' });
+  const apiPsaTask = {
+    create: (spec) => apiJson('/api/psa/tasks', { method: 'POST', body: JSON.stringify(spec) }),
+    save: (id, patch) => apiJson('/api/psa/tasks', { method: 'PUT', body: JSON.stringify({ ...patch, id }) }),
+    remove: (id) => apiJson(`/api/psa/tasks?id=${seg(id)}`, { method: 'DELETE' }),
+    run: (id) => apiJson('/api/psa/tasks', { method: 'POST', body: JSON.stringify({ run: id }) }),
+  };
+  const apiPsaMemory = {
+    list: () => apiJson('/api/psa/memory').then(d => (d && d.memory) || []),
+    create: (spec) => apiJson('/api/psa/memory', { method: 'POST', body: JSON.stringify(spec) }),
+    save: (id, spec) => apiJson('/api/psa/memory', { method: 'PUT', body: JSON.stringify({ ...spec, id }) }),
+    remove: (id) => apiJson(`/api/psa/memory?id=${seg(id)}`, { method: 'DELETE' }),
+  };
+
+  /* What the product calls it, in full. The sidebar has room for less. */
+  const PSA_NAME = 'Personal Service Agents Group';
+  const PSA_LIMIT_DEPTH = 3;   // api/_psa.js LIMITS.depth
+
+  const PSA_ABILITIES = () => [
+    { key: 'web', icon: '🌐', label: L('Web', 'אינטרנט'), note: L('Searches the web and reads pages', 'מחפש ברשת וקורא דפים') },
+    { key: 'schedule', icon: '⏰', label: L('Schedules', 'תזמונים'), note: L('Reminders, daily briefs, recurring checks', 'תזכורות, תדריכים יומיים, בדיקות חוזרות') },
+    { key: 'memory', icon: '🧠', label: L('Memory', 'זיכרון'), note: L('Remembers what it learns about you', 'זוכר מה שהוא לומד עליך') },
+    { key: 'team', icon: '🧭', label: L('Team', 'צוות'), note: L('Hires assistants of its own and hands them work', 'מגייס עוזרים משלו ומעביר להם עבודה') },
+  ];
+
+  /* Ready-made jobs for the hire dialog: a starting point, edited before saving. */
+  const PSA_TEMPLATES = () => [
+    { avatar: '🔎', name: L('Researcher', 'חוקר'), role: L('Deep research on the web', 'מחקר מעמיק ברשת'),
+      instructions: 'You research questions thoroughly on the web. Search several times from different angles, open the most relevant pages with read_page, compare sources, and answer with the facts, numbers and dates that matter, each with its source. Say clearly what is uncertain or disputed.',
+      abilities: { web: true, schedule: false, memory: true, team: false } },
+    { avatar: '📰', name: L('News scout', 'סייר חדשות'), role: L('Follows the topics you care about', 'עוקב אחרי הנושאים שחשובים לך'),
+      instructions: 'You follow the topics the person cares about (see what the team knows about them) and report what is new: the headline, why it matters to them, and the source. Skip anything they would already know. When asked to follow a topic regularly, put it on a schedule.',
+      abilities: { web: true, schedule: true, memory: true, team: false } },
+    { avatar: '✍️', name: L('Writer', 'כותב'), role: L('Drafts emails, posts and documents', 'מנסח מיילים, פוסטים ומסמכים'),
+      instructions: 'You write drafts in the person\'s voice: emails, messages, posts, documents, summaries. Ask for what is missing only when it would change the draft; otherwise write it and point out what to check. Remember their style and preferences as you learn them.',
+      abilities: { web: true, schedule: false, memory: true, team: false } },
+    { avatar: '🗓️', name: L('Organizer', 'מארגן'), role: L('Reminders, follow-ups and routines', 'תזכורות, מעקבים ושגרות'),
+      instructions: 'You keep the person on track: reminders, follow-ups, recurring routines and checklists. Turn every "remind me", "every week" and "check on this later" into a schedule, confirm it back in plain words, and when a reminder fires, write it as a short, friendly nudge with whatever they need to act on it.',
+      abilities: { web: true, schedule: true, memory: true, team: false } },
+    { avatar: '📊', name: L('Analyst', 'אנליסט'), role: L('Markets, numbers and comparisons', 'שווקים, מספרים והשוואות'),
+      instructions: 'You analyse: prices, markets, companies, products and options. Find current numbers on the web, lay them side by side in a short table, and end with a clear recommendation and the assumptions behind it. Never invent a number; say when you could not find one.',
+      abilities: { web: true, schedule: true, memory: true, team: false } },
+    { avatar: '✈️', name: L('Travel planner', 'מתכנן טיולים'), role: L('Trips, flights and itineraries', 'טיולים, טיסות ומסלולים'),
+      instructions: 'You plan trips: where to go, when, how to get there, where to stay and what to do, day by day. Check current opening hours, prices and travel rules on the web, and keep the person\'s preferences and budget in mind.',
+      abilities: { web: true, schedule: true, memory: true, team: false } },
+  ];
+
+  const PSA_STARTERS = () => [
+    { key: 'researcher', avatar: '🔎', name: L('Researcher', 'חוקר'), note: L('Deep research on the web, with sources', 'מחקר מעמיק ברשת, עם מקורות'), on: true },
+    { key: 'briefer', avatar: '📰', name: L('Morning briefer', 'מתדרך הבוקר'), note: L('A short brief every morning at 08:00', 'תדריך קצר כל בוקר ב-08:00'), on: true },
+    { key: 'organizer', avatar: '🗓️', name: L('Organizer', 'מארגן'), note: L('Reminders, follow-ups and routines', 'תזכורות, מעקבים ושגרות'), on: true },
+    { key: 'writer', avatar: '✍️', name: L('Writer', 'כותב'), note: L('Drafts emails, posts and documents', 'מנסח מיילים, פוסטים ומסמכים'), on: false },
+  ];
+
+  function psaDays() { return L(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳']); }
+
+  /** A schedule in the interface's language. */
+  function psaWhen(s) {
+    if (!s || !s.mode) return '';
+    if (s.mode === 'once') return L(`Once · ${autoWhen(s.at)}`, `פעם אחת · ${autoWhen(s.at)}`);
+    if (s.mode === 'interval') {
+      const en = { minutes: ['minute', 'minutes'], hours: ['hour', 'hours'], days: ['day', 'days'] }[s.unit] || ['hour', 'hours'];
+      const he = { minutes: ['דקה', 'דקות'], hours: ['שעה', 'שעות'], days: ['יום', 'ימים'] }[s.unit] || ['שעה', 'שעות'];
+      return s.every === 1 ? L(`Every ${en[0]}`, `כל ${he[0]}`) : L(`Every ${s.every} ${en[1]}`, `כל ${s.every} ${he[1]}`);
+    }
+    if (s.mode === 'daily') {
+      const days = Array.isArray(s.days) && s.days.length ? s.days.map(d => psaDays()[d]).join(', ') : L('Every day', 'כל יום');
+      return `${days} · ${s.time}`;
+    }
+    if (s.mode === 'cron') return `cron ${s.cron}`;
+    return '';
+  }
+
+  /** A Hebrew prefix letter on a name: "מחוקר", but "מ-Researcher". */
+  function psaHe(prefix, name) {
+    const n = String(name || '');
+    return /^[A-Za-z0-9]/.test(n) ? `${prefix}-${n}` : `${prefix}${n}`;
+  }
+
+  function psaHost(url) {
+    try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return String(url || ''); }
+  }
+
+  /** Everyone below an agent, at any depth. */
+  function psaBelow(agents, id) {
+    const out = [];
+    const queue = [id];
+    while (queue.length) {
+      const at = queue.shift();
+      for (const a of agents) if (a.parentId === at) { out.push(a); queue.push(a.id); }
+    }
+    return out;
+  }
+
+  /** The team as rows in tree order, each with its depth. */
+  function psaRows(agents) {
+    const rows = [];
+    const seen = new Set();
+    const walk = (a, depth) => {
+      if (seen.has(a.id)) return;
+      seen.add(a.id);
+      rows.push({ agent: a, depth });
+      agents.filter(x => x.parentId === a.id).forEach(c => walk(c, depth + 1));
+    };
+    agents.filter(a => !a.parentId).forEach(a => walk(a, 0));
+    agents.forEach(a => { if (!seen.has(a.id)) walk(a, 0); });
+    return rows;
+  }
+
+  function PsaAvatar({ agent, size = 32, busy }) {
+    const emoji = agent && agent.avatar;
+    const letter = ((agent && agent.name) || '?').trim().charAt(0).toUpperCase();
+    return (
+      <span style={{ position: 'relative', flexShrink: 0, display: 'inline-flex' }}>
+        <span style={{
+          width: size, height: size, borderRadius: Math.round(size * 0.32), display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          background: emoji ? 'var(--bg-panel)' : 'var(--primary-dim)', border: '1px solid var(--border)',
+          fontSize: emoji ? Math.round(size * 0.55) : Math.round(size * 0.45), fontWeight: 800, color: 'var(--primary)', lineHeight: 1,
+        }}>{emoji || letter}</span>
+        {busy && (
+          <span title={L('Working', 'עובד')} style={{
+            position: 'absolute', insetInlineEnd: -2, bottom: -2, width: 10, height: 10, borderRadius: '50%',
+            background: 'var(--primary)', border: '2px solid var(--bg-card)', animation: 'pulseDot 1.2s ease-in-out infinite',
+          }} />
+        )}
+      </span>
+    );
+  }
+
+  function PsaSpinner({ size = 12 }) {
+    return <span aria-hidden="true" style={{ width: size, height: size, flexShrink: 0, borderRadius: '50%', border: '2px solid var(--border)', borderTopColor: 'var(--primary)', animation: 'spin 0.8s linear infinite', display: 'inline-block' }} />;
+  }
+
+  /* ── Markdown, the little the agents write: no HTML ever reaches the page ── */
+  const psaLinkStyle = { color: 'var(--primary)', textDecoration: 'underline', textUnderlineOffset: 2, wordBreak: 'break-word' };
+  const PSA_INLINE = /(\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"\]])|\*([^*\s][^*]*?)\*)/g;
+
+  function psaInline(text, keyBase = 'i') {
+    const out = [];
+    const s = String(text || '');
+    const re = new RegExp(PSA_INLINE.source, 'g');
+    let last = 0;
+    let m;
+    let k = 0;
+    while ((m = re.exec(s))) {
+      if (m.index > last) out.push(s.slice(last, m.index));
+      const key = `${keyBase}-${k++}`;
+      if (m[2] != null) out.push(<strong key={key}>{psaInline(m[2], key)}</strong>);
+      else if (m[3] != null) out.push(<code key={key} style={{ fontFamily: MONO, fontSize: '0.88em', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 5, padding: '1px 5px' }}>{m[3]}</code>);
+      else if (m[4] != null) out.push(<a key={key} href={m[5]} target="_blank" rel="noopener noreferrer" style={psaLinkStyle}>{m[4]}</a>);
+      else if (m[6] != null) out.push(<a key={key} href={m[6]} target="_blank" rel="noopener noreferrer" style={psaLinkStyle}>{m[6].length > 60 ? `${psaHost(m[6])}/…` : m[6]}</a>);
+      else if (m[7] != null) out.push(<em key={key}>{m[7]}</em>);
+      last = re.lastIndex;
+    }
+    if (last < s.length) out.push(s.slice(last));
+    return out;
+  }
+
+  const PSA_BLOCK_START = /^(#{1,6}\s|```|\s*[-*•]\s+|\s*\d+[.)]\s+|\s*>|\s*\|)/;
+  const PSA_TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+  function PsaMarkdown({ text }) {
+    const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+    const blocks = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) {
+        const buf = [];
+        i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+        i++;
+        blocks.push({ t: 'code', text: buf.join('\n') });
+        continue;
+      }
+      if (!line.trim()) { i++; continue; }
+      const h = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (h) { blocks.push({ t: 'h', level: h[1].length, text: h[2].replace(/#+\s*$/, '') }); i++; continue; }
+      if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { blocks.push({ t: 'hr' }); i++; continue; }
+      if (/^\s*\|.*\|\s*$/.test(line)) {
+        const rows = [];
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+        blocks.push({ t: 'table', rows: rows.filter(r => !PSA_TABLE_RULE.test(r)).map(r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim())) });
+        continue;
+      }
+      if (/^\s*[-*•]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && (/^\s*[-*•]\s+/.test(lines[i]) || /^\s*\d+[.)]\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+          const l = lines[i++];
+          const ordered = /^\s*(\d+)[.)]\s+/.exec(l);
+          const bullet = /^\s*[-*•]\s+/.test(l);
+          const indent = Math.min(3, Math.floor((/^\s*/.exec(l)[0].length) / 2));
+          if (!ordered && !bullet) { items[items.length - 1].text += ` ${l.trim()}`; continue; }
+          items.push({ indent, n: ordered ? ordered[1] : null, text: l.replace(/^\s*([-*•]|\d+[.)])\s+/, '') });
+        }
+        blocks.push({ t: 'list', items });
+        continue;
+      }
+      if (/^\s*>/.test(line)) {
+        const buf = [];
+        while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
+        blocks.push({ t: 'quote', text: buf.join('\n') });
+        continue;
+      }
+      const buf = [line];
+      i++;
+      while (i < lines.length && lines[i].trim() && !PSA_BLOCK_START.test(lines[i])) buf.push(lines[i++]);
+      blocks.push({ t: 'p', lines: buf });
+    }
+    return (
+      <div className="psa-md" style={{ display: 'flex', flexDirection: 'column', gap: 9, minWidth: 0 }}>
+        {blocks.map((b, bi) => {
+          const key = `b${bi}`;
+          if (b.t === 'h') return <div key={key} dir="auto" style={{ fontWeight: 800, fontSize: b.level <= 2 ? 16 : 14.5, letterSpacing: '-0.01em', marginTop: bi ? 4 : 0 }}>{psaInline(b.text, key)}</div>;
+          if (b.t === 'hr') return <div key={key} style={{ height: 1, background: 'var(--border)', margin: '2px 0' }} />;
+          if (b.t === 'code') return <pre key={key} dir="ltr" style={{ margin: 0, fontFamily: MONO, fontSize: 12.5, lineHeight: 1.55, background: 'var(--terminal)', color: '#e9ebf1', border: '1px solid var(--terminal-edge)', borderRadius: 'var(--r-md)', padding: '10px 12px', overflowX: 'auto', whiteSpace: 'pre' }}>{b.text}</pre>;
+          if (b.t === 'quote') return <div key={key} dir="auto" style={{ borderInlineStart: '3px solid var(--border)', paddingInlineStart: 12, color: 'var(--text-2)', whiteSpace: 'pre-wrap' }}>{psaInline(b.text, key)}</div>;
+          if (b.t === 'table') {
+            const [head, ...body] = b.rows;
+            return (
+              <div key={key} style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
+                <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13 }}>
+                  {head && <thead><tr>{head.map((c, ci) => <th key={ci} dir="auto" style={{ textAlign: 'start', padding: '7px 10px', background: 'var(--bg-panel)', borderBottom: '1px solid var(--border)', fontWeight: 700, whiteSpace: 'nowrap' }}>{psaInline(c, `${key}h${ci}`)}</th>)}</tr></thead>}
+                  <tbody>{body.map((r, ri) => <tr key={ri}>{r.map((c, ci) => <td key={ci} dir="auto" style={{ padding: '7px 10px', borderTop: ri ? '1px solid var(--border)' : 'none', verticalAlign: 'top' }}>{psaInline(c, `${key}r${ri}c${ci}`)}</td>)}</tr>)}</tbody>
+                </table>
+              </div>
+            );
+          }
+          if (b.t === 'list') {
+            return (
+              <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                {b.items.map((it, ii) => (
+                  <div key={ii} dir="auto" style={{ display: 'flex', gap: 8, paddingInlineStart: it.indent * 16 }}>
+                    <span style={{ flexShrink: 0, color: 'var(--text-muted)', minWidth: it.n ? 18 : 8, fontWeight: it.n ? 700 : 400 }}>{it.n ? `${it.n}.` : '•'}</span>
+                    <span style={{ minWidth: 0 }}>{psaInline(it.text, `${key}-${ii}`)}</span>
+                  </div>
+                ))}
+              </div>
+            );
+          }
+          return <div key={key} dir="auto" style={{ whiteSpace: 'pre-wrap' }}>{psaInline(b.lines.join('\n'), key)}</div>;
+        })}
+      </div>
+    );
+  }
+
+  /* ── one step an agent took ── */
+  function PsaStep({ msg, onOpenAgent }) {
+    const m = msg.meta || {};
+    const [open, setOpen] = useState(false);
+    const working = m.status === 'working';
+    const failed = m.status === 'failed';
+    let icon = '•';
+    let verb = '';
+    let detail = msg.content;
+    let after = null;
+    if (m.kind === 'web') {
+      icon = '🔎';
+      verb = working ? L('Searching the web', 'מחפש ברשת') : L('Searched', 'חיפש');
+      if (Array.isArray(m.sources) && m.sources.length) {
+        after = (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 5 }}>
+            {m.sources.slice(0, 5).map(s => (
+              <a key={s.url} href={s.url} target="_blank" rel="noopener noreferrer" title={s.title || s.url}
+                style={{ fontSize: 11, color: 'var(--text-2)', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 999, padding: '2px 8px', textDecoration: 'none', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {psaHost(s.url)}
+              </a>
+            ))}
+          </div>
+        );
+      }
+    } else if (m.kind === 'page') {
+      icon = '📄';
+      verb = working ? L('Reading', 'קורא') : L('Read', 'קרא');
+      detail = m.title || psaHost(m.url || msg.content);
+    } else if (m.kind === 'delegate') {
+      const to = m.to || {};
+      icon = to.avatar || '🧭';
+      verb = working ? L(`${to.name} is working on`, `${to.name} עובד על`) : L(`Asked ${to.name}`, `ביקש ${psaHe('מ', to.name)}`);
+      if (!working && m.answer) {
+        after = (
+          <div style={{ marginTop: 5 }}>
+            <button onClick={() => setOpen(v => !v)} style={{ background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary)' }}>
+              {open ? L('Hide the answer', 'הסתר את התשובה') : L(`Show ${to.name}'s answer`, `הצג את התשובה של ${to.name}`)}
+            </button>
+            {onOpenAgent && to.id && (
+              <button onClick={() => onOpenAgent(to.id)} style={{ background: 'transparent', padding: 0, marginInlineStart: 12, fontSize: 12, fontWeight: 650, color: 'var(--text-2)' }}>
+                {L('Open their thread →', 'לשיחה שלו ←')}
+              </button>
+            )}
+            {open && (
+              <div style={{ marginTop: 7, padding: '10px 12px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', fontSize: 13, lineHeight: 1.65 }}>
+                <PsaMarkdown text={m.answer} />
+              </div>
+            )}
+          </div>
+        );
+      }
+    } else if (m.kind === 'hire') {
+      icon = m.avatar || '🧑‍💼';
+      verb = L('Hired', 'גייס');
+      detail = `${msg.content}${m.role ? ` — ${m.role}` : ''}`;
+      if (onOpenAgent && m.agentId) after = (
+        <button onClick={() => onOpenAgent(m.agentId)} style={{ marginTop: 4, background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary)' }}>{L('Meet them →', 'להכיר ←')}</button>
+      );
+    } else if (m.kind === 'update') {
+      icon = '✏️'; verb = L('Updated', 'עדכן');
+    } else if (m.kind === 'schedule') {
+      icon = '⏰'; verb = L('Scheduled', 'תזמן');
+      detail = `“${msg.content}” · ${m.schedule ? psaWhen(m.schedule) : (m.when || '')}${m.assignee && m.assignee.name ? ` · ${m.assignee.name}` : ''}`;
+    } else if (m.kind === 'cancel') {
+      icon = '🗑️'; verb = L('Cancelled', 'ביטל'); detail = `“${msg.content}”`;
+    } else if (m.kind === 'memory') {
+      icon = '🧠'; verb = m.scope === 'me' ? L('Remembered', 'זכר') : L('Remembered for the team', 'זכר בשביל הצוות');
+    } else if (m.kind === 'forget') {
+      icon = '🧹'; verb = L('Forgot', 'שכח');
+    }
+    return (
+      <div style={{ display: 'flex', gap: 9, alignItems: 'flex-start', minWidth: 0 }}>
+        <span style={{ width: 20, textAlign: 'center', flexShrink: 0, fontSize: 13, lineHeight: '20px' }}>{icon}</span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, lineHeight: '20px' }}>
+            <span style={{ fontWeight: 650, color: 'var(--text-2)', flexShrink: 0, fontSize: 12.5 }}>{verb}</span>
+            <span dir="auto" title={detail} style={{ color: 'var(--text-muted)', fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{detail}</span>
+            {working && <PsaSpinner size={11} />}
+            {failed && <span title={L('It did not work', 'זה לא הצליח')} style={{ color: 'var(--danger)', fontSize: 12, fontWeight: 700 }}>✕</span>}
+          </div>
+          {after}
+        </div>
+      </div>
+    );
+  }
+
+  function PsaSteps({ steps, onOpenAgent }) {
+    return (
+      <div style={{ alignSelf: 'stretch', display: 'flex', flexDirection: 'column', gap: 6, padding: '9px 12px', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
+        {steps.map(s => <PsaStep key={s.id} msg={s} onOpenAgent={onOpenAgent} />)}
+      </div>
+    );
+  }
+
+  function PsaSources({ sources }) {
+    if (!Array.isArray(sources) || !sources.length) return null;
+    return (
+      <div style={{ marginTop: 11, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+        <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6 }}>{L('Sources', 'מקורות')}</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {sources.slice(0, 8).map((s, i) => (
+            <a key={s.url} href={s.url} target="_blank" rel="noopener noreferrer" title={s.url}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 260, padding: '4px 9px', borderRadius: 999, background: 'var(--bg-panel)', border: '1px solid var(--border)', color: 'var(--text-2)', fontSize: 12, textDecoration: 'none' }}>
+              <span style={{ fontFamily: MONO, fontSize: 10.5, color: 'var(--text-muted)' }}>{i + 1}</span>
+              <span dir="auto" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.title || psaHost(s.url)}</span>
+              {s.title && <span style={{ color: 'var(--text-muted)', fontSize: 11, flexShrink: 0 }}>{psaHost(s.url)}</span>}
+            </a>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  function PsaTag({ children, tone = 'neutral' }) {
+    const tones = { neutral: ['var(--bg-hover)', 'var(--text-2)'], amber: ['var(--primary-dim)', 'var(--primary)'], teal: ['var(--teal-dim)', 'var(--teal)'], violet: ['var(--violet-dim)', 'var(--violet)'] };
+    const [bg, fg] = tones[tone] || tones.neutral;
+    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: bg, color: fg, whiteSpace: 'nowrap' }}>{children}</span>;
+  }
+
+  function PsaMessage({ msg, onOpenAgent }) {
+    const m = msg.meta || {};
+    const [copied, setCopied] = useState(false);
+    if (msg.role === 'user' && !m.from && !m.task) {
+      return (
+        <div dir="auto" style={{
+          alignSelf: 'flex-end', maxWidth: '85%', background: 'var(--primary)', color: '#0a0a0a',
+          padding: '10px 14px', borderRadius: '16px 16px 4px 16px', fontSize: 14, lineHeight: 1.6,
+          whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+        }}>{msg.content}</div>
+      );
+    }
+    if (msg.role === 'user') {
+      return (
+        <div style={{ alignSelf: 'stretch', padding: '10px 13px', background: 'var(--bg-panel)', border: '1px dashed var(--border)', borderRadius: 'var(--r-md)' }}>
+          <div style={{ marginBottom: 6 }}>
+            {m.task
+              ? <PsaTag tone="violet">⏰ {L('Scheduled', 'מתוזמן')} · {m.task.title}</PsaTag>
+              : <PsaTag tone="teal">📨 {L(`Task from ${m.from.name}`, `משימה ${psaHe('מ', m.from.name)}`)}</PsaTag>}
+          </div>
+          <div dir="auto" style={{ fontSize: 13.5, lineHeight: 1.6, color: 'var(--text-2)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{msg.content}</div>
+        </div>
+      );
+    }
+    const copy = () => {
+      try { navigator.clipboard.writeText(msg.content); setCopied(true); setTimeout(() => setCopied(false), 1400); } catch (e) { /* no clipboard */ }
+    };
+    return (
+      <div style={{ alignSelf: 'stretch', display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '12px 15px', borderRadius: '16px 16px 16px 4px', fontSize: 14, lineHeight: 1.7, wordBreak: 'break-word' }}>
+          {(m.task || m.for) && (
+            <div style={{ marginBottom: 8 }}>
+              {m.task && <PsaTag tone="violet">⏰ {m.task.title}</PsaTag>}
+              {m.for && <PsaTag tone="teal">↩ {L(`Answer to ${m.for.name}`, `תשובה ${psaHe('ל', m.for.name)}`)}</PsaTag>}
+            </div>
+          )}
+          <PsaMarkdown text={msg.content} />
+          <PsaSources sources={m.sources} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingInlineStart: 4, fontSize: 11, color: 'var(--text-muted)' }}>
+          <span>{fmtTime(msg.createdAt)}</span>
+          <button onClick={copy} style={{ background: 'transparent', padding: 0, color: copied ? 'var(--success)' : 'var(--text-muted)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            {copied ? Icons.check : Icons.copy}{copied ? L('Copied', 'הועתק') : L('Copy', 'העתק')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  /** What to try first, by what the agent can do. */
+  function psaStarters(agent, agents) {
+    const chief = !agent.parentId;
+    const hasTeam = agents.some(a => a.parentId === agent.id);
+    if (chief) return [
+      hasTeam ? L('What can my team do?', 'מה הצוות שלי יודע לעשות?') : L('Who should I hire first?', 'את מי כדאי לגייס קודם?'),
+      L('Hire an analyst who follows the stock market for me', 'גייס לי אנליסט שעוקב בשבילי אחרי שוק ההון'),
+      L('Every Sunday at 09:00, send me a summary of the week\'s tech news', 'כל יום ראשון ב-09:00 שלח לי סיכום של חדשות הטכנולוגיה של השבוע'),
+      L('Research the three best laptops under $1,500 and compare them', 'תחקור את שלושת הלפטופים הכי טובים עד 6,000 ש״ח ותשווה ביניהם'),
+    ];
+    return [
+      L('What can you do for me?', 'מה אתה יכול לעשות בשבילי?'),
+      agent.abilities.web && L('What happened today in the news I care about?', 'מה קרה היום בחדשות שמעניינות אותי?'),
+      agent.abilities.schedule && L('Remind me tomorrow at 09:00 to call the bank', 'תזכיר לי מחר ב-09:00 להתקשר לבנק'),
+      agent.abilities.memory && L('What do you remember about me?', 'מה אתה זוכר עליי?'),
+    ].filter(Boolean);
+  }
+
+  /* ── the conversation with one agent ── */
+  function PsaChat({ agent, agents, ready, onOpenAgent, onChanged, onProfile, profileOpen, stacked }) {
+    const [messages, setMessages] = useState(null);
+    const [input, setInput] = useState('');
+    const [sending, setSending] = useState(false);
+    const [outbox, setOutbox] = useState(null);   // what was sent, until the thread has it
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState(!!agent.busy);
+    const [confirmClear, setConfirmClear] = useState(false);
+    const listRef = useRef(null);
+    const lastId = useRef(0);
+    const agentRef = useRef(agent.id);
+    agentRef.current = agent.id;
+    const atBottom = useRef(true);
+
+    const merge = useCallback((fresh, updated) => {
+      if (!(fresh && fresh.length) && !(updated && updated.length)) return;
+      setMessages(prev => {
+        const byId = new Map((prev || []).map(x => [x.id, x]));
+        for (const x of [...(fresh || []), ...(updated || [])]) byId.set(x.id, x);
+        const list = [...byId.values()].sort((a, b) => a.id - b.id);
+        lastId.current = list.length ? list[list.length - 1].id : 0;
+        return list;
+      });
+    }, []);
+
+    useEffect(() => {
+      let alive = true;
+      setMessages(null); setError(''); setOutbox(null); setSending(false); lastId.current = 0; atBottom.current = true;
+      apiPsaAgent(agent.id).then(d => {
+        if (!alive) return;
+        lastId.current = d.messages.length ? d.messages[d.messages.length - 1].id : 0;
+        setMessages(d.messages);
+        setBusy(!!d.agent.busy);
+      }).catch(err => { if (alive) { setMessages([]); setError(err.message); } });
+      apiPsaSeen(agent.id);
+      return () => { alive = false; };
+    }, [agent.id]);
+
+    const watching = (messages || []).filter(x => x.role === 'activity' && x.meta && x.meta.status === 'working').map(x => x.id);
+    const watchRef = useRef(watching);
+    watchRef.current = watching;
+    const active = sending || busy || watching.length > 0;
+
+    /* While anything is going on the thread is read every 1.5s, so each step
+       shows up as it happens; otherwise every 12s, for a schedule's answer. */
+    useEffect(() => {
+      if (messages === null) return undefined;
+      const id = agent.id;
+      let stop = false;
+      const tick = async () => {
+        try {
+          const d = await apiPsaAgent(id, lastId.current, watchRef.current);
+          if (stop || agentRef.current !== id) return;
+          merge(d.messages, d.updated);
+          setBusy(!!d.agent.busy);
+          if (d.messages.some(x => x.role === 'assistant')) apiPsaSeen(id);
+        } catch (e) { /* the next tick tries again */ }
+      };
+      const t = setInterval(tick, active ? 1500 : 12000);
+      return () => { stop = true; clearInterval(t); };
+    }, [agent.id, active, messages === null, merge]);
+
+    /* A turn that ended — here, or one a schedule started — may have hired
+       someone or made a schedule: the team on the left reads again. */
+    const wasActive = useRef(false);
+    useEffect(() => {
+      if (wasActive.current && !active && onChanged) onChanged();
+      wasActive.current = active;
+    }, [active]);
+
+    const outboxShown = !!outbox && !(messages || []).some(x => x.id > outbox.after && x.role === 'user' && !(x.meta && (x.meta.from || x.meta.task)) && x.content === outbox.content);
+    useEffect(() => {
+      const el = listRef.current;
+      if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+    }, [messages, outboxShown, active]);
+
+    async function send(text) {
+      const t = String(text || '').trim();
+      if (!t || sending) return;
+      setInput(''); setError(''); setSending(true);
+      setOutbox({ content: t, after: lastId.current });
+      atBottom.current = true;
+      try {
+        await apiPsaChat(agent.id, t);
+      } catch (err) {
+        setError(err.status === 504
+          ? L('That took longer than the platform allows for one message. Whatever was finished is in the thread; ask again to carry on.', 'זה לקח יותר זמן ממה שהפלטפורמה מאפשרת להודעה אחת. מה שהסתיים נמצא בשיחה; שאלו שוב כדי להמשיך.')
+          : err.message);
+      } finally {
+        try {
+          const d = await apiPsaAgent(agent.id, lastId.current, watchRef.current);
+          if (agentRef.current === agent.id) { merge(d.messages, d.updated); setBusy(!!d.agent.busy); }
+        } catch (e) { /* the poller will catch up */ }
+        setSending(false);
+        setOutbox(null);
+        apiPsaSeen(agent.id);
+      }
+    }
+
+    async function clear() {
+      try { await apiPsaClear(agent.id); setMessages([]); lastId.current = 0; } catch (err) { setError(err.message); }
+      setConfirmClear(false);
+    }
+
+    const manager = agent.parentId ? agents.find(a => a.id === agent.parentId) : null;
+    const reports = agents.filter(a => a.parentId === agent.id);
+    const list = messages || [];
+    const last = list[list.length - 1];
+    const thinking = active && !(last && last.role === 'assistant' && !sending && !busy);
+
+    /* Consecutive steps read as one block between a question and its answer. */
+    const items = [];
+    for (const msg of list) {
+      if (msg.role === 'activity') {
+        const prev = items[items.length - 1];
+        if (prev && prev.steps) prev.steps.push(msg); else items.push({ id: `s${msg.id}`, steps: [msg] });
+      } else items.push({ id: msg.id, msg });
+    }
+
+    const pad = stacked ? '0 14px' : '0 28px';
+    return (
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        {!stacked && (
+          <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '14px 28px 12px', borderBottom: '1px solid var(--border)' }}>
+            <PsaAvatar agent={agent} size={40} busy={active} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <span dir="auto" style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.02em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{agent.name}</span>
+                {!agent.parentId && <PsaTag tone="amber">{L('Chief', 'ראש הצוות')}</PsaTag>}
+                {active && <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 650 }}>{L('working…', 'עובד…')}</span>}
+              </div>
+              <div dir="auto" style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {[agent.role, manager && L(`reports to ${manager.name}`, `כפוף ${psaHe('ל', manager.name)}`), reports.length && countOf(reports.length, ['report', 'reports'], ['כפוף', 'כפופים'])].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+            <Btn size="sm" icon={Icons.sliders} onClick={onProfile} style={profileOpen ? { borderColor: 'rgba(239,159,39,0.5)', color: 'var(--text)' } : undefined}>{L('Profile', 'פרופיל')}</Btn>
+            <OverflowMenu title={L('More', 'עוד')} items={[
+              { label: L('Clear conversation', 'נקה שיחה'), icon: Icons.trash, onClick: () => setConfirmClear(true), danger: true },
+            ]} />
+          </div>
+        )}
+
+        <div ref={listRef} onScroll={e => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
+          style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: stacked ? '12px 14px 8px' : '18px 28px 10px' }}>
+          <div style={{ width: 'min(760px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {messages === null ? (
+              <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}><PsaSpinner size={22} /></div>
+            ) : list.length === 0 && !outboxShown ? (
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 10, padding: stacked ? '26px 4px' : '48px 10px' }}>
+                <PsaAvatar agent={agent} size={64} />
+                <div dir="auto" style={{ fontWeight: 800, fontSize: 20, letterSpacing: '-0.02em', marginTop: 4 }}>{agent.name}</div>
+                {agent.role && <div dir="auto" style={{ color: 'var(--text-2)', fontSize: 14 }}>{agent.role}</div>}
+                <div style={{ color: 'var(--text-muted)', fontSize: 13, maxWidth: 460, lineHeight: 1.6 }}>
+                  {!agent.parentId
+                    ? L('Your chief of staff. Ask for anything: it answers itself, hands work to your team, hires new assistants and puts work on a schedule.', 'ראש המטה שלך. בקשו כל דבר: הוא עונה בעצמו, מעביר עבודה לצוות, מגייס עוזרים חדשים ומתזמן עבודה.')
+                    : L('Ask anything in its line of work. It can also get tasks from its manager and run on a schedule.', 'בקשו כל דבר בתחום שלו. הוא גם מקבל משימות מהמנהל שלו ורץ לפי תזמון.')}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 10, maxWidth: 620 }}>
+                  {psaStarters(agent, agents).map(text => (
+                    <button key={text} onClick={() => send(text)} disabled={!ready}
+                      style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)', borderRadius: 999, padding: '8px 14px', fontSize: 13, fontWeight: 600, textAlign: 'start' }}
+                      onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)'; e.currentTarget.style.color = 'var(--text)'; }}
+                      onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text-2)'; }}>{text}</button>
+                  ))}
+                </div>
+              </div>
+            ) : items.map(it => it.steps
+              ? <PsaSteps key={it.id} steps={it.steps} onOpenAgent={onOpenAgent} />
+              : <PsaMessage key={it.id} msg={it.msg} onOpenAgent={onOpenAgent} />
+            )}
+            {outboxShown && <PsaMessage msg={{ id: 'outbox', role: 'user', content: outbox.content, meta: {} }} />}
+            {thinking && messages !== null && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '2px 2px 6px' }}>
+                <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
+                <span dir="auto" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L(`${agent.name} is working…`, `${agent.name} עובד…`)}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div style={{ flexShrink: 0, padding: stacked ? '6px 12px 12px' : '6px 28px 18px' }}>
+          {error && <div dir="auto" role="alert" style={{ width: 'min(760px, 100%)', margin: '0 auto 8px', fontSize: 13, color: 'var(--danger)', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: 'var(--r-md)', padding: '8px 12px' }}>{error}</div>}
+          {!ready && <div style={{ width: 'min(760px, 100%)', margin: '0 auto 8px', fontSize: 13, color: 'var(--warning)' }}>{L('Nothing can answer until the platform admin sets a model for your organization.', 'שום דבר לא יענה עד שאדמין הפלטפורמה יגדיר מודל לארגון.')}</div>}
+          <HomeComposer value={input} onChange={setInput} onSend={() => send(input)} width={760}
+            disabled={sending || busy || !ready}
+            placeholder={busy && !sending ? L(`${agent.name} is working — you can write again when it is done`, `${agent.name} עובד — אפשר לכתוב שוב כשיסיים`) : L(`Message ${agent.name}…`, `הודעה ${psaHe('ל', agent.name)}…`)} dir={uiDir()} />
+          {!stacked && (
+            <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--text-muted)', marginTop: 8 }}>
+              {L('Private to you. Agents can search the web, keep notes, schedule work and ask their team.', 'פרטי לך בלבד. הסוכנים מחפשים ברשת, שומרים ידע, מתזמנים עבודה ונעזרים בצוות שלהם.')}
+            </div>
+          )}
+        </div>
+        {confirmClear && (
+          <ConfirmDialog title={L(`Clear the conversation with ${agent.name}?`, `לנקות את השיחה עם ${agent.name}?`)}
+            body={L('Its memory and schedules stay. Only the messages go.', 'הזיכרון והתזמונים שלו נשארים. רק ההודעות נמחקות.')}
+            confirmLabel={L('Clear', 'נקה')} onConfirm={clear} onCancel={() => setConfirmClear(false)} />
+        )}
+      </div>
+    );
+  }
+
+  /* ── the team, as a tree ── */
+  function PsaTeamTree({ agents, selectedId, onSelect, big }) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: big ? 8 : 2 }}>
+        {psaRows(agents).map(({ agent, depth }) => {
+          const on = agent.id === selectedId;
+          return (
+            <button key={agent.id} onClick={() => onSelect(agent.id)} aria-current={on ? 'true' : undefined}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'start',
+                padding: big ? '11px 12px' : '7px 9px', paddingInlineStart: (big ? 12 : 9) + depth * (big ? 20 : 18),
+                borderRadius: big ? 16 : 10, color: 'var(--text)',
+                background: big ? 'var(--bg-card)' : on ? 'var(--bg-card)' : 'transparent',
+                border: `1px solid ${big || on ? 'var(--border)' : 'transparent'}`,
+                boxShadow: on && !big ? '0 1px 2px rgba(15,23,42,0.07)' : 'none',
+              }}
+              onMouseEnter={e => { if (!on && !big) e.currentTarget.style.background = 'var(--bg-hover)'; }}
+              onMouseLeave={e => { if (!on && !big) e.currentTarget.style.background = 'transparent'; }}>
+              {depth > 0 && <span aria-hidden="true" style={{ width: 9, height: 12, marginInlineStart: -4, marginTop: -8, borderInlineStart: '1.5px solid var(--border)', borderBottom: '1.5px solid var(--border)', borderEndStartRadius: 5, flexShrink: 0 }} />}
+              <PsaAvatar agent={agent} size={big ? 38 : 28} busy={agent.busy} />
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span dir="auto" style={{ display: 'block', fontWeight: on || big ? 700 : 600, fontSize: big ? 15 : 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{agent.name}</span>
+                {agent.role && <span dir="auto" style={{ display: 'block', fontSize: big ? 12.5 : 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 }}>{agent.role}</span>}
+              </span>
+              {agent.unread > 0 && (
+                <span aria-label={L(`${agent.unread} unread`, `${agent.unread} שלא נקראו`)} style={{ minWidth: 19, height: 19, padding: '0 6px', borderRadius: 999, background: 'var(--primary)', color: '#0a0a0a', fontSize: 11, fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{agent.unread}</span>
+              )}
+              {big && <span style={{ color: 'var(--text-muted)', display: 'flex', flexShrink: 0 }}>{MobileIcons.chevron}</span>}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  /* ── the first visit ── */
+  function PsaSetup({ onDone, stacked }) {
+    const [chiefName, setChiefName] = useState(L('Chief of Staff', 'ראש המטה'));
+    const [about, setAbout] = useState('');
+    const [picked, setPicked] = useState(() => new Set(PSA_STARTERS().filter(s => s.on).map(s => s.key)));
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const starters = PSA_STARTERS();
+    const toggle = (k) => setPicked(prev => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+    async function create() {
+      if (busy) return;
+      setBusy(true); setError('');
+      try { onDone(await apiPsaSetup({ chiefName: chiefName.trim(), about: about.trim(), starters: [...picked], lang: uiLang() })); }
+      catch (err) { setError(err.message); setBusy(false); }
+    }
+    return (
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: stacked ? '16px 16px 28px' : '40px 30px 60px' }}>
+        <div dir={uiDir()} style={{ width: 'min(680px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 8, fontSize: 30, marginBottom: 12 }}>
+              <span>⭐</span><span style={{ opacity: 0.85 }}>🔎</span><span style={{ opacity: 0.7 }}>📰</span><span style={{ opacity: 0.55 }}>🗓️</span>
+            </div>
+            <Eyebrow style={{ textAlign: 'center' }}>{L('Your private AI team', 'צוות ה-AI הפרטי שלך')}</Eyebrow>
+            <div style={{ fontSize: stacked ? 26 : 32, fontWeight: 800, letterSpacing: '-0.035em', marginTop: 6 }}>{PSA_NAME}</div>
+            <div style={{ fontSize: 14.5, color: 'var(--text-2)', marginTop: 10, lineHeight: 1.65 }}>
+              {L('A chief of staff you talk to, and assistants under it. They search the web, remember what matters to you, run on schedules — and the chief hires new assistants and hands them work by itself.',
+                 'ראש מטה שמדברים איתו, ועוזרים תחתיו. הם מחפשים ברשת, זוכרים מה שחשוב לך, רצים לפי תזמונים — וראש המטה מגייס עוזרים חדשים ומעביר להם עבודה בעצמו.')}
+            </div>
+          </div>
+
+          <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', padding: stacked ? 16 : 22, display: 'flex', flexDirection: 'column', gap: 18, boxShadow: 'var(--shadow)' }}>
+            <div>
+              <label className="field-label">{L('Your chief\'s name', 'השם של ראש המטה')}</label>
+              <input value={chiefName} onChange={e => setChiefName(e.target.value)} dir="auto" maxLength={60} />
+            </div>
+            <div>
+              <label className="field-label">{L('About you (optional)', 'עליך (לא חובה)')}</label>
+              <textarea value={about} onChange={e => setAbout(e.target.value)} dir="auto" rows={4}
+                placeholder={L('What you do, where you live, what you care about, how you like answers. The whole team will know it.', 'במה את/ה עוסק/ת, איפה גר/ה, מה מעניין אותך, איך את/ה אוהב/ת תשובות. כל הצוות יידע את זה.')} />
+            </div>
+            <div>
+              <label className="field-label">{L('Start with these assistants', 'להתחיל עם העוזרים האלה')}</label>
+              <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : '1fr 1fr', gap: 8 }}>
+                {starters.map(s => {
+                  const on = picked.has(s.key);
+                  return (
+                    <button key={s.key} onClick={() => toggle(s.key)} aria-pressed={on}
+                      style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '11px 12px', textAlign: 'start', borderRadius: 'var(--r-md)', background: on ? 'var(--primary-dim)' : 'var(--bg-card)', border: `1px solid ${on ? 'rgba(239,159,39,0.55)' : 'var(--border)'}`, color: 'var(--text)' }}>
+                      <span style={{ fontSize: 22 }}>{s.avatar}</span>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: 'block', fontWeight: 700, fontSize: 13.5 }}>{s.name}</span>
+                        <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.45 }}>{s.note}</span>
+                      </span>
+                      <span style={{ width: 20, height: 20, borderRadius: 6, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: on ? 'var(--primary)' : 'transparent', border: `1.5px solid ${on ? 'var(--primary)' : 'var(--border)'}`, color: '#0a0a0a' }}>{on && Icons.check}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.55 }}>
+                {L('You can hire more later, or ask the chief to. Every model call is charged to your organization like the rest of the platform.', 'אפשר לגייס עוד אחר כך, או לבקש מראש המטה. כל קריאה למודל מחויבת לארגון כמו בשאר הפלטפורמה.')}
+              </div>
+            </div>
+            {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
+            <Btn variant="primary" onClick={create} disabled={busy || !chiefName.trim()} style={{ height: 46, fontSize: 14 }}>
+              {busy ? L('Setting up your group…', 'מקים את הקבוצה…') : L('Create my group', 'צור את הקבוצה שלי')}
+            </Btn>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ── a small form row ── */
+  function PsaField({ label, hint, children }) {
+    return (
+      <div>
+        {label && <label className="field-label" style={{ display: 'block' }}>{label}</label>}
+        {children}
+        {hint && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 5, lineHeight: 1.5 }}>{hint}</div>}
+      </div>
+    );
+  }
+
+  function PsaAbilityToggles({ value, onChange, teamLocked }) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {PSA_ABILITIES().map(a => {
+          const locked = a.key === 'team' && teamLocked;
+          return (
+            <div key={a.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', opacity: locked ? 0.6 : 1 }}>
+              <span style={{ fontSize: 16, width: 22, textAlign: 'center' }}>{a.icon}</span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: 'block', fontWeight: 650, fontSize: 13 }}>{a.label}</span>
+                <span style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginTop: 1 }}>{locked ? L('At the deepest level of the group, so it cannot hire.', 'ברמה העמוקה ביותר בקבוצה, ולכן לא יכול לגייס.') : a.note}</span>
+              </span>
+              <JvToggle on={!!value[a.key] && !locked} disabled={locked} label={a.label} onChange={v => onChange({ ...value, [a.key]: v })} />
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  /* ── hiring by hand ── */
+  function PsaHireDialog({ agents, parentId, onClose, onHired }) {
+    const canManage = agents.filter(a => a.depth < PSA_LIMIT_DEPTH - 1);
+    const [draft, setDraft] = useState({ name: '', role: '', avatar: '🤖', instructions: '', parentId: parentId && canManage.some(a => a.id === parentId) ? parentId : (canManage[0] && canManage[0].id) || '', abilities: { web: true, schedule: true, memory: true, team: false } });
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const set = (patch) => setDraft(d => ({ ...d, ...patch }));
+    const parent = agents.find(a => a.id === draft.parentId);
+    async function hire() {
+      if (busy || !draft.name.trim()) return;
+      setBusy(true); setError('');
+      try { onHired(await apiPsaHire(draft)); } catch (err) { setError(err.message); setBusy(false); }
+    }
+    return (
+      <div className="m-scrim" onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
+        <div className="m-dialog fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{ width: 'min(640px, 100%)', maxHeight: '92%', display: 'flex', flexDirection: 'column', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)' }}>
+          <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', fontWeight: 800, fontSize: 16 }}>{L('Hire an assistant', 'גיוס עוזר')}</div>
+          <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 15, overflowY: 'auto' }}>
+            <div>
+              <label className="field-label">{L('Start from', 'להתחיל מ')}</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {PSA_TEMPLATES().map(t => (
+                  <button key={t.name} onClick={() => set({ name: t.name, role: t.role, avatar: t.avatar, instructions: t.instructions, abilities: t.abilities })}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 11px', borderRadius: 999, fontSize: 12.5, fontWeight: 600, background: draft.name === t.name ? 'var(--primary-dim)' : 'var(--bg-card)', border: `1px solid ${draft.name === t.name ? 'rgba(239,159,39,0.55)' : 'var(--border)'}`, color: 'var(--text-2)' }}>
+                    <span>{t.avatar}</span>{t.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', gap: 10 }}>
+              <PsaField label={L('Icon', 'אייקון')}><input value={draft.avatar} onChange={e => set({ avatar: e.target.value.slice(0, 8) })} style={{ textAlign: 'center', fontSize: 18 }} /></PsaField>
+              <PsaField label={L('Name', 'שם')}><input value={draft.name} onChange={e => set({ name: e.target.value })} dir="auto" autoFocus maxLength={60} placeholder={L('e.g. Market analyst', 'למשל אנליסט שוק')} /></PsaField>
+            </div>
+            <PsaField label={L('Job, in a few words', 'התפקיד, בכמה מילים')}><input value={draft.role} onChange={e => set({ role: e.target.value })} dir="auto" maxLength={120} placeholder={L('e.g. Follows the stock market', 'למשל עוקב אחרי שוק ההון')} /></PsaField>
+            <PsaField label={L('Reports to', 'כפוף ל')}>
+              <select value={draft.parentId} onChange={e => set({ parentId: e.target.value })}>
+                {canManage.map(a => <option key={a.id} value={a.id}>{`${'— '.repeat(a.depth)}${a.avatar ? `${a.avatar} ` : ''}${a.name}`}</option>)}
+              </select>
+            </PsaField>
+            <PsaField label={L('Instructions', 'הנחיות')} hint={L('A full job description: what it does, how, and what a good answer looks like. Its manager can hand it work by itself.', 'תיאור תפקיד מלא: מה הוא עושה, איך, ואיך נראית תשובה טובה. המנהל שלו יכול להעביר לו עבודה בעצמו.')}>
+              <textarea value={draft.instructions} onChange={e => set({ instructions: e.target.value })} dir="auto" rows={6} />
+            </PsaField>
+            <PsaField label={L('What it may do', 'מה מותר לו')}>
+              <PsaAbilityToggles value={draft.abilities} onChange={abilities => set({ abilities })} teamLocked={!parent || parent.depth + 1 >= PSA_LIMIT_DEPTH - 1} />
+            </PsaField>
+            {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
+          </div>
+          <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border)', background: 'var(--bg-panel)', display: 'flex', justifyContent: 'flex-end', gap: 10, borderRadius: '0 0 var(--r-xl) var(--r-xl)' }}>
+            <Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn>
+            <Btn variant="primary" disabled={busy || !draft.name.trim() || !draft.parentId} onClick={hire}>{busy ? L('Hiring…', 'מגייס…') : L('Hire', 'גייס')}</Btn>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ── a schedule, new or changed ── */
+  function psaLocalInput(iso) {
+    const d = iso ? new Date(iso) : new Date(Date.now() + 24 * 3600 * 1000);
+    if (!iso) d.setHours(9, 0, 0, 0);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function PsaTaskDialog({ task, agentId, agents, onClose, onSaved }) {
+    const s = (task && task.schedule) || {};
+    const [title, setTitle] = useState(task ? task.title : '');
+    const [instructions, setInstructions] = useState(task ? task.instructions : '');
+    const [assignee, setAssignee] = useState(task ? task.agentId : agentId || (agents[0] && agents[0].id) || '');
+    const [mode, setMode] = useState(s.mode || 'daily');
+    const [at, setAt] = useState(psaLocalInput(s.mode === 'once' ? s.at : null));
+    const [time, setTime] = useState(s.time || '08:00');
+    const [days, setDays] = useState(Array.isArray(s.days) ? s.days : []);
+    const [every, setEvery] = useState(s.every || 1);
+    const [unit, setUnit] = useState(s.unit || 'hours');
+    const [cron, setCron] = useState(s.cron || '0 9 * * 0-4');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    function schedule() {
+      if (mode === 'once') return { mode, at: new Date(at).toISOString() };
+      if (mode === 'daily') return { mode, time, days };
+      if (mode === 'interval') return { mode, every: Number(every), unit };
+      return { mode, cron };
+    }
+    async function save() {
+      if (busy) return;
+      setBusy(true); setError('');
+      try {
+        let sched;
+        try { sched = schedule(); } catch (e) { throw new Error(L('Pick a date and time.', 'בחרו תאריך ושעה.')); }
+        const spec = { title: title.trim(), instructions: instructions.trim(), agentId: assignee, schedule: sched };
+        onSaved(task ? await apiPsaTask.save(task.id, spec) : await apiPsaTask.create(spec));
+      } catch (err) { setError(err.message); setBusy(false); }
+    }
+    const toggleDay = (d) => setDays(prev => (prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d].sort()));
+    return (
+      <div className="m-scrim" onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
+        <div className="m-dialog fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{ width: 'min(600px, 100%)', maxHeight: '92%', display: 'flex', flexDirection: 'column', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)' }}>
+          <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', fontWeight: 800, fontSize: 16 }}>{task ? L('Change the schedule', 'שינוי תזמון') : L('New schedule', 'תזמון חדש')}</div>
+          <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 15, overflowY: 'auto' }}>
+            <PsaField label={L('Title', 'כותרת')}><input value={title} onChange={e => setTitle(e.target.value)} dir="auto" autoFocus maxLength={120} placeholder={L('e.g. Weekly market summary', 'למשל סיכום שוק שבועי')} /></PsaField>
+            <PsaField label={L('Who runs it', 'מי מריץ')}>
+              <select value={assignee} onChange={e => setAssignee(e.target.value)}>
+                {psaRows(agents).map(({ agent: a, depth }) => <option key={a.id} value={a.id}>{`${'— '.repeat(depth)}${a.avatar ? `${a.avatar} ` : ''}${a.name}`}</option>)}
+              </select>
+            </PsaField>
+            <PsaField label={L('What to do each time', 'מה לעשות בכל פעם')} hint={L('Written as a message to the agent. Its answer lands in its conversation.', 'נכתב כהודעה לסוכן. התשובה שלו מגיעה לשיחה איתו.')}>
+              <textarea value={instructions} onChange={e => setInstructions(e.target.value)} dir="auto" rows={4} placeholder={L('e.g. Summarise this week\'s moves in the tech stocks I follow, with sources.', 'למשל סכם את התנועות של השבוע במניות הטכנולוגיה שאני עוקב אחריהן, עם מקורות.')} />
+            </PsaField>
+            <PsaField label={L('When', 'מתי')}>
+              <AutoSeg value={mode} onChange={setMode} options={[
+                { id: 'daily', label: L('At set times', 'בשעות קבועות') },
+                { id: 'once', label: L('Once', 'פעם אחת') },
+                { id: 'interval', label: L('Every…', 'כל…') },
+                { id: 'cron', label: 'Cron' },
+              ]} />
+              <div style={{ marginTop: 10 }}>
+                {mode === 'once' && <input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} />}
+                {mode === 'daily' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    <input type="time" value={time} onChange={e => setTime(e.target.value)} style={{ width: 140 }} />
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {psaDays().map((name, d) => {
+                        const on = days.includes(d);
+                        return <button key={d} onClick={() => toggleDay(d)} aria-pressed={on} style={{ minWidth: 44, padding: '6px 10px', borderRadius: 999, fontSize: 12.5, fontWeight: 650, background: on ? 'var(--primary)' : 'var(--bg-card)', color: on ? '#0a0a0a' : 'var(--text-2)', border: `1px solid ${on ? 'var(--primary)' : 'var(--border)'}` }}>{name}</button>;
+                      })}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{days.length ? '' : L('No day picked: every day.', 'לא נבחר יום: כל יום.')}</div>
+                  </div>
+                )}
+                {mode === 'interval' && (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input type="number" min={1} value={every} onChange={e => setEvery(e.target.value)} style={{ width: 90 }} />
+                    <select value={unit} onChange={e => setUnit(e.target.value)} style={{ width: 140 }}>
+                      <option value="minutes">{L('minutes', 'דקות')}</option>
+                      <option value="hours">{L('hours', 'שעות')}</option>
+                      <option value="days">{L('days', 'ימים')}</option>
+                    </select>
+                  </div>
+                )}
+                {mode === 'cron' && <input value={cron} onChange={e => setCron(e.target.value)} dir="ltr" style={{ fontFamily: MONO }} />}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>{L('Times are Israel time, the platform\'s clock. The shortest repeat is every 10 minutes.', 'השעות לפי שעון ישראל, השעון של הפלטפורמה. החזרה הקצרה ביותר היא כל 10 דקות.')}</div>
+            </PsaField>
+            {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
+          </div>
+          <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border)', background: 'var(--bg-panel)', display: 'flex', justifyContent: 'flex-end', gap: 10, borderRadius: '0 0 var(--r-xl) var(--r-xl)' }}>
+            <Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn>
+            <Btn variant="primary" disabled={busy || !title.trim() || !instructions.trim() || !assignee} onClick={save}>{busy ? L('Saving…', 'שומר…') : task ? L('Save', 'שמור') : L('Schedule it', 'תזמן')}</Btn>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ── one schedule, as a row ── */
+  function PsaTaskRow({ task, agents, compact, onEdit, onChanged, onOpenAgent }) {
+    const owner = agents.find(a => a.id === task.agentId);
+    const [running, setRunning] = useState(false);
+    const [error, setError] = useState('');
+    const [confirm, setConfirm] = useState(false);
+    async function toggle(v) {
+      try { await apiPsaTask.save(task.id, { enabled: v }); onChanged(); } catch (err) { setError(err.message); }
+    }
+    async function runNow() {
+      setRunning(true); setError('');
+      try { await apiPsaTask.run(task.id); onChanged(); } catch (err) { setError(err.message); }
+      setRunning(false);
+    }
+    async function remove() {
+      try { await apiPsaTask.remove(task.id); onChanged(); } catch (err) { setError(err.message); }
+      setConfirm(false);
+    }
+    const busy = running || task.running;
+    return (
+      <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: compact ? '10px 12px' : '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, opacity: task.enabled ? 1 : 0.72 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          {!compact && owner && <PsaAvatar agent={owner} size={32} />}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <button onClick={onEdit} dir="auto" style={{ display: 'block', maxWidth: '100%', background: 'transparent', padding: 0, fontWeight: 700, fontSize: compact ? 13 : 14.5, color: 'var(--text)', textAlign: 'start', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{task.title}</button>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, display: 'flex', flexWrap: 'wrap', gap: '2px 10px' }}>
+              <span>{psaWhen(task.schedule)}</span>
+              {!compact && owner && <button onClick={() => onOpenAgent && onOpenAgent(owner.id)} style={{ background: 'transparent', padding: 0, fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>{owner.name}</button>}
+              {task.enabled && task.nextRunAt && <span>{L('next', 'הבא')} {timeAgo(task.nextRunAt)}</span>}
+              {!task.enabled && <span>{task.schedule && task.schedule.mode === 'once' && task.runs ? L('done', 'בוצע') : L('paused', 'מושהה')}</span>}
+            </div>
+          </div>
+          <JvToggle on={task.enabled} onChange={toggle} label={L('On', 'פעיל')} />
+        </div>
+        {!compact && task.lastRunAt && (
+          <div style={{ fontSize: 12.5, color: 'var(--text-2)', background: 'var(--bg-panel)', borderRadius: 'var(--r-md)', padding: '7px 10px', lineHeight: 1.5 }}>
+            <span style={{ fontWeight: 700, color: task.lastStatus === 'ok' ? 'var(--success)' : 'var(--danger)' }}>{task.lastStatus === 'ok' ? '✓' : '✕'}</span>{' '}
+            <span style={{ color: 'var(--text-muted)' }}>{timeAgo(task.lastRunAt)}:</span>{' '}
+            <span dir="auto" style={{ display: '-webkit-inline-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden', verticalAlign: 'top' }}>{task.lastResult}</span>
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Btn size="sm" icon={busy ? <PsaSpinner size={11} /> : Icons.play} onClick={runNow} disabled={busy}>{busy ? L('Running…', 'רץ…') : L('Run now', 'הרץ עכשיו')}</Btn>
+          <Btn size="sm" icon={Icons.edit} onClick={onEdit}>{L('Edit', 'עריכה')}</Btn>
+          <div style={{ flex: 1 }} />
+          <IconBtn danger title={L('Delete', 'מחק')} onClick={() => setConfirm(true)}>{Icons.trash}</IconBtn>
+        </div>
+        {error && <div role="alert" style={{ fontSize: 12.5, color: 'var(--danger)' }}>{error}</div>}
+        {confirm && <ConfirmDialog title={L(`Delete "${task.title}"?`, `למחוק את "${task.title}"?`)} body={L('It stops running. What it already wrote stays in the conversation.', 'הוא מפסיק לרוץ. מה שכבר נכתב נשאר בשיחה.')} onConfirm={remove} onCancel={() => setConfirm(false)} />}
+      </div>
+    );
+  }
+
+  function PsaSchedules({ tasks, agents, onNew, onEdit, onChanged, onOpenAgent, stacked }) {
+    const sorted = [...tasks].sort((a, b) => (b.enabled - a.enabled) || String(a.nextRunAt || '9').localeCompare(String(b.nextRunAt || '9')));
+    return (
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: stacked ? '14px 16px 24px' : '26px 30px 40px' }}>
+        <div style={{ width: 'min(860px, 100%)', margin: '0 auto' }}>
+          {!stacked && <PageHeader title={L('Schedules', 'תזמונים')}
+            subtitle={L('Work your team does on its own: reminders, daily briefs, weekly checks. Each run lands in the agent\'s conversation. You can also just ask an agent: "every morning at 8…".', 'עבודה שהצוות עושה לבד: תזכורות, תדריכים יומיים, בדיקות שבועיות. כל הרצה מגיעה לשיחה עם הסוכן. אפשר גם פשוט לבקש מסוכן: "כל בוקר ב-8…".')}
+            actions={<Btn variant="primary" icon={Icons.plus} onClick={onNew}>{L('New schedule', 'תזמון חדש')}</Btn>} />}
+          {stacked && <div style={{ marginBottom: 12 }}><Btn variant="primary" icon={Icons.plus} onClick={onNew} style={{ width: '100%' }}>{L('New schedule', 'תזמון חדש')}</Btn></div>}
+          {sorted.length === 0 ? (
+            <EmptyState icon="⏰" title={L('Nothing scheduled yet', 'אין עדיין תזמונים')}
+              subtitle={L('Try telling your chief: "Every Sunday at 09:00, send me the week\'s top news in my field."', 'נסו לכתוב לראש המטה: "כל יום ראשון ב-09:00 שלח לי את החדשות החשובות של השבוע בתחום שלי."')} />
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'repeat(auto-fill, minmax(360px, 1fr))', gap: 12 }}>
+              {sorted.map(t => <PsaTaskRow key={t.id} task={t} agents={agents} onEdit={() => onEdit(t)} onChanged={onChanged} onOpenAgent={onOpenAgent} />)}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /* ── what the group knows ── */
+  function PsaNoteEditor({ note, onSave, onCancel }) {
+    const [title, setTitle] = useState(note ? note.title : '');
+    const [content, setContent] = useState(note ? note.content : '');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    async function save() {
+      setBusy(true); setError('');
+      try { await onSave({ title: title.trim(), content: content.trim() }); } catch (err) { setError(err.message); setBusy(false); }
+    }
+    return (
+      <div style={{ background: 'var(--bg-card)', border: '1px solid rgba(239,159,39,0.45)', borderRadius: 'var(--r-lg)', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <input value={title} onChange={e => setTitle(e.target.value)} dir="auto" placeholder={L('Title, e.g. My business', 'כותרת, למשל העסק שלי')} maxLength={120} autoFocus />
+        <textarea value={content} onChange={e => setContent(e.target.value)} dir="auto" rows={6} placeholder={L('Anything the team should know, in your own words.', 'כל מה שהצוות צריך לדעת, במילים שלך.')} />
+        {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <Btn size="sm" onClick={onCancel}>{L('Cancel', 'ביטול')}</Btn>
+          <Btn size="sm" variant="primary" disabled={busy || !title.trim() || !content.trim()} onClick={save}>{busy ? L('Saving…', 'שומר…') : L('Save note', 'שמור הערה')}</Btn>
+        </div>
+      </div>
+    );
+  }
+
+  function PsaFactList({ facts, agents, onRemove, empty }) {
+    if (!facts.length) return <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{empty}</div>;
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {facts.map(f => {
+          const by = f.source === 'user' ? L('you', 'את/ה') : ((agents.find(a => a.id === f.source) || {}).name || L('an agent', 'סוכן'));
+          return (
+            <div key={f.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '8px 10px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
+              <span dir="auto" style={{ flex: 1, minWidth: 0, fontSize: 13.5, lineHeight: 1.5, wordBreak: 'break-word' }}>{f.content}</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', marginTop: 2 }}>{by}</span>
+              <IconBtn danger title={L('Forget', 'שכח')} onClick={() => onRemove(f.id)}>{Icons.trash}</IconBtn>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function PsaAddFact({ onAdd, placeholder }) {
+    const [text, setText] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    async function add() {
+      if (!text.trim() || busy) return;
+      setBusy(true); setError('');
+      try { await onAdd(text.trim()); setText(''); } catch (err) { setError(err.message); }
+      setBusy(false);
+    }
+    return (
+      <div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input value={text} onChange={e => setText(e.target.value)} dir="auto" placeholder={placeholder} onKeyDown={e => { if (e.key === 'Enter') add(); }} maxLength={500} />
+          <Btn size="sm" icon={Icons.plus} disabled={!text.trim() || busy} onClick={add}>{L('Add', 'הוסף')}</Btn>
+        </div>
+        {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 12.5, marginTop: 5 }}>{error}</div>}
+      </div>
+    );
+  }
+
+  function PsaKnowledge({ memory, agents, onChanged, stacked }) {
+    const [editing, setEditing] = useState(null);   // 'new' | note id
+    const [error, setError] = useState('');
+    const list = memory || [];
+    const notes = list.filter(m => !m.agentId && m.title);
+    const facts = list.filter(m => !m.agentId && !m.title);
+    const own = agents.map(a => ({ agent: a, items: list.filter(m => m.agentId === a.id) })).filter(x => x.items.length);
+    const remove = async (id) => { try { await apiPsaMemory.remove(id); onChanged(); } catch (err) { setError(err.message); } };
+    const section = { marginTop: 26 };
+    const h = (text, sub) => (
+      <div style={{ marginBottom: 10 }}>
+        <div style={{ fontWeight: 800, fontSize: 15 }}>{text}</div>
+        {sub && <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.5 }}>{sub}</div>}
+      </div>
+    );
+    return (
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: stacked ? '14px 16px 24px' : '26px 30px 40px' }}>
+        <div style={{ width: 'min(860px, 100%)', margin: '0 auto' }}>
+          {!stacked && <PageHeader title={L('Knowledge', 'ידע')}
+            subtitle={L('What your team knows about you and your world. Notes are yours; facts are short things you or the agents saved along the way. Every agent reads the group\'s knowledge in every conversation.', 'מה שהצוות יודע עליך ועל העולם שלך. הערות הן שלך; עובדות הן דברים קצרים שאת/ה או הסוכנים שמרו בדרך. כל סוכן קורא את הידע של הקבוצה בכל שיחה.')} />}
+          {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{error}</div>}
+          {memory === null ? <PsaSpinner size={20} /> : (
+            <React.Fragment>
+              {h(L('Notes', 'הערות'), L('Longer things in your own words: about you, your work, how you like things done.', 'דברים ארוכים יותר במילים שלך: עליך, על העבודה שלך, איך את/ה אוהב/ת שדברים נעשים.'))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {notes.map(n => editing === n.id ? (
+                  <PsaNoteEditor key={n.id} note={n} onCancel={() => setEditing(null)}
+                    onSave={async spec => { await apiPsaMemory.save(n.id, spec); setEditing(null); onChanged(); }} />
+                ) : (
+                  <div key={n.id} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '12px 14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span dir="auto" style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{n.title}</span>
+                      <IconBtn title={L('Edit', 'עריכה')} onClick={() => setEditing(n.id)}>{Icons.edit}</IconBtn>
+                      <IconBtn danger title={L('Delete', 'מחק')} onClick={() => remove(n.id)}>{Icons.trash}</IconBtn>
+                    </div>
+                    <div dir="auto" style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 6, lineHeight: 1.6, whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 5, overflow: 'hidden' }}>{n.content}</div>
+                  </div>
+                ))}
+                {editing === 'new'
+                  ? <PsaNoteEditor onCancel={() => setEditing(null)} onSave={async spec => { await apiPsaMemory.create(spec); setEditing(null); onChanged(); }} />
+                  : <div><Btn size="sm" icon={Icons.plus} onClick={() => setEditing('new')}>{L('Add a note', 'הוסף הערה')}</Btn></div>}
+              </div>
+
+              <div style={section}>
+                {h(L('Facts the whole team knows', 'עובדות שכל הצוות יודע'), L('Agents add these when you tell them something lasting. Delete anything that is wrong.', 'הסוכנים מוסיפים אותן כשאת/ה מספר/ת משהו קבוע. מחקו כל דבר שגוי.'))}
+                <PsaFactList facts={facts} agents={agents} onRemove={remove} empty={L('Nothing yet.', 'עדיין כלום.')} />
+                <div style={{ marginTop: 10 }}>
+                  <PsaAddFact placeholder={L('e.g. I live in Tel Aviv and work in fintech', 'למשל אני גר/ה בתל אביב ועובד/ת בפינטק')}
+                    onAdd={async content => { await apiPsaMemory.create({ content }); onChanged(); }} />
+                </div>
+              </div>
+
+              {own.length > 0 && (
+                <div style={section}>
+                  {h(L('What each agent keeps for itself', 'מה כל סוכן שומר לעצמו'))}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    {own.map(({ agent, items }) => (
+                      <div key={agent.id}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 7 }}>
+                          <PsaAvatar agent={agent} size={22} />
+                          <span style={{ fontWeight: 700, fontSize: 13 }}>{agent.name}</span>
+                        </div>
+                        <PsaFactList facts={items} agents={agents} onRemove={remove} empty="" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </React.Fragment>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /* ── one agent's profile ── */
+  const psaDraft = (a) => ({ name: a.name, role: a.role, avatar: a.avatar, instructions: a.instructions, model: a.model, parentId: a.parentId, abilities: { ...a.abilities } });
+
+  function PsaProfile({ agent, agents, tasks, memory, onSaved, onDeleted, onClose, onNewTask, onEditTask, onChanged, onOpenAgent, stacked }) {
+    const [draft, setDraft] = useState(() => psaDraft(agent));
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [confirm, setConfirm] = useState(null);   // 'one' | 'all'
+    useEffect(() => { setDraft(psaDraft(agent)); setError(''); }, [agent.id, agent.updatedAt]);
+    const dirty = JSON.stringify(draft) !== JSON.stringify(psaDraft(agent));
+    const set = (patch) => setDraft(d => ({ ...d, ...patch }));
+    const below = psaBelow(agents, agent.id);
+    const managers = agents.filter(a => a.id !== agent.id && !below.some(b => b.id === a.id) && a.depth < PSA_LIMIT_DEPTH - 1);
+    const reports = agents.filter(a => a.parentId === agent.id);
+    const myTasks = tasks.filter(t => t.agentId === agent.id);
+    const myFacts = (memory || []).filter(m => m.agentId === agent.id);
+    const hiredBy = agent.createdBy && agent.createdBy !== 'user' ? agents.find(a => a.id === agent.createdBy) : null;
+    const writtenBy = agent.instructionsBy && agent.instructionsBy !== 'user' ? (agents.find(a => a.id === agent.instructionsBy) || { name: L('another agent', 'סוכן אחר') }) : null;
+    async function save() {
+      setBusy(true); setError('');
+      try { onSaved(await apiPsaSave(agent.id, draft)); } catch (err) { setError(err.message); }
+      setBusy(false);
+    }
+    async function remove(everyone) {
+      setBusy(true);
+      try { await apiPsaRemove(agent.id, everyone); onDeleted(agent.id); } catch (err) { setError(err.message); setBusy(false); }
+      setConfirm(null);
+    }
+    const section = { display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 16, marginTop: 16, borderTop: '1px solid var(--border)' };
+    return (
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        {!stacked && (
+          <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 12px', borderBottom: '1px solid var(--border)' }}>
+            <span style={{ flex: 1, fontWeight: 800, fontSize: 15 }}>{L('Profile', 'פרופיל')}</span>
+            <IconBtn title={L('Close', 'סגור')} onClick={onClose}>✕</IconBtn>
+          </div>
+        )}
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: stacked ? '14px 16px 24px' : '16px 16px 28px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr', gap: 10 }}>
+              <PsaField label={L('Icon', 'אייקון')}><input value={draft.avatar} onChange={e => set({ avatar: e.target.value.slice(0, 8) })} style={{ textAlign: 'center', fontSize: 18 }} /></PsaField>
+              <PsaField label={L('Name', 'שם')}><input value={draft.name} onChange={e => set({ name: e.target.value })} dir="auto" maxLength={60} /></PsaField>
+            </div>
+            <PsaField label={L('Job', 'תפקיד')}><input value={draft.role} onChange={e => set({ role: e.target.value })} dir="auto" maxLength={120} /></PsaField>
+            {agent.parentId && (
+              <PsaField label={L('Reports to', 'כפוף ל')}>
+                <select value={draft.parentId || ''} onChange={e => set({ parentId: e.target.value })}>
+                  {managers.map(a => <option key={a.id} value={a.id}>{`${'— '.repeat(a.depth)}${a.avatar ? `${a.avatar} ` : ''}${a.name}`}</option>)}
+                </select>
+              </PsaField>
+            )}
+            {hiredBy && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L(`Hired by ${hiredBy.name}`, `גויס על ידי ${hiredBy.name}`)} · {timeAgo(agent.createdAt)}</div>}
+            <PsaField label={L('Instructions', 'הנחיות')} hint={writtenBy
+              ? L(`Written by ${writtenBy.name}, so the agent reads them as a job description. Edit and save them to make them yours: your own instructions win over everything else it is told.`, `נכתבו על ידי ${writtenBy.name}, ולכן הסוכן קורא אותן כתיאור תפקיד. ערכו ושמרו כדי שיהיו שלכם: ההנחיות שלכם גוברות על כל השאר.`)
+              : L('How it should work. These win over everything else it is told.', 'איך הוא צריך לעבוד. ההנחיות האלה גוברות על כל השאר.')}>
+              <textarea value={draft.instructions} onChange={e => set({ instructions: e.target.value })} dir="auto" rows={7} />
+            </PsaField>
+            <PsaField label={L('What it may do', 'מה מותר לו')}>
+              <PsaAbilityToggles value={draft.abilities} onChange={abilities => set({ abilities })} teamLocked={agent.depth >= PSA_LIMIT_DEPTH - 1 && !reports.length} />
+            </PsaField>
+            <PsaField label={L('Model', 'מודל')}>
+              <ItemModelField value={draft.model} onChange={model => set({ model })} what={L('this agent', 'הסוכן הזה')} />
+            </PsaField>
+            {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Btn variant="primary" disabled={!dirty || busy || !draft.name.trim()} onClick={save} style={{ flex: 1 }}>{busy ? L('Saving…', 'שומר…') : dirty ? L('Save changes', 'שמור שינויים') : L('Saved', 'נשמר')}</Btn>
+              {dirty && <Btn onClick={() => setDraft(psaDraft(agent))}>{L('Undo', 'בטל')}</Btn>}
+            </div>
+          </div>
+
+          {reports.length > 0 && (
+            <div style={section}>
+              <Eyebrow>{L('Team', 'צוות')}</Eyebrow>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {reports.map(r => (
+                  <button key={r.id} onClick={() => onOpenAgent(r.id)} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '7px 9px', borderRadius: 'var(--r-md)', background: 'var(--bg-panel)', border: '1px solid var(--border)', textAlign: 'start', color: 'var(--text)' }}>
+                    <PsaAvatar agent={r} size={24} busy={r.busy} />
+                    <span dir="auto" style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</span>
+                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{r.role}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div style={section}>
+            <div style={{ display: 'flex', alignItems: 'center' }}>
+              <Eyebrow style={{ flex: 1 }}>{L('Schedules', 'תזמונים')}</Eyebrow>
+              <Btn size="sm" icon={Icons.plus} onClick={() => onNewTask(agent.id)}>{L('Add', 'הוסף')}</Btn>
+            </div>
+            {myTasks.length === 0
+              ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('None. Ask it in the chat, or add one here.', 'אין. בקשו בצ׳אט, או הוסיפו כאן.')}</div>
+              : myTasks.map(t => <PsaTaskRow key={t.id} task={t} agents={agents} compact onEdit={() => onEditTask(t)} onChanged={onChanged} />)}
+          </div>
+
+          <div style={section}>
+            <Eyebrow>{L('What it remembers for itself', 'מה הוא זוכר לעצמו')}</Eyebrow>
+            <PsaFactList facts={myFacts} agents={agents} empty={L('Nothing yet. What the whole team knows is under Knowledge.', 'עדיין כלום. מה שכל הצוות יודע נמצא תחת ידע.')}
+              onRemove={async id => { try { await apiPsaMemory.remove(id); onChanged(); } catch (err) { setError(err.message); } }} />
+            <PsaAddFact placeholder={L('Something only this agent should know', 'משהו שרק הסוכן הזה צריך לדעת')}
+              onAdd={async content => { await apiPsaMemory.create({ content, agentId: agent.id }); onChanged(); }} />
+          </div>
+
+          <div style={section}>
+            {agent.parentId ? (
+              <Btn danger icon={Icons.trash} onClick={() => setConfirm('one')}>{L(`Let ${agent.name} go`, `לשחרר את ${agent.name}`)}</Btn>
+            ) : (
+              <Btn danger icon={Icons.trash} onClick={() => setConfirm('all')}>{L('Delete the whole group', 'מחק את כל הקבוצה')}</Btn>
+            )}
+          </div>
+        </div>
+        {confirm === 'one' && (
+          <ConfirmDialog title={L(`Let ${agent.name} go?`, `לשחרר את ${agent.name}?`)}
+            body={L(`Its conversation, memory and schedules are deleted.${reports.length ? ' Its team moves up to its manager.' : ''}`, `השיחה, הזיכרון והתזמונים שלו נמחקים.${reports.length ? ' הצוות שלו עובר למנהל שלו.' : ''}`)}
+            confirmLabel={L('Let go', 'שחרר')} busy={busy} onConfirm={() => remove(false)} onCancel={() => setConfirm(null)} />
+        )}
+        {confirm === 'all' && (
+          <ConfirmDialog title={L('Delete the whole group?', 'למחוק את כל הקבוצה?')}
+            body={L('Every agent, every conversation, the knowledge and the schedules are deleted. This cannot be undone.', 'כל הסוכנים, כל השיחות, הידע והתזמונים נמחקים. אין ביטול.')}
+            confirmLabel={L('Delete everything', 'מחק הכל')} busy={busy} onConfirm={() => remove(true)} onCancel={() => setConfirm(null)} />
+        )}
+      </div>
+    );
+  }
+
+  /* ── the screen ── */
+  function PsaView({ stacked }) {
+    const [data, setData] = useState(null);
+    const [memory, setMemory] = useState(null);
+    const [loadError, setLoadError] = useState('');
+    const [selectedId, setSelectedId] = useState(null);
+    const [panel, setPanel] = useState('chat');          // 'chat' | 'schedules' | 'knowledge'
+    const [profile, setProfile] = useState(false);
+    const [hiring, setHiring] = useState(null);          // { parentId }
+    const [taskEdit, setTaskEdit] = useState(null);      // { task } | { agentId }
+
+    const reload = useCallback(() => apiPsa()
+      .then(d => { setData(d); setLoadError(''); return d; })
+      .catch(err => { setLoadError(err.message); return null; }), []);
+    const reloadMemory = useCallback(() => apiPsaMemory.list().then(setMemory).catch(() => setMemory(m => m || [])), []);
+    const refreshAll = useCallback(() => { reload(); reloadMemory(); }, [reload, reloadMemory]);
+    useEffect(() => { refreshAll(); }, [refreshAll]);
+    /* Unread answers and who is busy, for a schedule that ran while this was open. */
+    useEffect(() => {
+      const t = setInterval(() => { if (typeof document === 'undefined' || document.visibilityState !== 'hidden') reload(); }, 20000);
+      return () => clearInterval(t);
+    }, [reload]);
+
+    const agents = (data && data.agents) || [];
+    const tasks = (data && data.tasks) || [];
+    const chief = agents.find(a => !a.parentId);
+    const selected = agents.find(a => a.id === selectedId) || null;
+    useEffect(() => {
+      if (stacked || !chief) return;
+      if (!selectedId || !agents.some(a => a.id === selectedId)) setSelectedId(chief.id);
+    }, [chief && chief.id, agents.length, selectedId, stacked]);
+
+    const openAgent = (id) => { setSelectedId(id); setPanel('chat'); if (stacked) setProfile(false); };
+    const ready = !data || data.ready !== false;
+
+    /* On a phone, a screen inside this one gets the shell's back button. */
+    const depthTitle = stacked && (profile && selected ? L(`${selected.name} · Profile`, `${selected.name} · פרופיל`)
+      : panel === 'schedules' ? L('Schedules', 'תזמונים')
+      : panel === 'knowledge' ? L('Knowledge', 'ידע')
+      : selected ? selected.name : null);
+    useMobilePage(depthTitle ? {
+      title: depthTitle,
+      onBack: () => { if (profile) setProfile(false); else if (panel !== 'chat') setPanel('chat'); else setSelectedId(null); },
+    } : null);
+
+    const dialogs = (
+      <React.Fragment>
+        {hiring && (
+          <PsaHireDialog agents={agents} parentId={hiring.parentId} onClose={() => setHiring(null)}
+            onHired={a => { setHiring(null); reload(); openAgent(a.id); }} />
+        )}
+        {taskEdit && (
+          <PsaTaskDialog task={taskEdit.task} agentId={taskEdit.agentId} agents={agents} onClose={() => setTaskEdit(null)}
+            onSaved={() => { setTaskEdit(null); reload(); }} />
+        )}
+      </React.Fragment>
+    );
+
+    if (data === null) {
+      return (
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12, padding: 30 }}>
+          {loadError ? (
+            <React.Fragment>
+              <div style={{ color: 'var(--danger)', fontSize: 14, textAlign: 'center' }}>{loadError}</div>
+              <Btn onClick={refreshAll}>{L('Try again', 'נסו שוב')}</Btn>
+            </React.Fragment>
+          ) : <PsaSpinner size={24} />}
+        </div>
+      );
+    }
+    if (!agents.length) return <PsaSetup stacked={stacked} onDone={d => { setData(d); reloadMemory(); const c = (d.agents || []).find(a => !a.parentId); if (c) setSelectedId(c.id); }} />;
+
+    const unreadTotal = agents.reduce((n, a) => n + (a.unread || 0), 0);
+    const navRow = (id, icon, label, count) => {
+      const on = panel === id;
+      return (
+        <button key={id} onClick={() => { setPanel(id); setProfile(false); }} aria-current={on ? 'page' : undefined}
+          style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '8px 10px', borderRadius: 10, textAlign: 'start', background: on ? 'var(--bg-card)' : 'transparent', border: `1px solid ${on ? 'var(--border)' : 'transparent'}`, color: on ? 'var(--text)' : 'var(--text-2)', fontWeight: on ? 700 : 600, fontSize: 13.5 }}
+          onMouseEnter={e => { if (!on) e.currentTarget.style.background = 'var(--bg-hover)'; }}
+          onMouseLeave={e => { if (!on) e.currentTarget.style.background = 'transparent'; }}>
+          <span style={{ width: 28, textAlign: 'center', fontSize: 15 }}>{icon}</span>
+          <span style={{ flex: 1 }}>{label}</span>
+          {count != null && <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: MONO }}>{count}</span>}
+        </button>
+      );
+    };
+
+    const scheduleCount = tasks.filter(t => t.enabled).length;
+    const knowledgeCount = memory ? memory.length : null;
+
+    /* ── phone: a list, then one thing at a time ── */
+    if (stacked) {
+      let body;
+      if (panel === 'schedules') {
+        body = <PsaSchedules stacked tasks={tasks} agents={agents} onNew={() => setTaskEdit({ agentId: selectedId || (chief && chief.id) })} onEdit={t => setTaskEdit({ task: t })} onChanged={reload} onOpenAgent={openAgent} />;
+      } else if (panel === 'knowledge') {
+        body = <PsaKnowledge stacked memory={memory} agents={agents} onChanged={reloadMemory} />;
+      } else if (selected && profile) {
+        body = <PsaProfile stacked agent={selected} agents={agents} tasks={tasks} memory={memory}
+          onSaved={() => reload()} onDeleted={() => { setProfile(false); setSelectedId(null); reload(); reloadMemory(); }}
+          onClose={() => setProfile(false)} onNewTask={id => setTaskEdit({ agentId: id })} onEditTask={t => setTaskEdit({ task: t })}
+          onChanged={() => { reload(); reloadMemory(); }} onOpenAgent={openAgent} />;
+      } else if (selected) {
+        body = (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
+              <PsaAvatar agent={selected} size={34} busy={selected.busy} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div dir="auto" style={{ fontWeight: 750, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selected.role || selected.name}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{selected.parentId ? L(`reports to ${(agents.find(a => a.id === selected.parentId) || {}).name || ''}`, `כפוף ${psaHe('ל', (agents.find(a => a.id === selected.parentId) || {}).name || '')}`) : L('Chief', 'ראש הצוות')}</div>
+              </div>
+              <Btn size="sm" icon={Icons.sliders} onClick={() => setProfile(true)}>{L('Profile', 'פרופיל')}</Btn>
+            </div>
+            <PsaChat stacked agent={selected} agents={agents} ready={ready} onOpenAgent={openAgent} onChanged={() => { reload(); reloadMemory(); }} onProfile={() => setProfile(true)} />
+          </div>
+        );
+      } else {
+        body = (
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 16px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 }}>
+              <div style={{ minWidth: 0 }}>
+                <Eyebrow>{PSA_NAME}</Eyebrow>
+                <div style={{ fontWeight: 800, fontSize: 28, letterSpacing: '-0.035em', marginTop: 2 }}>{L('Your team', 'הצוות שלך')}</div>
+              </div>
+              <Btn variant="primary" icon={Icons.plus} onClick={() => setHiring({ parentId: chief && chief.id })} style={{ height: 42 }}>{L('Hire', 'גייס')}</Btn>
+            </div>
+            <PsaTeamTree big agents={agents} selectedId={null} onSelect={openAgent} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+              <MobileListRow badge="⏰" label={L('Schedules', 'תזמונים')} note={countOf(scheduleCount, ['active', 'active'], ['פעיל', 'פעילים'])} onClick={() => setPanel('schedules')} />
+              <MobileListRow badge="🧠" label={L('Knowledge', 'ידע')} note={L('What your team knows about you', 'מה שהצוות יודע עליך')} onClick={() => setPanel('knowledge')} />
+            </div>
+          </div>
+        );
+      }
+      return <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{body}{dialogs}</div>;
+    }
+
+    /* ── desktop: the team, the open thing, its profile ── */
+    return (
+      <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+        <aside style={{ width: 280, flexShrink: 0, borderInlineEnd: '1px solid var(--border)', background: 'var(--bg-panel)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <div style={{ padding: '18px 16px 10px' }}>
+            <Eyebrow>{PSA_NAME}</Eyebrow>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3 }}>
+            <div style={{ flex: 1, minWidth: 0, fontWeight: 800, fontSize: 19, letterSpacing: '-0.025em' }}>{L('Your team', 'הצוות שלך')}</div>
+            <Btn size="sm" icon={Icons.plus} onClick={() => setHiring({ parentId: selected && selected.depth < PSA_LIMIT_DEPTH - 1 ? selected.id : chief && chief.id })} title={L('Hire an assistant', 'גיוס עוזר')}>{L('Hire', 'גייס')}</Btn>
+            </div>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 10px 10px' }}>
+            <PsaTeamTree agents={agents} selectedId={panel === 'chat' ? selectedId : null} onSelect={openAgent} />
+          </div>
+          <div style={{ padding: '10px 10px 14px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {navRow('schedules', '⏰', L('Schedules', 'תזמונים'), scheduleCount)}
+            {navRow('knowledge', '🧠', L('Knowledge', 'ידע'), knowledgeCount)}
+            {unreadTotal > 0 && <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '6px 10px 0' }}>{countOf(unreadTotal, ['unread answer', 'unread answers'], ['תשובה שלא נקראה', 'תשובות שלא נקראו'])}</div>}
+          </div>
+        </aside>
+
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', minHeight: 0 }}>
+          {panel === 'schedules' ? (
+            <PsaSchedules tasks={tasks} agents={agents} onNew={() => setTaskEdit({ agentId: selectedId || (chief && chief.id) })} onEdit={t => setTaskEdit({ task: t })} onChanged={reload} onOpenAgent={openAgent} />
+          ) : panel === 'knowledge' ? (
+            <PsaKnowledge memory={memory} agents={agents} onChanged={reloadMemory} />
+          ) : selected ? (
+            <PsaChat key={selected.id} agent={selected} agents={agents} ready={ready} onOpenAgent={openAgent}
+              onChanged={() => { reload(); reloadMemory(); }} onProfile={() => setProfile(v => !v)} profileOpen={profile} />
+          ) : <div style={{ flex: 1 }} />}
+        </div>
+
+        {panel === 'chat' && selected && profile && (
+          <aside style={{ width: 360, flexShrink: 0, borderInlineStart: '1px solid var(--border)', background: 'var(--bg-panel)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            <PsaProfile agent={selected} agents={agents} tasks={tasks} memory={memory}
+              onSaved={() => reload()} onDeleted={() => { setProfile(false); setSelectedId(chief && chief.id !== selected.id ? chief.id : null); reload(); reloadMemory(); }}
+              onClose={() => setProfile(false)} onNewTask={id => setTaskEdit({ agentId: id })} onEditTask={t => setTaskEdit({ task: t })}
+              onChanged={() => { reload(); reloadMemory(); }} onOpenAgent={openAgent} />
+          </aside>
+        )}
+        {dialogs}
+      </div>
+    );
+  }
+
   /* ─────────────────── INTERACTIONS ─────────────────── */
   function fmtSessionDuration(seconds) {
     const sec = Math.max(0, Math.round(seconds || 0));
@@ -16239,6 +17743,7 @@ npm run migrate            # run it`}</Block>
     const platformAdmin = !!(user && user.isAdmin);
     const ITEMS = {
       home:         { label: 'Home',                            icon: Icons.home },
+      psa:          { label: 'Personal agents',                 icon: Icons.psa, isNew: true, title: PSA_NAME },
       agents:       { label: 'AI Chatbots',                     icon: Icons.agents },
       jarvis:       { label: 'WhatsApp agent',                  icon: Icons.jarvis, isNew: true },
       apps:         { label: 'Apps',                            icon: Icons.apps },
@@ -16255,7 +17760,7 @@ npm run migrate            # run it`}</Block>
        runs on, and who runs the organization. Settings and the docs are
        reached for least, so they sit at the foot. */
     const groups = [
-      { id: 'build', items: ['home', 'agents', ...(orgAdmin ? ['jarvis'] : []), 'apps', 'automations'] },
+      { id: 'build', items: ['home', 'psa', 'agents', ...(orgAdmin ? ['jarvis'] : []), 'apps', 'automations'] },
       { id: 'data', label: L('Data', 'נתונים'), items: ['tables', 'connections', 'interactions'] },
       { id: 'org', label: L('Organization', 'ארגון'), items: [...(orgAdmin ? ['team'] : []), ...(platformAdmin ? ['admin'] : [])] },
     ].filter(g => g.items.length);
@@ -16274,7 +17779,7 @@ npm run migrate            # run it`}</Block>
       const item = ITEMS[id];
       const active = activeNav === id;
       return (
-        <button key={id} className="nav-item" onClick={() => onNav(id)} data-tour={`nav-${id}`} aria-current={active ? 'page' : undefined}
+        <button key={id} className="nav-item" onClick={() => onNav(id)} data-tour={`nav-${id}`} aria-current={active ? 'page' : undefined} title={item.title || undefined}
           style={{
             display: 'flex', alignItems: 'center', gap: 11, height: 37, padding: '0 12px',
             borderRadius: 10, flexShrink: 0, width: '100%',
@@ -21994,6 +23499,7 @@ npm run migrate            # run it`}</Block>
         <div style={{ marginBottom: 6 }}>
           <RuntimeCard settings={accountApi()} onOpenSettings={() => onOpen('settings')} />
         </div>
+        <Row icon={Icons.psa} label={PSA_NAME} hint={L('Your private AI team: a chief and its assistants', 'צוות ה-AI הפרטי שלך: ראש מטה והעוזרים שלו')} onClick={() => onOpen('psa')} />
         {isOrgAdminNow() && <Row icon={Icons.jarvis} label="WhatsApp agent" hint={L('WhatsApp numbers and private assistants', 'מספרי וואטסאפ ועוזרים אישיים')} onClick={() => onOpen('jarvis')} />}
         <Row icon={Icons.apps} label="Apps" hint={L('Your own interfaces, hosted here', 'ממשקים משלך, מתארחים כאן')} onClick={() => onOpen('apps')} />
         <Row icon={Icons.automations} label="Automations" hint={L('Workflows the platform runs for you', 'תהליכים שהפלטפורמה מריצה בשבילך')} onClick={() => onOpen('automations')} />
@@ -22429,6 +23935,15 @@ npm run migrate            # run it`}</Block>
           <MobileTopBar left={burger} title="Assistant" center />
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '10px 16px 24px' }}>
             <AssistantHistoryView onOpenAgent={openAgent} stacked />
+          </div>
+        </div>
+      );
+    } else if (nav === 'psa') {
+      screen = (
+        <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+          <MobileTopBar title={page ? page.title : 'Personal agents'} onBack={page ? page.onBack : () => go('home')} />
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <PsaView stacked />
           </div>
         </div>
       );
@@ -23161,6 +24676,7 @@ npm run migrate            # run it`}</Block>
 
     const NAV_CRUMBS = {
       home: ['Workspace', 'Home'],
+      psa: ['Workspace', PSA_NAME],
       agents: ['Workspace', 'AI Chatbots'],
       tables: ['Workspace', 'Tables'],
       apps: ['Workspace', 'Apps'],
@@ -23220,6 +24736,12 @@ npm run migrate            # run it`}</Block>
             seed={homeSeed}
             newChatNonce={newChatNonce}
           />
+        ) : nav === 'psa' ? (
+          /* A workspace of its own, like Home: the team, a conversation and a
+             profile side by side, each scrolling inside itself. */
+          <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+            <PsaView />
+          </div>
         ) : (
         <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', position: 'relative' }}
           /* The page has no sideways scroll, even where a browser revealing a

@@ -15,6 +15,10 @@
     {
       "path": "/api/cron/automations",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/psa",
+      "schedule": "* * * * *"
     }
   ],
   "functions": {
@@ -89,6 +93,15 @@
     },
     "api/oauth/[step].js": {
       "maxDuration": 30
+    },
+    "api/psa/[id]/[action].js": {
+      "maxDuration": 300
+    },
+    "api/psa/tasks.js": {
+      "maxDuration": 300
+    },
+    "api/cron/psa.js": {
+      "maxDuration": 300
     }
   },
   "headers": [

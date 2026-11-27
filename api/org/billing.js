@@ -64,7 +64,7 @@ async function belongs(orgId, kind, id) {
 const SOURCE_NAMES = {
   home: 'Home chat', assistant: 'The platform assistant', autopilot: 'Autopilot', builder: 'Building with the assistant',
   'test-chat': 'Test chats', knowledge: 'Reading knowledge files', 'group-learning': 'Learning WhatsApp groups',
-  browser: 'Other', other: 'Other',
+  psa: 'Personal Service Agents Group', browser: 'Other', other: 'Other',
 };
 
 export async function orgBilling(orgId) {
