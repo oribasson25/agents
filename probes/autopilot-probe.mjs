@@ -211,12 +211,13 @@ const ask = lift('function EDIT_AGENT_ASK(name) {', '\n  /* Conversations are re
 ok(ask.includes('${name}') && ask.split('${name}').length === 3,
    'the chatbot is named in both languages, which also gives the conversation a title of its own');
 
-/* ── picking which chatbot the home chat is about ── */
-ok(src.includes('const agentPicker = hasAgents ? ('),
-   'the home screen lists the account\'s chatbots to pick from');
-ok(src.includes('setSubject(on ? null : { id: a.id, name: a.name });'),
+/* ── picking what the home chat is about: a chatbot, an automation or a table ── */
+ok(src.includes('const agentPicker = pickable.length ? (')
+   && ["kind: 'agent'", "kind: 'automation'", "kind: 'table'"].every(k => src.includes(k)),
+   'the home screen lists the account\'s chatbots, automations and tables to pick from');
+ok(src.includes('setSubject(on ? null : { kind: a.kind, id: a.id, name: a.name });'),
    'picking one sets it as the subject, and picking it again clears it');
-ok(/send\(subject \? L\(`About the AI Chatbot "\$\{subject\.name\}"/.test(src),
+ok(src.includes('L(`About the AI Chatbot "${subject.name}": ${body}`') && src.includes('L(`About ${what} "${subject.name}": ${body}`'),
    'and the name rides in the message itself, so the transcript still says what it was about');
 ok(src.includes('{subjectBar}') && src.split('{subjectBar}').length === 3,
    'the subject stays on screen in both the empty state and the conversation');

@@ -434,8 +434,8 @@ record with the response would undo whatever was typed while it was in flight.
 
 ## Assistant conversations
 
-The platform assistant is also a floating chat, reachable by the ✨ button in the corner of
-every screen but Home. Every turn of every assistant — platform, tool and skill — is saved to
+The platform assistant is also a chat beside the page, opened by the ✨ Assistant button in the
+bar across the top of every screen but Home (or from the ⌘K search, with a question). Every turn of every assistant — platform, tool and skill — is saved to
 `assistant_sessions` (migration `012`) through `PUT /api/assistant-sessions`. A row in that list clamps its title to two lines, and the clamp is on a span
 inside the button rather than on the button: a button cannot be a
 `-webkit-box`, so the engine drops the clamp silently. The row also sets

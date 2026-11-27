@@ -141,7 +141,7 @@ const homeBack = render('HomeChatView with agents', React.createElement(probe.Ho
   onAgentsChanged: async () => {}, language: 'en',
   onOpenAgent() {}, onTestAgent() {}, onSaved() {}, newChatNonce: 0,
 }));
-if (homeBack && !homeBack.includes('Build a new AI Chatbot, change one you have')) {
+if (homeBack && !homeBack.includes('Build an AI Chatbot, an automation, an app or a table')) {
   console.log('✗ a returning account gets the wrong subtitle'); failed++;
 }
 
@@ -149,7 +149,7 @@ if (homeBack && !homeBack.includes('Build a new AI Chatbot, change one you have'
    account has: both prompts must carry both branches. */
 for (const [label, first] of [['a new account', true], ['an account with agents', false]]) {
   const extra = probe.homeSystemExtra(first, 'en');
-  for (const needle of ['A NEW AI CHATBOT is wanted', 'ANYTHING ELSE', 'Do NOT interview']) {
+  for (const needle of ['SOMETHING NEW is wanted', 'An AUTOMATION', 'A TABLE', 'ANYTHING ELSE', 'Do NOT interview']) {
     if (!extra.includes(needle)) { console.log(`✗ the home prompt for ${label} is missing: ${needle}`); failed++; }
   }
 }
@@ -236,12 +236,14 @@ for (const [msgs, want] of cases) {
 }
 console.log('✓ a conversation is named after what the user actually asked');
 
-/* The eyebrow's letter-spaced mono is an English shape. */
+/* The eyebrow is the interface's own sans in either language: no upper-cased,
+   letter-spaced mono, which Hebrew could not take and English read as machine output. */
 const ebEn = render('Eyebrow in English', React.createElement(probe.Eyebrow, {}, 'Runtime'));
 const ebHe = render('Eyebrow in Hebrew', React.createElement(probe.Eyebrow, {}, 'שיחות'));
-if (!/letter-spacing/.test(ebEn)) { console.log('✗ the English eyebrow lost its letter-spacing'); failed++; }
-if (/letter-spacing/.test(ebHe)) { console.log('✗ a Hebrew eyebrow is still letter-spaced'); failed++; }
-else console.log('✓ a Hebrew eyebrow drops the English letter-spacing');
+for (const [lang, eb] of [['English', ebEn], ['Hebrew', ebHe]]) {
+  if (/letter-spacing|text-transform|Mono/.test(eb || '')) { console.log(`✗ the ${lang} eyebrow is still a letter-spaced, upper-cased mono`); failed++; }
+}
+console.log('✓ an eyebrow is plain sans in English and Hebrew');
 
 /* The suggested-answer buttons only exist if the marker line is parsed off. */
 const parsed = probe.splitOptions('באיזו שפה הוא מדבר?\n::options:: עברית | אנגלית | שתיהן');
@@ -302,8 +304,10 @@ const cardFor = (access) => render(`AgentCard (${access})`, React.createElement(
   onEditWithAi: access === 'edit' ? () => {} : undefined }));
 const viewCard = cardFor('view');
 const editCard = cardFor('edit');
-if (viewCard && (viewCard.includes('title="Delete"') || !viewCard.includes('View only'))) { console.log('✗ a view-only card still offers Delete, or does not say View only'); failed++; }
-if (editCard && !editCard.includes('title="Delete"')) { console.log('✗ an editable card lost its Delete'); failed++; }
+/* Its rarer actions are in the card's ⋯ menu, which names them in data-actions. */
+const actionsOf = (html) => ((html || '').match(/data-actions="([^"]*)"/) || [, ''])[1].split('|');
+if (viewCard && (actionsOf(viewCard).some(a => /Delete|Duplicate|Edit with AI/.test(a)) || !viewCard.includes('View only'))) { console.log('✗ a view-only card still offers Delete, Duplicate or Edit with AI, or does not say View only'); failed++; }
+if (editCard && !actionsOf(editCard).includes('Delete')) { console.log('✗ an editable card lost its Delete'); failed++; }
 
 /* ── a screen that throws is contained, not the whole app ── */
 const Boom = () => { throw new Error('boom'); };

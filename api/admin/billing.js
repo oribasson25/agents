@@ -89,13 +89,14 @@ export default async function handler(req, res) {
           return res.json(await view());
         }
         if (has('models')) {
-          if (!Array.isArray(b.models) || b.models.length > 200) {
-            return res.status(400).json({ error: 'models must be a list of OpenRouter model ids.' });
+          /* Up to 1000, so "Select all" in the picker fits OpenRouter's whole catalog. */
+          if (!Array.isArray(b.models) || b.models.length > 1000) {
+            return res.status(400).json({ error: 'models must be a list of at most 1000 OpenRouter model ids.' });
           }
           const ids = [...new Set(b.models.map((m) => String(m || '').trim()).filter(Boolean))];
+          const known = await openRouterModels().then((list) => new Set(list.map((m) => m.id))).catch(() => null);
           for (const id of ids) {
-            const bad = await unknownModel(id);
-            if (bad) return res.status(400).json({ error: bad });
+            if (id.length > 200 || (known && !known.has(id))) return res.status(400).json({ error: `OpenRouter has no model "${id.slice(0, 200)}".` });
           }
           await sql`
             insert into org_billing (org_id, allowed_models, updated_at) values (${orgId}, ${ids}, now())
