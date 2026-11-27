@@ -372,10 +372,42 @@ floating bubble — which is hidden on the home screen, since the screen is alre
 
 ## Phones
 
-An open keyboard shrinks the visual viewport but leaves `100dvh` alone, so a
-shell sized in `dvh` keeps its composer under the keys. `useViewportHeight`
-writes `window.visualViewport.height` into `--app-h`, and the shell, the test
-drawer and the sheets are sized by it.
+A phone is anything matching `MOBILE_QUERY` — under 768px wide, or a touch
+screen held sideways and under 500px tall — and the stylesheet's phone block
+uses the same query.
+
+**The keyboard.** On iOS an open keyboard shrinks the visual viewport and leaves
+the layout viewport, `100dvh` and every `position: fixed` box where they were,
+so anything sized or pinned to the screen ends up under the keys.
+`useViewportHeight` writes `visualViewport.height` into `--app-h` and its
+offset into `--vv-top`, and `.m-app` is pinned to exactly that rectangle. The
+shell also carries `transform: translateZ(0)`, which makes it the box every
+`position: fixed` inside it is laid out against — so a dialog, a sheet or a
+drawer is centred in, and capped by, what can be seen. Things that would
+otherwise render beside the shell (the delete confirmation, the first-run
+wizard, the language screen) are passed in as its children for that reason,
+and the sign-in and set-a-password screens sit in a `PhoneFrame` that does the
+same. While a text field has focus the root carries `data-typing`: the tab bar
+steps aside, a focused textarea is capped to the room above the keys so it
+scrolls inside itself, and the field is scrolled to the middle of what is left
+whenever the keyboard opens, resizes, or focus moves under it. Android gets
+`interactive-widget=resizes-content`, which shrinks the layout viewport too.
+
+**Dialogs** mark their backdrop `.m-scrim` and their panel `.m-dialog`; on a
+phone that makes them a sheet from the bottom, full width, sitting on the
+keyboard and scrolling inside itself. A new dialog needs both classes.
+
+**Depth.** A screen opened inside a tab (an automation, an app, a table) calls
+`useMobilePage({ title, onBack })`: the top bar shows its name, back returns
+to its list rather than Home, the tab bar steps aside, and the screen drops the
+header the desktop draws for it. Outside the phone shell the hook does nothing.
+
+**Automations** are a list of steps on a phone (`AutoStepList`, the canvas's
+boxes in the order a run reaches them, each with where it leads and a ＋ per
+port), with the canvas one tap away; the canvas pinch-zooms. A step opens over
+the whole screen. **Code** on a phone is a plain textarea (`PhoneCodeArea`):
+Monaco on iOS loses the caret and lets autocorrect rewrite keywords. Tables
+marked `.m-cards` become a card per row, each cell labelled from `data-label`.
 
 The whole app is one unhashed HTML file, so `vercel.json` sends it with
 `max-age=0, must-revalidate`. Without that a phone can go on serving an old
@@ -385,10 +417,10 @@ shipped.
 The phone shell is a separate React branch (`MobileApp`), and two desktop leaves reach into it
 where their proportions do not survive the trip. The test chat (`ChatTestDrawer fullScreen`)
 re-cuts its header, padding and composer, because the phone drops the app's 80% zoom and an
-iOS-forced 16px field beside a rectangular button comes out squashed. In the agent editor, a
-skill or a tool opened inside a tab reports `onDetail`, and the 94px rail and the agent header
-step aside so Monaco — minimap off, wrapping on — gets the whole screen instead of the ~270px
-left beside them.
+iOS-forced 16px field beside a rectangular button comes out squashed. The agent editor's
+sections are a row of tabs that scrolls sideways, so what is in them gets the whole width; a
+skill or a tool opened inside a tab reports `onDetail`, and the tabs and the agent header step
+aside so it gets the whole screen.
 
 ## Drafts
 

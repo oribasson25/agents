@@ -15,7 +15,7 @@ const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathn
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
 
 /* Hand the probe the components it wants to render. */
-const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab'];
+const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -336,6 +336,31 @@ const evil = { id: 'a"b/../x', name: 'Shop --><script>alert(1)</script><!--', sk
 const exported = render('ExportTab (hostile name)', React.createElement(probe.ExportTab, { agent: evil }));
 if (exported && (exported.includes('a&quot;b/../x') || !exported.includes('/api/widget/a%22b%2F..%2Fx?'))) { console.log('✗ the embed code carries the id unencoded'); failed++; }
 if (!probe.apWidgetTag('a"b').includes('a%22b')) { console.log('✗ the wizard embed tag does not encode the id'); failed++; }
+
+/* ── a phone: an automation as a list of steps, in the order a run reaches them ── */
+const flow = {
+  name: 'T', trigger: { type: 'webhook', config: { respond: 'wait' }, position: { x: 0, y: 0 } },
+  steps: [
+    { id: 'hot', type: 'if', name: 'Hot?', config: { conditions: [] }, position: { x: 0, y: 200 } },
+    { id: 'score', type: 'code', name: 'Score it', config: { code: 'def run(**i):\n    return {}\n' }, position: { x: 0, y: 100 } },
+    { id: 'yes', type: 'set', name: 'Hot lead', config: { fields: [] }, position: { x: 0, y: 300 } },
+    { id: 'orphan', type: 'set', name: 'Left over', config: { fields: [] }, position: { x: 0, y: 400 } },
+  ],
+  edges: [{ from: 'trigger', to: 'score' }, { from: 'score', to: 'hot' }, { from: 'hot', to: 'yes', port: 'yes' }],
+};
+const list = render('AutoStepList', React.createElement(probe.AutoStepList, { def: flow, others: [], selected: null, onSelect() {}, marks: {}, readOnly: false, onAskStep() {} }));
+const at = (t) => list.indexOf(t);
+if (list && !(at('Score it') < at('Hot?') && at('Hot?') < at('Hot lead'))) { console.log('✗ the step list is not in the order a run reaches the steps'); failed++; }
+if (list && !(at('Not connected') > -1 && at('Not connected') < at('Left over'))) { console.log('✗ a step nothing reaches is not set apart'); failed++; }
+if (list && (list.match(/data-auto-row=/g) || []).length !== 5) { console.log('✗ the step list does not show the trigger and every step once'); failed++; }
+const readOnlyList = render('AutoStepList (view only)', React.createElement(probe.AutoStepList, { def: flow, others: [], selected: null, onSelect() {}, marks: {}, readOnly: true, onAskStep() {} }));
+if (readOnlyList && readOnlyList.includes('aria-label="Add a step here"')) { console.log('✗ a view-only step list offers to add steps'); failed++; }
+
+/* ── a phone: code is a plain text box, with nothing to rewrite what is typed ── */
+const phoneCode = render('PhoneCodeArea', React.createElement(probe.PhoneCodeArea, { value: 'def run():\n    pass', onChange() {} }));
+for (const attr of [/spellcheck="false"/i, /autocapitalize="off"/i, /autocorrect="off"/i, /data-phone-code/]) {
+  if (phoneCode && !attr.test(phoneCode)) { console.log(`✗ the phone code box is missing ${attr}`); failed++; }
+}
 
 console.log(`\n${failed ? `${failed} FAILURE(S)` : 'all green'}`);
 process.exit(failed ? 1 : 0);
