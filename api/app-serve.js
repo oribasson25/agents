@@ -51,6 +51,8 @@ function sdk(boot) {
   return `<script>(function(){
 var B=${JSON.stringify(boot).replace(/</g, '\\u003c')};
 function call(op,body){
+  if(B.thumb&&!/^(agent\\.info|table\\.info|table\\.rows)$/.test(op))
+    return Promise.reject(new Error('Not run in the Apps list thumbnail'));
   return fetch(B.api,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(Object.assign({app:B.id,token:B.token,op:op},body||{}))})
   .then(function(r){return r.json().catch(function(){return {error:'HTTP '+r.status}})
@@ -58,7 +60,7 @@ function call(op,body){
 }
 function sid(){return 'app-'+B.id.slice(0,8)+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,10)}
 window.legs={
-  app:{id:B.id,slug:B.slug,name:B.name},
+  app:{id:B.id,slug:B.slug,name:B.name},thumbnail:!!B.thumb,
   agents:B.agents,tables:B.tables,automations:B.automations||[],
   ai:function(q){
     var o=typeof q==='string'?{prompt:q}:(q||{});
@@ -123,6 +125,11 @@ export default async function handler(req, res) {
   /* What the browser asked for, to redirect relative to: not this function's own URL. */
   const asked = parseAppPath(url.pathname) ? url.pathname : `/a/${rest}`;
   if (!parsed) return page(res, 404, 'No such app', 'Check the address.');
+  /* ?thumb=1 is the live thumbnail on the Apps list. Its handle only reads,
+     so opening the list never spends on a model or writes to a Table. A
+     courtesy to whoever looks at the list, not a boundary: the page could call
+     the API itself, and the app's own link would let it. */
+  const thumb = String(q.thumb ?? url.searchParams.get('thumb') ?? '') === '1';
 
   let found;
   try { found = await loadAppMetaBySlug(parsed.slug); }
@@ -156,7 +163,7 @@ export default async function handler(req, res) {
      handle injected into it), so it is the ETag: a browser asking again gets
      a 304 without the file being read at all. */
   const etag = `"${crypto.createHash('sha1')
-    .update(`${found.versionId || ''}|${found.updatedAt ? new Date(found.updatedAt).getTime() : ''}|${app.access || ''}|${askedPath}`)
+    .update(`${found.versionId || ''}|${found.updatedAt ? new Date(found.updatedAt).getTime() : ''}|${app.access || ''}|${askedPath}|${thumb ? 'thumb' : ''}`)
     .digest('base64url').slice(0, 27)}"`;
   const commonHeaders = () => {
     res.setHeader('Content-Security-Policy', SANDBOX);
@@ -194,7 +201,7 @@ export default async function handler(req, res) {
       agents: Object.keys(app.agents || {}).filter(k => linkId(app.agents[k])),
       tables: Object.keys(app.tables || {}).filter(k => linkId(app.tables[k])),
       automations: Object.keys(app.automations || {}).filter(k => linkId(app.automations[k])),
-      ai: !!aiOf(app.ai),
+      ai: !!aiOf(app.ai), thumb,
     });
   }
 

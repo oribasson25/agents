@@ -9,7 +9,8 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      return res.json(await listApps(user));
+      /* With its address, so the list can show each app as it looks. */
+      return res.json((await listApps(user)).map(a => ({ ...a, url: appUrl(a, user) })));
     }
     if (req.method === 'POST') {
       if (!canCreate(await member(user))) {

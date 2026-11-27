@@ -157,6 +157,12 @@ prices (OpenRouter's × the markup) for the pickers.
 `legs.ai(prompt | { system, prompt, messages, json, maxTokens })` lets an app call a model directly
 (`op: 'ai'` in `api/app-run.js`), only when its `app.json` has `"ai"`; it is charged to the app.
 
+The Apps list shows each app as a live thumbnail: `GET /api/apps` carries each app's `url`, and the
+card frames it with `?thumb=1` (sandboxed to scripts alone, pointer events off). With that flag
+`api/app-serve.js` sets `legs.thumbnail` and the handle refuses every op but `agent.info`,
+`table.info` and `table.rows`, so opening the list spends nothing and writes nothing. This is a
+courtesy in the handle, not a boundary on `/api/app-run`.
+
 `usage_limits` holds the organization admin's monthly caps, in charged USD, on an item (`agent`,
 `app`, `automation`, `number`) or a `member`. `gate()` in `api/_llm.js` reads the balance and both
 caps in one query before each call and refuses with `ITEM_LIMIT` (strangers get the stop message)

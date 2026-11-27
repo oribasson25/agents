@@ -10,6 +10,7 @@
  */
 import crypto from 'crypto';
 import fs from 'fs';
+import vm from 'vm';
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 
 process.env.JWT_SECRET = 'probe-secret';
@@ -262,6 +263,11 @@ check('creating an app gives it an address and a starter page',
 const APP = made.payload.id;
 check('it starts private', made.payload.access === 'private' && /\/a\/leads-desk\/~/.test(made.payload.url));
 check('the list does not carry the files', !(await call(appsHandler, 'GET', {})).payload[0].files);
+{
+  const listed = (await call(appsHandler, 'GET', {})).payload.find(a => a.id === APP);
+  check('the list carries the address its thumbnail opens, with a link for a private app',
+        /^\/a\/leads-desk\/~[^/]+\/$/.test(listed?.url || ''), JSON.stringify(listed?.url));
+}
 check('a second app by the same name gets its own address',
       (await call(appsHandler, 'POST', {}, { name: 'Leads desk' }, session)).payload.slug !== 'leads-desk');
 
@@ -365,6 +371,37 @@ check('the page is sandboxed away from the platform',
 check('the page gets the legs handle ahead of its own scripts',
       opened.body.indexOf('window.legs=') > 0 && opened.body.indexOf('window.legs=') < opened.body.indexOf('src="app.js"'));
 check('and the handle knows what the app links', /"agents":\["support"\]/.test(opened.body) && /"tables":\["leads"\]/.test(opened.body));
+{
+  const thumb = await get(`/a/leads-desk/~${tok}/?thumb=1`);
+  check('opened as a thumbnail, the handle says so', thumb.statusCode === 200 && /"thumb":true/.test(thumb.body) && /"thumb":false/.test(opened.body));
+  check('and has its own ETag', !!thumb.headers.etag && thumb.headers.etag !== opened.headers.etag);
+  check('the rewrite form passes the thumbnail flag along',
+        /"thumb":true/.test((await call(serve, 'GET', { p: `leads-desk/~${tok}/`, thumb: '1' }, null, '',
+          { url: `/api/app-serve?p=${encodeURIComponent(`leads-desk/~${tok}/`)}&thumb=1` })).body));
+
+  /* Run the injected handle: as a thumbnail it reads and refuses the rest, before any request. */
+  const handle = (body) => {
+    const sent = [];
+    const ctx = { fetch: (u, o) => { sent.push(JSON.parse(o.body).op); return Promise.resolve({ ok: true, json: () => Promise.resolve({}) }); } };
+    ctx.window = ctx;
+    vm.runInNewContext(body.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
+    return { legs: ctx.legs, sent };
+  };
+  const t = handle(thumb.body);
+  const outcome = (p) => p.then(() => 'ran', () => 'refused');
+  const results = await Promise.all([
+    outcome(t.legs.agent('support').info()), outcome(t.legs.table('leads').rows()), outcome(t.legs.table('leads').info()),
+    outcome(t.legs.agent('support').send('hi')), outcome(t.legs.agent('support').chat().send('hi')),
+    outcome(t.legs.table('leads').add({ a: 1 })), outcome(t.legs.table('leads').update('r', {})), outcome(t.legs.table('leads').remove('r')),
+    outcome(t.legs.automation('x').run({})), outcome(t.legs.ai('hi')),
+  ]);
+  check('a thumbnail reads but sends, writes, runs and asks a model nothing',
+        t.legs.thumbnail === true && results.join() === 'ran,ran,ran,refused,refused,refused,refused,refused,refused,refused' &&
+        t.sent.join() === 'agent.info,table.rows,table.info', `${results} / ${t.sent}`);
+  const normal = handle(opened.body);
+  await Promise.all([normal.legs.agent('support').send('hi'), normal.legs.table('leads').add({ a: 1 }), normal.legs.ai('hi')]);
+  check('opened normally, nothing is held back', normal.legs.thumbnail === false && normal.sent.join() === 'agent.send,table.add,ai', String(normal.sent));
+}
 const js = await get(`/a/leads-desk/~${tok}/app.js`);
 check('its other files are served with their type', js.statusCode === 200 && /text\/javascript/.test(js.headers['content-type']) && !js.body.includes('window.legs='));
 check('a folder address without the slash is sent to the folder', (await get(`/a/leads-desk/~${tok}`)).headers.location === `/a/leads-desk/~${tok}/`);

@@ -21,7 +21,7 @@
      * on every change (every streamed chat token) while no Tailwind class was
      * used anywhere; this is its Preflight, verbatim, and nothing else.
      */
-    *,::before,::after{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}
+    *,::before,::after{box-sizing:border-box;border-width:0;border-style:solid;border-color:var(--line)}
     ::before,::after{--tw-content:''}
     html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}
     body{margin:0;line-height:inherit}
@@ -60,8 +60,14 @@
     img,video{max-width:100%;height:auto}
     [hidden]:where(:not([hidden="until-found"])){display:none}
 
-    /* One palette. The interface is light; there is no theme to choose. */
+    /*
+     * Two palettes, one set of names. Light is the default; Settings ›
+     * Appearance can pick dark, or follow the device. The script at the top of
+     * <head> sets data-theme on <html> before anything paints, so a dark page
+     * never flashes white on load.
+     */
     :root {
+      color-scheme: light;
       --bg-app: #f2f4f8;
       --bg-sidebar: #e8ecf2;
       --bg-card: #ffffff;
@@ -94,7 +100,78 @@
       --r-xl: 20px;
       --shadow: 0 4px 24px rgba(15,23,42,0.06);
       --shadow-lg: 0 8px 40px rgba(15,23,42,0.10);
+      /* Colours that used to be written inline, named so dark can change them. */
+      --line: #e5e7eb;                       /* a border nobody gave a colour */
+      --scrim: rgba(13,15,20,0.42);          /* behind a dialog */
+      --glass: rgba(255,255,255,0.6);        /* a see-through card over a tint */
+      --terminal: #0d0f14;                   /* a code snippet's dark plate, in both themes */
+      --graph-line: #aab3c5;                 /* an idle edge on the automation canvas */
+      --grid-dot: rgba(138,151,176,0.35);    /* the canvas's dot grid */
+      --watermark: 0.045;
     }
+
+    /*
+     * Dark is its own palette, not the light one turned over:
+     *  - Surfaces rise in lightness the way light ones fall: the sidebar is the
+     *    deepest, then the page, panels, cards, and menus over them. Never pure
+     *    black, and the text is never pure white, so nothing glares.
+     *  - The greys keep the light theme's cool, slightly blue cast, which is
+     *    what lets the amber read as the brand rather than as a warning.
+     *  - The status colours are lifted and softened (a light theme's deep green
+     *    and red go muddy on charcoal), and their tints are a little stronger.
+     *  - Shadows get deeper, and a dialog's backdrop darker, because a soft
+     *    grey shadow disappears against a dark page.
+     *  - A selection inside a page stays the inverse surface: a light chip.
+     */
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg-app: #0f1116;
+      --bg-sidebar: #0b0d11;
+      --bg-card: #171a21;
+      --bg-panel: #13161c;
+      --bg-input: #1c2029;
+      --bg-hover: #242934;
+      --primary: #EF9F27;
+      --primary-hover: #F5B34D;
+      --primary-dim: rgba(239,159,39,0.13);
+      --primary-glow: rgba(239,159,39,0.24);
+      --success: #3ecf7c;
+      --warning: #f5b84a;
+      --danger: #f47272;
+      --teal: #2fd0bb;
+      --teal-dim: rgba(47,208,187,0.12);
+      --violet: #a597ff;
+      --violet-dim: rgba(165,151,255,0.14);
+      --sel: #e9ebf1;
+      --sel-ink: #0f1116;
+      --text: #e9ebf1;
+      --text-2: #a9b2c4;
+      --text-muted: #7a859b;
+      --border: #272c37;
+      --border-focus: #EF9F27;
+      --shadow: 0 6px 24px rgba(0,0,0,0.34);
+      --shadow-lg: 0 14px 48px rgba(0,0,0,0.55);
+      --line: #272c37;
+      --scrim: rgba(4,5,8,0.66);
+      --glass: rgba(255,255,255,0.03);
+      --terminal: #090b0f;
+      --graph-line: #4a5366;
+      --grid-dot: rgba(138,151,176,0.16);
+      --watermark: 0.03;
+    }
+    /* Placeholder text dimmer than a typed value, and a selection in the brand's amber. */
+    :root[data-theme="dark"] input::placeholder,
+    :root[data-theme="dark"] textarea::placeholder { color: #5d6779; }
+    :root[data-theme="dark"] ::selection { background: rgba(239,159,39,0.32); }
+
+    /* Switching themes cross-fades instead of snapping. A browser with View
+       Transitions does it in one frame; the rest get a short colour transition
+       for the moment of the switch only, so nothing else ever animates. */
+    ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.28s; }
+    :root.theme-switching, :root.theme-switching * {
+      transition: background-color 0.28s ease, border-color 0.28s ease, color 0.28s ease, fill 0.28s ease !important;
+    }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
     /*
      * The whole UI is drawn at 72%, which is where it was found to read best —
@@ -247,7 +324,7 @@
     }
 
     .bg-logo-watermark {
-      opacity: 0.045;
+      opacity: var(--watermark);
     }
 
     /* ── right-to-left text in a left-to-right layout ──
@@ -6586,6 +6663,7 @@ await leads.add({ name: 'Dana' });
 await leads.update(rowId, { status: 'won' });
 await leads.remove(rowId);`}</Block>
           <P>A table can be linked <strong>read-only</strong>, and then the app can list its rows and nothing else.</P>
+          <P>The <strong>Apps</strong> list shows each app as a live thumbnail. There the page runs with <Code>legs.thumbnail</Code> set to <Code>true</Code> and can only read: <Code>info()</Code> and <Code>rows()</Code> work, while sending to a chatbot, writing to a table, running an automation and <Code>legs.ai()</Code> are refused, so looking at the list never costs anything or changes data.</P>
 
           <H3>Asking a model directly</H3>
           <P>Switch on <strong>AI</strong> in the app&rsquo;s Links (or put <Code>"ai": true</Code> in <Code>app.json</Code>) and the page can ask a model with no chatbot around it. It runs on the model chosen there, from the organization&rsquo;s list, or on the organization&rsquo;s default.</P>
@@ -9879,6 +9957,64 @@ npm run migrate            # run it`}</Block>
       : <Chip tone="neutral">{L('Private', 'פרטי')}</Chip>;
   }
 
+  /* The screen an app's thumbnail is laid out on before it is scaled into its card. */
+  const THUMB_W = 1280, THUMB_H = 800;
+
+  /**
+   * A live, scaled-down look at an app for its card on the list. The page runs
+   * as it does when opened, but with scripts alone (no forms, dialogs or
+   * popups), out of reach of the pointer, and with ?thumb=1 so its handle only
+   * reads. It starts loading only when the card comes near the screen.
+   */
+  function AppThumb({ app }) {
+    const box = useRef(null);
+    const [scale, setScale] = useState(0);
+    const [near, setNear] = useState(false);
+    const [loaded, setLoaded] = useState(false);
+
+    useEffect(() => {
+      const el = box.current;
+      if (!el) return undefined;
+      const fit = () => setScale(el.clientWidth / THUMB_W);
+      fit();
+      const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
+      if (ro) ro.observe(el);
+      let io = null;
+      if (typeof IntersectionObserver !== 'function') setNear(true);
+      else {
+        io = new IntersectionObserver(entries => {
+          if (entries.some(e => e.isIntersecting)) { setNear(true); io.disconnect(); }
+        }, { rootMargin: '200px' });
+        io.observe(el);
+      }
+      return () => { if (ro) ro.disconnect(); if (io) io.disconnect(); };
+    }, []);
+
+    const src = app.url ? `${app.url}${app.url.includes('?') ? '&' : '?'}thumb=1` : null;
+    return (
+      <div ref={box} aria-hidden="true" style={{
+        position: 'relative', width: '100%', aspectRatio: `${THUMB_W} / ${THUMB_H}`, overflow: 'hidden',
+        background: '#fff', borderBottom: '1px solid var(--border)', flexShrink: 0,
+      }}>
+        {!loaded && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        background: 'var(--bg-panel)', color: 'var(--text-muted)' }}>
+            {Icons.apps}
+          </div>
+        )}
+        {near && src && scale > 0 && (
+          <iframe src={src} title={app.name} tabIndex={-1} scrolling="no"
+            sandbox="allow-scripts" onLoad={() => setLoaded(true)}
+            style={{
+              position: 'absolute', top: 0, left: 0, width: THUMB_W, height: THUMB_H, border: 0,
+              transform: `scale(${scale})`, transformOrigin: '0 0', pointerEvents: 'none',
+              opacity: loaded ? 1 : 0, transition: 'opacity .25s ease',
+            }} />
+        )}
+      </div>
+    );
+  }
+
   /**
    * Apps: small web interfaces the account hosts on the platform. The list,
    * and behind each card the workspace where one is previewed, edited, linked
@@ -9934,10 +10070,12 @@ npm run migrate            # run it`}</Block>
             {apps.map(a => (
               <div key={a.id} onClick={() => setOpenId(a.id)} style={{
                 background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)',
-                padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, cursor: 'pointer',
+                display: 'flex', flexDirection: 'column', cursor: 'pointer', overflow: 'hidden',
               }}
                 onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(239,159,39,0.35)'; e.currentTarget.style.boxShadow = 'var(--shadow)'; }}
                 onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.boxShadow = 'none'; }}>
+                <AppThumb app={a} />
+                <div style={{ padding: '14px 18px 16px', display: 'flex', flexDirection: 'column', gap: 12, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                   <div style={{ width: 34, height: 34, borderRadius: 10, flexShrink: 0, background: 'var(--primary-dim)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     {Icons.apps}
@@ -9951,11 +10089,12 @@ npm run migrate            # run it`}</Block>
                 {a.description && (
                   <div dir="auto" style={{ fontSize: 12, color: 'var(--text-2)', lineHeight: 1.6 }}>{a.description}</div>
                 )}
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 11, fontSize: 11.5, color: 'var(--text-muted)', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 11, marginTop: 'auto', fontSize: 11.5, color: 'var(--text-muted)', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
                   <span>{a.fileCount} {L('files', 'קבצים')}</span>
                   <span>{a.versions} {L('versions', 'גרסאות')}</span>
                   <span>{Object.keys(a.agents || {}).length} AI Chatbots</span>
                   <span>{Object.keys(a.tables || {}).length} Tables</span>
+                </div>
                 </div>
               </div>
             ))}

@@ -276,6 +276,7 @@ Every page gets a global \`legs\`:
 \`\`\`js
 legs.app                                  // { id, slug, name }
 legs.agents, legs.tables                  // the names linked in app.json
+legs.thumbnail                            // true in the Apps list thumbnail, where only info() and rows() work
 
 const { name, openingMessage } = await legs.agent('support').info();
 const chat = legs.agent('support').chat();
