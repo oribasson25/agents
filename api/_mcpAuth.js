@@ -51,7 +51,8 @@ function sameText(a, b) {
  */
 export function originOf(req) {
   const h = (req && req.headers) || {};
-  const host = String(h['x-forwarded-host'] || h.host || '').split(',')[0].trim();
+  /* Host alone: on Vercel it is the domain that routed the request. */
+  const host = String(h.host || '').split(',')[0].trim();
   const proto = String(h['x-forwarded-proto'] || 'https').split(',')[0].trim() === 'http' ? 'http' : 'https';
   return `${proto}://${host}`;
 }

@@ -21,6 +21,7 @@ import { SERVER_INSTRUCTIONS, GUIDES } from './_mcpGuide.js';
 
 export const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: '8legs', title: '8Legs', version: '1.0.0' };
+const MAX_BATCH = 20;
 
 const RESOURCES = Object.entries(GUIDES).map(([topic, g]) => ({
   uri: `8legs://guide/${topic}`,
@@ -80,6 +81,8 @@ export default async function handler(req, res) {
   if (!messages.length || messages.some(m => !m || typeof m !== 'object')) {
     return res.status(400).json(rpcError(null, -32600, 'Invalid Request'));
   }
+  /* One function run answers the whole batch, inside its time limit. */
+  if (messages.length > MAX_BATCH) return res.status(400).json(rpcError(null, -32600, `At most ${MAX_BATCH} messages in one batch.`));
 
   const ctx = toolContext({ api: platformApi({ userId: caller.userId, req }), user: { userId: caller.userId, username: caller.username, viaToken: true }, req });
   const answers = [];
