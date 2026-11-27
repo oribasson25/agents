@@ -250,7 +250,7 @@ button { padding: 10px 16px; border-radius: 10px; border: 0; background: #ef9f27
   };
 }
 
-const AGENTS_MD = `# 8Legs app
+export const AGENTS_MD = `# 8Legs app
 
 This folder is one app on [8legs.world](https://www.8legs.world): a small web
 interface the platform hosts. Edit the files, then \`8legs push\` (or

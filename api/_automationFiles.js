@@ -154,7 +154,7 @@ export function filesToAutomation(files, existing = {}) {
   return { automation, errors: [] };
 }
 
-const AGENTS_MD = `# 8Legs automation
+export const AGENTS_MD = `# 8Legs automation
 
 This folder is one automation on [8legs.world](https://www.8legs.world): a
 trigger, then steps that run in order. Edit the files, then \`8legs push\`.

@@ -858,6 +858,71 @@ Documents are indexed with Postgres's `simple` tokenizer, so Hebrew, Arabic and 
 and matching is case-insensitive — but there is no stemming: "car" and "cars" are different
 terms. Split long documents by topic and write them in the language users will ask in.
 
+## MCP: connecting an outside AI
+
+8Legs is an MCP server at `https://www.8legs.world/mcp`, so Claude (web, desktop, phone, Claude
+Code), ChatGPT, Cursor or any MCP client can work in an account as the person who connected it:
+build and change AI Chatbots, Tables, Automations and Apps, test them, and read conversations,
+errors and usage. **Settings → Connect an AI** gives the address and the steps per client; the
+Documentation tab has a section for people.
+
+```
+api/mcp.js            the endpoint: JSON-RPC over Streamable HTTP, stateless
+api/_mcpTools.js      the tools (48), each a thin translation onto an endpoint
+api/_mcpDispatch.js   runs the platform's own endpoint handlers in-process, as the person
+api/_mcpGuide.js      the instructions sent on connect, and the guides (also MCP resources)
+api/_mcpAuth.js       who is calling; OAuth clients, codes, grants
+api/oauth/[step].js   discovery documents, registration, the approval page, token, revoke
+```
+
+**Stateless.** A client POSTs JSON-RPC and gets JSON back; there is no session id and no event
+stream (GET answers 405, which the protocol reads as "no stream"), so any function instance can
+answer any request. Nothing is pushed to a client, so nothing is lost by that.
+
+**The endpoints decide, not the tools.** Each tool finds things by name or id and calls the same
+handler the browser calls — `api/_mcpDispatch.js` imports them and runs them with a session token
+minted for the person, valid five minutes and never sent anywhere. So organization roles, grants,
+read-only redaction, drafts, validation and the one-number-per-chatbot rule all hold exactly as
+in the browser, and a rule added to an endpoint later binds the MCP server the day it ships. The
+dispatcher's route table is the whole of what is reachable: no tokens, no password, no Admin.
+Two tools go under the endpoints on purpose: `test_chatbot` runs a turn with `runAgentTurn`
+(there is no endpoint for a server-side test turn; it is saved as a test conversation through
+`/api/chat-sessions`), and `get_app` reads files through `loadApp` because the files endpoint
+makes a GitHub repository on first read.
+
+**What reaches the model.** A chatbot's tool secrets and WhatsApp credentials are never returned
+(`update_chatbot` patches onto the stored record, so they are kept without being seen). What
+visitors, table rows, crawled pages, tool output and error logs said comes back inside
+`<untrusted_data>`, as the platform assistant already does. Tool annotations mark what reads,
+what writes, what destroys and what reaches the outside world, so a client can ask first.
+
+**Signing in.** Two credentials reach `/mcp`, both rows in `api_tokens` (migration `040`):
+
+- `8legs_pat_…` — a personal access token from Settings, sent as a header. Claude Code, Cursor,
+  VS Code. Full access, like the CLI.
+- `8legs_mcp_…` — OAuth 2.1, for clients that sign in on their own (claude.ai, Claude Desktop,
+  ChatGPT, Claude Code's Authenticate). The client finds the server through
+  `/.well-known/oauth-protected-resource/mcp` (named in the 401's `WWW-Authenticate`) and
+  `/.well-known/oauth-authorization-server`, registers itself (`/oauth/register`, RFC 7591), and
+  sends the person to `/oauth/authorize` — a page that names the client and where it sends them
+  back, takes their username and password through the login screen's own brakes
+  (`api/_login.js`), and lets them choose **Read and change** or **Read only**. PKCE S256 is
+  required; a code lives five minutes and is burned on first use; redirects must be registered
+  exactly (https, an app's own scheme, or http to loopback on any port). The grant is one
+  `api_tokens` row (`kind = 'oauth'`): the access token lasts a day and both it and the refresh
+  token rotate in place on each refresh; the refresh token lapses after 90 days unused.
+  `/oauth/revoke` (RFC 7009) ends it.
+
+An OAuth token works only at `/mcp`: its prefix is not `8legs_pat_`, so the CLI endpoints'
+`checkAuthOrToken` never takes it. A read-only grant is offered only the read-only tools and is
+refused the others. Connected AIs are listed in Settings → Access tokens (`/api/tokens` returns
+`kind` and `scope`), marked as such, with **Disconnect**; a password change or reset revokes them
+with every other token.
+
+Apply `040` **before** deploying the code: `/api/tokens` and `/mcp` read its columns.
+`npm run probe:mcp` covers the protocol, the catalogue, the access rules through the real
+endpoints, and the OAuth flow end to end.
+
 ## Agents as code
 
 An agent can be edited in an editor instead of the browser. `npx @8legs/cli

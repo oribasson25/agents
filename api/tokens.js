@@ -3,7 +3,8 @@ import { sql } from './_db.js';
 import { requireSession, createToken } from './_auth.js';
 
 /**
- * Personal access tokens for the CLI.
+ * Personal access tokens for the CLI and MCP clients, and the AIs connected
+ * over OAuth, which are rows here too and are revoked the same way.
  *
  * Only a JWT reaches this endpoint — a token cannot mint another token, so a
  * leaked one cannot extend its own life or outlive a revocation. A token ends
@@ -19,10 +20,13 @@ export default async function handler(req, res) {
   if (!user) return;
 
   if (req.method === 'GET') {
+    /* Personal tokens, and the AIs connected over OAuth (api/_mcpAuth.js) —
+       a grant whose refresh token has run out is gone, not listed. */
     const rows = await sql`
-      select id, name, token_prefix, created_at, last_used_at, expires_at
+      select id, name, token_prefix, created_at, last_used_at, expires_at, kind, scope
       from api_tokens
       where user_id = ${user.userId} and revoked_at is null
+        and (kind <> 'oauth' or refresh_expires_at > now())
       order by created_at desc
     `;
     return res.json(rows);

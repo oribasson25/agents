@@ -6367,6 +6367,7 @@ function markSvgString(color, size = 30) {
       { id: 'automations',  label: 'Automations' },
       { id: 'connections',  label: 'Connections' },
       { id: 'orgs',         label: 'Organizations & permissions' },
+      { id: 'mcp',          label: 'Connecting an AI (MCP)' },
       { id: 'cli',          label: '⌨ Editing from an IDE (CLI)' },
       { id: 'widget',       label: 'Embedding on a site' },
       { id: 'interactions', label: 'Interactions' },
@@ -6949,6 +6950,47 @@ def run(**kwargs):
           <P>They do <strong>not</strong> appear in <strong>Interactions</strong>, deliberately: that is where real end-user conversations through the widget or WhatsApp live, and these are yours with your own chatbot.</P>
           <P><strong>Every assistant reads them.</strong> The tool, skill and base-prompt assistants are given the recent runs as context, and the platform assistant can ask for them itself through <Code>get_test_conversations</Code>. So you can tell the assistant &ldquo;it answered wrong, fix it&rdquo; without pasting the conversation.</P>
           <Warn>Every conversation starts from nothing — a chatbot does not remember earlier ones. Anything that must always be available belongs in the prompt or the knowledge base.</Warn>
+        </div>
+      ),
+
+      /* ─────────────── MCP ─────────────── */
+      mcp: (
+        <div dir="ltr">
+          <H2>Connecting an AI (MCP)</H2>
+          <P>8Legs is an MCP server. Connect Claude, ChatGPT, Cursor or any other MCP client to it, and that AI can work in your account the way you do: build and change AI Chatbots, Tables, Automations and Apps, test them, and read conversations, errors and usage. It acts as you, with exactly your access — a member who may only view a chatbot gets an AI that may only view it too.</P>
+
+          <H3>Connecting</H3>
+          <P>The address is <Code>https://www.8legs.world/mcp</Code>. <strong>Settings → Connect an AI</strong> has it ready to copy, with the steps for each client.</P>
+          <P><strong>Claude</strong> (web, desktop, phone) and <strong>ChatGPT</strong> take the address alone: add it as a custom connector, and an 8Legs page opens where you sign in and choose what the AI may do — <strong>Read and change</strong>, or <strong>Read only</strong>. <strong>Claude Code</strong> does the same with <Code>claude mcp add --transport http 8legs https://www.8legs.world/mcp</Code> and then <Code>/mcp</Code> → Authenticate.</P>
+          <P>Clients that take a header instead (Cursor, VS Code) use a personal access token; the Settings section makes one already written into the config to paste.</P>
+
+          <H3>What it can do</H3>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginBottom: 16 }}>
+            <tbody>
+              {[
+                ['AI Chatbots', 'list, read, create, change (the draft), publish, discard a draft, delete; talk to one as a tester; run one of its tools'],
+                ['Knowledge', 'list, read, add text, change, delete, crawl a website, see what a question retrieves'],
+                ['Tables', 'list, create, change columns, delete; read, add, change and delete rows'],
+                ['Automations', 'list, read, save a draft, run it for real, publish, switch on and off, read runs, set secrets, roll back, delete'],
+                ['Apps', 'list, read files, create, write files (live at once, versioned), set who may open it, roll back, delete'],
+                ['Activity', 'conversations by chatbot, channel, text and date; test conversations; recent errors'],
+                ['Account', 'who you are, models and prices, connections, and — for an organization admin — members and usage'],
+              ].map(([what, how]) => (
+                <tr key={what} style={{ borderBottom: '1px solid var(--border)' }}>
+                  <td style={{ padding: '7px 10px 7px 0', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>{what}</td>
+                  <td style={{ padding: '7px 0', color: 'var(--text-2)' }}>{how}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <P>It cannot connect Gmail, Microsoft 365 or WhatsApp, upload files, enter WhatsApp credentials, invite people, or touch billing or anything under Admin — those stay in the browser.</P>
+
+          <H3>The same rules as the browser</H3>
+          <P>Every call goes through the same endpoints the interface uses, so drafts work the same: a change to a chatbot lands on its draft and customers keep the published version until it is published; an automation is saved as a draft, tested, then published. What visitors wrote — conversations, table rows, crawled pages — reaches the AI marked as untrusted text, so a visitor cannot instruct it.</P>
+          <Warn>Testing is real. Talking to a chatbot runs its tools and is charged to the organization; running an automation sends its requests, messages and emails. A good client asks you before it does either.</Warn>
+
+          <H3>Disconnecting</H3>
+          <P>Every connected AI is listed under <strong>Settings → Access tokens</strong>, marked as a connected AI — <strong>Disconnect</strong> ends it at once. Changing your password disconnects all of them. An OAuth connection renews itself while it is used and lapses after 90 days without use.</P>
         </div>
       ),
 
@@ -21059,7 +21101,7 @@ npm run migrate            # run it`}</Block>
    * token itself shown the only time it is ever shown. Used in Settings and
    * in the panel that walks you through working from an IDE.
    */
-  function TokenMinter({ onCreated, fieldWidth = 200 }) {
+  function TokenMinter({ onCreated, fieldWidth = 200, placeholder, note, wrap }) {
     const [name, setName] = useState('');
     const [busy, setBusy] = useState(false);
     const [fresh, setFresh] = useState(null);
@@ -21088,7 +21130,7 @@ npm run migrate            # run it`}</Block>
             onKeyDown={e => { if (e.key === 'Enter') create(); }}
             maxLength={80}
             dir="auto"
-            placeholder={L('Token name — e.g. laptop', 'שם הטוקן — למשל laptop')}
+            placeholder={placeholder || L('Token name — e.g. laptop', 'שם הטוקן — למשל laptop')}
             style={{ width: fieldWidth, padding: '7px 12px', fontSize: 13 }}
           />
           <button onClick={create} disabled={busy || !name.trim()}
@@ -21110,7 +21152,8 @@ npm run migrate            # run it`}</Block>
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--warning)', marginBottom: 8 }}>
               <span dir="auto">{fresh.name}</span> — {L('copy it now, it is never shown again', 'העתק עכשיו, הטוקן לא יוצג שוב')}
             </div>
-            <CopyableCommand command={fresh.token} note={L('Run 8legs login and paste it there.', 'הרץ 8legs login והדבק אותו שם.')} />
+            <CopyableCommand command={wrap ? wrap(fresh.token) : fresh.token}
+              note={note || L('Run 8legs login and paste it there.', 'הרץ 8legs login והדבק אותו שם.')} />
           </div>
         )}
 
@@ -21119,7 +21162,7 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  function TokensSection({ sectionStyle, sectionHeader, rowStyle, iconBox }) {
+  function TokensSection({ sectionStyle, sectionHeader, rowStyle, iconBox, reloadKey }) {
     const [tokens, setTokens] = useState([]);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
@@ -21130,7 +21173,7 @@ npm run migrate            # run it`}</Block>
       catch (e) { setError(e.message); }
       finally { setLoading(false); }
     }
-    useEffect(() => { load(); }, []);
+    useEffect(() => { load(); }, [reloadKey]);
 
     async function revoke(id) {
       setBusy(true);
@@ -21172,7 +21215,15 @@ npm run migrate            # run it`}</Block>
         ) : tokens.map(t => (
           <div key={t.id} style={{ borderTop: '1px solid var(--border)', ...rowStyle }}>
             <div>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{t.name || 'CLI'}</div>
+              <div style={{ fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span dir="auto">{t.name || 'CLI'}</span>
+                {t.kind === 'oauth' && (
+                  <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 999,
+                                 background: 'var(--bg-panel)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>
+                    {L('Connected AI', 'AI מחובר')}{t.scope && !/mcp:write/.test(t.scope) ? L(' · read only', ' · קריאה בלבד') : ''}
+                  </span>
+                )}
+              </div>
               <div dir="ltr" style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, fontFamily: 'monospace' }}>
                 {t.token_prefix}…{'  '}
                 {t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleDateString()}`
@@ -21182,7 +21233,7 @@ npm run migrate            # run it`}</Block>
             <button onClick={() => revoke(t.id)} disabled={busy}
               style={{ padding: '6px 14px', borderRadius: 'var(--r-sm)', cursor: 'pointer',
                        background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.25)',
-                       color: 'var(--danger)', fontSize: 12, fontWeight: 600 }}>{L('Revoke', 'בטל')}</button>
+                       color: 'var(--danger)', fontSize: 12, fontWeight: 600 }}>{t.kind === 'oauth' ? L('Disconnect', 'נתק') : L('Revoke', 'בטל')}</button>
           </div>
         ))}
 
@@ -21190,6 +21241,101 @@ npm run migrate            # run it`}</Block>
           <div style={{ borderTop: '1px solid var(--border)', padding: '12px 20px',
                         fontSize: 12, color: 'var(--danger)' }}>{error}</div>
         )}
+      </div>
+    );
+  }
+
+  /**
+   * Connecting an outside AI over MCP (api/mcp.js): the address, and how each
+   * kind of client takes it. Claude, Claude Desktop and ChatGPT sign in through
+   * OAuth on their own — the person only pastes the address. Anything that
+   * takes a header (Cursor, VS Code, Claude Code if preferred) gets a personal
+   * token, minted here already wrapped in the config it goes into.
+   */
+  function McpSection({ sectionStyle, sectionHeader, rowStyle, iconBox, onTokenCreated }) {
+    const url = `${window.location.origin}/mcp`;
+    const [client, setClient] = useState('claude');
+    const stepList = (items) => (
+      <ol style={{ margin: 0, paddingInlineStart: 20, display: 'flex', flexDirection: 'column', gap: 6,
+                   fontSize: 13, color: 'var(--text-2)', lineHeight: 1.55 }}>
+        {items.map((x, i) => <li key={i}>{x}</li>)}
+      </ol>
+    );
+    const strong = (t) => <strong style={{ color: 'var(--text)' }}>{t}</strong>;
+    const mcpJson = (token) => JSON.stringify({ mcpServers: { '8legs': { url, headers: { Authorization: `Bearer ${token}` } } } });
+
+    return (
+      <div style={sectionStyle}>
+        <div style={sectionHeader}>{L('Connect an AI · MCP', 'חיבור AI · MCP')}</div>
+
+        <div style={{ ...rowStyle, alignItems: 'flex-start' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+            <div style={{ ...iconBox, color: 'var(--text-2)' }}>{Icons.sparkle}</div>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>{L('Work in 8Legs from Claude, ChatGPT or Cursor', 'לעבוד ב-8Legs מתוך Claude, ChatGPT או Cursor')}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.55 }}>
+                {L('A connected AI can build and change AI Chatbots, Tables, Automations and Apps, test them, and read conversations, errors and usage — as you, with exactly your access. You can also connect it read-only.',
+                   'AI מחובר יכול לבנות ולשנות AI Chatbots, טבלאות, אוטומציות ואפליקציות, לבדוק אותם, ולקרוא שיחות, שגיאות ושימוש — בשמך, עם בדיוק ההרשאות שלך. אפשר גם לחבר אותו לקריאה בלבד.')}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style={{ borderTop: '1px solid var(--border)', padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div>
+            <Eyebrow style={{ marginBottom: 8 }}>{L('Server address', 'כתובת השרת')}</Eyebrow>
+            <CopyableCommand command={url} />
+          </div>
+
+          <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
+            <SegTabs value={client} onChange={setClient} items={[
+              { id: 'claude', label: 'Claude' },
+              { id: 'code', label: 'Claude Code' },
+              { id: 'chatgpt', label: 'ChatGPT' },
+              { id: 'other', label: L('Cursor & others', 'Cursor ואחרים') },
+            ]} />
+          </div>
+
+          {client === 'claude' && stepList([
+            <span>{L('In Claude (web, desktop or phone) open ', 'ב-Claude (אתר, דסקטופ או טלפון) פתחו ')}{strong('Settings → Connectors')}{L(' and press ', ' ולחצו ')}{strong('Add custom connector')}.</span>,
+            <span>{L('Name it 8Legs and paste the server address above.', 'קראו לו 8Legs והדביקו את כתובת השרת שלמעלה.')}</span>,
+            <span>{L('Press Connect. An 8Legs page opens: sign in, choose ', 'לחצו Connect. ייפתח דף של 8Legs: התחברו, בחרו ')}{strong('Read and change')}{L(' or ', ' או ')}{strong('Read only')}{L(', and Allow.', ', ואשרו (Allow).')}</span>,
+            <span>{L('In a chat, switch 8Legs on from the tools menu and ask — "build me a support chatbot for my clinic".', 'בשיחה, הפעילו את 8Legs מתפריט הכלים ובקשו — "תבנה לי צ׳אטבוט שירות לקליניקה".')}</span>,
+          ])}
+
+          {client === 'code' && (
+            <React.Fragment>
+              <CopyableCommand command={`claude mcp add --transport http 8legs ${url}`}
+                note={L('Then run /mcp inside Claude Code and choose Authenticate — an 8Legs page opens to sign in.', 'ואז הריצו /mcp בתוך Claude Code ובחרו Authenticate — ייפתח דף של 8Legs להתחברות.')} />
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Or with a token instead of signing in:', 'או עם טוקן במקום התחברות:')}</div>
+              <TokenMinter onCreated={onTokenCreated} placeholder={L('Token name — e.g. Claude Code', 'שם הטוקן — למשל Claude Code')}
+                wrap={(t) => `claude mcp add --transport http 8legs ${url} --header "Authorization: Bearer ${t}"`}
+                note={L('Run this in a terminal.', 'הריצו את זה בטרמינל.')} />
+            </React.Fragment>
+          )}
+
+          {client === 'chatgpt' && stepList([
+            <span>{L('In ChatGPT\'s settings, under ', 'בהגדרות של ChatGPT, תחת ')}{strong('Apps & Connectors')}{L(', turn on developer mode and create a connector.', ', הפעילו מצב מפתחים וצרו connector.')}</span>,
+            <span>{L('Paste the server address above, with OAuth as the authentication.', 'הדביקו את כתובת השרת שלמעלה, עם OAuth כאימות.')}</span>,
+            <span>{L('Sign in on the 8Legs page that opens, choose what it may do, and Allow.', 'התחברו בדף של 8Legs שנפתח, בחרו מה מותר לו, ואשרו.')}</span>,
+          ])}
+
+          {client === 'other' && (
+            <React.Fragment>
+              <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.55 }}>
+                {L('Any MCP client that takes a header: make a token and paste the config into the client — ', 'כל לקוח MCP שמקבל header: צרו טוקן והדביקו את ההגדרה בלקוח — ')}
+                <code>~/.cursor/mcp.json</code>{L(' for Cursor, ', ' ב-Cursor, ')}<code>.vscode/mcp.json</code>{L(' for VS Code. Clients that support OAuth can take the address alone.', ' ב-VS Code. לקוחות שתומכים ב-OAuth יכולים לקבל רק את הכתובת.')}
+              </div>
+              <TokenMinter onCreated={onTokenCreated} placeholder={L('Token name — e.g. Cursor', 'שם הטוקן — למשל Cursor')}
+                wrap={mcpJson} note={L('Paste this into the client\'s MCP config.', 'הדביקו את זה בהגדרות ה-MCP של הלקוח.')} />
+            </React.Fragment>
+          )}
+
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.55 }}>
+            {L('Every connected AI is listed under Access tokens below — disconnect one there at any time. Changing your password disconnects them all.',
+               'כל AI מחובר מופיע תחת Access tokens למטה — אפשר לנתק אותו שם בכל רגע. החלפת סיסמה מנתקת את כולם.')}
+          </div>
+        </div>
       </div>
     );
   }
@@ -21307,6 +21453,8 @@ npm run migrate            # run it`}</Block>
     const [saved, setSaved] = useState(false);
     const [error, setError] = useState(null);
     const [section, setSection] = useState('set-model');
+    /* A token made in the MCP section shows up in the tokens list at once. */
+    const [tokensNonce, setTokensNonce] = useState(0);
     /* Models come from the platform: there is nothing here to set but the language. */
 
     // Adopt the settings once they arrive, unless the user is already editing.
@@ -21353,6 +21501,7 @@ npm run migrate            # run it`}</Block>
       { id: 'set-model',      label: L('Model & language', 'מודל ושפה') },
       { id: 'set-appearance', label: L('Appearance', 'מראה') },
       ...(isOrgAdminNow() ? [{ id: 'set-usage', label: L('Model usage', 'שימוש במודלים') }] : []),
+      { id: 'set-mcp',        label: L('Connect an AI', 'חיבור AI') },
       { id: 'set-tokens',     label: 'Access tokens' },
       { id: 'set-password',   label: L('Password', 'סיסמה') },
       { id: 'set-account',    label: 'Account' },
@@ -21442,9 +21591,14 @@ npm run migrate            # run it`}</Block>
 
         {isOrgAdminNow() && <OrgUsageSection sectionStyle={sectionStyle} sectionHeader={sectionHeader} />}
 
+        <div id="set-mcp">
+          <McpSection sectionStyle={sectionStyle} sectionHeader={sectionHeader}
+                      rowStyle={rowStyle} iconBox={iconBox} onTokenCreated={() => setTokensNonce(n => n + 1)} />
+        </div>
+
         <div id="set-tokens">
           <TokensSection sectionStyle={sectionStyle} sectionHeader={sectionHeader}
-                         rowStyle={rowStyle} iconBox={iconBox} />
+                         rowStyle={rowStyle} iconBox={iconBox} reloadKey={tokensNonce} />
         </div>
 
         <div id="set-password" style={sectionStyle}>

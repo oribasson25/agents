@@ -98,10 +98,16 @@ ok((await rateLimit('widget:c', 3, 60, { failOpen: true })) === true, 'unless as
 
 /* the handlers wire it in */
 import fs from 'fs';
-const login = fs.readFileSync(`${ROOT}/api/auth/login.js`, 'utf8');
-ok(/hitLocked\(ipBucket\)/.test(login) && /status\(429\)/.test(login), 'login counts the address and answers 429');
+/* The brakes live in api/_login.js, shared by the login screen and the page
+   that connects an outside AI over OAuth; both must go through them. */
+const login = fs.readFileSync(`${ROOT}/api/_login.js`, 'utf8');
+const loginHandler = fs.readFileSync(`${ROOT}/api/auth/login.js`, 'utf8');
+const oauthHandler = fs.readFileSync(`${ROOT}/api/oauth/[step].js`, 'utf8');
+ok(/checkCredentials\(req, username, password\)/.test(loginHandler) && /status\(checked\.status\)/.test(loginHandler), 'the login screen signs in through checkCredentials');
+ok(/checkCredentials\(req,/.test(oauthHandler) && !/verifyPassword/.test(oauthHandler), 'so does the OAuth page, with no password check of its own');
+ok(/hitLocked\(ipBucket\)/.test(login) && /status: 429/.test(login), 'login counts the address and answers 429');
 ok(login.indexOf('hitLocked(ipBucket)') < login.indexOf('verifyPassword(String(password)'), 'the address is counted before the password is checked');
-ok(!/anyLocked|status\(429\)[^]*userBucket[^]*status\(429\)/.test(login), 'a locked username is never refused outright');
+ok(!/anyLocked|status: 429[^]*userBucket[^]*status: 429/.test(login), 'a locked username is never refused outright');
 ok(/clearThrottle\(\[userBucket\]\)/.test(login) && !/clearThrottle\(\[[^\]]*ipBucket/.test(login), 'a success clears the username, never the address');
 ok(/refund\(ipBucket\)/.test(login), 'a success gives back its own attempt');
 ok(/verifyAgainstNothing/.test(login), 'an unknown username costs the same scrypt as a wrong password');

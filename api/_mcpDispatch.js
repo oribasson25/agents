@@ -1,0 +1,184 @@
+/**
+ * The MCP server's way into the platform: the same endpoints the browser
+ * calls, run in this process as the person who connected.
+ *
+ * Every rule about who may see or change what already lives in those
+ * handlers — organization roles and grants, read-only redaction, the one
+ * WhatsApp number per chatbot, drafts, validation. Calling them, rather than
+ * the modules underneath, means an MCP client can do exactly what that person
+ * can do in the browser and nothing more, and a rule added to an endpoint
+ * later binds the MCP server the day it ships.
+ *
+ * Each handler is given a session token minted here for the person, valid for
+ * five minutes and never sent anywhere: it exists only so the handler's own
+ * requireSession() reaches the same answer it would for their browser,
+ * token_version included. The tool list in api/_mcpTools.js decides which
+ * endpoints are reachable at all — the ones that mint tokens, change a
+ * password or manage the platform are not in the table below.
+ */
+import { signJWT } from './_auth.js';
+import { personRow } from './_access.js';
+
+import agents from './agents.js';
+import agentOne from './agents/[id]/index.js';
+import agentBranches from './agents/[id]/branches.js';
+import agentDocuments from './agents/[id]/documents.js';
+import agentCrawl from './agents/[id]/crawl.js';
+import agentRetrieve from './agents/[id]/retrieve.js';
+import documentOne from './documents/[docId].js';
+import toolRun from './tool-run.js';
+import chatSessions from './chat-sessions.js';
+import errors from './errors.js';
+import models from './models.js';
+import me from './me.js';
+import settings from './settings.js';
+import connections from './connections.js';
+import orgMembers from './org/members.js';
+import orgBilling from './org/billing.js';
+import tables from './tables.js';
+import tableOne from './tables/[id].js';
+import tableRows from './tables/[id]/rows.js';
+import automations from './automations.js';
+import automationOne from './automations/[id]/index.js';
+import automationAction from './automations/[id]/[action].js';
+import automationRun from './automation-runs/[id].js';
+import apps from './apps.js';
+import appOne from './apps/[id]/index.js';
+import appFiles from './apps/[id]/files.js';
+import appVersions from './apps/[id]/versions.js';
+
+/** Path pattern → handler. `:name` is a path parameter, as Vercel fills req.query. */
+const ROUTES = [
+  ['agents', agents],
+  ['agents/:id', agentOne],
+  ['agents/:id/branches', agentBranches],
+  ['agents/:id/documents', agentDocuments],
+  ['agents/:id/crawl', agentCrawl],
+  ['agents/:id/retrieve', agentRetrieve],
+  ['documents/:docId', documentOne],
+  ['tool-run', toolRun],
+  ['chat-sessions', chatSessions],
+  ['errors', errors],
+  ['models', models],
+  ['me', me],
+  ['settings', settings],
+  ['connections', connections],
+  ['org/members', orgMembers],
+  ['org/billing', orgBilling],
+  ['tables', tables],
+  ['tables/:id', tableOne],
+  ['tables/:id/rows', tableRows],
+  ['automations', automations],
+  ['automations/:id', automationOne],
+  ['automations/:id/:action', automationAction],
+  ['automation-runs/:id', automationRun],
+  ['apps', apps],
+  ['apps/:id', appOne],
+  ['apps/:id/files', appFiles],
+  ['apps/:id/versions', appVersions],
+].map(([pattern, handler]) => ({ parts: pattern.split('/'), handler }));
+
+/** The handler for a path, and its parameters. Ids are matched as one segment each. */
+export function route(path) {
+  const segs = String(path).replace(/^\/+|\/+$/g, '').split('/');
+  for (const r of ROUTES) {
+    if (r.parts.length !== segs.length) continue;
+    const params = {};
+    let ok = true;
+    for (let i = 0; i < segs.length; i++) {
+      const p = r.parts[i];
+      if (p.startsWith(':')) {
+        if (!segs[i]) { ok = false; break; }
+        params[p.slice(1)] = decodeURIComponent(segs[i]);
+      } else if (p !== segs[i]) { ok = false; break; }
+    }
+    if (ok) return { handler: r.handler, params };
+  }
+  return null;
+}
+
+/** What a handler wrote, caught instead of sent. */
+function capture() {
+  const res = { statusCode: 200, headers: {}, body: undefined, finished: false };
+  const parse = (v) => {
+    if (typeof v !== 'string') return v;
+    try { return JSON.parse(v); } catch { return v; }
+  };
+  res.status = (code) => { res.statusCode = code; return res; };
+  res.setHeader = (k, v) => { res.headers[String(k).toLowerCase()] = v; return res; };
+  res.getHeader = (k) => res.headers[String(k).toLowerCase()];
+  res.removeHeader = (k) => { delete res.headers[String(k).toLowerCase()]; };
+  res.writeHead = (code, h) => { res.statusCode = code; Object.entries(h || {}).forEach(([k, v]) => res.setHeader(k, v)); return res; };
+  res.write = (chunk) => { res._text = (res._text || '') + String(chunk); return true; };
+  res.json = (b) => { res.body = b; res.finished = true; return res; };
+  res.send = (b) => { res.body = Buffer.isBuffer(b) ? parse(b.toString('utf8')) : parse(b); res.finished = true; return res; };
+  res.end = (b) => {
+    if (b !== undefined && b !== null) res.body = parse(Buffer.isBuffer(b) ? b.toString('utf8') : String(b));
+    else if (res._text !== undefined) res.body = parse(res._text);
+    res.finished = true;
+    return res;
+  };
+  res.redirect = (a, b) => { res.statusCode = typeof a === 'number' ? a : 302; res.setHeader('location', b || a); res.finished = true; return res; };
+  return res;
+}
+
+const stringly = (query = {}) => Object.fromEntries(Object.entries(query)
+  .filter(([, v]) => v !== undefined && v !== null && v !== '')
+  .map(([k, v]) => [k, Array.isArray(v) ? v.map(String) : String(v)]));
+
+/**
+ * A function that calls the platform's endpoints as `userId`, from inside the
+ * MCP request `req` (whose host and client address the handlers see, so rate
+ * limits and the addresses the platform gives out stay the caller's own).
+ *
+ *   const api = platformApi({ userId, req });
+ *   const { status, data } = await api('GET', 'tables');
+ */
+export function platformApi({ userId, req }) {
+  let minted = null;
+  async function token() {
+    if (minted) return minted;
+    const row = await personRow(userId);
+    if (!row) throw Object.assign(new Error('This account no longer exists.'), { status: 401 });
+    minted = signJWT({
+      userId: row.id,
+      username: row.username,
+      isAdmin: !!row.is_admin,
+      tv: Number(row.token_version) || 0,
+      exp: Math.floor(Date.now() / 1000) + 300,
+      via: 'mcp',
+    });
+    return minted;
+  }
+
+  const h = (req && req.headers) || {};
+  return async function api(method, path, { query, body } = {}) {
+    const found = route(path);
+    if (!found) throw new Error(`No endpoint at ${path}`);
+    const fake = {
+      method,
+      url: `/api/${path}`,
+      query: { ...stringly(query), ...found.params },
+      body: body === undefined ? undefined : JSON.parse(JSON.stringify(body)),
+      headers: {
+        authorization: `Bearer ${await token()}`,
+        'content-type': 'application/json',
+        host: h.host || '',
+        'x-forwarded-proto': h['x-forwarded-proto'] || 'https',
+        ...(h['x-forwarded-host'] ? { 'x-forwarded-host': h['x-forwarded-host'] } : {}),
+        ...(h['x-real-ip'] ? { 'x-real-ip': h['x-real-ip'] } : {}),
+        ...(h['x-forwarded-for'] ? { 'x-forwarded-for': h['x-forwarded-for'] } : {}),
+        'user-agent': '8legs-mcp',
+      },
+    };
+    const res = capture();
+    try {
+      await found.handler(fake, res);
+    } catch (err) {
+      /* What Vercel would have turned into a bare 500. */
+      console.error(`[mcp] ${method} /api/${path} threw:`, err.message);
+      return { status: 500, data: { error: 'The platform hit an error doing that. Try again, or check get_recent_errors.' } };
+    }
+    return { status: res.statusCode, data: res.body };
+  };
+}
