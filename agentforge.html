@@ -1653,6 +1653,7 @@
       ['home', 'Home', Icons.home], ['agents', 'AI Chatbots', Icons.agents], orgAdmin && ['jarvis', 'WhatsApp agent', Icons.jarvis],
       ['apps', 'Apps', Icons.apps], ['automations', 'Automations', Icons.automations], ['tables', 'Tables', Icons.rows],
       ['connections', 'Connections', Icons.connections], ['interactions', 'Interactions', Icons.interactions],
+      ['assistant', L('All conversations', 'כל השיחות'), Icons.chat],
       orgAdmin && ['team', 'Team', Icons.users], ['settings', 'Settings', Icons.settings],
       isPlatformAdmin && ['admin', 'Admin', Icons.admin], ['docs', 'Documentation', Icons.docs],
     ].filter(Boolean).map(([id, label, icon]) => ({ key: `nav:${id}`, group: 'go', label, icon, hay: label, run: () => onNav(id) }));
@@ -6094,6 +6095,19 @@ function markSvgString(color, size = 30) {
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
         {/* Who you are editing, on which branch, and what you can do to it */}
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, marginBottom: 20, flexWrap: 'wrap' }}>
+          {!onCrumbs && onBack && (
+            /* Opened outside the main shell (an admin looking at someone's
+               chatbots), no crumb leads back, so the arrow stays. */
+            <button onClick={onBack} title={L('Back', 'חזרה')} aria-label={L('Back', 'חזרה')}
+              style={{
+                width: 34, height: 34, borderRadius: 10, flexShrink: 0, marginTop: 8, cursor: 'pointer',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: 'transparent', border: '1px solid transparent', color: 'var(--text-2)',
+              }}
+              onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; }}
+              onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-2)'; }}
+            >{Icons.back}</button>
+          )}
           <AvatarDisplay value={agent.avatar} size={52} />
 
           <div style={{ minWidth: 0, flex: '1 1 260px' }}>
@@ -16308,13 +16322,11 @@ npm run migrate            # run it`}</Block>
                 </button>
               );
             })}
-            {(recents || []).length > 0 && (
-              <button onClick={() => onNav('assistant')}
-                style={{ textAlign: 'start', padding: '6px 13px 2px', background: 'transparent', color: 'var(--text-muted)', fontSize: 12, fontWeight: 600 }}
-                onMouseEnter={e => e.currentTarget.style.color = 'var(--primary)'}
-                onMouseLeave={e => e.currentTarget.style.color = 'var(--text-muted)'}
-              >{en ? 'All conversations →' : 'כל השיחות →'}</button>
-            )}
+            <button onClick={() => onNav('assistant')}
+              style={{ textAlign: 'start', padding: '6px 13px 2px', background: 'transparent', color: 'var(--text-muted)', fontSize: 12, fontWeight: 600 }}
+              onMouseEnter={e => e.currentTarget.style.color = 'var(--primary)'}
+              onMouseLeave={e => e.currentTarget.style.color = 'var(--text-muted)'}
+            >{en ? 'All conversations →' : 'כל השיחות →'}</button>
           </div>
         </div>
 
@@ -22490,7 +22502,7 @@ npm run migrate            # run it`}</Block>
        editor the chord belongs to the editor. */
     useEffect(() => {
       const onKey = e => {
-        if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || String(e.key).toLowerCase() !== 'k') return;
+        if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || (e.code !== 'KeyK' && String(e.key).toLowerCase() !== 'k')) return;
         if (e.target && e.target.closest && e.target.closest('.monaco-editor')) return;
         if (window.matchMedia && window.matchMedia(MOBILE_QUERY).matches) return;
         e.preventDefault();
@@ -22888,10 +22900,10 @@ npm run migrate            # run it`}</Block>
     function handleNav(id) {
       /* Leaving a section, or asking for it again, closes the item a link
          (#app/…) opened: otherwise coming back would reopen it. The same
-         section asked for again goes back to its list — except Settings,
-         where that would throw away an unsaved edit. */
+         section asked for again goes back to its list — except Settings and
+         Apps, where that would throw away an unsaved edit. */
       clearItemHash();
-      if (id === nav && id !== 'settings') backToList();
+      if (id === nav && id !== 'settings' && id !== 'apps') backToList();
       setNav(id);
       if (id === 'agents') dispatch({ type: 'SET_VIEW', view: 'list' });
       setAdminSelectedUser(null);
@@ -22929,18 +22941,21 @@ npm run migrate            # run it`}</Block>
 
     /* Opening an agent always means the Agents tab, wherever the link was. */
     function openAgent(id) {
+      clearItemHash();
       setNav('agents');
       setEditorTab(null);
       dispatch({ type: 'SET_VIEW', view: 'editor', editingId: id });
     }
 
     function pickRecent(session) {
+      clearItemHash();
       setNav('home');
       setHomeSessionId(session.id);
       setRestore({ session, nonce: uid() });
     }
 
     function newHomeChat() {
+      clearItemHash();
       setNav('home');
       setHomeSessionId(null);
       setNewChatNonce(n => n + 1);
@@ -22949,6 +22964,7 @@ npm run migrate            # run it`}</Block>
     /* "Build it for me", from wherever it was clicked, is the home chat with
        that question already asked — not a second assistant in a bubble. */
     function buildInChat(text) {
+      clearItemHash();
       setNav('home');
       setHomeSeed({ text, nonce: uid(), fresh: true });
     }
@@ -23010,7 +23026,7 @@ npm run migrate            # run it`}</Block>
     /* Every crumb but the last is a way back. */
     const goHome = () => handleNav('home');
     const trail = inEditor && editorCrumbs
-      ? [{ label: editorCrumbs[0], onClick: () => handleNav('agents') }, ...editorCrumbs.slice(1).map(label => ({ label }))]
+      ? [{ label: editorCrumbs[0], onClick: () => { setEditorTab(null); handleNav('agents'); } }, ...editorCrumbs.slice(1).map(label => ({ label }))]
       : nav === 'admin' && adminSelectedUser
         ? [{ label: 'Workspace', onClick: goHome }, { label: 'Admin', onClick: () => setAdminSelectedUser(null) }, { label: adminSelectedUser.username || '' }]
         : nav === 'home'
@@ -23034,7 +23050,7 @@ npm run migrate            # run it`}</Block>
         <BalanceBanner settings={settings} onOpenUsage={() => handleNav('settings')} />
         {/* Home fills the frame and scrolls its own thread; every other screen
             is a page in the padded column below. */}
-        <ErrorBoundary name={`screen:${nav}`} resetKey={`${nav}|${state.view}|${state.editingId || ''}`}>
+        <ErrorBoundary name={`screen:${nav}`} resetKey={`${nav}|${state.view}|${state.editingId || ''}|${navNonce}`}>
         {nav === 'home' ? (
           <HomeChatView
             agents={state.agents}
@@ -23115,6 +23131,7 @@ npm run migrate            # run it`}</Block>
             />
           ) : state.view === 'editor' && editingAgent ? (
             <AgentEditor
+              key={editingAgent.id}
               agent={editingAgent}
               initialTab={editorTab}
               onCrumbs={setEditorCrumbs}
