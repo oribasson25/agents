@@ -321,12 +321,6 @@
           "value": ".*(iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|Opera Mini|BlackBerry).*"
         }
       ],
-      "missing": [
-        {
-          "type": "cookie",
-          "key": "8legs_full"
-        }
-      ],
       "destination": "/mobile/index.html"
     },
     {

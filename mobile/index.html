@@ -6,8 +6,7 @@
 
   How phones get here: vercel.json serves this file at / to a phone's user
   agent, and agentforge.html sends any phone that slipped past that to /mobile/.
-  "Open the full site anyway" at the bottom sets the 8legs_full cookie, which
-  both of those respect.
+  There is deliberately no way through to the app from a phone.
 
   Always light, whatever the phone or the app is set to: this page is a
   first impression, and it is designed once, on white.
@@ -188,23 +187,10 @@
     .hero .frame { margin-top: 30px; }
 
     /* ── "built for a big screen" ── */
-    .desk {
-      display: flex; gap: 14px; align-items: flex-start;
-      margin-top: 26px; padding: 16px 16px 16px 14px;
-      border-radius: 18px; background: var(--bg-card); border: 1px solid var(--border);
-    }
-    .desk .ico { flex-shrink: 0; }
-    .desk strong { display: block; font-size: 15px; font-weight: 700; line-height: 1.4; }
-    .desk p { margin-top: 3px; font-size: 14px; line-height: 1.55; color: var(--text-2); }
+    .desk { margin-top: 26px; }
+    .desk strong { display: block; font-size: 16px; font-weight: 700; line-height: 1.4; }
+    .desk p { margin-top: 4px; font-size: 15px; line-height: 1.6; color: var(--text-2); }
 
-    /* Plain grey line icons on a quiet tile: the spider is the only coloured mark. */
-    .ico {
-      width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
-      display: flex; align-items: center; justify-content: center;
-      background: var(--bg-card); color: var(--text-2);
-      border: 1px solid var(--border);
-    }
-    .ico svg { width: 20px; height: 20px; }
 
     /* ── sections ── */
     section { padding-top: 64px; }
@@ -218,80 +204,42 @@
 
     .feature { padding-top: 36px; }
     .feature + .feature { padding-top: 56px; }
-    .tag { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; color: var(--text-2); }
+    .tag { font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--primary-text); }
+    :root[data-lang="he"] .tag { font-family: inherit; font-size: 13px; letter-spacing: 0.02em; font-weight: 700; }
     h2 {
-      margin-top: 14px;
+      margin-top: 10px;
       font-size: 27px; line-height: 1.15; font-weight: 800; letter-spacing: -0.025em;
       text-wrap: balance;
     }
     :root[data-lang="he"] h2 { letter-spacing: -0.005em; line-height: 1.2; }
     .feature p { margin-top: 10px; font-size: 16px; line-height: 1.65; color: var(--text-2); text-wrap: pretty; }
 
-    /* What's inside, right under the headline. */
-    .inside { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
-    .inside li {
-      display: inline-flex; align-items: center; gap: 7px;
-      font-size: 14px; font-weight: 600; color: var(--text);
-      padding: 7px 12px 7px 10px; border-radius: 999px;
-      background: var(--bg-card); border: 1px solid var(--border);
-    }
-    :root[dir="rtl"] .inside li { padding: 7px 10px 7px 12px; }
-    .inside svg { width: 16px; height: 16px; color: var(--text-2); }
 
-    /* MCP, set apart on a warm card: it's why nobody needs to know how to build. */
-    .spotlight {
-      margin-top: 22px; padding: 22px 18px 18px;
-      border-radius: 26px;
-      background: linear-gradient(180deg, #fffaf2 0%, #ffffff 60%);
-      border: 1px solid #f1dfc2;
-      box-shadow: var(--shadow);
-    }
-    .spotlight h2 { font-size: 29px; }
+    /* Everything that's in it, as one line of text under the lead. */
+    .inside { margin-top: 18px; font-size: 15px; font-weight: 700; line-height: 1.7; color: var(--text); }
+
+    /* MCP: plain text like the rest, with the ask set in the page's own ink. */
+    .spotlight { padding-top: 36px; }
     .spotlight p { margin-top: 10px; font-size: 16px; line-height: 1.65; color: var(--text-2); text-wrap: pretty; }
-    .ask {
-      margin-top: 14px; padding: 13px 16px;
-      border-radius: 16px 16px 16px 6px;
-      background: var(--text); color: #ffffff;
-      font-size: 15.5px; font-weight: 600; line-height: 1.45;
-    }
-    :root[dir="rtl"] .ask { border-radius: 16px 16px 6px 16px; }
+    .ask { margin-top: 12px; font-size: 19px; font-weight: 700; line-height: 1.45; color: var(--text); letter-spacing: -0.01em; }
     .spotlight .frame { margin-top: 20px; }
 
-    .minis { display: grid; gap: 12px; margin-top: 48px; }
-    .mini {
-      padding: 18px; border-radius: 20px;
-      background: var(--bg-card); border: 1px solid var(--border);
-    }
-    .mini h3 { margin-top: 14px; font-size: 18px; font-weight: 800; letter-spacing: -0.015em; line-height: 1.3; }
+    .minis { display: grid; gap: 28px; margin-top: 56px; }
+    .mini h3 { margin-top: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.015em; line-height: 1.3; }
     :root[data-lang="he"] .mini h3 { letter-spacing: 0; }
     .mini p { margin-top: 6px; font-size: 15px; line-height: 1.6; color: var(--text-2); }
 
     .nb { white-space: nowrap; }
 
     /* ── how it works ── */
-    .steps {
-      margin-top: 22px; padding: 6px 20px;
-      border-radius: 22px; background: var(--bg-card); border: 1px solid var(--border);
-      list-style: none;
-    }
-    .steps li { display: flex; gap: 16px; padding: 18px 0; position: relative; }
+    .steps { margin-top: 10px; list-style: none; }
+    .steps li { display: flex; gap: 14px; padding: 16px 0; }
     .steps li + li { border-top: 1px solid var(--border); }
-    .num {
-      flex-shrink: 0; width: 30px; height: 30px; border-radius: 50%;
-      display: flex; align-items: center; justify-content: center;
-      font-family: var(--mono); font-size: 13px; font-weight: 600;
-      color: var(--text-2); background: var(--bg-panel);
-      box-shadow: inset 0 0 0 1px var(--border);
-    }
+    .num { flex-shrink: 0; width: 22px; padding-top: 2px; font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--primary-text); }
     .steps strong { display: block; font-size: 16px; font-weight: 700; line-height: 1.4; }
     .steps p { margin-top: 2px; font-size: 14.5px; line-height: 1.55; color: var(--text-2); }
 
-    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-    .chip {
-      font-size: 13.5px; font-weight: 600; color: var(--text-2);
-      padding: 7px 13px; border-radius: 999px;
-      background: var(--bg-card); border: 1px solid var(--border);
-    }
+    .with { margin-top: 18px; font-size: 15px; line-height: 1.65; color: var(--text-2); }
 
     /* ── the closing card: the login screen's dark welcome panel ── */
     .cta {
@@ -311,10 +259,9 @@
     .cta h2 { margin-top: 0; font-size: 28px; color: #f2f3f7; }
     .cta p { margin-top: 10px; font-size: 15.5px; line-height: 1.6; color: rgba(242,243,247,0.68); }
     .host {
-      display: inline-block; margin-top: 18px; padding: 12px 20px; border-radius: 14px;
+      display: inline-block; margin-top: 14px;
       font-family: 'Plus Jakarta Sans', sans-serif; font-size: 26px; font-weight: 800; letter-spacing: -0.02em;
       direction: ltr; color: #f2f3f7;
-      background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10);
     }
     .host b { color: var(--primary); font-weight: 800; }
     .cta .actions { margin-top: 22px; }
@@ -330,11 +277,6 @@
     .legal { display: flex; justify-content: center; align-items: center; gap: 12px; flex-wrap: wrap; }
     .legal a { text-decoration: none; border-bottom: 1px solid var(--border); padding-bottom: 1px; }
     .legal .by b { color: var(--primary-text); font-weight: 600; }
-    .full {
-      display: inline-block; margin-top: 18px; padding: 8px 4px;
-      font-size: 13px; color: var(--text-muted);
-      text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px;
-    }
 
     /* ── the "copied" note ── */
     .toast {
@@ -388,15 +330,6 @@
       <symbol id="i-share" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></g></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></g></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-      <symbol id="i-laptop" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 19h20"/></g></symbol>
-      <symbol id="i-chat" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01" stroke-width="2.6"/></g></symbol>
-      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-      <symbol id="i-table" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 10h18M3 15h18M9 10v10"/></g></symbol>
-      <symbol id="i-app" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18"/><path d="M7 6.5h.01M10 6.5h.01" stroke-width="2.4"/><path d="M8 14h5M8 17h8"/></g></symbol>
-      <symbol id="i-user" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="4"/><path d="M3 20a7 7 0 0 1 11.5-5.4"/><path d="M18.5 14l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></g></symbol>
-      <symbol id="i-phone" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></g></symbol>
-      <symbol id="i-mail" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/></g></symbol>
-      <symbol id="i-spark" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></g></symbol>
     </defs>
   </svg>
 
@@ -427,14 +360,10 @@
         </p>
 
         <!-- Everything that's in it, at a glance. -->
-        <ul class="inside">
-          <li><svg aria-hidden="true"><use href="#i-chat"/></svg><span class="en">AI chatbots</span><span class="he">צ'אטבוטים</span></li>
-          <li><svg aria-hidden="true"><use href="#i-bolt"/></svg><span class="en">Automations</span><span class="he">אוטומציות</span></li>
-          <li><svg aria-hidden="true"><use href="#i-app"/></svg><span class="en">Apps</span><span class="he">אפליקציות</span></li>
-          <li><svg aria-hidden="true"><use href="#i-user"/></svg><span class="en">Personal assistants</span><span class="he">עוזרים אישיים</span></li>
-          <li><svg aria-hidden="true"><use href="#i-phone"/></svg><span class="en">WhatsApp</span><span class="he">וואטסאפ</span></li>
-          <li><svg aria-hidden="true"><use href="#i-mail"/></svg><span class="en">Email</span><span class="he">מייל</span></li>
-        </ul>
+        <p class="inside">
+          <span class="en">AI chatbots · Automations · Apps · Personal assistants · WhatsApp · Email</span>
+          <span class="he">צ'אטבוטים · אוטומציות · אפליקציות · עוזרים אישיים · וואטסאפ · מייל</span>
+        </p>
 
         <!-- Home: where you say what you need. -->
         <figure class="frame">
@@ -445,7 +374,6 @@
         </figure>
 
         <div class="desk">
-          <div class="ico"><svg aria-hidden="true"><use href="#i-laptop"/></svg></div>
           <div>
             <strong><span class="en">Built for a big screen</span><span class="he">נבנה למסך גדול</span></strong>
             <p>
@@ -473,8 +401,7 @@
       <section>
         <div class="label reveal"><span class="en">Your AI builds it</span><span class="he"><span class="nb">ה-AI</span> שלכם בונה</span></div>
         <article class="spotlight reveal">
-          <div class="tag"><span class="ico"><svg aria-hidden="true"><use href="#i-spark"/></svg></span>
-            <span class="en">Built in MCP</span><span class="he">MCP מובנה</span></div>
+          <div class="tag"><span class="en">Built in MCP</span><span class="he">MCP מובנה</span></div>
           <h2><span class="en">No need to know how to build</span><span class="he">לא צריך לדעת לבנות</span></h2>
           <p>
             <span class="en">8Legs has its own MCP server, so Claude, ChatGPT or Cursor can do the building for you. Connect the AI you already use and just ask:</span>
@@ -502,8 +429,7 @@
         <div class="label reveal"><span class="en">Everything in one platform</span><span class="he">הכול בפלטפורמה אחת</span></div>
 
         <article class="feature reveal">
-          <div class="tag"><span class="ico"><svg aria-hidden="true"><use href="#i-chat"/></svg></span>
-            <span class="en">AI Chatbots</span><span class="he">צ'אטבוטים</span></div>
+          <div class="tag"><span class="en">AI Chatbots</span><span class="he">צ'אטבוטים</span></div>
           <h2><span class="en">A chatbot that knows your business</span><span class="he">צ'אטבוט שמכיר את העסק שלכם</span></h2>
           <p>
             <span class="en">Give it your website, files and price lists. It answers on WhatsApp and on your website around the clock, and uses your tables and tools to look things up and get things done.</span>
@@ -519,12 +445,11 @@
         </article>
 
         <article class="feature reveal">
-          <div class="tag"><span class="ico"><svg aria-hidden="true"><use href="#i-bolt"/></svg></span>
-            <span class="en">Automations</span><span class="he">אוטומציות</span></div>
+          <div class="tag"><span class="en">Automations</span><span class="he">אוטומציות</span></div>
           <h2><span class="en">Work that runs by itself</span><span class="he">עבודה שקורית לבד</span></h2>
           <p>
             <span class="en">A WhatsApp message, an email, a new row or a set time starts it. Its steps send messages, ask for approval, write to your tables and let the AI decide.</span>
-            <span class="he">הודעת וואטסאפ, מייל, שורה חדשה בטבלה או שעה קבועה מפעילים אותה. השלבים שולחים הודעות, מבקשים אישור, כותבים לטבלאות ונותנים <span class="nb">ל-AI</span></span> להחליט.</span>
+            <span class="he">הודעת וואטסאפ, מייל, שורה חדשה בטבלה או שעה קבועה מפעילים אותה. השלבים שולחים הודעות, מבקשים אישור, כותבים לטבלאות ונותנים <span class="nb">ל-AI</span> להחליט.</span>
           </p>
           <!-- An automation's canvas and its steps. -->
           <figure class="frame">
@@ -536,8 +461,7 @@
         </article>
 
         <article class="feature reveal">
-          <div class="tag"><span class="ico"><svg aria-hidden="true"><use href="#i-app"/></svg></span>
-            <span class="en">Apps</span><span class="he">אפליקציות</span></div>
+          <div class="tag"><span class="en">Apps</span><span class="he">אפליקציות</span></div>
           <h2><span class="en">An app for your team, in minutes</span><span class="he">אפליקציה לצוות, בתוך דקות</span></h2>
           <p>
             <span class="en">Describe the screen you need, like a booking form, a dashboard or an order desk, and get a working web app with its own link.</span>
@@ -555,7 +479,6 @@
         <!-- The rest, without a picture of their own. -->
         <div class="minis reveal">
           <article class="mini">
-            <span class="ico"><svg aria-hidden="true"><use href="#i-user"/></svg></span>
             <h3><span class="en">Personal assistants</span><span class="he">עוזרים אישיים</span></h3>
             <p>
               <span class="en">A private AI team for each person. It searches the web, works on a schedule, remembers, and sends email and WhatsApp for you once you approve.</span>
@@ -563,7 +486,6 @@
             </p>
           </article>
           <article class="mini">
-            <span class="ico"><svg aria-hidden="true"><use href="#i-mail"/></svg></span>
             <h3><span class="en">WhatsApp and email, connected</span><span class="he">וואטסאפ ומייל, מחוברים</span></h3>
             <p>
               <span class="en">Link a WhatsApp number, Gmail or Microsoft 365 in a few clicks. Your chatbots answer there, and your automations send and read.</span>
@@ -571,7 +493,6 @@
             </p>
           </article>
           <article class="mini">
-            <span class="ico"><svg aria-hidden="true"><use href="#i-table"/></svg></span>
             <h3><span class="en">Tables</span><span class="he">טבלאות</span></h3>
             <p>
               <span class="en">Leads, orders, price lists. One place that your chatbots, automations and apps all read and write.</span>
@@ -586,7 +507,7 @@
         <ol class="steps reveal">
           <li><span class="num">1</span><div>
             <strong><span class="en">Describe it</span><span class="he">מתארים</span></strong>
-            <p><span class="en">Tell the assistant what you need in your own words, or ask Claude or ChatGPT through MCP.</span><span class="he">מספרים לעוזר מה צריך במילים שלכם, או מבקשים <span class="nb">מ-Claude</span></span> או <span class="nb">מ-ChatGPT</span></span> דרך MCP.</span></p>
+            <p><span class="en">Tell the assistant what you need in your own words, or ask Claude or ChatGPT through MCP.</span><span class="he">מספרים לעוזר מה צריך במילים שלכם, או מבקשים <span class="nb">מ-Claude</span> או <span class="nb">מ-ChatGPT</span> דרך MCP.</span></p>
           </div></li>
           <li><span class="num">2</span><div>
             <strong><span class="en">The AI builds it</span><span class="he"><span class="nb">ה-AI</span> בונה</span></strong>
@@ -598,15 +519,10 @@
           </div></li>
         </ol>
 
-        <div class="chips reveal" aria-label="Works with">
-          <span class="chip">WhatsApp</span>
-          <span class="chip">Gmail</span>
-          <span class="chip">Microsoft 365</span>
-          <span class="chip"><span class="en">Website widget</span><span class="he">וידג'ט לאתר</span></span>
-          <span class="chip">Claude</span>
-          <span class="chip">ChatGPT</span>
-          <span class="chip">Cursor</span>
-        </div>
+        <p class="with reveal">
+          <span class="en">Works with WhatsApp, Gmail, Microsoft 365, a widget on your website, Claude, ChatGPT and Cursor.</span>
+          <span class="he">עובד עם וואטסאפ, Gmail,&#8207; Microsoft 365, וידג'ט באתר שלכם, Claude,&#8207; ChatGPT ו-Cursor.</span>
+        </p>
       </section>
 
       <div class="cta reveal">
@@ -637,10 +553,6 @@
         <a href="/privacy"><span class="en">Privacy</span><span class="he">פרטיות</span></a>
         <a href="/terms"><span class="en">Terms</span><span class="he">תנאי שימוש</span></a>
       </div>
-      <a class="full" href="/" data-action="full">
-        <span class="en">Open the full site on this phone anyway</span>
-        <span class="he">לפתוח בכל זאת את האתר המלא בטלפון</span>
-      </a>
     </footer>
   </div>
 
@@ -737,13 +649,6 @@
         if (action === 'copy') copy(el);
         else if (action === 'share') share(el);
         else if (action === 'lang') setLang(he() ? 'en' : 'he');
-        else if (action === 'full') {
-          /* For 30 days this phone gets the app at /, from Vercel and from the
-             app's own check alike. Visiting /mobile/ still shows this page. */
-          e.preventDefault();
-          document.cookie = '8legs_full=1; Max-Age=2592000; Path=/; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
-          location.href = '/';
-        }
       });
 
       /* Videos load and play only while on screen, so a phone on mobile data
