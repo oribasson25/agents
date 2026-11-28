@@ -241,32 +241,22 @@
 
     .with { margin-top: 18px; font-size: 15px; line-height: 1.65; color: var(--text-2); }
 
-    /* ── the closing card: the login screen's dark welcome panel ── */
+    /* ── the close: plain text on the page, a line above it ── */
     .cta {
-      position: relative; overflow: hidden; isolation: isolate;
-      margin-top: 72px; padding: 34px 24px 26px;
-      border-radius: 28px;
-      background: linear-gradient(135deg, #0b0d10 0%, #0f1320 100%);
-      color: #f2f3f7;
-      border: 1px solid rgba(255,255,255,0.06);
+      margin-top: 72px; padding-top: 40px;
+      border-top: 1px solid var(--border);
       text-align: center;
     }
-    .cta::before {
-      content: ''; position: absolute; z-index: -1; inset: -40% -20% auto;
-      height: 420px; background: radial-gradient(closest-side, rgba(239,159,39,0.20), transparent);
-    }
-    .cta .mark { position: absolute; z-index: -1; width: 260px; height: 260px; inset-inline-end: -70px; bottom: -80px; opacity: 0.08; }
-    .cta h2 { margin-top: 0; font-size: 28px; color: #f2f3f7; }
-    .cta p { margin-top: 10px; font-size: 15.5px; line-height: 1.6; color: rgba(242,243,247,0.68); }
+    .cta h2 { margin-top: 0; font-size: 28px; }
+    .cta p { margin-top: 10px; font-size: 16px; line-height: 1.6; color: var(--text-2); }
     .host {
-      display: inline-block; margin-top: 14px;
-      font-family: 'Plus Jakarta Sans', sans-serif; font-size: 26px; font-weight: 800; letter-spacing: -0.02em;
-      direction: ltr; color: #f2f3f7;
+      display: inline-block; margin-top: 10px;
+      font-family: 'Plus Jakarta Sans', sans-serif; font-size: 30px; font-weight: 800; letter-spacing: -0.02em;
+      direction: ltr; color: var(--text);
     }
     .host b { color: var(--primary); font-weight: 800; }
     .cta .actions { margin-top: 22px; }
-    .cta .btn-ghost { background: rgba(255,255,255,0.06); color: #f2f3f7; border-color: rgba(255,255,255,0.14); }
-    .cta small { display: block; margin-top: 16px; font-size: 13px; color: rgba(242,243,247,0.5); }
+    .cta small { display: block; margin-top: 16px; font-size: 14px; color: var(--text-muted); }
 
     /* ── footer ── */
     footer {
@@ -526,7 +516,6 @@
       </section>
 
       <div class="cta reveal">
-        <svg class="mark" aria-hidden="true"><use href="#spider"/></svg>
         <h2><span class="en">Ready to bring AI into your organization?</span><span class="he">מוכנים להכניס AI לארגון?</span></h2>
         <p><span class="en">Open this address on your computer:</span><span class="he">פותחים את הכתובת הזאת במחשב:</span></p>
         <div class="host" data-host>8legs<b>.ai</b></div>
@@ -564,7 +553,7 @@
       var he = function () { return root.getAttribute('data-lang') === 'he'; };
       var url = location.origin + '/';
 
-      /* The address on the closing card is wherever this page was served from,
+      /* The address at the bottom is wherever this page was served from,
          so it is right on every domain the platform answers on. */
       var host = location.hostname.replace(/^www\./, '');
       var dot = host.lastIndexOf('.');
