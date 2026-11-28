@@ -6,6 +6,21 @@
   <title>8Legs.ai</title>
   <meta name="theme-color" content="#f2f4f8" />
   <script>
+    /* A phone gets the page that explains 8Legs (mobile/index.html) instead
+       of the app, which is built for a big screen. vercel.json already serves
+       that page at / to a phone's user agent; this catches a phone it did not
+       recognise, before the app starts loading. "Open the full site anyway"
+       on that page sets the 8legs_full cookie, and both checks respect it. */
+    (function () {
+      try {
+        if (/(?:^|;\s*)8legs_full=1/.test(document.cookie)) return;
+        var phone = /iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|Opera Mini|BlackBerry/.test(navigator.userAgent || '') ||
+          (!!window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 500);
+        if (phone) window.location.replace('/mobile/');
+      } catch (e) { /* no cookies or no matchMedia: the app it is */ }
+    })();
+  </script>
+  <script>
     /* The theme is decided before the first paint, from the choice this
        browser remembers (Settings › Appearance): 'light', 'dark' or 'auto',
        which follows the device. Kept tiny and dependency-free; the app's

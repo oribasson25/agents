@@ -189,6 +189,31 @@
       ]
     },
     {
+      "source": "/mobile/:path*",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors 'self'"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=31536000; includeSubDomains"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
+      ]
+    },
+    {
       "source": "/api/(.*)",
       "headers": [
         {
@@ -286,6 +311,27 @@
     {
       "source": "/terms",
       "destination": "/terms.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|Opera Mini|BlackBerry).*"
+        }
+      ],
+      "missing": [
+        {
+          "type": "cookie",
+          "key": "8legs_full"
+        }
+      ],
+      "destination": "/mobile/index.html"
+    },
+    {
+      "source": "/mobile",
+      "destination": "/mobile/index.html"
     },
     {
       "source": "/",
