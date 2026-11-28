@@ -1876,6 +1876,43 @@
     );
   }
 
+  /**
+   * The parts of one page, as tabs under its title: a WhatsApp number's
+   * private chats, groups and connection; Admin's organizations, users,
+   * usage… A segmented control filters a list; these change what the page is
+   * about. A count rides along where it helps, and on a phone the row scrolls
+   * sideways instead of wrapping.
+   */
+  function PageTabs({ items, value, onChange, style }) {
+    return (
+      <div role="tablist" style={{
+        display: 'flex', gap: 2, margin: '4px 0 20px', overflowX: 'auto', scrollbarWidth: 'none',
+        boxShadow: 'inset 0 -1px 0 var(--border)', ...style,
+      }}>
+        {items.filter(Boolean).map(it => {
+          const on = value === it.id;
+          return (
+            <button key={it.id} type="button" role="tab" aria-selected={on} data-tab={it.id} onClick={() => onChange(it.id)}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 7, flexShrink: 0, padding: '10px 14px',
+                fontSize: 13.5, fontWeight: on ? 700 : 600, whiteSpace: 'nowrap', cursor: 'pointer',
+                background: 'transparent', color: on ? 'var(--text)' : 'var(--text-muted)',
+                borderBottom: `2px solid ${on ? 'var(--primary)' : 'transparent'}`,
+              }}>
+              {it.label}
+              {it.count !== undefined && it.count !== null && (
+                <span style={{
+                  fontSize: 11, fontWeight: 700, borderRadius: 999, padding: '1px 7px', lineHeight: 1.5,
+                  background: on ? 'var(--primary-dim)' : 'var(--bg-hover)', color: on ? 'var(--warning)' : 'var(--text-2)',
+                }}>{it.count}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
   /** The segmented control: All / Platform / Tools / Skills, Users / Chat history. */
   function SegTabs({ items, value, onChange, style }) {
     return (
@@ -6635,7 +6672,7 @@ function markSvgString(color, size = 30) {
           <P>The choice is part of the chatbot like its prompt: it lands on the draft and goes live when you publish, and the test chat already runs on it. If the platform admin later takes the model off the list, the chatbot moves to the default on its own.</P>
           <P>The same screen carries the <strong>interface language</strong> — English or Hebrew — which is the same setting the first screen asks about.</P>
           <Warn>Until the platform has set up a model for the organization, no chatbot answers on any channel and the assistants are locked. The note in the top corner shows the state on every screen. When the platform&rsquo;s monthly budget is used up, everything stops with a message until the 1st.</Warn>
-          <P><strong>Balance.</strong> The platform admin may give the organization a balance in dollars and top it up. Every call to a model then comes off it, and when it reaches zero everything in the organization stops: chatbots, automations, Jarvis and the assistants. People writing to its chatbots on the website or WhatsApp get a short &ldquo;not available right now&rdquo; message instead of an answer, and a banner across the top tells everyone in the organization. The organization&rsquo;s admin sees the balance, every top-up, and what this month was charged for, item by item, in <strong>Settings › Model usage</strong>; a banner warns them when less than a fifth of the last top-up is left.</P>
+          <P><strong>Balance.</strong> The platform admin may give the organization a balance in dollars and top it up. Every call to a model then comes off it, and when it reaches zero everything in the organization stops: chatbots, automations, Jarvis and the assistants. People writing to its chatbots on the website or WhatsApp get a short &ldquo;not available right now&rdquo; message instead of an answer, and a banner across the top tells everyone in the organization. The organization&rsquo;s admin sees the balance, every top-up, and what this month was charged for, item by item, in <strong>Team › Usage &amp; limits</strong>; a banner warns them when less than a fifth of the last top-up is left.</P>
           <P><strong>Monthly limits.</strong> In the same place the organization&rsquo;s admin can cap what one chatbot, app, automation or WhatsApp agent may be charged in a month, and what one member may set off in the platform. A chatbot at its limit answers with the short &ldquo;not available&rdquo; message until the 1st or until the limit is raised; a member at theirs is told so, and nobody else is stopped.</P>
 
           <H3>DLP — keeping sensitive data out</H3>
@@ -7220,7 +7257,7 @@ git add -A && git commit -m "…" && git push`}</Block>
         <div dir="ltr">
           <H2>Personal Service Agents Group</H2>
           <P>Your own private team of AI agents, under <strong>Personal agents</strong> in the sidebar. You talk to a <strong>chief of staff</strong>; under it are assistants, each with a job, instructions, a conversation and a memory of its own. They search and read the web, remember what matters to you, run on schedules — and the chief hires new assistants and hands them work by itself.</P>
-          <Tip>Everything in the group is yours alone. Nobody else in the organization sees it, the admins included, and none of it shows up in Interactions. Model calls are charged to your organization like the rest of the platform (in Settings › Model usage they appear as "Personal Service Agents Group").</Tip>
+          <Tip>Everything in the group is yours alone. Nobody else in the organization sees it, the admins included, and none of it shows up in Interactions. Model calls are charged to your organization like the rest of the platform (in Team › Usage &amp; limits they appear as "Personal Service Agents Group").</Tip>
 
           <H3>The first visit</H3>
           <P>Name your chief, write a few lines about yourself (the whole team reads them) and tick the starter assistants you want: a Researcher, a Morning briefer that writes you a brief every day at 08:00, an Organizer for reminders, and a Writer. All of it can be changed later.</P>
@@ -7317,7 +7354,7 @@ await leads.remove(rowId);`}</Block>
           <Block>{`const summary = await legs.ai('Summarise in one line: ' + text);
 const fields = await legs.ai({ system: 'You extract fields.', prompt: text, json: true });  // parsed JSON
 const reply = await legs.ai({ messages: [{ role: 'user', content: 'hi' }], maxTokens: 500 });`}</Block>
-          <Warn>Anyone who can open the app can make it call the model, and every call is charged to the organization. Switch AI on only for an app that needs it, and give it a monthly limit in Settings › Model usage.</Warn>
+          <Warn>Anyone who can open the app can make it call the model, and every call is charged to the organization. Switch AI on only for an app that needs it, and give it a monthly limit in Team › Usage &amp; limits.</Warn>
 
           <H3>Versions</H3>
           <P>Every save and every push is kept as a version, and exactly one is live. The <strong>Versions</strong> tab makes an earlier one live again at once; nothing is deleted by going back.</P>
@@ -17857,12 +17894,14 @@ npm run migrate            # run it`}</Block>
       docs:         { label: 'Documentation',                   icon: Icons.docs },
       settings:     { label: 'Settings',                        icon: Icons.settings },
     };
-    /* Three short groups instead of one long list: what you build, what it
-       runs on, and who runs the organization. Settings and the docs are
+    /* Home and your own AI team on top, then three short groups: what you
+       build, where it meets people (channels, and the conversations they
+       bring), and who runs the organization. Settings and the docs are
        reached for least, so they sit at the foot. */
     const groups = [
-      { id: 'build', items: ['home', 'psa', 'agents', ...(orgAdmin ? ['jarvis'] : []), 'apps', 'automations'] },
-      { id: 'data', label: L('Data', 'נתונים'), items: ['tables', 'connections', 'interactions'] },
+      { id: 'top', items: ['home', 'psa'] },
+      { id: 'build', label: L('Build', 'בנייה'), items: ['agents', 'automations', 'apps', 'tables'] },
+      { id: 'channels', label: L('Channels', 'ערוצים'), items: [...(orgAdmin ? ['jarvis'] : []), 'connections', 'interactions'] },
       { id: 'org', label: L('Organization', 'ארגון'), items: [...(orgAdmin ? ['team'] : []), ...(platformAdmin ? ['admin'] : [])] },
     ].filter(g => g.items.length);
     const en = (language || uiLang()) !== 'he';
@@ -18297,7 +18336,7 @@ npm run migrate            # run it`}</Block>
   }
 
   /* ─────────────────── ADMIN: CHAT HISTORY ─────────────────── */
-  function AdminChatHistoryView({ onBack }) {
+  function AdminChatHistoryView() {
     const PAGE_SIZE = 20;
     const [data, setData]           = useState(null);
     const [offset, setOffset]       = useState(0);
@@ -18317,7 +18356,7 @@ npm run migrate            # run it`}</Block>
       return (
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-            <button onClick={() => setOpenSession(null)} style={{ background: 'var(--bg-hover)', color: 'var(--text-2)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13 }}>← Back</button>
+            <Btn size="sm" icon={Icons.back} onClick={() => setOpenSession(null)}>Conversations</Btn>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700, fontSize: 20 }}>
                 <AvatarDisplay value={openSession.agent_avatar} size={32} />
@@ -18354,19 +18393,12 @@ npm run migrate            # run it`}</Block>
 
     return (
       <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-          <button onClick={onBack} style={{ background: 'var(--bg-hover)', color: 'var(--text-2)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13 }}>← Back</button>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 22 }}>Chat History</div>
-            {data && <div style={{ color: 'var(--text-2)', fontSize: 13, marginTop: 2 }}>{total} conversation{total !== 1 ? 's' : ''} across all agents</div>}
-          </div>
-        </div>
+        {data && <div style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 12 }}>{total} conversation{total !== 1 ? 's' : ''} across every organization</div>}
 
         {!data ? (
           <div style={{ color: 'var(--text-2)', padding: 40 }}>Loading…</div>
         ) : data.sessions.length === 0 ? (
-          <div style={{ textAlign: 'center', color: 'var(--text-muted)', paddingTop: 60, fontSize: 14 }}>
-            <div style={{ fontSize: 40, marginBottom: 12 }}>💬</div>
+          <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '48px 0', fontSize: 14, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)' }}>
             No conversations yet.
           </div>
         ) : (
@@ -18734,8 +18766,16 @@ npm run migrate            # run it`}</Block>
    * The people of one organization and what each reaches. Its admin sees their
    * own; the platform admin opens any from Admin → Organizations (orgId).
    */
+  /* The tab Team opens on; the low-balance banner sets it to 'usage' before it navigates here. */
+  let teamTabMemory = 'people';
+
   function TeamView({ orgId, onBack }) {
     const [data, setData] = useState(null);
+    /* Usage is the signed-in admin's own organization's, so another
+       organization opened from Admin shows its people only. */
+    const ownOrg = !orgId;
+    const [tab, setTabState] = useState(ownOrg ? teamTabMemory : 'people');
+    const setTab = (t) => { teamTabMemory = t; setTabState(t); };
     const [error, setError] = useState('');
     const [adding, setAdding] = useState(false);
     const [fresh, setFresh] = useState(null);          // { username, temporaryPassword }
@@ -18746,6 +18786,7 @@ npm run migrate            # run it`}</Block>
 
     const load = useCallback(() => apiOrgMembers(orgId).then(setData).catch(e => setError(e.message)), [orgId]);
     useEffect(() => { load(); }, [load]);
+    useCrumb(orgId ? (data?.org?.name || null) : null);
 
     if (openId) {
       const m = (data?.members || []).find(x => x.id === openId);
@@ -18764,10 +18805,21 @@ npm run migrate            # run it`}</Block>
         <PageHeader
           eyebrow={L('Your organization', 'הארגון שלך')}
           title={data?.org?.name || 'Team'}
-          subtitle={L('Who is in the organization, and what each of them may see and change.',
-                      'מי בארגון, ומה כל אחד מהם רשאי לראות ולשנות.')}
-          actions={<Btn variant="primary" icon={Icons.plus} onClick={() => { setAdding(true); setFresh(null); }}>{L('Add a person', 'הוספת משתמש')}</Btn>}
+          subtitle={ownOrg
+            ? L('Who is in the organization, what each of them may see and change, and what it all costs.',
+                'מי בארגון, מה כל אחד מהם רשאי לראות ולשנות, וכמה הכל עולה.')
+            : L('Who is in the organization, and what each of them may see and change.',
+                'מי בארגון, ומה כל אחד מהם רשאי לראות ולשנות.')}
+          actions={tab === 'people' ? <Btn variant="primary" icon={Icons.plus} onClick={() => { setAdding(true); setFresh(null); }}>{L('Add a person', 'הוספת משתמש')}</Btn> : null}
         />
+        {ownOrg && (
+          <PageTabs value={tab} onChange={setTab} items={[
+            { id: 'people', label: L('People', 'אנשים'), count: data ? data.members.length : undefined },
+            { id: 'usage', label: L('Usage & limits', 'שימוש ומגבלות') },
+          ]} />
+        )}
+        {tab === 'usage' && <OrgUsagePanel />}
+        {tab === 'people' && <>
         {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{error}</div>}
         {fresh && <OneTimePassword username={fresh.username} password={fresh.temporaryPassword} onDone={() => setFresh(null)} />}
         {adding && (
@@ -18876,6 +18928,7 @@ npm run migrate            # run it`}</Block>
           {L(`An admin sees and changes everything in the organization and manages its people. A member gets the level in "Across the organization" for every AI Chatbot, Table and App — "${labels.none}", "${labels.view}" or "${labels.edit}" — and "Item by item" overrides it for one item.`,
              `אדמין רואה ומשנה הכל בארגון ומנהל את המשתמשים בו. חבר/ה מקבל/ת את הרמה ב"בכל הארגון" לכל AI Chatbot, טבלה ואפליקציה — "${labels.none}", "${labels.view}" או "${labels.edit}" — ו"לפי פריט" משנה אותה לפריט אחד.`)}
         </div>
+        </>}
         {removing && (
           <ConfirmDialog
             title={L(`Remove ${removing.username}?`, `להסיר את ${removing.username}?`)}
@@ -18977,12 +19030,18 @@ npm run migrate            # run it`}</Block>
   }
 
   /** Every organization on the platform, for the platform admin. */
+  /* Admin's parts: who is on the platform (organizations, users), what it
+     costs (usage), how it is set up (platform), and what was said. */
   const ADMIN_TABS = [
     { id: 'orgs', label: 'Organizations' },
     { id: 'users', label: 'Users' },
-    { id: 'billing', label: 'Billing' },
-    { id: 'history', label: 'Chat history' },
+    { id: 'usage', label: 'Usage' },
+    { id: 'platform', label: 'Platform' },
+    { id: 'history', label: 'Conversations' },
   ];
+  /* The tab Admin opens on: where you were, so coming back from a person's
+     AI Chatbots lands on Users again. */
+  let adminTabMemory = 'orgs';
 
   async function apiBilling(method = 'GET', body) {
     const r = await apiFetch('/api/admin/billing', { method, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -19660,10 +19719,10 @@ npm run migrate            # run it`}</Block>
           </strong>{' '}
           {b.stopped
             ? session().isAdmin
-              ? L('Chatbots, automations and assistants in the organization are stopped until it is topped up in Admin › Billing.', 'הבוטים, האוטומציות והעוזרים בארגון עצורים עד שתטען אותה ב-Admin › Billing.')
+              ? L('Chatbots, automations and assistants in the organization are stopped until it is topped up in Admin › Usage.', 'הבוטים, האוטומציות והעוזרים בארגון עצורים עד שתטען אותה ב-Admin › Usage.')
               : L('Chatbots, automations and assistants in the organization are stopped until the platform admin tops it up.', 'הבוטים, האוטומציות והעוזרים בארגון עצורים עד שאדמין הפלטפורמה יטען אותה.')
             : session().isAdmin
-            ? L('Top it up in Admin › Billing before everything stops.', 'כדאי לטעון אותה ב-Admin › Billing לפני שהכל נעצר.')
+            ? L('Top it up in Admin › Usage before everything stops.', 'כדאי לטעון אותה ב-Admin › Usage לפני שהכל נעצר.')
             : L('Ask the platform admin to top it up before everything stops.', 'כדאי לבקש מאדמין הפלטפורמה לטעון אותה לפני שהכל נעצר.')}
         </span>
         {admin && onOpenUsage && <Btn size="sm" onClick={onOpenUsage}>{L('Usage', 'שימוש')}</Btn>}
@@ -19716,11 +19775,18 @@ npm run migrate            # run it`}</Block>
    * for, item by item and member by member with a monthly limit on any of
    * them, and the top-ups.
    */
-  function OrgUsageSection({ sectionStyle, sectionHeader }) {
+  /**
+   * The organization's money, on Team › Usage & limits: its balance, what this
+   * month cost and the model it all runs on, then what used it — item by item
+   * and person by person, each with a monthly limit — and the top-ups.
+   */
+  function OrgUsagePanel() {
     const [d, setD] = useState(null);
     const [error, setError] = useState('');
     const [everything, setEverything] = useState(false);
+    const [models, setModels] = useState(null);
     useEffect(() => { apiOrgBilling().then(setD).catch(e => setError(e.message)); }, []);
+    useEffect(() => { let live = true; apiOrgModels().then(o => { if (live) setModels(o); }).catch(() => {}); return () => { live = false; }; }, []);
     async function setLimit(kind, targetId, monthlyUsd) {
       setError('');
       const r = await apiFetch('/api/org/billing', { method: 'PUT', body: JSON.stringify({ kind, targetId, monthlyUsd }) });
@@ -19729,49 +19795,65 @@ npm run migrate            # run it`}</Block>
       setD(body);
     }
     const kinds = USAGE_KIND();
-    const stat = (label, value, note, tone) => (
-      <div style={{ flex: '1 1 180px', padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--bg-panel)', border: '1px solid var(--border)' }}>
+    const cfg = accountApi();
+    const usable = accountApiUsable(cfg);
+    const modelId = cfg.model || (models && models.defaultModel) || '';
+    const modelInfo = models && (models.models || []).find(m => m.id === modelId);
+    const modelName = modelInfo ? shortModelName(modelInfo) : modelId.replace(/^[^/]+\//, '');
+    const card = { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' };
+    const cardHead = (title, text) => (
+      <div style={{ padding: '16px 18px 10px' }}>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>{title}</div>
+        {text && <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.6 }}>{text}</div>}
+      </div>
+    );
+    const stat = (label, value, note, tone, small) => (
+      <div style={{ flex: '1 1 220px', padding: '14px 16px', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', border: '1px solid var(--border)', minWidth: 0 }}>
         <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>{label}</div>
-        <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', marginTop: 2, color: tone || 'var(--text)' }}>{value}</div>
+        <div dir="auto" style={{ fontSize: small ? 17 : 22, fontWeight: 800, letterSpacing: '-0.02em', marginTop: small ? 6 : 2, color: tone || 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'start' }}>{value}</div>
         {note && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>{note}</div>}
       </div>
     );
-    const cell = { padding: '7px 8px', verticalAlign: 'middle' };
+    const cell = { padding: '10px 18px', verticalAlign: 'middle', borderTop: '1px solid var(--border)' };
     const items = d ? d.month.items : [];
     const busyItems = items.filter(it => it.calls > 0 || it.limit !== null);
     const shownItems = everything ? items : busyItems;
-    return (
-      <div id="set-usage" style={sectionStyle} data-org-usage>
-        <div style={sectionHeader}>{L('Model usage', 'שימוש במודלים')}</div>
-        <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {error && <div style={{ color: 'var(--danger)', fontSize: 13, unicodeBidi: 'plaintext' }}>{error}</div>}
-          {!d && !error && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>}
-          {d && <>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              {stat(L('Balance', 'יתרה'), d.balance === null ? L('No limit', 'ללא הגבלה') : usdMoney(d.balance),
-                d.stopped ? L('Used up: everything is stopped', 'נגמרה: הכל עצור') : d.low ? L('Running low', 'מתקרבת לסוף') : d.balance === null ? L('Set by the platform admin', 'נקבע על ידי אדמין הפלטפורמה') : '',
-                d.stopped ? 'var(--danger)' : d.low ? 'var(--warning)' : null)}
-              {stat(L('Charged this month', 'חויב החודש'), usdMoney(d.month.charged), `${d.month.calls} ${L('calls to a model', 'קריאות למודל')}`)}
-            </div>
 
-            <div>
-              <Eyebrow style={{ marginBottom: 4 }}>{L('This month, by what used it', 'החודש, לפי מה שהשתמש')}</Eyebrow>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, lineHeight: 1.6 }}>
-                {L('A limit stops that one item for the rest of the month once it has been charged that much; people writing to it get the platform\'s short "not available" message.',
-                   'מגבלה עוצרת את הפריט הזה עד סוף החודש כשהוא חויב בסכום הזה; מי שכותב לו מקבל את ההודעה הקצרה של הפלטפורמה שהשירות לא זמין.')}
-              </div>
+    return (
+      <div id="set-usage" data-org-usage style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        {error && <div style={{ color: 'var(--danger)', fontSize: 13, unicodeBidi: 'plaintext' }}>{error}</div>}
+        {!d && !error && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>}
+        {d && <>
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+            {stat(L('Balance', 'יתרה'), d.balance === null ? L('No limit', 'ללא הגבלה') : usdMoney(d.balance),
+              d.stopped ? L('Used up: everything is stopped', 'נגמרה: הכל עצור') : d.low ? L('Running low', 'מתקרבת לסוף') : d.balance === null ? L('Set by the platform admin', 'נקבע על ידי אדמין הפלטפורמה') : '',
+              d.stopped ? 'var(--danger)' : d.low ? 'var(--warning)' : null)}
+            {stat(L('Charged this month', 'חויב החודש'), usdMoney(d.month.charged), `${d.month.calls} ${L('calls to a model', 'קריאות למודל')}`)}
+            <div data-managed-model style={{ flex: '1 1 220px', display: 'flex' }}>
+              {stat(L('Model', 'מודל'), usable ? (modelName || '—') : L('Not set up yet', 'עוד לא הוגדר'),
+                usable ? L('Provided by the platform; there is no key to set', 'מסופק על ידי הפלטפורמה; אין מפתח להגדיר')
+                       : L('The platform admin has not finished setting up models for this organization yet.', 'אדמין הפלטפורמה עוד לא סיים להגדיר מודלים לארגון הזה.'),
+                usable ? null : 'var(--warning)', true)}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <div style={{ ...card, flex: '1 1 420px', minWidth: 0 }}>
+              {cardHead(L('By what used it', 'לפי מה שהשתמש'),
+                L('A limit stops that one item for the rest of the month once it has been charged that much; people writing to it get the platform\'s short "not available" message.',
+                  'מגבלה עוצרת את הפריט הזה עד סוף החודש כשהוא חויב בסכום הזה; מי שכותב לו מקבל את ההודעה הקצרה של הפלטפורמה שהשירות לא זמין.'))}
               {shownItems.length === 0
-                ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('Nothing yet this month.', 'עוד כלום החודש.')}</div>
+                ? <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '0 18px 16px' }}>{L('Nothing yet this month.', 'עוד כלום החודש.')}</div>
                 : <div style={{ overflowX: 'auto' }}>
                     <table dir={uiDir()} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                       <tbody>
-                        {shownItems.map((it, i) => (
-                          <tr key={`${it.kind}:${it.id}`} data-usage-item={`${it.kind}:${it.id}`} style={{ borderTop: i ? '1px solid var(--border)' : 'none' }}>
-                            <td style={{ ...cell, paddingInlineStart: 0, fontWeight: 600 }}><span dir="auto">{it.name}</span></td>
+                        {shownItems.map(it => (
+                          <tr key={`${it.kind}:${it.id}`} data-usage-item={`${it.kind}:${it.id}`}>
+                            <td style={{ ...cell, fontWeight: 600 }}><span dir="auto">{it.name}</span></td>
                             <td className="m-hide" style={{ ...cell, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{kinds[it.kind] || it.kind}</td>
                             <td style={{ ...cell, color: 'var(--text-2)', whiteSpace: 'nowrap', textAlign: 'end' }}>{it.calls} {L('calls', 'קריאות')}</td>
                             <td style={{ ...cell, fontWeight: 700, whiteSpace: 'nowrap', textAlign: 'end' }}><span dir="ltr">{usdFmt(it.charged)}</span></td>
-                            <td style={{ ...cell, paddingInlineEnd: 0, whiteSpace: 'nowrap', textAlign: 'end' }}>
+                            <td style={{ ...cell, whiteSpace: 'nowrap', textAlign: 'end' }}>
                               {it.kind === 'platform' ? null : <LimitCell limit={it.limit} used={it.charged} onSave={v => setLimit(it.kind, it.id, v)} />}
                             </td>
                           </tr>
@@ -19780,27 +19862,27 @@ npm run migrate            # run it`}</Block>
                     </table>
                   </div>}
               {items.length > busyItems.length && (
-                <button type="button" onClick={() => setEverything(v => !v)} style={{ background: 'none', border: 'none', padding: '6px 0 0', cursor: 'pointer', color: 'var(--primary)', fontWeight: 700, fontSize: 12, fontFamily: 'inherit' }}>
-                  {everything ? L('Only what was used', 'רק מה שהשתמש') : L(`Everything in the organization (${items.length})`, `כל מה שבארגון (${items.length})`)}
-                </button>
+                <div style={{ padding: '4px 18px 14px' }}>
+                  <button type="button" onClick={() => setEverything(v => !v)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--primary)', fontWeight: 700, fontSize: 12, fontFamily: 'inherit' }}>
+                    {everything ? L('Only what was used', 'רק מה שהשתמש') : L(`Everything in the organization (${items.length})`, `כל מה שבארגון (${items.length})`)}
+                  </button>
+                </div>
               )}
             </div>
 
-            <div>
-              <Eyebrow style={{ marginBottom: 4 }}>{L('Members', 'משתמשים')}</Eyebrow>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, lineHeight: 1.6 }}>
-                {L('What each person set off in the platform: the home chat, testing AI Chatbots, building with the assistant. A limit stops only them.',
-                   'מה שכל אחד הפעיל בפלטפורמה: הצ׳אט בבית, בדיקת בוטים, בנייה עם העוזר. מגבלה עוצרת רק אותו.')}
-              </div>
+            <div style={{ ...card, flex: '1 1 420px', minWidth: 0 }}>
+              {cardHead(L('By person', 'לפי אדם'),
+                L('What each person set off in the platform: the home chat, testing AI Chatbots, building with the assistant. A limit stops only them.',
+                  'מה שכל אחד הפעיל בפלטפורמה: הצ׳אט בבית, בדיקת בוטים, בנייה עם העוזר. מגבלה עוצרת רק אותו.'))}
               <div style={{ overflowX: 'auto' }}>
                 <table dir={uiDir()} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <tbody>
-                    {d.month.members.map((m, i) => (
-                      <tr key={m.id} data-usage-member={m.id} style={{ borderTop: i ? '1px solid var(--border)' : 'none' }}>
-                        <td style={{ ...cell, paddingInlineStart: 0, fontWeight: 600 }}><span dir="auto">{m.username}</span></td>
+                    {d.month.members.map(m => (
+                      <tr key={m.id} data-usage-member={m.id}>
+                        <td style={{ ...cell, fontWeight: 600 }}><span dir="auto">{m.username}</span></td>
                         <td style={{ ...cell, color: 'var(--text-2)', whiteSpace: 'nowrap', textAlign: 'end' }}>{m.calls} {L('calls', 'קריאות')}</td>
                         <td style={{ ...cell, fontWeight: 700, whiteSpace: 'nowrap', textAlign: 'end' }}><span dir="ltr">{usdFmt(m.charged)}</span></td>
-                        <td style={{ ...cell, paddingInlineEnd: 0, whiteSpace: 'nowrap', textAlign: 'end' }}>
+                        <td style={{ ...cell, whiteSpace: 'nowrap', textAlign: 'end' }}>
                           <LimitCell limit={m.limit} used={m.charged} onSave={v => setLimit('member', m.id, v)} />
                         </td>
                       </tr>
@@ -19809,23 +19891,24 @@ npm run migrate            # run it`}</Block>
                 </table>
               </div>
             </div>
+          </div>
 
-            <div>
-              <Eyebrow style={{ marginBottom: 6 }}>{L('Top-ups', 'טעינות')}</Eyebrow>
-              <TopupList topups={d.topups} />
-            </div>
-          </>}
-        </div>
+          <div style={{ ...card, padding: '0 0 14px' }}>
+            {cardHead(L('Top-ups', 'טעינות'))}
+            <div style={{ padding: '0 18px' }}><TopupList topups={d.topups} /></div>
+          </div>
+        </>}
       </div>
     );
   }
 
   /**
-   * The platform's models: the OpenRouter key, the default model, the monthly
-   * ceiling, the model each organization runs on, and how much of the month's
-   * ceiling each organization used — in tokens and in dollars.
+   * The platform's money, in two parts on two of Admin's tabs: what it costs
+   * this month and per organization ('usage'), and how it is set up — models,
+   * ceiling, the OpenRouter key, the message when an organization runs out
+   * ('platform'). `children` sit at the top of the platform part's second column.
    */
-  function BillingPanel() {
+  function BillingPanel({ part = 'usage', children }) {
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
     const [keyDraft, setKeyDraft] = useState('');
@@ -19879,195 +19962,209 @@ npm run migrate            # run it`}</Block>
       <div data-billing>
         {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12, unicodeBidi: 'plaintext' }}>{error}</div>}
 
-        {/* this month */}
-        <div style={card} data-billing-month>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-            <div style={{ fontWeight: 700, fontSize: 15, flex: 1 }}>{L('This month', 'החודש')}</div>
-            <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>
-              {usdFmt(data.month.usd)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-2)' }}>{L('of', 'מתוך')} {usdFmt(data.ceilingUsd)} · {pct(share)}</span>
-            </div>
-          </div>
-          {data.ceilingUsd > 0 && bar(share, toneOf(share))}
-          <div style={{ fontSize: 13, color: 'var(--text-2)', display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 10 }}>
-            <span>{tokensFmt(data.month.input)} {L('tokens in', 'טוקנים בקלט')}</span>
-            <span>{tokensFmt(data.month.output)} {L('tokens out', 'טוקנים בפלט')}</span>
-            <span>{data.month.calls} {L('calls', 'קריאות')}</span>
-            {info && info.ok && info.usageMonthly !== null && <span>{L('OpenRouter counts', 'OpenRouter סופר')} {usdFmt(info.usageMonthly)}</span>}
-            <span data-month-charged>{L('Charged to organizations', 'חויב לארגונים')} <strong>{usdFmt(data.month.charged)}</strong></span>
-            <span data-month-profit>{L('Your profit', 'הרווח שלך')} <strong style={{ color: data.month.profit > 0 ? 'var(--success)' : 'inherit' }}>{usdFmt(data.month.profit)}</strong></span>
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.6 }}>
-            {L('When the month reaches the ceiling, every chatbot, assistant and automation stops with a message until the 1st. Set it at or below the budget on OpenRouter.',
-               'כשהחודש מגיע לתקרה, כל הבוטים, העוזרים והאוטומציות נעצרים עם הודעה עד ה-1 לחודש. כדאי שהתקרה תהיה שווה לתקציב ב-OpenRouter או נמוכה ממנו.')}
-          </div>
-          {data.balances && data.balances.over && (
-            <div data-balances-over style={{ marginTop: 10, padding: '9px 12px', borderRadius: 'var(--r-md)', background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.32)', fontSize: 13, lineHeight: 1.6 }}>
-              {L(`The balances you gave out can still buy ${usdFmt(data.balances.promisedCostUsd)} of OpenRouter, but only ${usdFmt(data.balances.leftUnderCeilingUsd)} is left under this month's ceiling. The ceiling will stop everyone before their balances run out: raise it, and the budget on OpenRouter with it.`,
-                 `היתרות שחילקת יכולות לקנות עוד ${usdFmt(data.balances.promisedCostUsd)} של OpenRouter, אבל מתחת לתקרה החודש נשארו רק ${usdFmt(data.balances.leftUnderCeilingUsd)}. התקרה תעצור את כולם לפני שהיתרות שלהם ייגמרו: כדאי להעלות אותה, ואיתה את התקציב ב-OpenRouter.`)}
-            </div>
-          )}
-        </div>
-
-        {/* the platform's settings */}
-        <div style={card}>
-          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 12 }}>{L('Models', 'מודלים')}</div>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <div style={{ flex: '2 1 300px' }}>
-              <label className="field-label">{L('Default model', 'מודל ברירת מחדל')}</label>
-              <ModelField catalog={catalog} value={pd.defaultModel} testId="default" onOpen={() => setPicker('default')} />
-              <div style={{ fontSize: 12, color: noTools(pd.defaultModel) ? 'var(--danger)' : 'var(--text-muted)', marginTop: 5, minHeight: 16 }}>
-                {noTools(pd.defaultModel)
-                  ? L('This model cannot call tools: chatbots with tools or tables, Jarvis and the groups will not work on it.', 'המודל הזה לא מפעיל כלים: בוטים עם כלים או טבלאות, Jarvis והקבוצות לא יעבדו עליו.')
-                  : L('Every organization without a model of its own runs on it.', 'כל ארגון שאין לו מודל משלו רץ עליו.')}
+        {part === 'usage' ? (
+          <>
+            {/* this month */}
+            <div style={card} data-billing-month>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                <div style={{ fontWeight: 700, fontSize: 15, flex: 1 }}>{L('This month', 'החודש')}</div>
+                <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>
+                  {usdFmt(data.month.usd)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-2)' }}>{L('of', 'מתוך')} {usdFmt(data.ceilingUsd)} · {pct(share)}</span>
+                </div>
               </div>
-            </div>
-            <div style={{ flex: '1 1 140px' }}>
-              <label className="field-label">{L('Monthly ceiling ($)', 'תקרה חודשית ($)')}</label>
-              <input inputMode="decimal" dir="ltr" value={pd.ceilingUsd} onChange={e => setPlatformDraft({ ...pd, ceilingUsd: e.target.value })}
-                style={ceilingOk ? undefined : { borderColor: 'var(--danger)' }} />
-              {!ceilingOk && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 5 }}>{L('More than 0, like 50. There is no "no ceiling": 0 would stop everything.', 'יותר מ-0, למשל 50. אין "בלי תקרה": 0 היה עוצר הכל.')}</div>}
-              {info && info.ok && info.budget && (
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 5 }} data-budget>
-                  {L('OpenRouter budget', 'התקציב ב-OpenRouter')}: {usdFmt(info.budget.limit ?? info.budget.credit_limit)}{info.budget.reset || info.budget.limit_reset ? ` / ${info.budget.reset || info.budget.limit_reset}` : ''}
+              {data.ceilingUsd > 0 && bar(share, toneOf(share))}
+              <div style={{ fontSize: 13, color: 'var(--text-2)', display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 10 }}>
+                <span>{tokensFmt(data.month.input)} {L('tokens in', 'טוקנים בקלט')}</span>
+                <span>{tokensFmt(data.month.output)} {L('tokens out', 'טוקנים בפלט')}</span>
+                <span>{data.month.calls} {L('calls', 'קריאות')}</span>
+                {info && info.ok && info.usageMonthly !== null && <span>{L('OpenRouter counts', 'OpenRouter סופר')} {usdFmt(info.usageMonthly)}</span>}
+                <span data-month-charged>{L('Charged to organizations', 'חויב לארגונים')} <strong>{usdFmt(data.month.charged)}</strong></span>
+                <span data-month-profit>{L('Your profit', 'הרווח שלך')} <strong style={{ color: data.month.profit > 0 ? 'var(--success)' : 'inherit' }}>{usdFmt(data.month.profit)}</strong></span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.6 }}>
+                {L('When the month reaches the ceiling, every chatbot, assistant and automation stops with a message until the 1st. Set it at or below the budget on OpenRouter.',
+                   'כשהחודש מגיע לתקרה, כל הבוטים, העוזרים והאוטומציות נעצרים עם הודעה עד ה-1 לחודש. כדאי שהתקרה תהיה שווה לתקציב ב-OpenRouter או נמוכה ממנו.')}
+              </div>
+              {data.balances && data.balances.over && (
+                <div data-balances-over style={{ marginTop: 10, padding: '9px 12px', borderRadius: 'var(--r-md)', background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.32)', fontSize: 13, lineHeight: 1.6 }}>
+                  {L(`The balances you gave out can still buy ${usdFmt(data.balances.promisedCostUsd)} of OpenRouter, but only ${usdFmt(data.balances.leftUnderCeilingUsd)} is left under this month's ceiling. The ceiling will stop everyone before their balances run out: raise it, and the budget on OpenRouter with it.`,
+                     `היתרות שחילקת יכולות לקנות עוד ${usdFmt(data.balances.promisedCostUsd)} של OpenRouter, אבל מתחת לתקרה החודש נשארו רק ${usdFmt(data.balances.leftUnderCeilingUsd)}. התקרה תעצור את כולם לפני שהיתרות שלהם ייגמרו: כדאי להעלות אותה, ואיתה את התקציב ב-OpenRouter.`)}
                 </div>
               )}
             </div>
-          </div>
-          <div style={{ marginTop: 10, maxWidth: 520 }}>
-            <label className="field-label">{L('Public visitors\' share of the ceiling (%)', 'החלק של מבקרים מבחוץ בתקרה (%)')}</label>
-            <input data-public-cap-pct inputMode="numeric" dir="ltr" value={pd.publicCapPct} onChange={e => setPlatformDraft({ ...pd, publicCapPct: e.target.value })}
-              style={{ width: 90, ...(pctOk ? {} : { borderColor: 'var(--danger)' }) }} />
-            <div style={{ fontSize: 12, color: pctOk ? 'var(--text-muted)' : 'var(--danger)', marginTop: 5, lineHeight: 1.6 }}>
-              {pctOk
-                ? L('How much of the monthly ceiling strangers on any one organization (its website widget, apps and WhatsApp) may use up, so one organization\'s visitors cannot stop every chatbot on the platform. 100: no share of its own. An organization can be given its own amount in its dialog.',
-                    'כמה מהתקרה החודשית יכולים לנצל אנשים מבחוץ בארגון אחד (הווידג׳ט באתר, אפליקציות ו-WhatsApp), כדי שמבקרים של ארגון אחד לא יעצרו את כל הבוטים בפלטפורמה. 100: בלי חלק נפרד. אפשר לתת לארגון סכום משלו בחלון שלו.')
-                : L('A percentage from 1 to 100, like 50.', 'אחוז בין 1 ל-100, למשל 50.')}
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            <Btn size="sm" variant="primary" disabled={!pdDirty || !ceilingOk || !pctOk || busy === 'platform'}
-              onClick={() => put('platform', { defaultModel: pd.defaultModel.trim(), ceilingUsd: Number(pd.ceilingUsd), publicCapPct: pctNum }, () => setPlatformDraft(null))}>
-              {busy === 'platform' ? L('Saving…', 'שומר…') : L('Save', 'שמור')}
-            </Btn>
-            {pdDirty && <Btn size="sm" onClick={() => setPlatformDraft(null)}>{L('Discard', 'בטל')}</Btn>}
-          </div>
-        </div>
 
-        {/* per organization */}
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, margin: '6px 0 10px' }}>
-          <div style={{ fontWeight: 700, fontSize: 15, flex: 1 }}>{L('Organizations this month', 'ארגונים החודש')}</div>
-        </div>
-        <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
-          <table dir={uiDir()} style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1060 }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                {[L('Organization', 'ארגון'), L('Model', 'מודל'), L('Balance', 'יתרה'), L('Markup', 'תוספת'), L('Tokens in / out', 'טוקנים קלט / פלט'), L('Calls', 'קריאות'), L('Cost', 'עלות'), L('Charged', 'חויב'), L(`Share of ${usdFmt(data.ceilingUsd)}`, `חלק מתוך ${usdFmt(data.ceilingUsd)}`)].map(h => (
-                  <th key={h} style={th}><Eyebrow>{h}</Eyebrow></th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.orgs.map(o => {
-                return (
-                  <tr key={o.id} data-billing-org={o.id} style={{ borderTop: '1px solid var(--border)' }}>
-                    <td style={{ ...td, fontWeight: 600 }}><span dir="auto">{o.name}</span></td>
-                    <td style={{ ...td, minWidth: 260 }}>
-                      <ModelField catalog={catalog} value={o.model} defaultModel={data.defaultModel} testId={o.id}
-                        busy={busy === o.id} onOpen={() => setPicker(o.id)} />
-                    </td>
-                    <td style={{ ...td, minWidth: 110 }}>
-                      <button type="button" data-org-money={o.id} onClick={() => setMoneyFor(o.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'start', color: 'inherit' }}>
-                        <span style={{ display: 'block', fontWeight: 700, color: o.stopped ? 'var(--danger)' : o.low ? 'var(--warning)' : 'var(--text)' }}>
-                          {o.balance === null ? L('No limit', 'ללא הגבלה') : <span dir="ltr">{usdMoney(o.balance)}</span>}
-                        </span>
-                        <span style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--primary)', marginTop: 2 }}>
-                          {o.balance === null ? L('Set a balance', 'הגדרת יתרה') : L('Top up', 'טעינה')}
-                        </span>
-                      </button>
-                    </td>
-                    <td style={td}>
-                      <button type="button" onClick={() => setMoneyFor(o.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', color: 'inherit', fontSize: 13 }}>
-                        <span dir="ltr">{o.markupPct}%</span>
-                      </button>
-                    </td>
-                    <td style={td}><span dir="ltr">{tokensFmt(o.month.input)} / {tokensFmt(o.month.output)}</span></td>
-                    <td style={td}>{o.month.calls}</td>
-                    <td style={{ ...td, fontWeight: 600 }}>{usdFmt(o.month.usd)}</td>
-                    <td style={{ ...td, fontWeight: 600 }}>{usdFmt(o.month.charged)}</td>
-                    <td style={{ ...td, minWidth: 120 }}>
-                      {o.month.share === null ? '—' : (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <div style={{ flex: 1 }}>{bar(o.month.share, toneOf(o.month.share))}</div>
-                          <span style={{ fontSize: 12, color: 'var(--text-2)', minWidth: 44, textAlign: 'end' }}>{pct(o.month.share)}</span>
+            {/* per organization */}
+            <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
+              <div style={{ padding: '16px 18px 4px' }}>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{L('Organizations this month', 'ארגונים החודש')}</div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 3 }}>{L('The model, balance and markup of each one. Click a balance or a markup to change it.', 'המודל, היתרה והתוספת של כל ארגון. לחיצה על יתרה או תוספת משנה אותן.')}</div>
+              </div>
+              <table dir={uiDir()} style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1060 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border)' }}>
+                    {[L('Organization', 'ארגון'), L('Model', 'מודל'), L('Balance', 'יתרה'), L('Markup', 'תוספת'), L('Tokens in / out', 'טוקנים קלט / פלט'), L('Calls', 'קריאות'), L('Cost', 'עלות'), L('Charged', 'חויב'), L(`Share of ${usdFmt(data.ceilingUsd)}`, `חלק מתוך ${usdFmt(data.ceilingUsd)}`)].map(h => (
+                      <th key={h} style={th}><Eyebrow>{h}</Eyebrow></th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.orgs.map(o => {
+                    return (
+                      <tr key={o.id} data-billing-org={o.id} style={{ borderTop: '1px solid var(--border)' }}>
+                        <td style={{ ...td, fontWeight: 600 }}><span dir="auto">{o.name}</span></td>
+                        <td style={{ ...td, minWidth: 260 }}>
+                          <ModelField catalog={catalog} value={o.model} defaultModel={data.defaultModel} testId={o.id}
+                            busy={busy === o.id} onOpen={() => setPicker(o.id)} />
+                        </td>
+                        <td style={{ ...td, minWidth: 110 }}>
+                          <button type="button" data-org-money={o.id} onClick={() => setMoneyFor(o.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'start', color: 'inherit' }}>
+                            <span style={{ display: 'block', fontWeight: 700, color: o.stopped ? 'var(--danger)' : o.low ? 'var(--warning)' : 'var(--text)' }}>
+                              {o.balance === null ? L('No limit', 'ללא הגבלה') : <span dir="ltr">{usdMoney(o.balance)}</span>}
+                            </span>
+                            <span style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--primary)', marginTop: 2 }}>
+                              {o.balance === null ? L('Set a balance', 'הגדרת יתרה') : L('Top up', 'טעינה')}
+                            </span>
+                          </button>
+                        </td>
+                        <td style={td}>
+                          <button type="button" onClick={() => setMoneyFor(o.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', color: 'inherit', fontSize: 13 }}>
+                            <span dir="ltr">{o.markupPct}%</span>
+                          </button>
+                        </td>
+                        <td style={td}><span dir="ltr">{tokensFmt(o.month.input)} / {tokensFmt(o.month.output)}</span></td>
+                        <td style={td}>{o.month.calls}</td>
+                        <td style={{ ...td, fontWeight: 600 }}>{usdFmt(o.month.usd)}</td>
+                        <td style={{ ...td, fontWeight: 600 }}>{usdFmt(o.month.charged)}</td>
+                        <td style={{ ...td, minWidth: 120 }}>
+                          {o.month.share === null ? '—' : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <div style={{ flex: 1 }}>{bar(o.month.share, toneOf(o.month.share))}</div>
+                              <span style={{ fontSize: 12, color: 'var(--text-2)', minWidth: 44, textAlign: 'end' }}>{pct(o.month.share)}</span>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+          </>
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start' }}>
+            <div style={{ flex: '1 1 440px', minWidth: 0 }}>
+                {/* the platform's settings */}
+                <div style={card}>
+                  <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 12 }}>{L('Models', 'מודלים')}</div>
+                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                    <div style={{ flex: '2 1 300px' }}>
+                      <label className="field-label">{L('Default model', 'מודל ברירת מחדל')}</label>
+                      <ModelField catalog={catalog} value={pd.defaultModel} testId="default" onOpen={() => setPicker('default')} />
+                      <div style={{ fontSize: 12, color: noTools(pd.defaultModel) ? 'var(--danger)' : 'var(--text-muted)', marginTop: 5, minHeight: 16 }}>
+                        {noTools(pd.defaultModel)
+                          ? L('This model cannot call tools: chatbots with tools or tables, Jarvis and the groups will not work on it.', 'המודל הזה לא מפעיל כלים: בוטים עם כלים או טבלאות, Jarvis והקבוצות לא יעבדו עליו.')
+                          : L('Every organization without a model of its own runs on it.', 'כל ארגון שאין לו מודל משלו רץ עליו.')}
+                      </div>
+                    </div>
+                    <div style={{ flex: '1 1 140px' }}>
+                      <label className="field-label">{L('Monthly ceiling ($)', 'תקרה חודשית ($)')}</label>
+                      <input inputMode="decimal" dir="ltr" value={pd.ceilingUsd} onChange={e => setPlatformDraft({ ...pd, ceilingUsd: e.target.value })}
+                        style={ceilingOk ? undefined : { borderColor: 'var(--danger)' }} />
+                      {!ceilingOk && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 5 }}>{L('More than 0, like 50. There is no "no ceiling": 0 would stop everything.', 'יותר מ-0, למשל 50. אין "בלי תקרה": 0 היה עוצר הכל.')}</div>}
+                      {info && info.ok && info.budget && (
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 5 }} data-budget>
+                          {L('OpenRouter budget', 'התקציב ב-OpenRouter')}: {usdFmt(info.budget.limit ?? info.budget.credit_limit)}{info.budget.reset || info.budget.limit_reset ? ` / ${info.budget.reset || info.budget.limit_reset}` : ''}
                         </div>
                       )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 10, maxWidth: 520 }}>
+                    <label className="field-label">{L('Public visitors\' share of the ceiling (%)', 'החלק של מבקרים מבחוץ בתקרה (%)')}</label>
+                    <input data-public-cap-pct inputMode="numeric" dir="ltr" value={pd.publicCapPct} onChange={e => setPlatformDraft({ ...pd, publicCapPct: e.target.value })}
+                      style={{ width: 90, ...(pctOk ? {} : { borderColor: 'var(--danger)' }) }} />
+                    <div style={{ fontSize: 12, color: pctOk ? 'var(--text-muted)' : 'var(--danger)', marginTop: 5, lineHeight: 1.6 }}>
+                      {pctOk
+                        ? L('How much of the monthly ceiling strangers on any one organization (its website widget, apps and WhatsApp) may use up, so one organization\'s visitors cannot stop every chatbot on the platform. 100: no share of its own. An organization can be given its own amount in its dialog.',
+                            'כמה מהתקרה החודשית יכולים לנצל אנשים מבחוץ בארגון אחד (הווידג׳ט באתר, אפליקציות ו-WhatsApp), כדי שמבקרים של ארגון אחד לא יעצרו את כל הבוטים בפלטפורמה. 100: בלי חלק נפרד. אפשר לתת לארגון סכום משלו בחלון שלו.')
+                        : L('A percentage from 1 to 100, like 50.', 'אחוז בין 1 ל-100, למשל 50.')}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                    <Btn size="sm" variant="primary" disabled={!pdDirty || !ceilingOk || !pctOk || busy === 'platform'}
+                      onClick={() => put('platform', { defaultModel: pd.defaultModel.trim(), ceilingUsd: Number(pd.ceilingUsd), publicCapPct: pctNum }, () => setPlatformDraft(null))}>
+                      {busy === 'platform' ? L('Saving…', 'שומר…') : L('Save', 'שמור')}
+                    </Btn>
+                    {pdDirty && <Btn size="sm" onClick={() => setPlatformDraft(null)}>{L('Discard', 'בטל')}</Btn>}
+                  </div>
+                </div>
 
-        {/* what strangers read once an organization has run out */}
-        {(() => {
-          const sm = data.stopMessage || { he: '', en: '', defaults: { he: '', en: '' } };
-          const sd = stopDraft || { he: sm.he, en: sm.en };
-          const sdDirty = !!stopDraft && (sd.he.trim() !== sm.he || sd.en.trim() !== sm.en);
-          return (
-            <div style={card} data-stop-message>
-              <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('When an organization runs out', 'כשלארגון נגמרת היתרה')}</div>
-              <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, marginBottom: 12 }}>
-                {L('Everything in it stops. People writing to its chatbots on the website or WhatsApp get this message instead of an answer, in Hebrew when they wrote in Hebrew. The same goes for every organization once the platform reaches its monthly ceiling. Its own people see a banner in the platform.',
-                   'כל מה שבו נעצר. מי שכותב לבוטים שלו באתר או בוואטסאפ מקבל את ההודעה הזו במקום תשובה, בעברית אם כתב בעברית. כך גם בכל הארגונים כשהפלטפורמה מגיעה לתקרה החודשית. האנשים של הארגון רואים באנר בפלטפורמה.')}
-              </div>
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                <div style={{ flex: '1 1 260px' }}>
-                  <label className="field-label">{L('In Hebrew', 'בעברית')}</label>
-                  <textarea dir="rtl" rows={2} value={sd.he} placeholder={sm.defaults.he} onChange={e => setStopDraft({ ...sd, he: e.target.value })} />
+                {/* the key */}
+                <div style={card}>
+                  <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('OpenRouter key', 'מפתח OpenRouter')}</div>
+                  <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, marginBottom: 12 }}>
+                    {L('One key for the whole platform. It stays on the server: no organization ever sees it.',
+                       'מפתח אחד לכל הפלטפורמה. הוא נשאר בשרת, ואף ארגון לא רואה אותו.')}
+                  </div>
+                  {k.set && (
+                    <div style={{ fontSize: 13, display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 12 }}>
+                      <span>{L('Key', 'מפתח')} <code dir="ltr">…{k.hint}</code></span>
+                      {info && info.ok
+                        ? (info.label && <span dir="auto">{info.label}</span>)
+                        : info && <span style={{ color: 'var(--danger)' }}>{L('OpenRouter refuses it:', 'OpenRouter דוחה אותו:')} {info.why}</span>}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input type="password" dir="ltr" value={keyDraft} onChange={e => setKeyDraft(e.target.value)} placeholder="sk-or-v1-…" style={{ flex: '1 1 280px' }} />
+                    <Btn variant="primary" disabled={!keyDraft.trim() || busy === 'key'} onClick={() => put('key', { key: keyDraft }, () => setKeyDraft(''))}>
+                      {busy === 'key' ? L('Checking…', 'בודק…') : k.set ? L('Replace key', 'החלף מפתח') : L('Save key', 'שמור מפתח')}
+                    </Btn>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
+                    {L('OpenRouter is asked about the key before it is stored; a key it refuses is not saved.',
+                       'המפתח נבדק מול OpenRouter לפני שהוא נשמר; מפתח שנדחה לא נשמר.')}
+                  </div>
                 </div>
-                <div style={{ flex: '1 1 260px' }}>
-                  <label className="field-label">{L('In English', 'באנגלית')}</label>
-                  <textarea dir="ltr" rows={2} value={sd.en} placeholder={sm.defaults.en} onChange={e => setStopDraft({ ...sd, en: e.target.value })} />
-                </div>
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>{L('Empty: the grey text is used.', 'ריק: הטקסט האפור נשלח.')}</div>
-              {sdDirty && (
-                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                  <Btn size="sm" variant="primary" disabled={busy === 'stop'} onClick={() => put('stop', { stopMessage: { he: sd.he.trim(), en: sd.en.trim() } }, () => setStopDraft(null))}>{busy === 'stop' ? L('Saving…', 'שומר…') : L('Save', 'שמור')}</Btn>
-                  <Btn size="sm" onClick={() => setStopDraft(null)}>{L('Discard', 'בטל')}</Btn>
-                </div>
-              )}
-            </div>
-          );
-        })()}
 
-        {/* the key */}
-        <div style={card}>
-          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('OpenRouter key', 'מפתח OpenRouter')}</div>
-          <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, marginBottom: 12 }}>
-            {L('One key for the whole platform. It stays on the server: no organization ever sees it.',
-               'מפתח אחד לכל הפלטפורמה. הוא נשאר בשרת, ואף ארגון לא רואה אותו.')}
-          </div>
-          {k.set && (
-            <div style={{ fontSize: 13, display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 12 }}>
-              <span>{L('Key', 'מפתח')} <code dir="ltr">…{k.hint}</code></span>
-              {info && info.ok
-                ? (info.label && <span dir="auto">{info.label}</span>)
-                : info && <span style={{ color: 'var(--danger)' }}>{L('OpenRouter refuses it:', 'OpenRouter דוחה אותו:')} {info.why}</span>}
             </div>
-          )}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <input type="password" dir="ltr" value={keyDraft} onChange={e => setKeyDraft(e.target.value)} placeholder="sk-or-v1-…" style={{ flex: '1 1 280px' }} />
-            <Btn variant="primary" disabled={!keyDraft.trim() || busy === 'key'} onClick={() => put('key', { key: keyDraft }, () => setKeyDraft(''))}>
-              {busy === 'key' ? L('Checking…', 'בודק…') : k.set ? L('Replace key', 'החלף מפתח') : L('Save key', 'שמור מפתח')}
-            </Btn>
+            <div style={{ flex: '1 1 440px', minWidth: 0 }}>
+              {children}
+                {/* what strangers read once an organization has run out */}
+                {(() => {
+                  const sm = data.stopMessage || { he: '', en: '', defaults: { he: '', en: '' } };
+                  const sd = stopDraft || { he: sm.he, en: sm.en };
+                  const sdDirty = !!stopDraft && (sd.he.trim() !== sm.he || sd.en.trim() !== sm.en);
+                  return (
+                    <div style={card} data-stop-message>
+                      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('When an organization runs out', 'כשלארגון נגמרת היתרה')}</div>
+                      <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, marginBottom: 12 }}>
+                        {L('Everything in it stops. People writing to its chatbots on the website or WhatsApp get this message instead of an answer, in Hebrew when they wrote in Hebrew. The same goes for every organization once the platform reaches its monthly ceiling. Its own people see a banner in the platform.',
+                           'כל מה שבו נעצר. מי שכותב לבוטים שלו באתר או בוואטסאפ מקבל את ההודעה הזו במקום תשובה, בעברית אם כתב בעברית. כך גם בכל הארגונים כשהפלטפורמה מגיעה לתקרה החודשית. האנשים של הארגון רואים באנר בפלטפורמה.')}
+                      </div>
+                      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                        <div style={{ flex: '1 1 260px' }}>
+                          <label className="field-label">{L('In Hebrew', 'בעברית')}</label>
+                          <textarea dir="rtl" rows={2} value={sd.he} placeholder={sm.defaults.he} onChange={e => setStopDraft({ ...sd, he: e.target.value })} />
+                        </div>
+                        <div style={{ flex: '1 1 260px' }}>
+                          <label className="field-label">{L('In English', 'באנגלית')}</label>
+                          <textarea dir="ltr" rows={2} value={sd.en} placeholder={sm.defaults.en} onChange={e => setStopDraft({ ...sd, en: e.target.value })} />
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>{L('Empty: the grey text is used.', 'ריק: הטקסט האפור נשלח.')}</div>
+                      {sdDirty && (
+                        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                          <Btn size="sm" variant="primary" disabled={busy === 'stop'} onClick={() => put('stop', { stopMessage: { he: sd.he.trim(), en: sd.en.trim() } }, () => setStopDraft(null))}>{busy === 'stop' ? L('Saving…', 'שומר…') : L('Save', 'שמור')}</Btn>
+                          <Btn size="sm" onClick={() => setStopDraft(null)}>{L('Discard', 'בטל')}</Btn>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+            </div>
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
-            {L('OpenRouter is asked about the key before it is stored; a key it refuses is not saved.',
-               'המפתח נבדק מול OpenRouter לפני שהוא נשמר; מפתח שנדחה לא נשמר.')}
-          </div>
-        </div>
+        )}
 
         {moneyFor && data.orgs.some(o => o.id === moneyFor) && (
           <OrgMoneyDialog org={data.orgs.find(o => o.id === moneyFor)} put={put} busy={busy} error={error} catalog={catalog}
@@ -20091,8 +20188,9 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  function OrganizationsPanel() {
+  function OrganizationsPanel({ onOpenUsage }) {
     const [orgs, setOrgs] = useState(null);
+    const [money, setMoney] = useState({});   // organization id → its balance and this month, from billing
     const [error, setError] = useState('');
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState('');
@@ -20104,7 +20202,10 @@ npm run migrate            # run it`}</Block>
     const [openId, setOpenId] = useState(null);
     const [deleting, setDeleting] = useState(null);
     const [confirm, setConfirm] = useState('');
-    const load = useCallback(() => apiListOrgs().then(d => setOrgs(d.orgs)).catch(e => setError(e.message)), []);
+    const load = useCallback(() => {
+      apiBilling().then(d => setMoney(Object.fromEntries((d.orgs || []).map(o => [o.id, o])))).catch(() => {});
+      return apiListOrgs().then(d => setOrgs(d.orgs)).catch(e => setError(e.message));
+    }, []);
     useEffect(() => { load(); }, [load]);
 
     if (openId) return <TeamView orgId={openId} onBack={() => { setOpenId(null); load(); }} />;
@@ -20123,7 +20224,7 @@ npm run migrate            # run it`}</Block>
     return (
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-          <div style={{ fontWeight: 700, fontSize: 16, flex: 1 }}>{L('Organizations', 'ארגונים')}</div>
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', flex: 1 }}>{orgs ? countOf(orgs.length, ['organization', 'organizations'], ['ארגון', 'ארגונים']) : ''}</div>
           <Btn variant="primary" icon={Icons.plus} onClick={() => { setCreating(true); setFresh(null); }}>{L('New organization', 'ארגון חדש')}</Btn>
         </div>
         {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>{error}</div>}
@@ -20153,8 +20254,8 @@ npm run migrate            # run it`}</Block>
               </div>
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
-              {L('The organization starts with the starter AI Chatbots and the Chat app, like a sign-up does. With an opening balance, its calls to models come off it (OpenRouter\'s cost plus the markup) and it stops at zero; without one, only the platform\'s monthly ceiling stops it. Both can be changed later in Billing.',
-                 'הארגון מתחיל עם בוטי הפתיחה ואפליקציית ה-Chat, כמו בהרשמה. עם יתרת פתיחה, הקריאות שלו למודלים יורדות ממנה (העלות ב-OpenRouter ועוד התוספת) והוא נעצר באפס; בלי יתרה, רק התקרה החודשית של הפלטפורמה עוצרת אותו. אפשר לשנות את שניהם אחר כך ב-Billing.')}
+              {L('The organization starts with the starter AI Chatbots and the Chat app, like a sign-up does. With an opening balance, its calls to models come off it (OpenRouter\'s cost plus the markup) and it stops at zero; without one, only the platform\'s monthly ceiling stops it. Both can be changed later in Usage.',
+                 'הארגון מתחיל עם בוטי הפתיחה ואפליקציית ה-Chat, כמו בהרשמה. עם יתרת פתיחה, הקריאות שלו למודלים יורדות ממנה (העלות ב-OpenRouter ועוד התוספת) והוא נעצר באפס; בלי יתרה, רק התקרה החודשית של הפלטפורמה עוצרת אותו. אפשר לשנות את שניהם אחר כך ב-Usage.')}
             </div>
           </div>
         )}
@@ -20170,9 +20271,24 @@ npm run migrate            # run it`}</Block>
                   <span>{o.members} {L('people', 'משתמשים')}</span><span>{o.agents} AI Chatbots</span>
                   <span>{o.tables} {L('tables', 'טבלאות')}</span><span>{o.apps} Apps</span>
                 </div>
+                {money[o.id] && (
+                  <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
+                    {[
+                      [L('Balance', 'יתרה'), money[o.id].balance === null ? L('No limit', 'ללא הגבלה') : usdMoney(money[o.id].balance),
+                        money[o.id].stopped ? 'var(--danger)' : money[o.id].low ? 'var(--warning)' : 'var(--text)'],
+                      [L('This month', 'החודש'), usdFmt((money[o.id].month || {}).charged || 0), 'var(--text)'],
+                    ].map(([k, v, color]) => (
+                      <div key={k} style={{ flex: 1, minWidth: 0, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 12, padding: '9px 12px' }}>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{k}</div>
+                        <div dir="ltr" style={{ fontSize: 14, fontWeight: 700, color, textAlign: 'start' }}>{v}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: 6 }}>
                   <Btn size="sm" onClick={() => setOpenId(o.id)}>{L('People', 'משתמשים')}</Btn>
-                  {o.id !== myOrg && <Btn size="sm" danger onClick={() => { setDeleting(o); setConfirm(''); }}>{L('Delete', 'מחיקה')}</Btn>}
+                  {onOpenUsage && <Btn size="sm" onClick={onOpenUsage}>{L('Usage', 'שימוש')}</Btn>}
+                  {o.id !== myOrg && <Btn size="sm" danger style={{ marginInlineStart: 'auto' }} onClick={() => { setDeleting(o); setConfirm(''); }}>{L('Delete', 'מחיקה')}</Btn>}
                 </div>
                 {deleting && deleting.id === o.id && (
                   <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text-2)' }}>
@@ -20254,28 +20370,51 @@ npm run migrate            # run it`}</Block>
   }
 
   function AdminView({ onSelectUser, myAgents }) {
-    const [tab, setTab]             = useState('users');
-    const [users, setUsers]         = useState(null);
+    const [tab, setTabState] = useState(adminTabMemory);
+    const setTab = (t) => { adminTabMemory = t; setTabState(t); };
+
+    return (
+      <div>
+        <PageHeader title="Admin"
+          subtitle="Every organization on the platform, its people, its money and the models it runs on." />
+        <PageTabs value={tab} onChange={setTab} items={ADMIN_TABS} />
+        {tab === 'orgs' && <OrganizationsPanel onOpenUsage={() => setTab('usage')} />}
+        {tab === 'users' && <AdminUsersPanel onSelectUser={onSelectUser} />}
+        {tab === 'usage' && <BillingPanel part="usage" />}
+        {tab === 'platform' && <BillingPanel part="platform"><StarterAgentsPanel /></BillingPanel>}
+        {tab === 'history' && <AdminChatHistoryView />}
+      </div>
+    );
+  }
+
+  /**
+   * Everyone on the platform. The row opens the person's AI Chatbots; the
+   * rarer actions (a new password, deleting them) wait in its ⋯ menu, and
+   * deleting asks for the username typed out.
+   */
+  function AdminUsersPanel({ onSelectUser }) {
+    const [users, setUsers] = useState(null);
+    const [query, setQuery] = useState('');
+    const [org, setOrg] = useState('');
     const [resetting, setResetting] = useState(null);
     const [resetResult, setResetResult] = useState({});
-    const [deleting, setDeleting]   = useState(null);   // userId awaiting confirmation
+    const [deleting, setDeleting] = useState(null);   // the user awaiting confirmation
     const [confirmText, setConfirmText] = useState('');
     const [deleteBusy, setDeleteBusy] = useState(false);
-    const [deleteError, setDeleteError] = useState({});
+    const [deleteError, setDeleteError] = useState('');
     useEffect(() => {
       adminListUsers().then(setUsers).catch(() => setUsers([]));
     }, []);
 
-    async function handleDelete(u) {
-      setDeleteBusy(true);
-      setDeleteError(e => ({ ...e, [u.id]: null }));
+    async function handleDelete() {
+      const u = deleting;
+      setDeleteBusy(true); setDeleteError('');
       try {
         await adminDeleteUser(u.id, confirmText);
         setUsers(list => list.filter(x => x.id !== u.id));
-        setDeleting(null);
-        setConfirmText('');
+        setDeleting(null); setConfirmText('');
       } catch (err) {
-        setDeleteError(e => ({ ...e, [u.id]: err.message }));
+        setDeleteError(err.message);
       } finally {
         setDeleteBusy(false);
       }
@@ -20293,76 +20432,59 @@ npm run migrate            # run it`}</Block>
       }
     }
 
-    if (tab === 'history') {
-      return <AdminChatHistoryView onBack={() => setTab('users')} />;
-    }
-    if (tab === 'billing') {
-      return (
-        <div>
-          <PageHeader eyebrow="Access" title="Admin"
-            actions={<SegTabs value={tab} onChange={setTab} items={ADMIN_TABS} />} />
-          <BillingPanel />
-        </div>
-      );
-    }
-    if (tab === 'orgs') {
-      return (
-        <div>
-          <PageHeader eyebrow="Access" title="Admin"
-            actions={<SegTabs value={tab} onChange={setTab}
-              items={ADMIN_TABS} />} />
-          <OrganizationsPanel />
-        </div>
-      );
-    }
-
     if (!users) return <div style={{ color: 'var(--text-2)', padding: 40 }}>Loading…</div>;
 
+    const orgs = [...new Set(users.map(u => u.org_name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const q = query.trim().toLowerCase();
+    const shown = users.filter(u => (!org || u.org_name === org) && (!q || String(u.username || '').toLowerCase().includes(q)));
     const th = { padding: '15px 16px 11px', textAlign: 'start', whiteSpace: 'nowrap' };
-    const td = { padding: '13px 16px', fontSize: 13, verticalAlign: 'middle' };
+    const td = { padding: '12px 16px', fontSize: 13, verticalAlign: 'middle' };
 
     return (
       <div>
-        <PageHeader
-          eyebrow="Access"
-          title="Admin"
-          actions={
-            <SegTabs value={tab} onChange={setTab}
-              items={ADMIN_TABS} />
-          }
-        />
-
-        <StarterAgentsPanel />
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+          <SearchField value={query} onChange={setQuery} placeholder="Search people" style={{ flex: '0 1 340px' }} />
+          {orgs.length > 1 && (
+            <select value={org} onChange={e => setOrg(e.target.value)} dir="auto" style={{ width: 220, height: 42 }}>
+              <option value="">All organizations</option>
+              {orgs.map(o => <option key={o} value={o}>{o}</option>)}
+            </select>
+          )}
+          <span style={{ fontSize: 13, color: 'var(--text-muted)', marginInlineStart: 'auto' }}>
+            {shown.length === users.length ? `${users.length} people` : `${shown.length} of ${users.length} people`}
+          </span>
+        </div>
 
         <div style={{ background: 'var(--bg-card)', borderRadius: 'var(--r-lg)', border: '1px solid var(--border)', overflowX: 'auto' }}>
-          <table className="m-cards" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 880 }}>
+          <table className="m-cards" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                {['User', 'Organization', 'Role', 'AI Chatbots', 'Last login', 'Actions'].map(h => (
-                  <th key={h} style={th}><Eyebrow>{h}</Eyebrow></th>
+                {['User', 'Organization', 'Role', 'AI Chatbots', 'Last sign-in', ''].map((h, i) => (
+                  <th key={i} style={th}><Eyebrow>{h}</Eyebrow></th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {users.map(u => (
-                <tr key={u.id} style={{ borderTop: '1px solid var(--border)' }}>
+              {shown.map(u => (
+                <tr key={u.id} data-user-row={u.username} onClick={() => onSelectUser(u)} style={{ borderTop: '1px solid var(--border)', cursor: 'pointer' }}
+                  onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-panel)'; }}
+                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
                   <td style={td}>
-                    <button onClick={() => onSelectUser(u)}
-                      style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'transparent', padding: 0, cursor: 'pointer' }}>
-                      <div style={{ width: 30, height: 30, borderRadius: '50%', flexShrink: 0, background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.25)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{ width: 30, height: 30, borderRadius: '50%', flexShrink: 0, background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.25)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         {Icons.user}
-                      </div>
+                      </span>
                       <span style={{ fontWeight: 650, color: 'var(--text)' }}>{u.username}</span>
-                    </button>
+                    </span>
                   </td>
-                  <td dir="auto" data-label="Organization" style={{ ...td, color: 'var(--text-2)', fontSize: 13 }}>{u.org_name || '—'}</td>
+                  <td dir="auto" data-label="Organization" style={{ ...td, color: 'var(--text-2)' }}>{u.org_name || '—'}</td>
                   <td data-label="Role" style={td}>
                     <Chip tone={u.is_admin ? 'tools' : 'neutral'}>
                       {u.is_admin ? 'Platform admin' : u.org_role === 'admin' ? 'Org admin' : 'Member'}
                     </Chip>
                   </td>
-                  <td data-label="AI Chatbots" style={{ ...td, color: 'var(--text-2)', fontFamily: MONO, fontSize: 13 }}>{u.agent_count}</td>
-                  <td data-label="Last login" style={{ ...td, color: 'var(--text-2)', whiteSpace: 'nowrap' }}>
+                  <td data-label="AI Chatbots" style={{ ...td, color: 'var(--text-2)', fontFamily: MONO }}>{u.agent_count}</td>
+                  <td data-label="Last sign-in" style={{ ...td, color: 'var(--text-2)', whiteSpace: 'nowrap' }}>
                     {u.last_login_at
                       ? <React.Fragment>
                           {new Date(u.last_login_at).toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' })}
@@ -20372,51 +20494,53 @@ npm run migrate            # run it`}</Block>
                         </React.Fragment>
                       : '—'}
                   </td>
-                  <td style={td}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <Btn size="sm" onClick={() => onSelectUser(u)}>View AI Chatbots</Btn>
-                      <Btn size="sm" onClick={() => handleReset(u.id)} disabled={resetting === u.id}>
-                        {resetting === u.id ? '…' : 'Reset password'}
-                      </Btn>
-                      {resetResult[u.id] && (
-                        <Chip tone="live" mono>New: {resetResult[u.id]}</Chip>
-                      )}
-                      {deleting === u.id ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <input
-                            autoFocus
-                            value={confirmText}
-                            onChange={e => setConfirmText(e.target.value)}
-                            placeholder={`type "${u.username}"`}
-                            style={{ fontSize: 12, padding: '5px 9px', borderRadius: 'var(--r-sm)', background: 'var(--bg-input)', border: '1px solid var(--border)', color: 'var(--text)', width: 150 }}
-                          />
-                          <Btn size="sm" danger onClick={() => handleDelete(u)} disabled={deleteBusy || confirmText !== u.username}>
-                            {deleteBusy ? '…' : 'Delete forever'}
-                          </Btn>
-                          <Btn size="sm" onClick={() => { setDeleting(null); setConfirmText(''); }}>Cancel</Btn>
-                        </div>
-                      ) : (
-                        <Btn size="sm" danger
-                          title={`Delete ${u.username} with all their AI Chatbots and conversations`}
-                          onClick={() => { setDeleting(u.id); setConfirmText(''); setDeleteError(e => ({ ...e, [u.id]: null })); }}>
-                          Delete
-                        </Btn>
-                      )}
-                      {deleteError[u.id] && (
-                        <span style={{ fontSize: 12, color: 'var(--danger)' }}>{deleteError[u.id]}</span>
-                      )}
+                  <td style={{ ...td, textAlign: 'end' }} onClick={e => e.stopPropagation()}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'flex-end' }}>
+                      {resetting === u.id && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>…</span>}
+                      {resetResult[u.id] && <Chip tone="live" mono>New: {resetResult[u.id]}</Chip>}
+                      <OverflowMenu title={`Actions for ${u.username}`} items={[
+                        { label: 'View AI Chatbots', icon: Icons.agents, onClick: () => onSelectUser(u) },
+                        { label: 'Reset password', icon: Icons.lock, onClick: () => handleReset(u.id), disabled: resetting === u.id },
+                        '-',
+                        { label: 'Delete…', icon: Icons.trash, danger: true, onClick: () => { setDeleting(u); setConfirmText(''); setDeleteError(''); } },
+                      ]} />
                     </div>
-                    {deleting === u.id && (
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 7, maxWidth: 360, lineHeight: 1.5 }}>
-                        Deletes the user, their {u.agent_count} agent{u.agent_count !== 1 ? 's' : ''}, and every conversation, document and channel those agents own. This cannot be undone.
-                      </div>
-                    )}
                   </td>
                 </tr>
               ))}
+              {shown.length === 0 && (
+                <tr><td colSpan={6} style={{ ...td, color: 'var(--text-muted)', textAlign: 'center', padding: 28 }}>Nobody matches.</td></tr>
+              )}
             </tbody>
           </table>
         </div>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 10 }}>
+          Click a person to open their AI Chatbots. A new password and deleting are in the ⋯ menu.
+        </div>
+
+        {deleting && (
+          <div className="m-scrim" onClick={() => !deleteBusy && setDeleting(null)} style={{
+            position: 'fixed', inset: 0, background: 'var(--scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 400, padding: 20,
+          }}>
+            <div className="m-dialog" onClick={e => e.stopPropagation()} style={{
+              width: 'min(440px, 100%)', background: 'var(--bg-card)', border: '1px solid var(--border)',
+              borderRadius: 'var(--r-lg)', boxShadow: 'var(--shadow-lg)', padding: 22,
+            }}>
+              <div style={{ fontWeight: 800, fontSize: 16 }}>Delete {deleting.username}?</div>
+              <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 10, lineHeight: 1.7 }}>
+                Deletes the user, their {plural(deleting.agent_count || 0, 'AI Chatbot')}, and every conversation, document and channel those AI Chatbots own. This cannot be undone.
+              </div>
+              <label className="field-label" style={{ marginTop: 14 }}>Type <b>{deleting.username}</b> to confirm</label>
+              <input autoFocus dir="ltr" value={confirmText} onChange={e => setConfirmText(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && confirmText === deleting.username && !deleteBusy) handleDelete(); if (e.key === 'Escape') setDeleting(null); }} />
+              {deleteError && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 8 }}>{deleteError}</div>}
+              <div style={{ display: 'flex', gap: 10, marginTop: 18, justifyContent: 'flex-end' }}>
+                <Btn onClick={() => setDeleting(null)} disabled={deleteBusy}>Cancel</Btn>
+                <Btn danger onClick={handleDelete} disabled={deleteBusy || confirmText !== deleting.username}>{deleteBusy ? '…' : 'Delete forever'}</Btn>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -20544,16 +20668,16 @@ npm run migrate            # run it`}</Block>
 
     let body;
     if (route.kind === 'number') {
-      body = <JarvisNumberView key={route.id + reloadKey} id={route.id}
+      body = <JarvisNumberView key={route.id + reloadKey} id={route.id} initialTab={route.tab}
         onBack={() => setRoute({ kind: 'list' })}
         onOpenPerson={pid => setRoute({ kind: 'person', id: pid, numberId: route.id })}
         onOpenGroup={(jid, label) => setRoute({ kind: 'group', jid, numberId: route.id, numberLabel: label })}
         onShowQr={() => setLinking({ numberId: route.id })} />;
     } else if (route.kind === 'group') {
       body = <JarvisGroupView numberId={route.numberId} jid={route.jid} numberLabel={route.numberLabel}
-        onBack={() => setRoute({ kind: 'number', id: route.numberId })} />;
+        onBack={() => setRoute({ kind: 'number', id: route.numberId, tab: 'groups' })} />;
     } else if (route.kind === 'person') {
-      body = <JarvisPersonView id={route.id} onBack={() => setRoute({ kind: 'number', id: route.numberId })} />;
+      body = <JarvisPersonView id={route.id} onBack={() => setRoute({ kind: 'number', id: route.numberId, tab: 'private' })} />;
     } else {
       body = <JarvisNumbersList key={reloadKey} onOpen={id => setRoute({ kind: 'number', id })} onLink={() => setLinking({})} />;
     }
@@ -20825,7 +20949,14 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  function JarvisNumberView({ id, onBack, onOpenPerson, onOpenGroup, onShowQr }) {
+  /**
+   * One number, in three parts: who answers private chats (and the Jarvis
+   * list), how it behaves in groups, and the connection itself with the
+   * irreversible actions at its foot. The header says at a glance whether the
+   * number is linked and whether anything is answering. All three tabs stay
+   * mounted, so a half-edited form survives a look at another tab.
+   */
+  function JarvisNumberView({ id, initialTab, onBack, onOpenPerson, onOpenGroup, onShowQr }) {
     const [n, setN] = useState(null);
     const [error, setError] = useState(null);
     const [saving, setSaving] = useState(false);
@@ -20836,6 +20967,7 @@ npm run migrate            # run it`}</Block>
     const [testPhone, setTestPhone] = useState('');
     const [confirm, setConfirm] = useState(null);   // 'unlink' | 'delete'
     const [label, setLabel] = useState('');
+    const [tab, setTab] = useState(initialTab || 'private');
 
     useEffect(() => {
       let alive = true;
@@ -20871,6 +21003,7 @@ npm run migrate            # run it`}</Block>
     if (!n) return <div><JvBack label="WhatsApp agent" onClick={onBack} />{error ? <JvError error={error} /> : <div style={{ color: 'var(--text-2)' }}>Loading…</div>}</div>;
 
     const st = jvStatus({ ...n, status: n.state.status });
+    const groups = n.groups || [];
     const agentName = (n.agents.find(a => a.id === n.agent_id) || {}).name;
     const elseLabel = n.mode === 'jarvis' ? 'No reply' : (agentName || 'No AI Chatbot chosen');
     const testDigits = jvDigits(testPhone);
@@ -20898,92 +21031,130 @@ npm run migrate            # run it`}</Block>
     };
     const flowBox = (children, style) => <div style={{ borderRadius: 12, padding: '11px 14px', ...style }}>{children}</div>;
     const arrow = <span aria-hidden="true" style={{ color: 'var(--text-muted)', fontSize: 18 }}>→</span>;
+    const twoCols = (left, right) => (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start' }}>
+        <div style={{ flex: '3 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>{left}</div>
+        <div style={{ flex: '2 1 360px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>{right}</div>
+      </div>
+    );
+    const pane = (key, children) => <div key={key} style={tab === key ? undefined : { display: 'none' }}>{children}</div>;
+    const banner = (tone, title, text, action) => (
+      <div style={{
+        display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', padding: '14px 18px', borderRadius: 'var(--r-lg)', marginBottom: 6,
+        background: tone === 'danger' ? 'rgba(220,38,38,0.07)' : 'rgba(245,158,11,0.08)',
+        border: `1px solid ${tone === 'danger' ? 'rgba(220,38,38,0.28)' : 'rgba(245,158,11,0.32)'}`,
+      }}>
+        <span style={{ color: tone === 'danger' ? 'var(--danger)' : 'var(--warning)', display: 'flex' }}>{Icons.alert}</span>
+        <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>{title}</div>
+          <div dir="auto" style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 2, lineHeight: 1.55 }}>{text}</div>
+        </div>
+        {action}
+      </div>
+    );
+    const dangerRow = (title, text, button) => (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 20px', borderTop: '1px solid var(--bg-hover)', flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 650 }}>{title}</div>
+          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.5 }}>{text}</div>
+        </div>
+        {button}
+      </div>
+    );
 
     return (
       <div>
         <JvBack label="WhatsApp agent" onClick={onBack} />
-        <PageHeader
-          eyebrow="Number"
-          size={32}
-          title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-            <span dir="auto">{n.label}</span>
-            <span dir="ltr" style={{ fontFamily: MONO, fontSize: 13, fontWeight: 500, color: 'var(--text-2)', letterSpacing: 0 }}>{jvPhone(n.phone)}</span>
-            <Chip tone={st.tone}>{st.label}</Chip>
-          </span>}
-          actions={<>
-            {saving && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Saving…</span>}
-            {!n.phone && <Btn variant="primary" onClick={onShowQr}>Show QR to link</Btn>}
-            {n.phone && <Btn onClick={() => patch({ enabled: !n.enabled })}>{n.enabled ? 'Pause replies' : 'Resume replies'}</Btn>}
-            {n.phone
-              ? <Btn danger onClick={() => setConfirm('unlink')}>Unlink</Btn>
-              : <Btn danger onClick={() => setConfirm('delete')}>Delete</Btn>}
-          </>}
-        />
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, flexWrap: 'wrap' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', minWidth: 0 }}>
+              <span dir="auto" style={{ fontSize: 30, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.15 }}>{n.label}</span>
+              <span dir="ltr" style={{ fontFamily: MONO, fontSize: 13, color: n.phone ? 'var(--text-2)' : 'var(--text-muted)' }}>{n.phone ? jvPhone(n.phone) : 'not linked'}</span>
+              <Chip tone={st.tone}>{st.label}</Chip>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {saving && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Saving…</span>}
+              {n.phone && <Btn onClick={() => patch({ enabled: !n.enabled })}>{n.enabled ? 'Pause replies' : 'Resume replies'}</Btn>}
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8, fontSize: 12.5, color: 'var(--text-muted)' }}>
+            <StatusDot on={!!n.running} size={7} />
+            <span>{n.running ? 'Worker holding the connection' : 'Worker not running'}</span>
+            <span aria-hidden="true">·</span>
+            <span>last change {n.state.updatedAt ? jvAgo(n.state.updatedAt) : '—'}</span>
+            <span aria-hidden="true">·</span>
+            <span>AI Chatbots and key from <span style={{ fontFamily: MONO }}>{n.owner_username}</span></span>
+          </div>
+        </div>
         <JvError error={error} />
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start' }}>
-          <div style={{ flex: '3 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>
-            <section style={{ ...jvCard, padding: 22, display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div>
-                <h2 style={jvH2}>Who answers on this number</h2>
-                <div style={jvSub}>Switching takes effect on the next message. No new QR scan.</div>
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                {modeCard('agent', 'AI Chatbot + Jarvis list', 'Everyone gets the AI Chatbot you pick. People on the Jarvis list get their own private Jarvis instead.')}
-                {modeCard('jarvis', 'Jarvis only', 'Only people on the list get answers. Messages from anyone else are kept, and nobody replies.')}
-              </div>
-              {n.mode === 'agent' && (
-                <div className="field-group" style={{ marginBottom: 0 }}>
-                  <label className="field-label" htmlFor="jv-agent">AI Chatbot for everyone else</label>
-                  <select id="jv-agent" dir="auto" value={n.agent_id || ''} onChange={e => patch({ agentId: e.target.value || null })}>
-                    <option value="">Choose an AI Chatbot…</option>
-                    {n.agents.map(a => <option key={a.id} value={a.id}>{a.name || a.id}</option>)}
-                  </select>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    From the AI Chatbots of <span style={{ fontFamily: MONO }}>{n.owner_username}</span>. Its conversations show up in Interactions like any other WhatsApp chat.
-                  </div>
-                </div>
-              )}
-            </section>
+        {!n.phone
+          ? banner('warning', 'Not linked yet',
+              'Nothing answers on this number until the phone that holds it scans the QR: WhatsApp › Linked devices › Link a device.',
+              <Btn variant="primary" onClick={onShowQr}>Show QR to link</Btn>)
+          : n.state.error ? banner('danger', st.label, n.state.error) : null}
 
-            <section style={{ ...jvCard, padding: 22 }}>
-              <h2 style={{ ...jvH2, marginBottom: 16 }}>How a message is routed</h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {flowBox(<><div style={{ fontSize: 13, fontWeight: 700 }}>Message comes in</div><div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>text, photo, file or voice</div></>, { background: 'var(--bg-panel)', border: '1px solid var(--border)', flex: '0 1 160px' })}
-                {arrow}
-                {flowBox(<div style={{ fontSize: 13, fontWeight: 700 }}>Is the sender on the Jarvis list?</div>, { background: 'var(--sel)', color: 'var(--sel-ink)', flex: '0 1 180px' })}
-                {arrow}
-                <div style={{ flex: '1 1 240px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontFamily: MONO, fontSize: 11, fontWeight: 700, color: 'var(--violet)', width: 30 }}>YES</span>
-                    {flowBox(<><div style={{ fontSize: 13, fontWeight: 700, color: 'var(--violet)' }}>Their own private Jarvis</div><div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>own memory, reminders and history</div></>, { flex: 1, background: 'var(--violet-dim)', border: '1px solid rgba(109,92,224,0.28)' })}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontFamily: MONO, fontSize: 11, fontWeight: 700, color: 'var(--warning)', width: 30 }}>NO</span>
-                    {flowBox(<><div dir="auto" style={{ fontSize: 13, fontWeight: 700, color: 'var(--warning)' }}>{elseLabel}</div><div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>{n.mode === 'jarvis' ? 'the message is kept, nothing is sent back' : 'AI Chatbot from 8Legs · shows in Interactions'}</div></>, { flex: 1, background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.3)' })}
-                  </div>
-                </div>
-              </div>
-            </section>
+        <PageTabs value={tab} onChange={setTab} items={[
+          { id: 'private', label: 'Private chats', count: n.people.length },
+          { id: 'groups', label: 'Groups', count: groups.length },
+          { id: 'connection', label: 'Connection' },
+        ]} />
 
-            <JarvisGroupsSection n={n} onOpenGroup={jid => onOpenGroup(jid, n.label)} />
-
-            <section style={{ ...jvCard, padding: 22, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <h2 style={jvH2}>Check a number</h2>
+        {pane('private', twoCols(
+          <section style={{ ...jvCard, padding: 22, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div>
+              <h2 style={jvH2}>Who answers on this number</h2>
+              <div style={jvSub}>Switching takes effect on the next message. No new QR scan.</div>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+              {modeCard('agent', 'AI Chatbot + Jarvis list', 'Everyone gets the AI Chatbot you pick. People on the Jarvis list get their own private Jarvis instead.')}
+              {modeCard('jarvis', 'Jarvis only', 'Only people on the list get answers. Messages from anyone else are kept, and nobody replies.')}
+            </div>
+            {n.mode === 'agent' && (
               <div className="field-group" style={{ marginBottom: 0 }}>
-                <label className="field-label" htmlFor="jv-test">Phone number</label>
+                <label className="field-label" htmlFor="jv-agent">AI Chatbot for everyone else</label>
+                <select id="jv-agent" dir="auto" value={n.agent_id || ''} onChange={e => patch({ agentId: e.target.value || null })}>
+                  <option value="">Choose an AI Chatbot…</option>
+                  {n.agents.map(a => <option key={a.id} value={a.id}>{a.name || a.id}</option>)}
+                </select>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  From the AI Chatbots of <span style={{ fontFamily: MONO }}>{n.owner_username}</span>. Its conversations show up in Interactions like any other WhatsApp chat.
+                </div>
+              </div>
+            )}
+
+            <div style={{ height: 1, background: 'var(--bg-hover)' }} />
+            <Eyebrow>How a message is routed</Eyebrow>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              {flowBox(<><div style={{ fontSize: 13, fontWeight: 700 }}>Message comes in</div><div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>text, photo, file or voice</div></>, { background: 'var(--bg-panel)', border: '1px solid var(--border)', flex: '0 1 150px' })}
+              {arrow}
+              {flowBox(<div style={{ fontSize: 13, fontWeight: 700 }}>Is the sender on the Jarvis list?</div>, { background: 'var(--sel)', color: 'var(--sel-ink)', flex: '0 1 170px' })}
+              {arrow}
+              <div style={{ flex: '1 1 220px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontFamily: MONO, fontSize: 11, fontWeight: 700, color: 'var(--violet)', width: 30 }}>YES</span>
+                  {flowBox(<><div style={{ fontSize: 13, fontWeight: 700, color: 'var(--violet)' }}>Their own private Jarvis</div><div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>own memory, reminders and history</div></>, { flex: 1, background: 'var(--violet-dim)', border: '1px solid rgba(109,92,224,0.28)' })}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontFamily: MONO, fontSize: 11, fontWeight: 700, color: 'var(--warning)', width: 30 }}>NO</span>
+                  {flowBox(<><div dir="auto" style={{ fontSize: 13, fontWeight: 700, color: 'var(--warning)' }}>{elseLabel}</div><div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>{n.mode === 'jarvis' ? 'the message is kept, nothing is sent back' : agentName ? 'AI Chatbot from 8Legs · shows in Interactions' : 'nobody answers until you pick one'}</div></>, { flex: 1, background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.3)' })}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap', padding: '12px 14px', borderRadius: 12, background: 'var(--bg-panel)', border: '1px solid var(--border)' }}>
+              <div className="field-group" style={{ marginBottom: 0, flex: '0 1 240px' }}>
+                <label className="field-label" htmlFor="jv-test">Check a number</label>
                 <input id="jv-test" dir="ltr" value={testPhone} onChange={e => setTestPhone(e.target.value)} placeholder="054-123-4567" style={{ fontFamily: MONO }} />
               </div>
-              {testResult && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Answered by</span>
-                  <Chip tone={testResult.tone}><span dir="auto">{testResult.text}</span></Chip>
-                </div>
-              )}
-            </section>
-          </div>
-
-          <div style={{ flex: '2 1 360px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, paddingBottom: 10, minHeight: 30 }}>
+                {testResult
+                  ? <><span style={{ color: 'var(--text-muted)' }}>Answered by</span><Chip tone={testResult.tone}><span dir="auto">{testResult.text}</span></Chip></>
+                  : <span style={{ color: 'var(--text-muted)' }}>Type a phone number to see who would answer it.</span>}
+              </div>
+            </div>
+          </section>,
+          <>
             <section style={{ ...jvCard, overflow: 'hidden' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '18px 20px', borderBottom: '1px solid var(--bg-hover)' }}>
                 <div>
@@ -21041,6 +21212,26 @@ npm run migrate            # run it`}</Block>
               </div>
             </section>
 
+            {/* Stored with the group settings, but it is about what people on
+                the list write privately, so it is set here. */}
+            <section style={{ ...jvCard, padding: '18px 20px', display: 'flex', alignItems: 'flex-start', gap: 14 }}>
+              <JvToggle on={!!(n.groupSettings || {}).automationsSeeJarvis} label="Automations see Jarvis messages" disabled={saving}
+                onChange={v => patch({ groupSettings: { ...n.groupSettings, automationsSeeJarvis: v } })} />
+              <div style={{ fontSize: 13, lineHeight: 1.55 }}>
+                <div style={{ fontWeight: 650 }}>Automations see Jarvis messages</div>
+                <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>Off: an automation's WhatsApp trigger on this number never sees what people on the Jarvis list write privately, and their Jarvis still answers them.</div>
+              </div>
+            </section>
+          </>,
+        ))}
+
+        {pane('groups', twoCols(
+          <JarvisGroupsSection n={n} onOpenGroup={jid => onOpenGroup(jid, n.label)} />,
+          <JarvisGroupSettingsCard n={n} saving={saving} onSave={gs => patch({ groupSettings: gs })} />,
+        ))}
+
+        {pane('connection', (
+          <div style={{ maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 20 }}>
             <section style={{ ...jvCard, padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <h2 style={jvH2}>Connection</h2>
               <div className="field-group" style={{ marginBottom: 0 }}>
@@ -21048,23 +21239,33 @@ npm run migrate            # run it`}</Block>
                 <input id="jv-rename" dir="auto" value={label} onChange={e => setLabel(e.target.value)}
                   onBlur={() => label.trim() && label.trim() !== n.label && patch({ label: label.trim() })} />
               </div>
-              {[
-                ['Status', st.label],
-                ['Last change', n.state.updatedAt ? jvAgo(n.state.updatedAt) : '—'],
-                ['Worker', n.running ? 'holding the connection' : 'not running'],
-                ['AI Chatbots and key from', n.owner_username],
-              ].map(([k, v]) => (
-                <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13 }}>
-                  <span style={{ color: 'var(--text-muted)' }}>{k}</span>
-                  <span style={{ color: 'var(--text-2)', textAlign: 'end' }}>{v}</span>
-                </div>
-              ))}
-              {n.state.error && <JvError error={n.state.error} />}
+              <div>
+                {[
+                  ['Phone', n.phone ? jvPhone(n.phone) : 'not linked'],
+                  ['Status', st.label],
+                  ['Last change', n.state.updatedAt ? jvAgo(n.state.updatedAt) : '—'],
+                  ['Worker', n.running ? 'holding the connection' : 'not running'],
+                  ['AI Chatbots and key from', n.owner_username],
+                ].map(([k, v]) => (
+                  <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, padding: '9px 0', borderTop: '1px solid var(--bg-hover)' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>{k}</span>
+                    <span dir="auto" style={{ color: 'var(--text-2)', textAlign: 'end' }}>{v}</span>
+                  </div>
+                ))}
+              </div>
             </section>
 
-            <JarvisGroupSettingsCard n={n} saving={saving} onSave={gs => patch({ groupSettings: gs })} />
+            <section style={{ ...jvCard, overflow: 'hidden', borderColor: 'rgba(220,38,38,0.3)' }}>
+              <div style={{ padding: '16px 20px' }}><h2 style={{ ...jvH2, color: 'var(--danger)' }}>Danger zone</h2></div>
+              {dangerRow('Unlink the phone',
+                n.phone ? "The device is removed from the phone's linked devices and nothing answers until it is scanned again. The Jarvis list and everyone's private data stay." : 'The number is not linked.',
+                <Btn size="sm" danger disabled={!n.phone} onClick={() => setConfirm('unlink')}>Unlink</Btn>)}
+              {dangerRow('Delete this number',
+                n.phone ? 'Unlink it first.' : "Also deletes its Jarvis list and every person's private Jarvis data on it. It cannot be undone.",
+                <Btn size="sm" danger disabled={!!n.phone} onClick={() => setConfirm('delete')}>Delete</Btn>)}
+            </section>
           </div>
-        </div>
+        ))}
 
         {confirm === 'unlink' && (
           <ConfirmDialog
@@ -21341,24 +21542,31 @@ npm run migrate            # run it`}</Block>
 
   /** Settings every group of the number shares: the name it answers to, quiet hours, limits. */
   function JarvisGroupSettingsCard({ n, onSave, saving }) {
-    const toDraft = (s) => ({ ...s, triggerWords: (s.triggerWords || []).join(', ') });
+    /* "Automations see Jarvis messages" is stored with these but set on the
+       Private chats tab, so this form neither shows it nor writes it back. */
+    const toDraft = (s) => {
+      const { automationsSeeJarvis, ...rest } = s || {};
+      return { ...rest, triggerWords: (rest.triggerWords || []).join(', ') };
+    };
     const [draft, setDraft] = useState(() => toDraft(n.groupSettings));
     const dirty = JSON.stringify(draft) !== JSON.stringify(toDraft(n.groupSettings));
     useEffect(() => { if (!dirty) setDraft(toDraft(n.groupSettings)); }, [JSON.stringify(n.groupSettings)]);
     const set = (k, v) => setDraft(d => ({ ...d, [k]: v }));
     const num = (k, label, hint, min = 0) => (
-      <div className="field-group" style={{ marginBottom: 0, flex: '1 1 120px' }}>
+      <div className="field-group" style={{ marginBottom: 0, flex: '1 1 140px' }}>
         <label className="field-label" htmlFor={`jvg-${k}`}>{label}</label>
         <input id={`jvg-${k}`} type="number" min={min} value={draft[k] ?? ''} onChange={e => set(k, e.target.value === '' ? '' : Number(e.target.value))} style={{ fontFamily: MONO }} />
         {hint && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{hint}</div>}
       </div>
     );
+    const part = (text) => <Eyebrow style={{ marginTop: 4 }}>{text}</Eyebrow>;
     return (
       <section style={{ ...jvCard, padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div>
-          <h2 style={jvH2}>In groups</h2>
-          <div style={jvSub}>For every group this number is in.</div>
+          <h2 style={jvH2}>Settings for all groups</h2>
+          <div style={jvSub}>Every group this number is in. A group's own page decides how it takes part.</div>
         </div>
+        {part('How it is called')}
         <div className="field-group" style={{ marginBottom: 0 }}>
           <label className="field-label" htmlFor="jvg-name">Name it answers to</label>
           <input id="jvg-name" dir="auto" value={draft.callName} onChange={e => set('callName', e.target.value)} placeholder={n.state.me?.name || 'Its WhatsApp profile name'} />
@@ -21368,13 +21576,14 @@ npm run migrate            # run it`}</Block>
           <input id="jvg-words" dir="auto" value={draft.triggerWords} onChange={e => set('triggerWords', e.target.value)} placeholder="ג׳ארוויס, jarvis" />
           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Separated by commas. Tagging it or replying to its message always counts.</div>
         </div>
+        {part('Quiet hours')}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <div className="field-group" style={{ marginBottom: 0, flex: '1 1 90px' }}>
-            <label className="field-label" htmlFor="jvg-qf">Quiet from</label>
+            <label className="field-label" htmlFor="jvg-qf">From</label>
             <input id="jvg-qf" dir="ltr" value={draft.quietFrom} onChange={e => set('quietFrom', e.target.value)} placeholder="23:30" style={{ fontFamily: MONO }} />
           </div>
           <div className="field-group" style={{ marginBottom: 0, flex: '1 1 90px' }}>
-            <label className="field-label" htmlFor="jvg-qt">Quiet until</label>
+            <label className="field-label" htmlFor="jvg-qt">Until</label>
             <input id="jvg-qt" dir="ltr" value={draft.quietTo} onChange={e => set('quietTo', e.target.value)} placeholder="07:00" style={{ fontFamily: MONO }} />
           </div>
           <div className="field-group" style={{ marginBottom: 0, flex: '1 1 140px' }}>
@@ -21385,26 +21594,20 @@ npm run migrate            # run it`}</Block>
           </div>
         </div>
         <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: -4 }}>In quiet hours it only answers when addressed.</div>
+        {part('Limits per group')}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           {/* At least 1: 0 used to mean no limit at all. */}
-          {num('maxActionsPerHour', 'Actions an hour', 'per group', 1)}
-          {num('unsolicitedPerHour', 'Unprompted an hour', '“decides by itself”')}
-          {num('quietGap', 'Messages between', 'by others, before it speaks unprompted again')}
+          {num('maxActionsPerHour', 'Actions an hour', null, 1)}
+          {num('unsolicitedPerHour', 'Unprompted an hour', 'in groups set to “decides by itself”')}
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          {num('maxDecisionsPerHour', 'Decisions an hour', 'per group: times it weighs speaking unprompted, silent ones included (each is a model call)', 1)}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-          <JvToggle on={!!draft.automationsSeeJarvis} label="Automations see Jarvis messages" onChange={v => set('automationsSeeJarvis', v)} disabled={saving} />
-          <div style={{ fontSize: 13, lineHeight: 1.55 }}>
-            <div style={{ fontWeight: 600 }}>Automations see Jarvis messages</div>
-            <div style={{ color: 'var(--text-muted)' }}>Off: an automation's WhatsApp trigger on this number never sees what people on the Jarvis list write privately, and their Jarvis still answers them.</div>
-          </div>
+          {num('quietGap', 'Messages between', 'by others, before it speaks unprompted again')}
+          {num('maxDecisionsPerHour', 'Decisions an hour', 'times it weighs speaking unprompted, silent ones included (each is a model call)', 1)}
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <Btn size="sm" onClick={() => setDraft(toDraft(n.groupSettings))} disabled={!dirty || saving}>Discard</Btn>
           <Btn size="sm" variant="primary" disabled={!dirty || saving}
-            onClick={() => onSave({ ...draft, triggerWords: draft.triggerWords.split(',').map(w => w.trim()).filter(Boolean) })}>Save</Btn>
+            onClick={() => onSave({ ...n.groupSettings, ...draft, triggerWords: draft.triggerWords.split(',').map(w => w.trim()).filter(Boolean) })}>Save</Btn>
         </div>
       </section>
     );
@@ -22985,7 +23188,7 @@ npm run migrate            # run it`}</Block>
    * to save, and is this browser's (see useTheme), so it lives apart from the
    * account's settings and their Save button.
    */
-  function AppearanceSection({ sectionStyle, sectionHeader }) {
+  function AppearanceSection({ sectionStyle, sectionHeader, bare }) {
     const [pref, shown] = useTheme();
     const isPhone = useIsMobile();
     const options = [
@@ -22994,9 +23197,10 @@ npm run migrate            # run it`}</Block>
       { id: 'auto',  label: L('Automatic', 'אוטומטי'), icon: Icons.contrast },
     ];
     return (
-      <div id="set-appearance" style={sectionStyle}>
-        <div style={sectionHeader}>{L('Appearance', 'מראה')}</div>
-        <div style={{ padding: '16px 18px 18px' }}>
+      <div id="set-appearance" style={bare ? undefined : sectionStyle}>
+        {!bare && <div style={sectionHeader}>{L('Appearance', 'מראה')}</div>}
+        <div style={{ padding: bare ? 0 : '16px 18px 18px' }}>
+          {bare && <div style={{ fontSize: 14, fontWeight: 650, marginBottom: 10 }}>{L('Appearance', 'מראה')}</div>}
           <div role="radiogroup" aria-label={L('Theme', 'ערכת צבעים')}
                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
             {options.map(o => {
@@ -23062,7 +23266,8 @@ npm run migrate            # run it`}</Block>
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
     const [error, setError] = useState(null);
-    const [section, setSection] = useState('set-model');
+    const [section, setSection] = useState('set-interface');
+    const [changingPassword, setChangingPassword] = useState(false);
     /* A token made in the MCP section shows up in the tokens list at once. */
     const [tokensNonce, setTokensNonce] = useState(0);
     /* Models come from the platform: there is nothing here to set but the language. */
@@ -23076,20 +23281,23 @@ npm run migrate            # run it`}</Block>
       setDraft(d => ({ ...d, [key]: value }));
     }
 
-    async function save() {
-      setSaving(true);
-      setError(null);
+    /* The language is the only setting kept on the server, so picking one
+       saves it at once, the way the theme applies at once. Touching it also
+       answers the question the first screen asks, so that stops asking. */
+    async function pickLanguage(v) {
+      const next = { ...draft, assistantLanguage: v, languageChosen: true };
+      setDraft(next); setSaving(true); setError(null); setSaved(false);
       try {
-        await onSaveSettings(draft);
+        await onSaveSettings(next);
         setSaved(true);
       } catch (err) {
         setError(err.message);
+        setDraft(settings || accountApi());
       } finally {
         setSaving(false);
       }
     }
 
-    const usable = !!(settings ? settings.usable : accountApiUsable());
     const sectionStyle = {
       background: 'var(--bg-card)', borderRadius: 'var(--r-lg)',
       border: '1px solid var(--border)', overflow: 'hidden',
@@ -23107,14 +23315,13 @@ npm run migrate            # run it`}</Block>
       background: 'var(--bg-panel)', border: '1px solid var(--border)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
     };
+    /* Only what is yours: how the platform looks to you, the AIs and tools
+       you connect, and your account. The organization's usage and limits
+       are in Team. */
     const SECTIONS = [
-      { id: 'set-model',      label: L('Model & language', 'מודל ושפה') },
-      { id: 'set-appearance', label: L('Appearance', 'מראה') },
-      ...(isOrgAdminNow() ? [{ id: 'set-usage', label: L('Model usage', 'שימוש במודלים') }] : []),
-      { id: 'set-mcp',        label: L('Connect an AI', 'חיבור AI') },
-      { id: 'set-tokens',     label: 'Access tokens' },
-      { id: 'set-password',   label: L('Password', 'סיסמה') },
-      { id: 'set-account',    label: 'Account' },
+      { id: 'set-interface', label: L('Interface', 'ממשק') },
+      { id: 'set-mcp',       label: L('Connect an AI', 'חיבור AI') },
+      { id: 'set-account',   label: L('Account', 'חשבון') },
     ];
     function jump(id) {
       setSection(id);
@@ -23126,7 +23333,8 @@ npm run migrate            # run it`}</Block>
        are, and there is no room for a rail beside them. */
     return (
       <div>
-        {!stacked && <PageHeader eyebrow="Workspace" title="Settings" />}
+        {!stacked && <PageHeader title="Settings"
+          subtitle={L('Just yours: how 8Legs looks to you, the AIs you connect, and your account.', 'רק שלך: איך 8Legs נראה אצלך, ה-AI שאת/ה מחבר/ת, והחשבון שלך.')} />}
 
         <div style={{ display: 'flex', gap: 22, alignItems: 'flex-start' }}>
           {/* Where the settings live, so a long page never hides one */}
@@ -23154,52 +23362,29 @@ npm run migrate            # run it`}</Block>
           </div>
 
           <div style={{ flex: 1, minWidth: 0, maxWidth: stacked ? 'none' : 720, display: 'flex', flexDirection: 'column', gap: stacked ? 16 : 22 }}>
-        {/* The model is the platform's; the language is the person's own */}
-        <div id="set-model" data-tour="api-key" style={sectionStyle}>
-          <div style={sectionHeader}>{L('AI · Model & language', 'AI · מודל ושפה')}</div>
-          <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div data-managed-model style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--bg-panel)', border: '1px solid var(--border)' }}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
-                {L('Models are provided by the platform', 'המודלים מסופקים על ידי הפלטפורמה')}
+        <div id="set-interface" data-tour="api-key" style={sectionStyle}>
+          <div style={sectionHeader}>{L('Interface', 'ממשק')}</div>
+          <div style={{ padding: '16px 18px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 650 }}>{L('Language', 'שפה')}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.55 }}>
+                  {L('The whole interface and the assistants. The Documentation tab is written in English either way.',
+                     'כל הממשק והאסיסטנטים. טאב Documentation כתוב באנגלית בכל מקרה.')}
+                </div>
+                {(saving || (saved && !dirty) || error) && (
+                  <div style={{ fontSize: 12, marginTop: 4, color: error ? 'var(--danger)' : saving ? 'var(--text-muted)' : 'var(--success)', unicodeBidi: 'plaintext' }}>
+                    {error || (saving ? L('Saving…', 'שומר…') : `✓ ${L('saved', 'נשמר')}`)}
+                  </div>
+                )}
               </div>
-              <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 }}>
-                {usable
-                  ? L(`Everything in the organization runs on ${(settings || accountApi()).model}, through the platform's account. There is no key to set here.`,
-                      `כל מה שבארגון רץ על ${(settings || accountApi()).model}, דרך החשבון של הפלטפורמה. אין כאן מפתח להגדיר.`)
-                  : L('The platform admin has not finished setting up models for this organization yet.',
-                      'אדמין הפלטפורמה עוד לא סיים להגדיר מודלים לארגון הזה.')}
-              </div>
-            </div>
-
-            <div>
-              <Eyebrow style={{ marginBottom: 8 }}>{L('Interface language', 'שפת הממשק')}</Eyebrow>
-              {/* Touching this is an answer to the question the first screen
-                  asks, so it also stops that screen asking again. */}
-              <SegTabs value={draft.assistantLanguage || 'en'}
-                onChange={v => { set('assistantLanguage', v); set('languageChosen', true); }}
+              <SegTabs value={draft.assistantLanguage || 'en'} onChange={v => { if (!saving && v !== (draft.assistantLanguage || 'en')) pickLanguage(v); }}
                 items={[{ id: 'en', label: 'English' }, { id: 'he', label: 'עברית' }]} />
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 7, lineHeight: 1.6 }}>
-                {L('The whole interface and the assistants. The Documentation tab is written in English either way.',
-                   'כל הממשק והאסיסטנטים. טאב Documentation כתוב באנגלית בכל מקרה.')}
-              </div>
             </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', paddingTop: 4, borderTop: '1px solid var(--border)', marginTop: 4 }}>
-              {saved && !dirty && <span style={{ fontSize: 12, color: 'var(--success)' }}>✓ {L('saved', 'נשמר')}</span>}
-              {error && <span style={{ fontSize: 12, color: 'var(--danger)', unicodeBidi: 'plaintext' }}>{error}</span>}
-              <div style={{ marginInlineStart: 'auto', display: 'flex', gap: 10, paddingTop: 10 }}>
-                <Btn size="sm" onClick={() => setDraft(settings || accountApi())} disabled={!dirty}>{L('Discard changes', 'בטל שינויים')}</Btn>
-                <Btn size="sm" variant="primary" onClick={save} disabled={saving || !dirty}>
-                  {saving ? L('Saving…', 'שומר…') : L('Save changes', 'שמור שינויים')}
-                </Btn>
-              </div>
-            </div>
+            <div style={{ height: 1, background: 'var(--border)' }} />
+            <AppearanceSection bare />
           </div>
         </div>
-
-        <AppearanceSection sectionStyle={sectionStyle} sectionHeader={sectionHeader} />
-
-        {isOrgAdminNow() && <OrgUsageSection sectionStyle={sectionStyle} sectionHeader={sectionHeader} />}
 
         <div id="set-mcp">
           <McpSection sectionStyle={sectionStyle} sectionHeader={sectionHeader}
@@ -23211,19 +23396,12 @@ npm run migrate            # run it`}</Block>
                          rowStyle={rowStyle} iconBox={iconBox} reloadKey={tokensNonce} />
         </div>
 
-        <div id="set-password" style={sectionStyle}>
-          <div style={sectionHeader}>{L('Password', 'סיסמה')}</div>
-          <div style={{ padding: '14px 18px' }}>
-            <ChangePasswordForm compact />
-          </div>
-        </div>
-
         <div id="set-account" style={sectionStyle}>
-          <div style={sectionHeader}>Account</div>
-          <div style={rowStyle}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={sectionHeader}>{L('Account', 'חשבון')}</div>
+          <div style={{ ...rowStyle, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
               <div style={{ ...iconBox, color: 'var(--text-2)' }}>{Icons.user}</div>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{user?.email || user?.username || 'User'}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                   {user?.isAdmin ? 'Platform admin' : user?.orgRole === 'member' ? L('Member', 'חבר/ה') : L('Organization admin', 'אדמין ארגון')}
@@ -23231,21 +23409,16 @@ npm run migrate            # run it`}</Block>
                 </div>
               </div>
             </div>
-          </div>
-          <div style={{ borderTop: '1px solid var(--border)', ...rowStyle }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <div style={{ ...iconBox, color: 'var(--danger)' }}>{Icons.logout}</div>
-              <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--danger)' }}>Sign Out</div>
+            <div style={{ display: 'flex', gap: 8, marginInlineStart: 'auto' }}>
+              <Btn size="sm" icon={Icons.lock} onClick={() => setChangingPassword(v => !v)}>{L('Change password', 'שינוי סיסמה')}</Btn>
+              <Btn size="sm" danger icon={Icons.logout} onClick={onLogout}>{L('Sign out', 'יציאה')}</Btn>
             </div>
-            <button
-              onClick={onLogout}
-              style={{
-                padding: '7px 16px', borderRadius: 'var(--r-sm)', cursor: 'pointer',
-                background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.25)',
-                color: 'var(--danger)', fontSize: 13, fontWeight: 600,
-              }}
-            >Sign Out</button>
           </div>
+          {changingPassword && (
+            <div id="set-password" style={{ borderTop: '1px solid var(--border)', padding: '14px 20px 18px' }}>
+              <ChangePasswordForm compact />
+            </div>
+          )}
         </div>
           </div>
         </div>
@@ -23609,13 +23782,13 @@ npm run migrate            # run it`}</Block>
           <RuntimeCard settings={accountApi()} onOpenSettings={() => onOpen('settings')} />
         </div>
         <Row icon={Icons.psa} label={PSA_NAME} mark={marks.psa} hint={L('Your private AI team: a chief and its assistants', 'צוות ה-AI הפרטי שלך: ראש מטה והעוזרים שלו')} onClick={() => onOpen('psa')} />
-        {isOrgAdminNow() && <Row icon={Icons.jarvis} label="WhatsApp agent" hint={L('WhatsApp numbers and private assistants', 'מספרי וואטסאפ ועוזרים אישיים')} onClick={() => onOpen('jarvis')} />}
-        <Row icon={Icons.apps} label="Apps" mark={marks.apps} hint={L('Your own interfaces, hosted here', 'ממשקים משלך, מתארחים כאן')} onClick={() => onOpen('apps')} />
         <Row icon={Icons.automations} label="Automations" mark={marks.automations} hint={L('Workflows the platform runs for you', 'תהליכים שהפלטפורמה מריצה בשבילך')} onClick={() => onOpen('automations')} />
-        <Row icon={Icons.connections} label="Connections" mark={marks.connections} hint={L('Mailboxes and WhatsApp numbers your automations use', 'תיבות מייל ומספרי וואטסאפ שהאוטומציות משתמשות בהם')} onClick={() => onOpen('connections')} />
+        <Row icon={Icons.apps} label="Apps" mark={marks.apps} hint={L('Your own interfaces, hosted here', 'ממשקים משלך, מתארחים כאן')} onClick={() => onOpen('apps')} />
         <Row icon={Icons.rows} label="Tables" mark={marks.tables} hint={L('Shared rows your AI Chatbots read and write', 'שורות משותפות שה-AI Chatbots קוראים וכותבים')} onClick={() => onOpen('tables')} />
-        {isOrgAdminNow() && <Row icon={Icons.users} label="Team" mark={marks.team} hint={L('Who is in the organization, and what each may do', 'מי בארגון, ומה כל אחד רשאי')} onClick={() => onOpen('team')} />}
-        {user.isAdmin && <Row icon={Icons.admin} label="Admin" hint={L('Users and the template AI Chatbots', 'משתמשים וAI Chatbots של התבנית')} onClick={() => onOpen('admin')} />}
+        {isOrgAdminNow() && <Row icon={Icons.jarvis} label="WhatsApp agent" hint={L('WhatsApp numbers and private assistants', 'מספרי וואטסאפ ועוזרים אישיים')} onClick={() => onOpen('jarvis')} />}
+        <Row icon={Icons.connections} label="Connections" mark={marks.connections} hint={L('Mailboxes and WhatsApp numbers your automations use', 'תיבות מייל ומספרי וואטסאפ שהאוטומציות משתמשות בהם')} onClick={() => onOpen('connections')} />
+        {isOrgAdminNow() && <Row icon={Icons.users} label="Team" mark={marks.team} hint={L('People, what each may do, and usage and limits', 'אנשים, מה כל אחד רשאי, ושימוש ומגבלות')} onClick={() => onOpen('team')} />}
+        {user.isAdmin && <Row icon={Icons.admin} label="Admin" hint={L('Organizations, users, usage and the platform setup', 'ארגונים, משתמשים, שימוש והגדרות הפלטפורמה')} onClick={() => onOpen('admin')} />}
         <Row icon={Icons.docs} label="Documentation" hint={L('How every part of this works', 'איך כל חלק במערכת עובד')} onClick={() => onOpen('docs')} />
         <div style={{ height: 6 }} />
         <Row icon={Icons.logout} label="Log out" onClick={onLogout} danger />
@@ -24832,7 +25005,7 @@ npm run migrate            # run it`}</Block>
         <Crumbs trail={trail} onSearch={() => setPaletteOpen(true)}
           onAssistant={nav === 'home' ? null : () => window.dispatchEvent(new Event('assistant:toggle'))}
           assistantOpen={assistantOpen} />
-        <BalanceBanner settings={settings} onOpenUsage={() => handleNav('settings')} />
+        <BalanceBanner settings={settings} onOpenUsage={() => { teamTabMemory = 'usage'; handleNav('team'); }} />
         {/* Home fills the frame and scrolls its own thread; every other screen
             is a page in the padded column below. */}
         <ErrorBoundary name={`screen:${nav}`} resetKey={`${nav}|${state.view}|${state.editingId || ''}|${navNonce}`}>

@@ -101,7 +101,7 @@ in `api/_llm.js` — on the platform's one OpenRouter key, in the chat-completio
 organization holds a key: there is nothing to set in Settings, and migration `033` deletes the
 keys and Ollama addresses organizations had stored, and every agent's own `apiConfig`.
 
-The platform admin sets it up under **Admin › Billing**: the OpenRouter key (sealed in
+The platform admin sets it up under **Admin › Platform** (the key, default model and ceiling) and **Admin › Usage** (each organization's model, balance and markup): the OpenRouter key (sealed in
 `platform_billing` like a connection's tokens, checked with OpenRouter before it is stored), a
 default model, a model per organization where it should differ (`org_billing`), and a monthly
 ceiling in dollars. `getUserSettings` resolves every person to provider `openrouter` with their
@@ -133,14 +133,14 @@ organization starts) and a markup percentage. Every call costs it OpenRouter's c
 same amount off the balance, so calls finishing together all come off it. Before each call the
 gateway refuses with `ORG_BALANCE` once the balance is at or below zero (the last call may take it
 a little below). Top-ups, corrections and a limit being removed are rows in `org_topups`, with the
-balance after each; the admin types them in Admin › Billing (or an opening balance and markup when
+balance after each; the admin types them in Admin › Usage (or an opening balance and markup when
 creating an organization), since organizations pay outside the platform.
 
 When an organization has run out, or the platform has reached its ceiling, strangers on the
 widget, WhatsApp and Jarvis get the platform's stop message (`stopMessage`, Hebrew when they wrote
-in Hebrew; set in Billing, with a built-in default), members see a banner, and the organization's
-admin sees the balance, top-ups and this month's charges by item in Settings › Model usage
-(`/api/org/billing`) — only what they were charged, never the cost or the markup. Billing shows
+in Hebrew; set in Admin › Platform, with a built-in default), members see a banner, and the organization's
+admin sees the balance, top-ups and this month's charges by item in Team › Usage & limits
+(`/api/org/billing`) — only what they were charged, never the cost or the markup. Admin › Usage shows
 the month's charges and profit (counting only calls made since balances existed), and warns when
 the balances handed out can buy more at OpenRouter than is left under the ceiling.
 
@@ -166,7 +166,7 @@ courtesy in the handle, not a boundary on `/api/app-run`.
 `usage_limits` holds the organization admin's monthly caps, in charged USD, on an item (`agent`,
 `app`, `automation`, `number`) or a `member`. `gate()` in `api/_llm.js` reads the balance and both
 caps in one query before each call and refuses with `ITEM_LIMIT` (strangers get the stop message)
-or `MEMBER_LIMIT` (only that member is stopped). They are set in Settings › Model usage
+or `MEMBER_LIMIT` (only that member is stopped). They are set in Team › Usage & limits
 (`PUT /api/org/billing { kind, targetId, monthlyUsd }`).
 
 `OPENROUTER_BASE_URL` overrides where the gateway sends calls, for local testing against a
@@ -856,7 +856,7 @@ admin's view (the same rule as Jarvis).
   claimed (`claimed_until`, up to 12 a tick), moved on to its next run first, then run side by side; the answer lands in the agent's thread
   with `meta.task` and counts as unread. A `once` task switches itself off.
 - **Billing** — every call is the person's, with `source: 'psa'` and their user id, so member
-  limits apply; Settings › Model usage lists it as "Personal Service Agents Group".
+  limits apply; Team › Usage & limits lists it as "Personal Service Agents Group".
 
 `npm run probe:psa` runs the tree, schedules, prompts, scoping and whole turns (a chief
 delegating to a researcher who searches the web, hiring mid-turn, the cron) against a model played
@@ -926,7 +926,7 @@ WhatsApp and the Personal Service Agents Group's schedules (`/api/cron/psa`), an
 - The widget and the WhatsApp webhook are public by design. Strangers are rate-limited per IP and
   per conversation, may send only user/assistant text (the last 20 turns), and one organization's
   strangers may use only a share of the platform's monthly ceiling (`org_public_cap_pct`, 50% by
-  default). Watch **Interactions** and Admin › Billing for volume.
+  default). Watch **Interactions** and Admin › Usage for volume.
 - Viewers of a chatbot never receive its WhatsApp token, app secret or tool variable values;
   editors do.
 - `/privacy`, `/terms` and `/api/auth/invite-check` are public on purpose. The first two have to
