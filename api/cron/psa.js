@@ -15,7 +15,7 @@ export default async function handler(req, res) {
   if (!workerAuthorized(req)) return res.status(401).json({ error: 'unauthorized' });
   if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
   try {
-    const ran = await fireDueTasks({ budgetMs: MAX_DURATION_MS - MARGIN_MS });
+    const ran = await fireDueTasks({ budgetMs: MAX_DURATION_MS - MARGIN_MS, req });
     return res.json({ ran: ran.length, results: ran });
   } catch (err) {
     console.error('[psa] cron', err.message);

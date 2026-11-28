@@ -134,8 +134,11 @@ const stringly = (query = {}) => Object.fromEntries(Object.entries(query)
  *
  *   const api = platformApi({ userId, req });
  *   const { status, data } = await api('GET', 'tables');
+ *
+ * `via` says who is calling for the person — 'mcp' (an outside assistant) or
+ * 'psa' (one of their personal agents) — for the sidebar's dots.
  */
-export function platformApi({ userId, req }) {
+export function platformApi({ userId, req, via = 'mcp' }) {
   let minted = null;
   async function token() {
     if (minted) return minted;
@@ -182,7 +185,7 @@ export function platformApi({ userId, req }) {
     }
     /* A change made here is one the person has not seen on screen: the sidebar marks it (api/_changes.js). */
     if (method !== 'GET' && res.statusCode < 400) {
-      await noteWrite({ userId, via: 'mcp', method, path, reqBody: fake.body, resBody: res.body });
+      await noteWrite({ userId, via, method, path, reqBody: fake.body, resBody: res.body });
     }
     return { status: res.statusCode, data: res.body };
   };

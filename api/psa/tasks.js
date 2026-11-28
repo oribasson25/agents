@@ -22,7 +22,7 @@ export default async function handler(req, res) {
       return res.json({ tasks: rows.map(shapeTask) });
     }
     if (req.method === 'POST' && body.run) {
-      const done = await runTaskNow({ userId: user.userId, id: String(body.run), deadline: Date.now() + TURN_MS });
+      const done = await runTaskNow({ userId: user.userId, id: String(body.run), deadline: Date.now() + TURN_MS, req });
       return done ? res.json(done) : notFound();
     }
     if (req.method === 'POST') {

@@ -15,7 +15,7 @@ const check = async (name, fn) => {
 };
 
 /* ── a database in memory ── */
-const db = { changes: [], unread: 0, names: { 'a-1': 'bobi', 't-1': 'Leads' }, unknown: [] };
+const db = { changes: [], unread: 0, approvals: 0, names: { 'a-1': 'bobi', 't-1': 'Leads' }, unknown: [] };
 const key = (c) => `${c.user_id}|${c.area}|${c.item_id}`;
 globalThis.__db = (text, p) => {
   const t = String(text).replace(/\s+/g, ' ').trim();
@@ -36,6 +36,7 @@ globalThis.__db = (text, p) => {
     return [];
   }
   if (t.includes('from psa_messages m join psa_agents a')) return [{ n: db.unread }];
+  if (t.startsWith("select count(*)::int as n from psa_approvals")) return [{ n: db.approvals }];
   if (t.includes('from users u left join organizations o')) return [{ id: p[0], username: 'dana', is_admin: false, org_id: 'org-1', org_role: 'admin', org_access: 'edit', must_change_password: false, org_name: 'Org', token_version: 0 }];
   db.unknown.push(t.slice(0, 90));
   return [];
@@ -162,15 +163,18 @@ async function call(method, body) {
   await handler({ method, headers: { authorization: auth }, body, query: {} }, res);
   return res;
 }
-await check('GET gives the marks and the group\'s unread answers, never cached', async () => {
+await check('GET gives the marks, the group\'s unread answers and its waiting cards, never cached', async () => {
   db.unread = 3;
   const r = await call('GET');
   assert.equal(r.statusCode, 200);
   assert.equal(r.headers['cache-control'], 'no-store');
-  assert.deepEqual(r.body.marks.psa, { unread: 3 });
+  assert.deepEqual(r.body.marks.psa, { unread: 3, approvals: 0 });
   assert.equal(r.body.marks.tables.changes, 1);
   db.unread = 0;
-  assert.equal((await call('GET')).body.marks.psa, undefined, 'no dot for the group when everything is read');
+  db.approvals = 2;
+  assert.deepEqual((await call('GET')).body.marks.psa, { unread: 0, approvals: 2 }, 'a card waiting for the person is a dot too');
+  db.approvals = 0;
+  assert.equal((await call('GET')).body.marks.psa, undefined, 'no dot for the group when everything is read and answered');
 });
 await check('POST { seen } clears a section; anything else is refused', async () => {
   assert.equal((await call('POST', { seen: 'tables' })).statusCode, 200);

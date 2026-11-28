@@ -1,6 +1,7 @@
 import { requireSession } from '../../_auth.js';
 import { rateLimit } from '../../_throttle.js';
 import { runTurn, markSeen, clearThread, loadTeam, TURN_MS, LIMITS, replyError } from '../../_psa.js';
+import { decideApproval } from '../../_psaReach.js';
 
 /**
  * What is done to one agent:
@@ -9,6 +10,10 @@ import { runTurn, markSeen, clearThread, loadTeam, TURN_MS, LIMITS, replyError }
  *                         The screen reads the thread meanwhile, so it sees each step as it happens.
  *   POST seen             its answers so far are read
  *   POST clear            empties its thread (memory and schedules stay)
+ *   POST approve { id, decision: 'approve' | 'decline', trust }
+ *                         the person's answer to a card the agent put to them: approve runs it as
+ *                         them now (sends the message, does the platform action); trust adds who a
+ *                         message went to to their trusted list; returns the card
  */
 export default async function handler(req, res) {
   const user = await requireSession(req, res);
@@ -32,12 +37,18 @@ export default async function handler(req, res) {
       const busy = (a) => a.busy_until && new Date(a.busy_until).getTime() > Date.now();
       if (busy(agent)) return res.status(409).json({ error: `${agent.name} is still working on something. Wait for it to finish.`, code: 'BUSY' });
       if (team.filter(busy).length >= LIMITS.busyAgents) return res.status(429).json({ error: 'Your team is busy with several things at once. Wait a moment and try again.', code: 'BUSY' });
-      const done = await runTurn({ userId: user.userId, agentId: String(id), text, deadline: Date.now() + TURN_MS, person: user.username || '' });
+      const done = await runTurn({ userId: user.userId, agentId: String(id), text, deadline: Date.now() + TURN_MS, person: user.username || '', req });
       return res.json(done);
     }
     if (action === 'seen') {
       await markSeen({ userId: user.userId, agentId: String(id) });
       return res.status(204).end();
+    }
+    if (action === 'approve') {
+      const message = await decideApproval({
+        userId: user.userId, agentId: String(id), id: body.id, decision: body.decision, trust: body.trust === true, req, person: user.username || '',
+      });
+      return res.json({ message });
     }
     if (action === 'clear') {
       const ok = await clearThread({ userId: user.userId, agentId: String(id) });

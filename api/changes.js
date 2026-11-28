@@ -1,14 +1,15 @@
 /**
- * The dots in the sidebar: what the person changed through the MCP server or
- * the CLI and has not looked at here yet, and their personal agents' unread
- * answers.
+ * The dots in the sidebar: what the person changed through the MCP server,
+ * the CLI or their personal agents and has not looked at here yet, and their
+ * personal agents' unread answers and cards waiting for their OK.
  *
- *   GET                  → { marks: { agents: { changes, names, via, at }, …, psa: { unread } } }
+ *   GET                  → { marks: { agents: { changes, names, via, at }, …, psa: { unread, approvals } } }
  *   POST { seen: area }  → they opened that section; its changes are seen
  */
 import { requireSession } from './_auth.js';
 import { sectionMarks, markSeen, CHANGE_AREAS } from './_changes.js';
 import { unreadTotal } from './_psa.js';
+import { pendingTotal } from './_psaReach.js';
 
 export default async function handler(req, res) {
   const user = await requireSession(req, res);
@@ -16,11 +17,12 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
     if (req.method === 'GET') {
-      const [marks, unread] = await Promise.all([
+      const [marks, unread, approvals] = await Promise.all([
         sectionMarks(user.userId),
         unreadTotal(user.userId).catch(() => 0),
+        pendingTotal(user.userId).catch(() => 0),
       ]);
-      if (unread > 0) marks.psa = { unread };
+      if (unread > 0 || approvals > 0) marks.psa = { unread, approvals };
       return res.status(200).json({ marks });
     }
     if (req.method === 'POST') {

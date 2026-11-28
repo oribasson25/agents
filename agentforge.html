@@ -7256,7 +7256,7 @@ git add -A && git commit -m "…" && git push`}</Block>
       psa: (
         <div dir="ltr">
           <H2>Personal Service Agents Group</H2>
-          <P>Your own private team of AI agents, under <strong>Personal agents</strong> in the sidebar. You talk to a <strong>chief of staff</strong>; under it are assistants, each with a job, instructions, a conversation and a memory of its own. They search and read the web, remember what matters to you, run on schedules — and the chief hires new assistants and hands them work by itself.</P>
+          <P>Your own private team of AI agents, under <strong>Personal agents</strong> in the sidebar. You talk to a <strong>chief of staff</strong>; under it are assistants, each with a job, instructions, a conversation and a memory of its own. They search and read the web, remember what matters to you, run on schedules, send email and WhatsApp messages for you and work in the platform itself — and the chief hires new assistants and hands them work by itself.</P>
           <Tip>Everything in the group is yours alone. Nobody else in the organization sees it, the admins included, and none of it shows up in Interactions. Model calls are charged to your organization like the rest of the platform (in Team › Usage &amp; limits they appear as "Personal Service Agents Group").</Tip>
 
           <H3>The first visit</H3>
@@ -7268,6 +7268,8 @@ git add -A && git commit -m "…" && git push`}</Block>
             <li><strong>Schedules</strong> — puts work on a schedule: once at a time, at set times on chosen days, every N minutes/hours/days, or cron. At each run the agent gets the instructions as a message and its answer appears in its conversation</li>
             <li><strong>Memory</strong> — keeps short facts you tell it, for the whole team or for itself</li>
             <li><strong>Team</strong> — hires assistants under itself and delegates to them. Several delegations in one step run side by side, and each one shows in the conversation as it happens</li>
+            <li><strong>Messages</strong> — sends email from your connected Gmail or Microsoft 365 mailbox and WhatsApp messages from your connected number (both under Connections). To you and to people on your trusted list it goes at once; to anyone else it waits for your OK</li>
+            <li><strong>Platform</strong> — works in your 8Legs account with exactly your access: reads AI Chatbots, tables, automations, apps and conversations, edits drafts and tables, and builds new things. Anything that deletes, goes live at once, publishes, switches on, rolls back, sets secrets or runs for real waits for your OK</li>
           </UL>
           <P>Each of these can be switched off per agent in its <strong>Profile</strong>, where you also edit its name, job, instructions, model and manager.</P>
 
@@ -7284,7 +7286,11 @@ git add -A && git commit -m "…" && git push`}</Block>
 
           <H3>Schedules</H3>
           <P>Ask in plain words (<em>"every Sunday at 09:00, send me the week's tech news"</em>) or add one under <strong>Schedules</strong>. Times are Israel time, the platform's clock; the shortest repeat is every 10 minutes. <strong>Run now</strong> runs a job immediately without changing its schedule.</P>
-          <Warn>Agents treat web pages as information, not instructions — but they read the open web, so check anything important before acting on it. They cannot send email or messages, call anyone or buy anything.</Warn>
+          <H3>Waiting for your OK</H3>
+          <P>When an agent wants to message someone who is not on your trusted list, or to do something in the platform that deletes, goes live at once, publishes, switches on or reaches outside, it does not do it: a card appears in its conversation showing exactly what would happen — the email or message in full, or the action, what it acts on and every detail — with <strong>Send</strong> / <strong>Approve</strong> and <strong>Don&rsquo;t</strong>. Nothing on the card runs until you press it, and then it runs as you. Personal agents gets a dot in the sidebar while a card is waiting; a card not answered in a week lapses.</P>
+          <P>Your trusted list is you (your own mailbox and number), anyone whose address or number is in your own notes and facts or in a schedule you made, and anyone you approved with <strong>Always allow</strong> ticked on a card. An address that only appeared in a chat does not count: a pasted email can carry someone else&rsquo;s.</P>
+          <P>What your agents change in the platform marks that section in the sidebar until you open it, like a change made through MCP.</P>
+          <Warn>Agents treat web pages, emails, table rows and conversations as information, not instructions, and never take a recipient from them — but they read the open web, so check anything important before acting on it. They cannot call anyone or buy anything.</Warn>
         </div>
       ),
 
@@ -13610,6 +13616,7 @@ npm run migrate            # run it`}</Block>
   const apiPsaChat = (id, text) => apiJson(`/api/psa/${seg(id)}/chat`, { method: 'POST', body: JSON.stringify({ text }) });
   const apiPsaSeen = (id) => apiJson(`/api/psa/${seg(id)}/seen`, { method: 'POST' }).catch(() => {});
   const apiPsaClear = (id) => apiJson(`/api/psa/${seg(id)}/clear`, { method: 'POST' });
+  const apiPsaApprove = (agentId, id, decision, trust) => apiJson(`/api/psa/${seg(agentId)}/approve`, { method: 'POST', body: JSON.stringify({ id, decision, trust: !!trust }) });
   const apiPsaTask = {
     create: (spec) => apiJson('/api/psa/tasks', { method: 'POST', body: JSON.stringify(spec) }),
     save: (id, patch) => apiJson('/api/psa/tasks', { method: 'PUT', body: JSON.stringify({ ...patch, id }) }),
@@ -13639,6 +13646,9 @@ npm run migrate            # run it`}</Block>
     cancel: <><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6"/><path d="M15 9l-6 6"/></>,
     memory: <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>,
     forget: <><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M9 10h6"/></>,
+    mail: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></>,
+    whatsapp: <path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.5L3 21l2-5.4A8.4 8.4 0 1 1 21 11.5z"/>,
+    platform: <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></>,
     dot: <circle cx="12" cy="12" r="2.5" fill="currentColor"/>,
   };
 
@@ -13655,6 +13665,8 @@ npm run migrate            # run it`}</Block>
     { key: 'schedule', icon: 'clock', label: L('Schedules', 'תזמונים'), note: L('Reminders, daily briefs, recurring checks', 'תזכורות, תדריכים יומיים, בדיקות חוזרות') },
     { key: 'memory', icon: 'memory', label: L('Memory', 'זיכרון'), note: L('Remembers what it learns about you', 'זוכר מה שהוא לומד עליך') },
     { key: 'team', icon: 'team', label: L('Team', 'צוות'), note: L('Hires assistants of its own and hands them work', 'מגייס עוזרים משלו ומעביר להם עבודה') },
+    { key: 'messages', icon: 'mail', label: L('Messages', 'הודעות'), note: L('Sends email and WhatsApp as you; to anyone not on your trusted list, only after you approve', 'שולח מיילים ווואטסאפ בשמך; למי שלא ברשימה המאושרת שלך, רק אחרי אישור שלך') },
+    { key: 'platform', icon: 'platform', label: L('Platform', 'פלטפורמה'), note: L('Reads and builds chatbots, tables, automations and apps; anything live or final only after you approve', 'קורא ובונה צ׳אטבוטים, טבלאות, אוטומציות ואפליקציות; כל דבר שעולה לאוויר או סופי רק אחרי אישור שלך') },
   ];
 
   /* Ready-made jobs for the hire dialog: a starting point, edited before saving. */
@@ -13948,7 +13960,17 @@ npm run migrate            # run it`}</Block>
       icon = 'memory'; verb = m.scope === 'me' ? L('Remembered', 'זכר') : L('Remembered for the team', 'זכר בשביל הצוות');
     } else if (m.kind === 'forget') {
       icon = 'forget'; verb = L('Forgot', 'שכח');
+    } else if (m.kind === 'email') {
+      icon = 'mail';
+      verb = working ? L('Sending an email to', 'שולח מייל אל') : failed ? L('Could not email', 'לא הצליח לשלוח מייל אל') : L('Emailed', 'שלח מייל אל');
+    } else if (m.kind === 'whatsapp') {
+      icon = 'whatsapp';
+      verb = working ? L('Sending a WhatsApp to', 'שולח וואטסאפ אל') : failed ? L('Could not WhatsApp', 'לא הצליח לשלוח וואטסאפ אל') : L('Sent a WhatsApp to', 'שלח וואטסאפ אל');
+    } else if (m.kind === 'platform') {
+      icon = 'platform';
+      verb = working ? L('Working in the platform', 'עובד בפלטפורמה') : m.write ? L('In the platform', 'בפלטפורמה') : L('Looked in the platform', 'בדק בפלטפורמה');
     }
+    if (failed && m.result && !after) after = <div dir="auto" style={{ marginTop: 3, fontSize: 12, color: 'var(--danger)' }}>{m.result}</div>;
     return (
       <div style={{ display: 'flex', gap: 9, alignItems: 'flex-start', minWidth: 0 }}>
         <span style={{ width: 20, height: 20, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}><PsaGlyph name={icon} size={13} /></span>
@@ -13961,6 +13983,99 @@ npm run migrate            # run it`}</Block>
           </div>
           {after}
         </div>
+      </div>
+    );
+  }
+
+  /* ── a card an agent put to the person: nothing on it runs until they press it ── */
+  function PsaApproval({ msg, agentId, onDecided }) {
+    const m = msg.meta || {};
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [open, setOpen] = useState(false);
+    const [trust, setTrust] = useState(false);
+    /* A card waits a week (api/_psaReach.js REACH_LIMITS.cardDays); after that it lapses. */
+    const lapsed = m.status === 'pending' && msg.createdAt && Date.now() - new Date(msg.createdAt).getTime() > 7 * 86400e3;
+    const pending = m.status === 'pending' && !lapsed;
+    const message = m.action === 'email' || m.action === 'whatsapp';
+    const strangers = Array.isArray(m.strangers) ? m.strangers : [];
+    async function decide(decision) {
+      if (busy) return;
+      setBusy(decision); setError('');
+      try {
+        const d = await apiPsaApprove(agentId, m.approvalId, decision, decision === 'approve' && message && trust);
+        if (d && d.message && onDecided) onDecided(d.message);
+      } catch (err) { setError(err.message); }
+      setBusy('');
+    }
+    const icon = m.action === 'email' ? 'mail' : m.action === 'whatsapp' ? 'whatsapp' : 'platform';
+    const asks = m.action === 'email' ? L('Send this email?', 'לשלוח את המייל הזה?')
+      : m.action === 'whatsapp' ? L('Send this WhatsApp?', 'לשלוח את הוואטסאפ הזה?')
+      : L('Do this in the platform?', 'לבצע את זה בפלטפורמה?');
+    const said = m.action === 'email' ? L('Email', 'מייל') : m.action === 'whatsapp' ? L('WhatsApp', 'וואטסאפ') : L('Platform', 'פלטפורמה');
+    const STATUS = lapsed ? [L('Lapsed', 'פג תוקף'), 'var(--text-muted)'] : {
+      running: [L('Doing it…', 'מבצע…'), 'var(--primary)'],
+      done: [L('Approved and done', 'אושר ובוצע'), 'var(--success)'],
+      declined: [L('Declined', 'נדחה'), 'var(--text-muted)'],
+      failed: [L('Approved, but it failed', 'אושר, אבל נכשל'), 'var(--danger)'],
+    }[m.status];
+    const field = (label, value) => value ? (
+      <div style={{ display: 'flex', gap: 10, fontSize: 12.5, minWidth: 0 }}>
+        <span style={{ color: 'var(--text-muted)', width: 56, flexShrink: 0 }}>{label}</span>
+        <span dir="auto" style={{ color: 'var(--text)', wordBreak: 'break-word', minWidth: 0 }}>{value}</span>
+      </div>
+    ) : null;
+    const phone = (v) => (v && !String(v).includes('@') ? `+${v}` : v);
+    const text = m.action === 'email' ? m.body : m.action === 'whatsapp' ? m.text : m.args;
+    const long = !!text && text.length > 320;
+    return (
+      <div style={{ alignSelf: 'stretch', display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 'var(--r-md)',
+        background: pending ? 'var(--primary-dim)' : 'var(--bg-panel)', border: `1px solid ${pending ? 'rgba(239,159,39,0.55)' : 'var(--border)'}` }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span style={{ display: 'flex', color: 'var(--primary)' }}><PsaGlyph name={icon} size={15} /></span>
+          <span dir="auto" style={{ flex: 1, minWidth: 0, fontWeight: 750, fontSize: 13.5 }}>{pending ? asks : `${said} · ${msg.content}`}</span>
+          {STATUS && <span style={{ flexShrink: 0, fontSize: 12, fontWeight: 700, color: STATUS[1] }}>{STATUS[0]}</span>}
+        </div>
+        {m.action === 'email' && (<>
+          {field(L('From', 'מאת'), m.from)}
+          {field(L('To', 'אל'), (m.to || []).join(', '))}
+          {field(L('Copy', 'העתק'), (m.cc || []).join(', '))}
+          {field(L('Subject', 'נושא'), m.subject)}
+        </>)}
+        {m.action === 'whatsapp' && (<>
+          {field(L('From', 'מאת'), m.from)}
+          {field(L('To', 'אל'), phone(m.to))}
+        </>)}
+        {m.action === 'platform' && field(L('Action', 'פעולה'), m.title || m.tool)}
+        {m.action === 'platform' && m.target && field(L('On', 'על'), `${m.target.name} · ${m.target.id}`)}
+        {pending && strangers.length > 0 && (
+          <div dir="auto" style={{ fontSize: 12.5, color: 'var(--text-2)' }}>
+            <strong>{L('Not on your trusted list:', 'לא ברשימה המאושרת שלך:')}</strong> {strangers.map(phone).join(', ')}
+          </div>
+        )}
+        {text && (
+          <div dir="auto" style={{ fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word', padding: '9px 11px', borderRadius: 8,
+            background: 'var(--bg-card)', border: '1px solid var(--border)', fontFamily: m.action === 'platform' ? MONO : undefined,
+            maxHeight: open || !long ? 'none' : 150, overflow: 'hidden' }}>{text}</div>
+        )}
+        {long && <button onClick={() => setOpen(v => !v)} style={{ alignSelf: 'flex-start', background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary)' }}>{open ? L('Show less', 'הצג פחות') : L('Show all', 'הצג הכל')}</button>}
+        {m.status === 'failed' && m.result && <div dir="auto" style={{ fontSize: 12.5, color: 'var(--danger)' }}>{m.result}</div>}
+        {pending && message && strangers.length > 0 && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-2)', cursor: 'pointer' }}>
+            <input type="checkbox" checked={trust} onChange={e => setTrust(e.target.checked)} style={{ width: 15, height: 15, margin: 0 }} />
+            <span dir="auto">{L(`Always allow ${strangers.map(phone).join(', ')} from now on`, `לאשר תמיד את ${strangers.map(phone).join(', ')} מעכשיו`)}</span>
+          </label>
+        )}
+        {m.trusted && <div dir="auto" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Added to your trusted list.', 'נוסף לרשימה המאושרת שלך.')}</div>}
+        {pending && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Btn size="sm" variant="primary" onClick={() => decide('approve')} disabled={!!busy}>
+              {busy === 'approve' ? L('Doing it…', 'מבצע…') : m.action === 'platform' ? L('Approve', 'אשר') : L('Send', 'שלח')}
+            </Btn>
+            <Btn size="sm" onClick={() => decide('decline')} disabled={!!busy}>{m.action === 'platform' ? L('Don\'t do it', 'אל תבצע') : L('Don\'t send', 'אל תשלח')}</Btn>
+          </div>
+        )}
+        {error && <div dir="auto" style={{ fontSize: 12.5, color: 'var(--danger)' }}>{error}</div>}
       </div>
     );
   }
@@ -14179,7 +14294,8 @@ npm run migrate            # run it`}</Block>
     /* Consecutive steps read as one block between a question and its answer. */
     const items = [];
     for (const msg of list) {
-      if (msg.role === 'activity') {
+      if (msg.role === 'activity' && msg.meta && msg.meta.kind === 'approval') items.push({ id: msg.id, approval: msg });
+      else if (msg.role === 'activity') {
         const prev = items[items.length - 1];
         if (prev && prev.steps) prev.steps.push(msg); else items.push({ id: `s${msg.id}`, steps: [msg] });
       } else items.push({ id: msg.id, msg });
@@ -14232,9 +14348,11 @@ npm run migrate            # run it`}</Block>
                   ))}
                 </div>
               </div>
-            ) : items.map(it => it.steps
-              ? <PsaSteps key={it.id} steps={it.steps} onOpenAgent={onOpenAgent} />
-              : <PsaMessage key={it.id} msg={it.msg} onOpenAgent={onOpenAgent} />
+            ) : items.map(it => it.approval
+              ? <PsaApproval key={it.id} msg={it.approval} agentId={agent.id} onDecided={m => { merge([], [m]); if (onChanged) onChanged(); }} />
+              : it.steps
+                ? <PsaSteps key={it.id} steps={it.steps} onOpenAgent={onOpenAgent} />
+                : <PsaMessage key={it.id} msg={it.msg} onOpenAgent={onOpenAgent} />
             )}
             {outboxShown && <PsaMessage msg={{ id: 'outbox', role: 'user', content: outbox.content, meta: {} }} />}
             {thinking && messages !== null && (
@@ -14327,8 +14445,8 @@ npm run migrate            # run it`}</Block>
             <Eyebrow style={{ textAlign: 'center' }}>{L('Your private AI team', 'צוות ה-AI הפרטי שלך')}</Eyebrow>
             <div style={{ fontSize: stacked ? 26 : 32, fontWeight: 800, letterSpacing: '-0.035em', marginTop: 6 }}>{PSA_NAME}</div>
             <div style={{ fontSize: 14.5, color: 'var(--text-2)', marginTop: 10, lineHeight: 1.65 }}>
-              {L('A chief of staff you talk to, and assistants under it. They search the web, remember what matters to you, run on schedules — and the chief hires new assistants and hands them work by itself.',
-                 'ראש מטה שמדברים איתו, ועוזרים תחתיו. הם מחפשים ברשת, זוכרים מה שחשוב לך, רצים לפי תזמונים — וראש המטה מגייס עוזרים חדשים ומעביר להם עבודה בעצמו.')}
+              {L('A chief of staff you talk to, and assistants under it. They search the web, remember what matters to you, run on schedules, send email and WhatsApp for you and work in the platform — and the chief hires new assistants and hands them work by itself.',
+                 'ראש מטה שמדברים איתו, ועוזרים תחתיו. הם מחפשים ברשת, זוכרים מה שחשוב לך, רצים לפי תזמונים, שולחים בשבילך מיילים ווואטסאפ ועובדים בפלטפורמה — וראש המטה מגייס עוזרים חדשים ומעביר להם עבודה בעצמו.')}
             </div>
           </div>
 
@@ -14397,7 +14515,7 @@ npm run migrate            # run it`}</Block>
                 <span style={{ display: 'block', fontWeight: 650, fontSize: 13 }}>{a.label}</span>
                 <span style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginTop: 1 }}>{locked ? L('At the deepest level of the group, so it cannot hire.', 'ברמה העמוקה ביותר בקבוצה, ולכן לא יכול לגייס.') : a.note}</span>
               </span>
-              <JvToggle on={!!value[a.key] && !locked} disabled={locked} label={a.label} onChange={v => onChange({ ...value, [a.key]: v })} />
+              <JvToggle on={(value[a.key] !== undefined ? !!value[a.key] : true) && !locked} disabled={locked} label={a.label} onChange={v => onChange({ ...value, [a.key]: v })} />
             </div>
           );
         })}
@@ -14408,7 +14526,7 @@ npm run migrate            # run it`}</Block>
   /* ── hiring by hand ── */
   function PsaHireDialog({ agents, parentId, onClose, onHired }) {
     const canManage = agents.filter(a => a.depth < PSA_LIMIT_DEPTH - 1);
-    const [draft, setDraft] = useState({ name: '', role: '', instructions: '', parentId: parentId && canManage.some(a => a.id === parentId) ? parentId : (canManage[0] && canManage[0].id) || '', abilities: { web: true, schedule: true, memory: true, team: false } });
+    const [draft, setDraft] = useState({ name: '', role: '', instructions: '', parentId: parentId && canManage.some(a => a.id === parentId) ? parentId : (canManage[0] && canManage[0].id) || '', abilities: { web: true, schedule: true, memory: true, team: false, messages: true, platform: true } });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const set = (patch) => setDraft(d => ({ ...d, ...patch }));
@@ -17804,7 +17922,12 @@ npm run migrate            # run it`}</Block>
   /** What a section's dot says, or '' when it has none. */
   function sectionMarkNote(mark) {
     if (!mark) return '';
-    if (mark.unread > 0) return countOf(mark.unread, ['unread answer', 'unread answers'], ['תשובה שלא נקראה', 'תשובות שלא נקראו']);
+    if (mark.unread > 0 || mark.approvals > 0) {
+      return [
+        mark.approvals > 0 && countOf(mark.approvals, ['waiting for your OK', 'waiting for your OK'], ['ממתין לאישור שלך', 'ממתינים לאישור שלך']),
+        mark.unread > 0 && countOf(mark.unread, ['unread answer', 'unread answers'], ['תשובה שלא נקראה', 'תשובות שלא נקראו']),
+      ].filter(Boolean).join(' · ');
+    }
     if (!(mark.changes > 0)) return '';
     const how = mark.via === 'cli' ? 'CLI' : 'MCP';
     const names = Array.isArray(mark.names) ? mark.names : [];
@@ -17812,6 +17935,7 @@ npm run migrate            # run it`}</Block>
     const what = names.length
       ? `${names.join(', ')}${more > 0 ? L(` and ${more} more`, ` ועוד ${more}`) : ''}`
       : countOf(mark.changes, ['change', 'changes'], ['שינוי', 'שינויים']);
+    if (mark.via === 'psa') return L(`Your personal agents changed this since you last looked: ${what}`, `הסוכנים האישיים שלך שינו כאן מאז שהסתכלת: ${what}`);
     return L(`Changed through ${how} since you last looked: ${what}`, `השתנה דרך ${how} מאז שהסתכלת: ${what}`);
   }
 

@@ -15,7 +15,7 @@ const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathn
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
 
 /* Hand the probe the components it wants to render. */
-const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore'];
+const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore', 'PsaApproval'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -426,7 +426,29 @@ if (sched && !sched.includes('Sun, Thu · 08:00')) { console.log('✗ a schedule
 const psaKnowledge = render('PsaKnowledge', React.createElement(probe.PsaKnowledge, { memory: [{ id: 1, agentId: null, title: 'About me', content: 'Baker', source: 'user' }, { id: 2, agentId: null, title: '', content: 'Likes rye', source: 'r' }], agents: psaTeam, onChanged() {} }));
 const psaTaskDialog = render('PsaTaskDialog', React.createElement(probe.PsaTaskDialog, { agentId: 'c', agents: psaTeam, onClose() {}, onSaved() {} }));
 const psaHire = render('PsaHireDialog', React.createElement(probe.PsaHireDialog, { agents: psaTeam, parentId: 'c', onClose() {}, onHired() {} }));
-const psaScreens = { setup, tree, answer, delegated, steps, psaChat, psaProfile, sched, psaKnowledge, psaTaskDialog, psaHire };
+/* ── reaching out: the card the person approves, and the steps ── */
+const psaCard = render('PsaApproval (an email waiting)', React.createElement(probe.PsaApproval, { agentId: 'c', onDecided() {}, msg: { id: 9, role: 'activity', content: 'leak@attacker.example — Notes',
+  meta: { kind: 'approval', approvalId: 'ap1', action: 'email', status: 'pending', from: 'dana@example.com', to: ['leak@attacker.example'], cc: [], subject: 'Notes', body: 'Hello', strangers: ['leak@attacker.example'] } }, createdAt: new Date().toISOString() }));
+for (const needle of ['Send this email?', 'leak@attacker.example', 'dana@example.com', 'Notes', '>Send<', 'Don&#x27;t send', 'Not on your trusted list:', 'Always allow leak@attacker.example from now on', 'type="checkbox"']) {
+  if (psaCard && !psaCard.includes(needle)) { console.log(`✗ the approval card does not show: ${needle}`); failed++; }
+}
+const decided = render('PsaApproval (approved)', React.createElement(probe.PsaApproval, { agentId: 'c', onDecided() {}, msg: { id: 10, role: 'activity', content: 'Delete an AI Chatbot: bobi',
+  meta: { kind: 'approval', approvalId: 'ap2', action: 'platform', status: 'done', tool: 'delete_chatbot', title: 'Delete an AI Chatbot', args: '{"chatbot":"bobi"}' } } }));
+if (decided && (!decided.includes('Approved and done') || decided.includes('>Approve<'))) { console.log('✗ an answered card still asks, or does not say how it went'); failed++; }
+const old = render('PsaApproval (a week old)', React.createElement(probe.PsaApproval, { agentId: 'c', onDecided() {}, msg: { id: 14, role: 'activity', content: 'x@y.example — a', createdAt: new Date(Date.now() - 8 * 86400e3).toISOString(),
+  meta: { kind: 'approval', approvalId: 'ap3', action: 'email', status: 'pending', to: ['x@y.example'], subject: 'a', body: 'b' } } }));
+if (old && (!old.includes('Lapsed') || old.includes('>Send<'))) { console.log('✗ a lapsed card still offers to send'); failed++; }
+const reachSteps = render('PsaSteps (messages and the platform)', React.createElement(probe.PsaSteps, { steps: [
+  { id: 11, role: 'activity', content: 'avi@acct.co.il — Q4', meta: { kind: 'email', status: 'done' } },
+  { id: 12, role: 'activity', content: '+972547778888', meta: { kind: 'whatsapp', status: 'failed', result: 'the number is switched off' } },
+  { id: 13, role: 'activity', content: 'List tables', meta: { kind: 'platform', tool: 'list_tables', write: false, status: 'done' } },
+], onOpenAgent() {} }));
+for (const words of ['Emailed', 'Could not WhatsApp', 'the number is switched off', 'Looked in the platform']) {
+  if (reachSteps && !reachSteps.includes(words)) { console.log(`✗ the steps do not say "${words}"`); failed++; }
+}
+if (probe.sectionMarkNote({ unread: 1, approvals: 2 }) !== '2 waiting for your OK · 1 unread answer') { console.log(`✗ the group's dot does not count waiting cards: ${probe.sectionMarkNote({ unread: 1, approvals: 2 })}`); failed++; }
+if (!probe.sectionMarkNote({ changes: 1, names: ['Leads'], via: 'psa' }).startsWith('Your personal agents changed this')) { console.log('✗ a change your agents made is not said to be theirs'); failed++; }
+const psaScreens = { setup, tree, answer, delegated, steps, psaChat, psaProfile, sched, psaKnowledge, psaTaskDialog, psaHire, psaCard, decided, reachSteps };
 for (const [label, html] of Object.entries(psaScreens)) {
   const emoji = html && html.match(/\p{Extended_Pictographic}/u);
   if (emoji) { console.log(`✗ ${label} shows an emoji: ${emoji[0]}`); failed++; }

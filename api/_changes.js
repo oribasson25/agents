@@ -1,7 +1,8 @@
 /**
  * Changes a person made from outside the platform's screens and has not
  * looked at here yet: through the MCP server (Claude or another assistant
- * acting as them) or the CLI. The sidebar puts a dot on each section that has
+ * acting as them), the CLI, or their personal agents ('psa', which use the
+ * MCP server's tools). The sidebar puts a dot on each section that has
  * one; opening the section clears it. (The other dot, the Personal Service
  * Agents Group's unread answers, is added by api/changes.js.)
  *

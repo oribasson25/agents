@@ -852,6 +852,32 @@ admin's view (the same rule as Jarvis).
   (`avatarColor` of its id), steps and abilities use line icons (`PsaGlyph`), and every agent is
   told never to write one. The `avatar` column is no longer written or read; an emoji stored
   there before is simply not shown. `render-probe.mjs` fails if any group screen renders one.
+- **Messages and the platform** (`api/_psaReach.js`, migration `043`). Two more abilities, on by
+  default. `send_email` / `send_whatsapp` send as the person from a connection they may use (their
+  own first, then shared ones; never a colleague's private one): `sendMail` from `_mail.js`, and
+  `enqueue` into the WhatsApp outbox for a linked number. `platform_help` / `platform` run the MCP
+  server's tools (`_mcpTools.js`) through `platformApi` as the person, so an agent has exactly their
+  access; only the tool names are in the prompt, and an agent reads a tool's arguments before it
+  first uses it. The request a turn came in on travels with it (`tree.req`), so the endpoints see
+  the same host, and changes the agents make mark the sidebar with `via: 'psa'`.
+- **Waiting for the person's OK.** A message goes out at once only to the person ("me": the first
+  mailbox they connected themselves, and `users.phone`) and to their trusted list (`knownContacts`):
+  addresses and numbers in their own notes and facts (`source = 'user'`), in schedules they made
+  (`created_by = 'user'`), and on cards they approved with "always allow" (`trust`, exact values on
+  that channel). Text in a chat never counts — a pasted email can carry an attacker's address — and
+  neither does a shared team inbox. Addresses must be plain printable ASCII (no invisible or
+  lookalike letters). Anyone else, and every platform tool that is destructive, reaches outside
+  (MCP's `openWorldHint`: test runs, running a tool, crawling), is live at once (a new chatbot,
+  knowledge, an app, its files, who may open it) or takes something live (publish, switch on, roll
+  back, secrets) — and `write_table_rows` into a table a live automation watches — becomes a row in
+  `psa_approvals` and a card in the agent's thread. The card shows everything that will run (the
+  whole email, every argument; secret values hidden and dropped once set) and names its target by
+  id, resolved when it is made, so a rename meanwhile cannot redirect it. `POST /api/psa/:id/approve
+  { id, decision, trust }` claims the card once (`pending` → `running`), runs it as the person, and
+  writes back `done`, `failed` or `declined`. A card lapses after 7 days and a cleared conversation
+  declines its cards. An agent's prompt lists its recent cards; a waiting card counts on the agent's
+  badge and as a dot on Personal agents. Per message: at most 10 messages sent or asked for, 6
+  cards, 40 platform calls, 20 recipients on an email.
 - **Schedules** fire from `/api/cron/psa` every minute: the earliest due task of each person is
   claimed (`claimed_until`, up to 12 a tick), moved on to its next run first, then run side by side; the answer lands in the agent's thread
   with `meta.task` and counts as unread. A `once` task switches itself off.
@@ -859,10 +885,11 @@ admin's view (the same rule as Jarvis).
   limits apply; Team › Usage & limits lists it as "Personal Service Agents Group".
 
 `npm run probe:psa` runs the tree, schedules, prompts, scoping and whole turns (a chief
-delegating to a researcher who searches the web, hiring mid-turn, the cron) against a model played
-by `fetch` and a database in memory.
+delegating to a researcher who searches the web, hiring mid-turn, the cron), and who a message may
+go to without a card, approving and declining cards, and which platform tools wait, against a model
+played by `fetch`, stand-ins for the mailbox, the outbox and the platform, and a database in memory.
 
-Migrations `040` and `041` must be applied before this code goes live: the screen and the cron
+Migrations `040`, `041` and `043` must be applied before this code goes live: the screen and the cron
 read their tables and columns.
 
 ## The dots in the sidebar
