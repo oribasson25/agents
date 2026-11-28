@@ -18365,7 +18365,7 @@ npm run migrate            # run it`}</Block>
               <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--border)', fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.7 }}>
                 {L('New here?', 'חדשים כאן?')}{' '}
                 <button data-goto-register onClick={() => goto('register')}
-                  style={{ background: 'none', border: 'none', padding: 0, color: 'var(--sel-ink)', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>
+                  style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text)', fontWeight: 700, cursor: 'pointer', fontSize: 13, textDecoration: 'underline', textUnderlineOffset: 3 }}>
                   {L('Create an organization', 'צרו ארגון')}
                 </button>
                 <div style={{ fontSize: 12, marginTop: 4 }}>{L('Joining a team? Its admin creates your user.', 'מצטרפים לצוות? האדמין שלו יוצר לכם משתמש.')}</div>
@@ -23255,7 +23255,7 @@ npm run migrate            # run it`}</Block>
                     <Btn variant={plat.enabled ? 'ghost' : 'primary'} size="sm" disabled={!!busy} onClick={requestTokens}>
                       {busy === 'request' ? L('Preparing…', 'מכין…') : plat.enabled ? L('Buy more tokens', 'רכישת טוקנים נוספים') : L('Request tokens', 'בקשת טוקנים')}
                     </Btn>
-                    {sent && <a href={sent.mailto} style={{ fontSize: 12.5, color: 'var(--sel-ink)' }}>{L('Open the email again', 'פתיחת המייל שוב')}</a>}
+                    {sent && <a href={sent.mailto} style={{ fontSize: 12.5, color: 'var(--text)', textDecoration: 'underline' }}>{L('Open the email again', 'פתיחת המייל שוב')}</a>}
                   </div>
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
                     {sent
