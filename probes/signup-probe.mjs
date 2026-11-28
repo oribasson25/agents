@@ -184,6 +184,38 @@ await check('model ids: a provider\'s id priced from OpenRouter\'s catalog, and 
   assert.equal(P.providerIdOf('openai', 'anthropic/claude-sonnet-4.5'), '');
 });
 
+await check('to Anthropic: blank text, another provider\'s tool ids and a closing assistant turn do not reach the API', async () => {
+  const req = P.toAnthropic({
+    messages: [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: '   ', tool_calls: [{ id: 'functions.lookup:0', function: { name: 'lookup', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'functions.lookup:0', content: 'ok' },
+      { role: 'user', content: [{ type: 'text', text: '  ' }] },
+      { role: 'assistant', content: 'Done.' },
+    ],
+    tools: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: {} } } }],
+  }, 'claude-sonnet-5-5');
+  const all = JSON.stringify(req.messages);
+  assert.ok(!/"text":"\s*"/.test(all), 'no blank text block');
+  assert.equal(req.messages[1].content[0].id, 'functions_lookup_0');
+  assert.equal(req.messages[2].content[0].tool_use_id, 'functions_lookup_0', 'the result keeps pointing at its call');
+  assert.equal(req.messages[req.messages.length - 1].role, 'user', 'it ends with the person');
+});
+
+await check('a provider\'s error never carries the key, even masked', async () => {
+  const { fetchImpl } = fakeFetch(() => ({ status: 401, json: { error: { message: 'Incorrect API key provided: sk-proj-****abcd. You can find your API key at https://platform.openai.com.' } } }));
+  const r = await P.openaiChat({ key: 'sk-proj-REAL', body: { model: 'gpt-4o', messages: [] }, fetchImpl });
+  assert.equal(r.ok, false);
+  assert.ok(!/sk-/.test(r.data.error.message), r.data.error.message);
+});
+
+await check('a call that belongs to no organization reaches nothing', async () => {
+  const { orgRoute } = await import(`${ROOT}/api/_llm.js?probe=noorg`);
+  const r = await orgRoute(null);
+  assert.equal(r.source, null);
+  assert.equal(r.platformEnabled, false);
+});
+
 /* ── a call on an organization's own key ───────────────────────────────── */
 
 function fakeFetch(answer) {
@@ -209,13 +241,14 @@ await check('on a Claude key the call goes to Anthropic with that key, and comes
     content: [{ type: 'text', text: 'Shalom' }], usage: { input_tokens: 10, output_tokens: 3 } } }));
   const cfg = { provider: 'anthropic', source: 'anthropic', model: 'claude-sonnet-5-5', ready: true, orgId: 'org-own' };
   const out = await llmFetch({ cfg, body: { messages: [{ role: 'user', content: 'hi' }] }, meta: { userId: 'u1', source: 'test-chat' }, fetchImpl });
+  const sent = calls.filter((c) => !c.url.includes('openrouter.ai'));
   assert.equal(out.ok, true, JSON.stringify(out.data));
   assert.equal(out.data.choices[0].message.content, 'Shalom');
-  assert.ok(calls[0].url.startsWith('https://api.anthropic.com/v1/messages'), calls[0].url);
-  assert.equal(calls[0].headers.authorization, 'Bearer sk-ant-ORG', 'the organization\'s key, as the official SDK sends it');
-  assert.equal(calls[0].headers['anthropic-beta'], 'server-side-fallback-2026-07-01');
-  assert.equal(calls[0].body.fallbacks, 'default');
-  assert.equal(calls[0].body.betas, undefined, 'the beta travels as a header, not in the body');
+  assert.ok(sent[0].url.startsWith('https://api.anthropic.com/v1/messages'), sent[0].url);
+  assert.equal(sent[0].headers.authorization, 'Bearer sk-ant-ORG', 'the organization\'s key, as the official SDK sends it');
+  assert.equal(sent[0].headers['anthropic-beta'], 'server-side-fallback-2026-07-01');
+  assert.equal(sent[0].body.fallbacks, 'default');
+  assert.equal(sent[0].body.betas, undefined, 'the beta travels as a header, not in the body');
   assert.ok(!calls.some((c) => c.url.includes('openrouter') && (c.url.includes('/chat/') || c.headers.authorization)),
     'never through the platform\'s key (only OpenRouter\'s public price list may be read, to estimate the cost)');
   const row = seen.find((s) => /insert into llm_usage/.test(s.q));
@@ -231,12 +264,13 @@ await check('on an OpenAI key the request goes to OpenAI as it is, less what onl
     usage: { prompt_tokens: 5, completion_tokens: 1 } } }));
   const cfg = { provider: 'openai', source: 'openai', model: 'gpt-4o', ready: true, orgId: 'org-own' };
   const out = await llmFetch({ cfg, body: { messages: [{ role: 'user', content: [{ type: 'text', text: 'hi', cache_control: { type: 'ephemeral' } }] }], max_tokens: 50 }, fetchImpl });
+  const sent = calls.filter((c) => !c.url.includes('openrouter.ai'));
   assert.equal(out.ok, true);
-  assert.equal(calls[0].url, 'https://api.openai.com/v1/chat/completions');
-  assert.equal(calls[0].headers.authorization, 'Bearer sk-proj-ORG');
-  assert.equal(calls[0].body.usage, undefined);
-  assert.equal(calls[0].body.max_completion_tokens, 50);
-  assert.equal(calls[0].body.messages[0].content[0].cache_control, undefined);
+  assert.equal(sent[0].url, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(sent[0].headers.authorization, 'Bearer sk-proj-ORG');
+  assert.equal(sent[0].body.usage, undefined);
+  assert.equal(sent[0].body.max_completion_tokens, 50);
+  assert.equal(sent[0].body.messages[0].content[0].cache_control, undefined);
 });
 
 await check('a model the key does not reach runs on the organization\'s default', async () => {

@@ -325,7 +325,9 @@ const ROUTE_TTL_MS = 30_000;
  * platform's tokens (only the platform's own ceiling applies).
  */
 export async function orgRoute(orgId) {
-  if (!orgId) return { source: 'platform', platformEnabled: true, provider: null, key: '', defaultModel: '' };
+  /* A call that belongs to no organization reaches nothing: with sign-up open,
+     "no organization" must never mean "the platform's tokens". */
+  if (!orgId) return { source: null, platformEnabled: false, provider: null, key: '', defaultModel: '' };
   const hit = routeCache.get(orgId);
   if (hit && Date.now() - hit.at < ROUTE_TTL_MS) return hit.route;
   let row;
@@ -639,6 +641,9 @@ export async function llmFetch({ cfg, body, meta = {}, fetchImpl = fetch }) {
   const model = cfg && cfg.model && cfg.provider === 'openrouter' ? cfg.model : '';
   if (!model) throw fail('The platform has not chosen a model for this organization yet.', 'NO_MODEL', 400);
 
+  /* The catalog prices the hold: without it a pricey model is held at the
+     fallback price, and calls sent together could run past a cap. Cached. */
+  await openRouterModels({ fetchImpl }).catch(() => null);
   /* Never streamed: an answer that is not one JSON body cannot be counted. */
   const request = { ...body, model, stream: false, usage: { include: true } };
   delete request.stream_options;
@@ -703,6 +708,7 @@ async function ownKeyFetch({ route, orgId, cfg, body, meta, fetchImpl }) {
   }
   const request = { ...body, model, stream: false };
   const priceId = catalogIdOf(route.provider, model);
+  await openRouterModels({ fetchImpl }).catch(() => null);
   const hold = await reserve({ p: { ceiling: 0, publicPct: 0 }, orgId, meta, est: estimateCostUsd(priceId, request), own: true });
 
   let result;

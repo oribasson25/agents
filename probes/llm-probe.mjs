@@ -76,6 +76,10 @@ const fresh = () => import(`../api/_llm.js?probe=${++n}`);
 function recorder(answer) {
   const calls = [];
   const fetchImpl = async (url, opts = {}) => {
+    /* The public model list the gateway reads to price a call: answered, not counted as a call. */
+    if (/\/models$/.test(url) && typeof answer !== 'function' && !(answer.json && Array.isArray(answer.json.data))) {
+      return { ok: true, status: 200, text: async () => '{"data":[]}', json: async () => ({ data: [] }) };
+    }
     calls.push({ url, headers: opts.headers || {}, body: opts.body ? JSON.parse(opts.body) : null });
     const { status = 200, json } = typeof answer === 'function' ? answer(url) : answer;
     return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(json), json: async () => json };

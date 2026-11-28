@@ -18,8 +18,11 @@
 -- besides the platform's own monthly ceiling. The balance columns and the
 -- top-up history are dropped by 045, once the code that reads them is gone.
 --
--- Nothing changes for an organization that exists today: it is on the
--- platform's tokens, turned on, with no cap of its own.
+-- An organization that exists today stays on the platform's tokens, turned
+-- on. One that had a prepaid balance keeps a limit: what it had left becomes
+-- its monthly cap, and one that had run out is turned off until the platform
+-- admin turns it on again. Without that, dropping the balances (045) would
+-- quietly give every one of them the whole ceiling.
 
 alter table organizations add column if not exists signed_up boolean not null default false;
 
@@ -34,11 +37,26 @@ alter table org_billing add column if not exists platform_enabled boolean not nu
 -- What it may be charged on the platform's tokens in a calendar month (UTC), USD. Null: no cap of its own.
 alter table org_billing add column if not exists monthly_cap_usd numeric;
 
+-- Only once, and never for an organization that signed up on its own: this
+-- file may be re-run after a partial failure, when sign-ups already exist.
 insert into org_billing (org_id, model_source, platform_enabled)
-select o.id, 'platform', true from organizations o
-on conflict (org_id) do update
-  set model_source = coalesce(org_billing.model_source, 'platform'),
-      platform_enabled = true;
+select o.id, 'platform', true from organizations o where not o.signed_up
+on conflict (org_id) do nothing;
+
+do $$ begin
+  if exists (select 1 from information_schema.columns where table_name = 'org_billing' and column_name = 'balance_usd') then
+    update org_billing
+       set model_source = coalesce(model_source, 'platform'),
+           platform_enabled = balance_usd > 0,
+           monthly_cap_usd = case when balance_usd > 0 then round(balance_usd, 2) else monthly_cap_usd end
+     where balance_usd is not null and model_source is distinct from 'anthropic' and model_source is distinct from 'openai'
+       and monthly_cap_usd is null;
+    update org_billing b
+       set model_source = 'platform', platform_enabled = true
+      from organizations o
+     where o.id = b.org_id and not o.signed_up and b.model_source is null and b.balance_usd is null;
+  end if;
+end $$;
 
 -- An organization's own model key: one per organization. The key is sealed
 -- like a connection's tokens (api/_connections.js) and never leaves the server;
@@ -70,3 +88,13 @@ create table if not exists token_requests (
   handled_at    timestamptz
 );
 create index if not exists token_requests_status_idx on token_requests (status, created_at desc);
+
+-- The organization's cap counts from the 1st, like every other counter (037):
+-- what it was charged this month so far.
+insert into llm_month_spend (scope, key, month, spent_usd)
+select 'org', org_id, date_trunc('month', now() at time zone 'utc')::date, coalesce(sum(charged_usd), 0)
+from llm_usage
+where at >= date_trunc('month', now() at time zone 'utc') at time zone 'utc'
+  and org_id is not null and charged_usd is not null
+group by org_id
+on conflict (scope, key, month) do nothing;

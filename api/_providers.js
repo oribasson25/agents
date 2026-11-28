@@ -28,7 +28,9 @@ const ANTHROPIC_BASE = process.env.ANTHROPIC_BASE_URL || undefined;
 
 const CALL_TIMEOUT_MS = 120_000;
 
-const fail = (status, message) => ({ ok: false, status, data: { error: { message: String(message || `HTTP ${status}`).slice(0, 1000) } } });
+/* A provider's error can quote part of the key ("Incorrect API key provided: sk-proj-****abcd"); it may reach a visitor. */
+const scrub = (text) => String(text || '').replace(/\b(sk-[A-Za-z0-9_*.-]{3,}|key-[A-Za-z0-9_*.-]{6,})/g, '[key]');
+const fail = (status, message) => ({ ok: false, status, data: { error: { message: scrub(message || `HTTP ${status}`).slice(0, 1000) } } });
 
 /* ───────────────────────────── OpenAI ───────────────────────────── */
 
@@ -129,10 +131,11 @@ const DATA_URL = /^data:([^;,]+);base64,(.*)$/s;
 
 /* One chat-completions content part as Anthropic blocks (none when it has nothing Anthropic can read). */
 function partBlocks(part) {
-  if (typeof part === 'string') return part ? [{ type: 'text', text: part }] : [];
+  /* Anthropic refuses an empty text block, and one of only whitespace. */
+  if (typeof part === 'string') return part.trim() ? [{ type: 'text', text: part }] : [];
   if (!part || typeof part !== 'object') return [];
   const mark = part.cache_control ? { cache_control: { type: 'ephemeral' } } : {};
-  if (part.type === 'text') return part.text ? [{ type: 'text', text: String(part.text), ...mark }] : [];
+  if (part.type === 'text') return String(part.text || '').trim() ? [{ type: 'text', text: String(part.text), ...mark }] : [];
   if (part.type === 'image_url') {
     const url = typeof part.image_url === 'string' ? part.image_url : part.image_url && part.image_url.url;
     if (!url) return [];
@@ -158,6 +161,9 @@ function contentBlocks(content) {
 function textOf(content) {
   return contentBlocks(content).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
 }
+
+/* Anthropic's tool ids are letters, digits, _ and -; another provider's (after a switch mid-conversation) may not be. */
+const toolId = (id, fallback) => String(id || fallback).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
 
 function parseArgs(args) {
   if (args && typeof args === 'object') return args;
@@ -190,7 +196,7 @@ export function toAnthropic(body, model) {
       const out = textOf(m.content) || '(no output)';
       /* With no tools defined Anthropic refuses tool blocks in the history, so they travel as text. */
       push('user', [hasTools
-        ? { type: 'tool_result', tool_use_id: String(m.tool_call_id || ''), content: out }
+        ? { type: 'tool_result', tool_use_id: toolId(m.tool_call_id, 'call'), content: out }
         : { type: 'text', text: `[tool result]\n${out}` }]);
       continue;
     }
@@ -199,7 +205,7 @@ export function toAnthropic(body, model) {
       for (const tc of Array.isArray(m.tool_calls) ? m.tool_calls : []) {
         if (!tc || !tc.function || !tc.function.name) continue;
         blocks.push(hasTools
-          ? { type: 'tool_use', id: String(tc.id || `call_${messages.length}_${blocks.length}`), name: String(tc.function.name), input: parseArgs(tc.function.arguments) }
+          ? { type: 'tool_use', id: toolId(tc.id, `call_${messages.length}_${blocks.length}`), name: String(tc.function.name), input: parseArgs(tc.function.arguments) }
           : { type: 'text', text: `[called ${tc.function.name} with ${typeof tc.function.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function.arguments || {})}]` });
       }
       push('assistant', blocks);
@@ -214,13 +220,15 @@ export function toAnthropic(body, model) {
     if (greeting) system.push({ type: 'text', text: `You opened this conversation with: ${greeting}` });
   }
   if (!messages.length) messages.push({ role: 'user', content: [{ type: 'text', text: '.' }] });
+  /* The current models refuse a conversation that ends on their own turn (a prefill). */
+  if (messages[messages.length - 1].role === 'assistant') messages.push({ role: 'user', content: [{ type: 'text', text: 'Continue.' }] });
 
   const asked = Number(body.max_tokens || body.max_completion_tokens) || 0;
   const req = {
     model,
     /* Current models think before they answer, and that counts against max_tokens: a small
        limit could leave nothing for the answer. A higher limit costs nothing unless used. */
-    max_tokens: Math.min(Math.max(asked, 8192), 32000),
+    max_tokens: /^claude-3/.test(model) ? (asked || 4096) : Math.min(Math.max(asked, 8192), 32000),
     messages,
   };
   if (system.length) req.system = system;

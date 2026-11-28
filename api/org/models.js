@@ -4,7 +4,7 @@ import { member, isOrgAdmin } from '../_access.js';
 import { errorReply } from '../_orgs.js';
 import { checkKey, providerModels, PROVIDERS } from '../_providers.js';
 import { orgRoute, saveOrgKey, forgetOrgRoute } from '../_llm.js';
-import { rateLimit } from '../_throttle.js';
+import { rateLimit, clientIp } from '../_throttle.js';
 
 /**
  * Where an organization's models come from, for Settings › Models.
@@ -50,10 +50,7 @@ export default async function handler(req, res) {
     const b = req.body || {};
 
     if (req.method === 'POST' && b.action === 'check') {
-      /* Each check calls the provider; a page that loops must not turn this into a key-testing service. */
-      if (!(await rateLimit(`key-check:${orgId}`, 20, 600, { failOpen: true }))) {
-        return res.status(429).json({ error: 'Too many checks. Wait a few minutes and try again.' });
-      }
+      if (!(await keyChecksLeft(req, orgId))) return res.status(429).json({ error: 'Too many checks. Wait a while and try again.' });
       const provider = String(b.provider || '');
       const result = await checkKey({ provider, key: String(b.apiKey || '').trim() });
       return res.json(result.ok ? { ok: true, models: result.models, suggested: suggestedModel(provider, result.models) } : result);
@@ -99,9 +96,7 @@ export default async function handler(req, res) {
       const apiKey = String(b.apiKey || '').trim();
       let models;
       if (apiKey) {
-        if (!(await rateLimit(`key-check:${orgId}`, 20, 600, { failOpen: true }))) {
-          return res.status(429).json({ error: 'Too many checks. Wait a few minutes and try again.' });
-        }
+        if (!(await keyChecksLeft(req, orgId))) return res.status(429).json({ error: 'Too many checks. Wait a while and try again.' });
         const checked = await checkKey({ provider, key: apiKey });
         if (!checked.ok) return res.status(400).json({ error: checked.why });
         models = checked.models;
@@ -139,6 +134,20 @@ export default async function handler(req, res) {
     return errorReply(res, err);
   }
   return res.status(405).end();
+}
+
+/*
+ * Each check calls the provider with a key somebody pasted. Sign-up is open,
+ * so without a brake this would test stolen keys in bulk from 8legs' servers:
+ * a few per organization, and a few per address across every organization,
+ * refused when the count cannot be read.
+ */
+async function keyChecksLeft(req, orgId) {
+  const [perOrg, perIp] = await Promise.all([
+    rateLimit(`key-check:${orgId}`, 10, 3600),
+    rateLimit(`key-check-ip:${clientIp(req)}`, 15, 3600),
+  ]);
+  return perOrg && perIp;
 }
 
 /* The model a new key runs on unless its admin picks another: a capable, fairly priced one it reaches. */
