@@ -6,7 +6,7 @@ import { overview, createAgent, setupGroup, shapeAgent, loadTeam, replyError } f
  *
  *   GET                                   the group: agents, schedules, whether a model can answer
  *   POST { setup, chiefName, about, starters, lang }   the first visit: the chief and the starters ticked
- *   POST { parentId, name, role, instructions, avatar, model, abilities }   hires one agent
+ *   POST { parentId, name, role, instructions, model, abilities }   hires one agent
  *
  * Everything is the person's own; nobody else, an admin included, reads it here.
  */
@@ -26,7 +26,7 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const row = await createAgent({
         userId: user.userId, parentId: body.parentId || null, name: body.name, role: body.role,
-        instructions: body.instructions, avatar: body.avatar, model: body.model, abilities: body.abilities || {},
+        instructions: body.instructions, model: body.model, abilities: body.abilities || {},
       });
       return res.status(201).json(shapeAgent(row, await loadTeam(user.userId)));
     }

@@ -121,7 +121,6 @@ export function shapeAgent(row, team, unread = 0) {
     name: row.name,
     role: row.role || '',
     instructions: row.instructions || '',
-    avatar: row.avatar || '',
     model: row.model || '',
     abilities: abilitiesOf(row),
     createdBy: row.created_by || 'user',
@@ -207,7 +206,7 @@ function cleanAbilities(input, fallback = {}) {
  * One new agent. `parentId` null makes the chief, and there is only ever one;
  * anything else must be an agent of the same person that may have reports.
  */
-export async function createAgent({ userId, parentId = null, name, role = '', instructions = '', avatar = '', model = '', abilities = {}, createdBy = 'user', team = null }) {
+export async function createAgent({ userId, parentId = null, name, role = '', instructions = '', model = '', abilities = {}, createdBy = 'user', team = null }) {
   const by = clip(createdBy, 100) || 'user';
   const members = team || await loadTeam(userId);
   const cleanName = clip(name, 60);
@@ -225,9 +224,9 @@ export async function createAgent({ userId, parentId = null, name, role = '', in
   let row;
   try {
     [row] = await sql`
-      insert into psa_agents (id, user_id, parent_id, name, role, instructions, avatar, model, abilities, created_by, instructions_by)
+      insert into psa_agents (id, user_id, parent_id, name, role, instructions, model, abilities, created_by, instructions_by)
       select ${id}, ${userId}, ${parentId}, ${cleanName}, ${clip(role, 120)}, ${clip(instructions, LIMITS.message)},
-             ${clip(avatar, 16)}, ${clip(model, 200)}, ${JSON.stringify(cleanAbilities(abilities))}, ${by}, ${by}
+             ${clip(model, 200)}, ${JSON.stringify(cleanAbilities(abilities))}, ${by}, ${by}
       where (select count(*) from psa_agents where user_id = ${userId}) < ${LIMITS.agents}
       returning *
     `;
@@ -248,7 +247,6 @@ export async function updateAgent({ userId, id, patch = {}, team = null, by = 'u
     name: patch.name !== undefined ? clip(patch.name, 60) : row.name,
     role: patch.role !== undefined ? clip(patch.role, 120) : row.role,
     instructions: patch.instructions !== undefined ? clip(patch.instructions, LIMITS.message) : row.instructions,
-    avatar: patch.avatar !== undefined ? clip(patch.avatar, 16) : row.avatar,
     model: patch.model !== undefined ? clip(patch.model, 200) : row.model,
     abilities: patch.abilities !== undefined ? cleanAbilities(patch.abilities, row.abilities || {}) : (row.abilities || {}),
     parentId: row.parent_id,
@@ -274,7 +272,7 @@ export async function updateAgent({ userId, id, patch = {}, team = null, by = 'u
   const [saved] = await sql`
     update psa_agents set
       name = ${next.name}, role = ${next.role}, instructions = ${next.instructions}, instructions_by = ${next.instructionsBy},
-      avatar = ${next.avatar}, model = ${next.model}, abilities = ${JSON.stringify(next.abilities)},
+      model = ${next.model}, abilities = ${JSON.stringify(next.abilities)},
       parent_id = ${next.parentId}, updated_at = now()
     where id = ${id} and user_id = ${userId}
       and (${moving}::text is null or not exists (
@@ -315,14 +313,12 @@ export async function deleteAgent({ userId, id, everyone = false }) {
 
 const STARTERS = {
   researcher: {
-    avatar: '🔎',
     en: { name: 'Researcher', role: 'Deep research on the web' },
     he: { name: 'חוקר', role: 'מחקר מעמיק ברשת' },
     instructions: 'You research questions thoroughly on the web. Search several times from different angles, open the most relevant pages with read_page, compare sources, and answer with the facts, numbers and dates that matter, each with its source. Say clearly what is uncertain or disputed.',
     abilities: { web: true, schedule: false, memory: true, team: false },
   },
   briefer: {
-    avatar: '📰',
     en: { name: 'Morning briefer', role: 'A short brief every morning' },
     he: { name: 'מתדרך הבוקר', role: 'תדריך קצר כל בוקר' },
     instructions: 'Every morning you write a short brief: the news that matters for the person (use what the team knows about them: their work, interests and location), anything time-sensitive, and the weather where they live when you know it. Search the web for each part. Keep it scannable: a headline per item, one or two lines each, with a source link.',
@@ -334,14 +330,12 @@ const STARTERS = {
     },
   },
   writer: {
-    avatar: '✍️',
     en: { name: 'Writer', role: 'Drafts emails, posts and documents' },
     he: { name: 'כותב', role: 'מנסח מיילים, פוסטים ומסמכים' },
     instructions: 'You write drafts in the person\'s voice: emails, messages, posts, documents, summaries. Ask for what is missing only when it would change the draft; otherwise write it and point out what to check. Remember their style and preferences as you learn them.',
     abilities: { web: true, schedule: false, memory: true, team: false },
   },
   organizer: {
-    avatar: '🗓️',
     en: { name: 'Organizer', role: 'Reminders, follow-ups and routines' },
     he: { name: 'מארגן', role: 'תזכורות, מעקבים ושגרות' },
     instructions: 'You keep the person on track: reminders, follow-ups, recurring routines and checklists. Turn every "remind me", "every week" and "check on this later" into a schedule, confirm it back in plain words, and when a reminder fires, write it as a short, friendly nudge with whatever they need to act on it.',
@@ -363,7 +357,6 @@ export async function setupGroup({ userId, chiefName, about = '', starters = [],
     name: clip(chiefName, 60) || (he ? 'ראש המטה' : 'Chief of Staff'),
     role: he ? 'מנהל הצוות שלך' : 'Runs your team',
     instructions: CHIEF_INSTRUCTIONS,
-    avatar: '⭐',
     team: [],
   });
   const team = [chief];
@@ -378,7 +371,7 @@ export async function setupGroup({ userId, chiefName, about = '', starters = [],
     const words = he ? s.he : s.en;
     const row = await createAgent({
       userId, parentId: chief.id, name: words.name, role: words.role, instructions: s.instructions,
-      avatar: s.avatar, abilities: s.abilities, team,
+      abilities: s.abilities, team,
     });
     team.push(row);
     if (s.task) {
@@ -667,7 +660,7 @@ export function buildSystem({ agent, team, person, memory, tasks, incoming }) {
       : 'You are the chief: you lead the group and are the first one they talk to.',
     '',
     '## How you work',
-    `- Write to ${who} in the language they write in. Be direct and useful; use Markdown (short headings, bullet lists, **bold**, links) when it helps reading.`,
+    `- Write to ${who} in the language they write in. Be direct and useful; use Markdown (short headings, bullet lists, **bold**, links) when it helps reading. Never use emojis.`,
     '- Do the work instead of describing what you would do. Ask a question only when the answer would change what you do.',
     can('web')
       ? '- When an answer depends on anything current or checkable (news, prices, people, companies, products, schedules, laws), look it up rather than answering from memory, and say where it came from.'
@@ -829,7 +822,6 @@ const TOOL = {
     name: { type: 'string', description: 'Its name, e.g. "Market analyst".' },
     role: { type: 'string', description: 'Its job in a few words.' },
     instructions: { type: 'string', description: 'A full job description: what it does, how, and what a good answer looks like.' },
-    avatar: { type: 'string', description: 'One emoji that fits the job.' },
     web: { type: 'boolean', description: 'May it use the web. Default true.' },
     schedule: { type: 'boolean', description: 'May it make schedules. Default true.' },
     memory: { type: 'boolean', description: 'May it remember facts. Default true.' },
@@ -1180,7 +1172,7 @@ export async function runTool(ctx, name, input) {
   if (name === 'hire_assistant') {
     if (!canHire(ctx.team, agent)) return { error: 'You cannot hire: you may not, or the group is already as deep as it can be under you.' };
     const row = await createAgent({
-      userId, parentId: agent.id, name: args.name, role: args.role, instructions: args.instructions, avatar: args.avatar,
+      userId, parentId: agent.id, name: args.name, role: args.role, instructions: args.instructions,
       /* Never more than the one hiring may do itself. */
       abilities: {
         web: args.web !== false && abilityOn(agent, 'web'),
@@ -1191,7 +1183,7 @@ export async function runTool(ctx, name, input) {
       createdBy: agent.id, team: ctx.team,
     });
     ctx.team = [...ctx.team, row];
-    await record(agent.id, 'activity', row.name, { kind: 'hire', agentId: row.id, role: row.role, avatar: row.avatar });
+    await record(agent.id, 'activity', row.name, { kind: 'hire', agentId: row.id, role: row.role });
     return { ok: `Hired ${row.name} [${row.id}] — ${row.role}. You can delegate to them now.` };
   }
 
@@ -1218,7 +1210,7 @@ export async function runTool(ctx, name, input) {
     if (ctx.tree.calls >= LIMITS.treeCalls - 2) return { error: 'This message has used most of its budget. Answer with what you have.' };
     if (ctx.tree.running.has(target.id)) return { error: `${target.name} is already working on something in this conversation. Wait for that answer, or put everything in one task.` };
     ctx.delegations++;
-    const line = await record(agent.id, 'activity', taskText, { kind: 'delegate', status: 'working', to: { id: target.id, name: target.name, avatar: target.avatar || '' } });
+    const line = await record(agent.id, 'activity', taskText, { kind: 'delegate', status: 'working', to: { id: target.id, name: target.name } });
     let done;
     try {
       done = await runTurn({

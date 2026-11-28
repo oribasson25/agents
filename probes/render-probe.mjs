@@ -366,7 +366,9 @@ for (const attr of [/spellcheck="false"/i, /autocapitalize="off"/i, /autocorrect
   if (phoneCode && !attr.test(phoneCode)) { console.log(`✗ the phone code box is missing ${attr}`); failed++; }
 }
 
-/* ── the Personal Service Agents Group ── */
+/* ── the Personal Service Agents Group ──
+   The agents carry the emoji avatars rows stored before the group stopped
+   using them: nothing below may show one. */
 const psaTeam = [
   { id: 'c', parentId: null, name: 'Chief of Staff', role: 'Runs your team', avatar: '⭐', abilities: { web: true, schedule: true, memory: true, team: true }, depth: 0, unread: 2, busy: false, instructions: '', model: '', createdBy: 'user' },
   { id: 'r', parentId: 'c', name: 'Researcher', role: 'Deep research', avatar: '🔎', abilities: { web: true, schedule: false, memory: true, team: false }, depth: 1, unread: 0, busy: true, instructions: '', model: '', createdBy: 'c' },
@@ -401,13 +403,18 @@ const steps = render('PsaSteps', React.createElement(probe.PsaSteps, { steps: [
 for (const words of ['Searched', 'Researcher is working on', 'Scheduled', 'Every day · 08:00', 'Hired']) {
   if (steps && !steps.includes(words)) { console.log(`✗ the steps do not say "${words}"`); failed++; }
 }
-render('PsaChat', React.createElement(probe.PsaChat, { agent: psaTeam[0], agents: psaTeam, ready: true, onOpenAgent() {}, onChanged() {}, onProfile() {} }));
-render('PsaProfile', React.createElement(probe.PsaProfile, { agent: psaTeam[1], agents: psaTeam, tasks: psaTasks, memory: [{ id: 1, agentId: 'r', title: '', content: 'Likes rye', source: 'r' }], onSaved() {}, onDeleted() {}, onClose() {}, onNewTask() {}, onEditTask() {}, onChanged() {}, onOpenAgent() {} }));
+const psaChat = render('PsaChat', React.createElement(probe.PsaChat, { agent: psaTeam[0], agents: psaTeam, ready: true, onOpenAgent() {}, onChanged() {}, onProfile() {} }));
+const psaProfile = render('PsaProfile', React.createElement(probe.PsaProfile, { agent: psaTeam[1], agents: psaTeam, tasks: psaTasks, memory: [{ id: 1, agentId: 'r', title: '', content: 'Likes rye', source: 'r' }], onSaved() {}, onDeleted() {}, onClose() {}, onNewTask() {}, onEditTask() {}, onChanged() {}, onOpenAgent() {} }));
 const sched = render('PsaSchedules', React.createElement(probe.PsaSchedules, { tasks: psaTasks, agents: psaTeam, onNew() {}, onEdit() {}, onChanged() {}, onOpenAgent() {} }));
 if (sched && !sched.includes('Sun, Thu · 08:00')) { console.log('✗ a schedule is not described'); failed++; }
-render('PsaKnowledge', React.createElement(probe.PsaKnowledge, { memory: [{ id: 1, agentId: null, title: 'About me', content: 'Baker', source: 'user' }, { id: 2, agentId: null, title: '', content: 'Likes rye', source: 'r' }], agents: psaTeam, onChanged() {} }));
-render('PsaTaskDialog', React.createElement(probe.PsaTaskDialog, { agentId: 'c', agents: psaTeam, onClose() {}, onSaved() {} }));
-render('PsaHireDialog', React.createElement(probe.PsaHireDialog, { agents: psaTeam, parentId: 'c', onClose() {}, onHired() {} }));
+const psaKnowledge = render('PsaKnowledge', React.createElement(probe.PsaKnowledge, { memory: [{ id: 1, agentId: null, title: 'About me', content: 'Baker', source: 'user' }, { id: 2, agentId: null, title: '', content: 'Likes rye', source: 'r' }], agents: psaTeam, onChanged() {} }));
+const psaTaskDialog = render('PsaTaskDialog', React.createElement(probe.PsaTaskDialog, { agentId: 'c', agents: psaTeam, onClose() {}, onSaved() {} }));
+const psaHire = render('PsaHireDialog', React.createElement(probe.PsaHireDialog, { agents: psaTeam, parentId: 'c', onClose() {}, onHired() {} }));
+const psaScreens = { setup, tree, answer, delegated, steps, psaChat, psaProfile, sched, psaKnowledge, psaTaskDialog, psaHire };
+for (const [label, html] of Object.entries(psaScreens)) {
+  const emoji = html && html.match(/\p{Extended_Pictographic}/u);
+  if (emoji) { console.log(`✗ ${label} shows an emoji: ${emoji[0]}`); failed++; }
+}
 if (probe.psaWhen({ mode: 'interval', every: 2, unit: 'hours' }) !== 'Every 2 hours') { console.log('✗ psaWhen does not describe an interval'); failed++; }
 
 console.log(`\n${failed ? `${failed} FAILURE(S)` : 'all green'}`);

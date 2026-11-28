@@ -52,9 +52,9 @@ globalThis.__db = (raw, params) => {
   if (/^select \* from psa_agents where user_id = \?/.test(t)) return db.agents.filter((a) => a.user_id === params[0]);
   if (/^update psa_agents set busy_until/.test(t)) return [];
   if (/^insert into psa_agents/.test(t)) {
-    const [id, user_id, parent_id, name, role, instructions, avatar, model, abilities, created_by, instructions_by, , limit] = params;
+    const [id, user_id, parent_id, name, role, instructions, model, abilities, created_by, instructions_by, , limit] = params;
     if (db.agents.filter((a) => a.user_id === user_id).length >= limit) return [];
-    const row = { ...agent(id, parent_id, name, { role, instructions }), user_id, avatar, model, abilities: JSON.parse(abilities), created_by, instructions_by };
+    const row = { ...agent(id, parent_id, name, { role, instructions }), user_id, model, abilities: JSON.parse(abilities), created_by, instructions_by };
     db.agents.push(row);
     return [row];
   }
@@ -256,7 +256,7 @@ await check('hiring adds the agent under the one who hired it, and it can be del
   reset();
   script = (who, results, body) => {
     if (who === 'Chief') {
-      if (results.length === 0) return { content: null, tool_calls: [call('h1', 'hire_assistant', { name: 'Chef', role: 'Recipes', instructions: 'Suggest recipes.', avatar: '🍳' })] };
+      if (results.length === 0) return { content: null, tool_calls: [call('h1', 'hire_assistant', { name: 'Chef', role: 'Recipes', instructions: 'Suggest recipes.' })] };
       if (results.length === 1) {
         const id = /\[([0-9a-f-]{36})\]/.exec(results[0].content)[1];
         return { content: null, tool_calls: [call('d1', 'delegate', { assistant_id: id, task: 'A quick dinner idea.' })] };
@@ -316,7 +316,7 @@ await check('a schedule made in a turn is stored with its first run; a wrong one
 /* ── the cron ── */
 await check('a due schedule runs once: its next run moves on first, then the agent answers in its thread', async () => {
   reset();
-  script = (who) => ({ content: who === 'Organizer' ? 'Time to water the plants 🌱' : '?' });
+  script = (who) => ({ content: who === 'Organizer' ? 'Time to water the plants.' : '?' });
   db.tasks.push(
     { id: 't-daily', user_id: USER, agent_id: 'org', title: 'Plants', instructions: 'Remind me to water the plants.', schedule: { mode: 'daily', time: '19:00', days: [] }, enabled: true, next_run_at: new Date(Date.now() - 60000).toISOString() },
     { id: 't-once', user_id: USER, agent_id: 'org', title: 'Call mom', instructions: 'Remind me to call mom.', schedule: { mode: 'once', at: new Date(Date.now() - 60000).toISOString() }, enabled: true, next_run_at: new Date(Date.now() - 60000).toISOString() },

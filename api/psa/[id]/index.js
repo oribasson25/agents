@@ -6,7 +6,7 @@ import { loadTeam, shapeAgent, updateAgent, deleteAgent, threadOf, threadUpdates
  *
  *   GET                       the agent and the end of its thread
  *   GET ?after=N&watch=a,b    what was added after message N, and the activity lines a, b as they are now
- *   PUT { …fields }           changes it (name, role, instructions, avatar, model, abilities, parentId)
+ *   PUT { …fields }           changes it (name, role, instructions, model, abilities, parentId)
  *   DELETE [?everyone=1]      deletes it (its reports move up); the chief with everyone deletes the group
  */
 export default async function handler(req, res) {

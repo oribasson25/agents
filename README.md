@@ -848,6 +848,10 @@ admin's view (the same rule as Jarvis).
   delegation needs 45 s left to start, and with under 30 s left the agent is made to answer.
 - **The screen** reads the thread every 1.5 s while a turn runs (`GET /api/psa/:id?after=&watch=`
   returns new rows and the activity rows still `working`), so each step shows as it happens.
+- **No emoji.** An agent wears the first letter of its name in a colour of the platform's palette
+  (`avatarColor` of its id), steps and abilities use line icons (`PsaGlyph`), and every agent is
+  told never to write one. The `avatar` column is no longer written or read; an emoji stored
+  there before is simply not shown. `render-probe.mjs` fails if any group screen renders one.
 - **Schedules** fire from `/api/cron/psa` every minute: the earliest due task of each person is
   claimed (`claimed_until`, up to 12 a tick), moved on to its next run first, then run side by side; the answer lands in the agent's thread
   with `meta.task` and counts as unread. A `once` task switches itself off.

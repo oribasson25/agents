@@ -13590,40 +13590,63 @@ npm run migrate            # run it`}</Block>
   const PSA_NAME = 'Personal Service Agents Group';
   const PSA_LIMIT_DEPTH = 3;   // api/_psa.js LIMITS.depth
 
+  /* Line icons drawn like the rest of the app's. The group wears no emoji:
+     not on its agents, not on what they did. */
+  const PSA_GLYPHS = {
+    web: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/></>,
+    page: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></>,
+    team: <><rect x="9" y="2.5" width="6" height="5" rx="1.5"/><rect x="2.5" y="16.5" width="6" height="5" rx="1.5"/><rect x="15.5" y="16.5" width="6" height="5" rx="1.5"/><path d="M12 7.5v4.5"/><path d="M5.5 16.5V12h13v4.5"/></>,
+    hire: <><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1"/><path d="M19 8v6"/><path d="M16 11h6"/></>,
+    edit: <><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></>,
+    clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
+    cancel: <><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6"/><path d="M15 9l-6 6"/></>,
+    memory: <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>,
+    forget: <><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M9 10h6"/></>,
+    dot: <circle cx="12" cy="12" r="2.5" fill="currentColor"/>,
+  };
+
+  function PsaGlyph({ name, size = 14 }) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, display: 'block' }}>
+        {PSA_GLYPHS[name] || PSA_GLYPHS.dot}
+      </svg>
+    );
+  }
+
   const PSA_ABILITIES = () => [
-    { key: 'web', icon: '🌐', label: L('Web', 'אינטרנט'), note: L('Searches the web and reads pages', 'מחפש ברשת וקורא דפים') },
-    { key: 'schedule', icon: '⏰', label: L('Schedules', 'תזמונים'), note: L('Reminders, daily briefs, recurring checks', 'תזכורות, תדריכים יומיים, בדיקות חוזרות') },
-    { key: 'memory', icon: '🧠', label: L('Memory', 'זיכרון'), note: L('Remembers what it learns about you', 'זוכר מה שהוא לומד עליך') },
-    { key: 'team', icon: '🧭', label: L('Team', 'צוות'), note: L('Hires assistants of its own and hands them work', 'מגייס עוזרים משלו ומעביר להם עבודה') },
+    { key: 'web', icon: 'web', label: L('Web', 'אינטרנט'), note: L('Searches the web and reads pages', 'מחפש ברשת וקורא דפים') },
+    { key: 'schedule', icon: 'clock', label: L('Schedules', 'תזמונים'), note: L('Reminders, daily briefs, recurring checks', 'תזכורות, תדריכים יומיים, בדיקות חוזרות') },
+    { key: 'memory', icon: 'memory', label: L('Memory', 'זיכרון'), note: L('Remembers what it learns about you', 'זוכר מה שהוא לומד עליך') },
+    { key: 'team', icon: 'team', label: L('Team', 'צוות'), note: L('Hires assistants of its own and hands them work', 'מגייס עוזרים משלו ומעביר להם עבודה') },
   ];
 
   /* Ready-made jobs for the hire dialog: a starting point, edited before saving. */
   const PSA_TEMPLATES = () => [
-    { avatar: '🔎', name: L('Researcher', 'חוקר'), role: L('Deep research on the web', 'מחקר מעמיק ברשת'),
+    { name: L('Researcher', 'חוקר'), role: L('Deep research on the web', 'מחקר מעמיק ברשת'),
       instructions: 'You research questions thoroughly on the web. Search several times from different angles, open the most relevant pages with read_page, compare sources, and answer with the facts, numbers and dates that matter, each with its source. Say clearly what is uncertain or disputed.',
       abilities: { web: true, schedule: false, memory: true, team: false } },
-    { avatar: '📰', name: L('News scout', 'סייר חדשות'), role: L('Follows the topics you care about', 'עוקב אחרי הנושאים שחשובים לך'),
+    { name: L('News scout', 'סייר חדשות'), role: L('Follows the topics you care about', 'עוקב אחרי הנושאים שחשובים לך'),
       instructions: 'You follow the topics the person cares about (see what the team knows about them) and report what is new: the headline, why it matters to them, and the source. Skip anything they would already know. When asked to follow a topic regularly, put it on a schedule.',
       abilities: { web: true, schedule: true, memory: true, team: false } },
-    { avatar: '✍️', name: L('Writer', 'כותב'), role: L('Drafts emails, posts and documents', 'מנסח מיילים, פוסטים ומסמכים'),
+    { name: L('Writer', 'כותב'), role: L('Drafts emails, posts and documents', 'מנסח מיילים, פוסטים ומסמכים'),
       instructions: 'You write drafts in the person\'s voice: emails, messages, posts, documents, summaries. Ask for what is missing only when it would change the draft; otherwise write it and point out what to check. Remember their style and preferences as you learn them.',
       abilities: { web: true, schedule: false, memory: true, team: false } },
-    { avatar: '🗓️', name: L('Organizer', 'מארגן'), role: L('Reminders, follow-ups and routines', 'תזכורות, מעקבים ושגרות'),
+    { name: L('Organizer', 'מארגן'), role: L('Reminders, follow-ups and routines', 'תזכורות, מעקבים ושגרות'),
       instructions: 'You keep the person on track: reminders, follow-ups, recurring routines and checklists. Turn every "remind me", "every week" and "check on this later" into a schedule, confirm it back in plain words, and when a reminder fires, write it as a short, friendly nudge with whatever they need to act on it.',
       abilities: { web: true, schedule: true, memory: true, team: false } },
-    { avatar: '📊', name: L('Analyst', 'אנליסט'), role: L('Markets, numbers and comparisons', 'שווקים, מספרים והשוואות'),
+    { name: L('Analyst', 'אנליסט'), role: L('Markets, numbers and comparisons', 'שווקים, מספרים והשוואות'),
       instructions: 'You analyse: prices, markets, companies, products and options. Find current numbers on the web, lay them side by side in a short table, and end with a clear recommendation and the assumptions behind it. Never invent a number; say when you could not find one.',
       abilities: { web: true, schedule: true, memory: true, team: false } },
-    { avatar: '✈️', name: L('Travel planner', 'מתכנן טיולים'), role: L('Trips, flights and itineraries', 'טיולים, טיסות ומסלולים'),
+    { name: L('Travel planner', 'מתכנן טיולים'), role: L('Trips, flights and itineraries', 'טיולים, טיסות ומסלולים'),
       instructions: 'You plan trips: where to go, when, how to get there, where to stay and what to do, day by day. Check current opening hours, prices and travel rules on the web, and keep the person\'s preferences and budget in mind.',
       abilities: { web: true, schedule: true, memory: true, team: false } },
   ];
 
   const PSA_STARTERS = () => [
-    { key: 'researcher', avatar: '🔎', name: L('Researcher', 'חוקר'), note: L('Deep research on the web, with sources', 'מחקר מעמיק ברשת, עם מקורות'), on: true },
-    { key: 'briefer', avatar: '📰', name: L('Morning briefer', 'מתדרך הבוקר'), note: L('A short brief every morning at 08:00', 'תדריך קצר כל בוקר ב-08:00'), on: true },
-    { key: 'organizer', avatar: '🗓️', name: L('Organizer', 'מארגן'), note: L('Reminders, follow-ups and routines', 'תזכורות, מעקבים ושגרות'), on: true },
-    { key: 'writer', avatar: '✍️', name: L('Writer', 'כותב'), note: L('Drafts emails, posts and documents', 'מנסח מיילים, פוסטים ומסמכים'), on: false },
+    { key: 'researcher', name: L('Researcher', 'חוקר'), note: L('Deep research on the web, with sources', 'מחקר מעמיק ברשת, עם מקורות'), on: true },
+    { key: 'briefer', name: L('Morning briefer', 'מתדרך הבוקר'), note: L('A short brief every morning at 08:00', 'תדריך קצר כל בוקר ב-08:00'), on: true },
+    { key: 'organizer', name: L('Organizer', 'מארגן'), note: L('Reminders, follow-ups and routines', 'תזכורות, מעקבים ושגרות'), on: true },
+    { key: 'writer', name: L('Writer', 'כותב'), note: L('Drafts emails, posts and documents', 'מנסח מיילים, פוסטים ומסמכים'), on: false },
   ];
 
   function psaDays() { return L(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳']); }
@@ -13682,15 +13705,15 @@ npm run migrate            # run it`}</Block>
   }
 
   function PsaAvatar({ agent, size = 32, busy }) {
-    const emoji = agent && agent.avatar;
     const letter = ((agent && agent.name) || '?').trim().charAt(0).toUpperCase();
+    const color = avatarColor((agent && (agent.id || agent.name)) || '');
     return (
       <span style={{ position: 'relative', flexShrink: 0, display: 'inline-flex' }}>
         <span style={{
           width: size, height: size, borderRadius: Math.round(size * 0.32), display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          background: emoji ? 'var(--bg-panel)' : 'var(--primary-dim)', border: '1px solid var(--border)',
-          fontSize: emoji ? Math.round(size * 0.55) : Math.round(size * 0.45), fontWeight: 800, color: 'var(--primary)', lineHeight: 1,
-        }}>{emoji || letter}</span>
+          background: `${color}1f`, border: `1px solid ${color}4d`,
+          fontSize: Math.round(size * 0.45), fontWeight: 800, color, lineHeight: 1,
+        }}>{letter}</span>
         {busy && (
           <span title={L('Working', 'עובד')} style={{
             position: 'absolute', insetInlineEnd: -2, bottom: -2, width: 10, height: 10, borderRadius: '50%',
@@ -13824,12 +13847,12 @@ npm run migrate            # run it`}</Block>
     const [open, setOpen] = useState(false);
     const working = m.status === 'working';
     const failed = m.status === 'failed';
-    let icon = '•';
+    let icon = 'dot';
     let verb = '';
     let detail = msg.content;
     let after = null;
     if (m.kind === 'web') {
-      icon = '🔎';
+      icon = 'web';
       verb = working ? L('Searching the web', 'מחפש ברשת') : L('Searched', 'חיפש');
       if (Array.isArray(m.sources) && m.sources.length) {
         after = (
@@ -13844,12 +13867,12 @@ npm run migrate            # run it`}</Block>
         );
       }
     } else if (m.kind === 'page') {
-      icon = '📄';
+      icon = 'page';
       verb = working ? L('Reading', 'קורא') : L('Read', 'קרא');
       detail = m.title || psaHost(m.url || msg.content);
     } else if (m.kind === 'delegate') {
       const to = m.to || {};
-      icon = to.avatar || '🧭';
+      icon = 'team';
       verb = working ? L(`${to.name} is working on`, `${to.name} עובד על`) : L(`Asked ${to.name}`, `ביקש ${psaHe('מ', to.name)}`);
       if (!working && m.answer) {
         after = (
@@ -13871,27 +13894,27 @@ npm run migrate            # run it`}</Block>
         );
       }
     } else if (m.kind === 'hire') {
-      icon = m.avatar || '🧑‍💼';
+      icon = 'hire';
       verb = L('Hired', 'גייס');
       detail = `${msg.content}${m.role ? ` — ${m.role}` : ''}`;
       if (onOpenAgent && m.agentId) after = (
         <button onClick={() => onOpenAgent(m.agentId)} style={{ marginTop: 4, background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary)' }}>{L('Meet them →', 'להכיר ←')}</button>
       );
     } else if (m.kind === 'update') {
-      icon = '✏️'; verb = L('Updated', 'עדכן');
+      icon = 'edit'; verb = L('Updated', 'עדכן');
     } else if (m.kind === 'schedule') {
-      icon = '⏰'; verb = L('Scheduled', 'תזמן');
+      icon = 'clock'; verb = L('Scheduled', 'תזמן');
       detail = `“${msg.content}” · ${m.schedule ? psaWhen(m.schedule) : (m.when || '')}${m.assignee && m.assignee.name ? ` · ${m.assignee.name}` : ''}`;
     } else if (m.kind === 'cancel') {
-      icon = '🗑️'; verb = L('Cancelled', 'ביטל'); detail = `“${msg.content}”`;
+      icon = 'cancel'; verb = L('Cancelled', 'ביטל'); detail = `“${msg.content}”`;
     } else if (m.kind === 'memory') {
-      icon = '🧠'; verb = m.scope === 'me' ? L('Remembered', 'זכר') : L('Remembered for the team', 'זכר בשביל הצוות');
+      icon = 'memory'; verb = m.scope === 'me' ? L('Remembered', 'זכר') : L('Remembered for the team', 'זכר בשביל הצוות');
     } else if (m.kind === 'forget') {
-      icon = '🧹'; verb = L('Forgot', 'שכח');
+      icon = 'forget'; verb = L('Forgot', 'שכח');
     }
     return (
       <div style={{ display: 'flex', gap: 9, alignItems: 'flex-start', minWidth: 0 }}>
-        <span style={{ width: 20, textAlign: 'center', flexShrink: 0, fontSize: 13, lineHeight: '20px' }}>{icon}</span>
+        <span style={{ width: 20, height: 20, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}><PsaGlyph name={icon} size={13} /></span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, lineHeight: '20px' }}>
             <span style={{ fontWeight: 650, color: 'var(--text-2)', flexShrink: 0, fontSize: 12.5 }}>{verb}</span>
@@ -13955,8 +13978,8 @@ npm run migrate            # run it`}</Block>
         <div style={{ alignSelf: 'stretch', padding: '10px 13px', background: 'var(--bg-panel)', border: '1px dashed var(--border)', borderRadius: 'var(--r-md)' }}>
           <div style={{ marginBottom: 6 }}>
             {m.task
-              ? <PsaTag tone="violet">⏰ {L('Scheduled', 'מתוזמן')} · {m.task.title}</PsaTag>
-              : <PsaTag tone="teal">📨 {L(`Task from ${m.from.name}`, `משימה ${psaHe('מ', m.from.name)}`)}</PsaTag>}
+              ? <PsaTag tone="violet"><PsaGlyph name="clock" size={11} />{L('Scheduled', 'מתוזמן')} · {m.task.title}</PsaTag>
+              : <PsaTag tone="teal"><PsaGlyph name="team" size={11} />{L(`Task from ${m.from.name}`, `משימה ${psaHe('מ', m.from.name)}`)}</PsaTag>}
           </div>
           <div dir="auto" style={{ fontSize: 13.5, lineHeight: 1.6, color: 'var(--text-2)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{msg.content}</div>
         </div>
@@ -13970,8 +13993,8 @@ npm run migrate            # run it`}</Block>
         <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '12px 15px', borderRadius: '16px 16px 16px 4px', fontSize: 14, lineHeight: 1.7, wordBreak: 'break-word' }}>
           {(m.task || m.for) && (
             <div style={{ marginBottom: 8 }}>
-              {m.task && <PsaTag tone="violet">⏰ {m.task.title}</PsaTag>}
-              {m.for && <PsaTag tone="teal">↩ {L(`Answer to ${m.for.name}`, `תשובה ${psaHe('ל', m.for.name)}`)}</PsaTag>}
+              {m.task && <PsaTag tone="violet"><PsaGlyph name="clock" size={11} />{m.task.title}</PsaTag>}
+              {m.for && <PsaTag tone="teal"><PsaGlyph name="team" size={11} />{L(`Answer to ${m.for.name}`, `תשובה ${psaHe('ל', m.for.name)}`)}</PsaTag>}
             </div>
           )}
           <PsaMarkdown text={msg.content} />
@@ -14261,8 +14284,8 @@ npm run migrate            # run it`}</Block>
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: stacked ? '16px 16px 28px' : '40px 30px 60px' }}>
         <div dir={uiDir()} style={{ width: 'min(680px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20 }}>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 8, fontSize: 30, marginBottom: 12 }}>
-              <span>⭐</span><span style={{ opacity: 0.85 }}>🔎</span><span style={{ opacity: 0.7 }}>📰</span><span style={{ opacity: 0.55 }}>🗓️</span>
+            <div style={{ width: 56, height: 56, margin: '0 auto 14px', borderRadius: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.35)', color: 'var(--primary)' }}>
+              <PsaGlyph name="team" size={28} />
             </div>
             <Eyebrow style={{ textAlign: 'center' }}>{L('Your private AI team', 'צוות ה-AI הפרטי שלך')}</Eyebrow>
             <div style={{ fontSize: stacked ? 26 : 32, fontWeight: 800, letterSpacing: '-0.035em', marginTop: 6 }}>{PSA_NAME}</div>
@@ -14290,7 +14313,7 @@ npm run migrate            # run it`}</Block>
                   return (
                     <button key={s.key} onClick={() => toggle(s.key)} aria-pressed={on}
                       style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '11px 12px', textAlign: 'start', borderRadius: 'var(--r-md)', background: on ? 'var(--primary-dim)' : 'var(--bg-card)', border: `1px solid ${on ? 'rgba(239,159,39,0.55)' : 'var(--border)'}`, color: 'var(--text)' }}>
-                      <span style={{ fontSize: 22 }}>{s.avatar}</span>
+                      <PsaAvatar agent={{ id: s.key, name: s.name }} size={30} />
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: 'block', fontWeight: 700, fontSize: 13.5 }}>{s.name}</span>
                         <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.45 }}>{s.note}</span>
@@ -14332,7 +14355,7 @@ npm run migrate            # run it`}</Block>
           const locked = a.key === 'team' && teamLocked;
           return (
             <div key={a.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', opacity: locked ? 0.6 : 1 }}>
-              <span style={{ fontSize: 16, width: 22, textAlign: 'center' }}>{a.icon}</span>
+              <span style={{ width: 22, display: 'flex', justifyContent: 'center', color: 'var(--text-2)' }}><PsaGlyph name={a.icon} size={16} /></span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'block', fontWeight: 650, fontSize: 13 }}>{a.label}</span>
                 <span style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginTop: 1 }}>{locked ? L('At the deepest level of the group, so it cannot hire.', 'ברמה העמוקה ביותר בקבוצה, ולכן לא יכול לגייס.') : a.note}</span>
@@ -14348,7 +14371,7 @@ npm run migrate            # run it`}</Block>
   /* ── hiring by hand ── */
   function PsaHireDialog({ agents, parentId, onClose, onHired }) {
     const canManage = agents.filter(a => a.depth < PSA_LIMIT_DEPTH - 1);
-    const [draft, setDraft] = useState({ name: '', role: '', avatar: '🤖', instructions: '', parentId: parentId && canManage.some(a => a.id === parentId) ? parentId : (canManage[0] && canManage[0].id) || '', abilities: { web: true, schedule: true, memory: true, team: false } });
+    const [draft, setDraft] = useState({ name: '', role: '', instructions: '', parentId: parentId && canManage.some(a => a.id === parentId) ? parentId : (canManage[0] && canManage[0].id) || '', abilities: { web: true, schedule: true, memory: true, team: false } });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const set = (patch) => setDraft(d => ({ ...d, ...patch }));
@@ -14367,21 +14390,18 @@ npm run migrate            # run it`}</Block>
               <label className="field-label">{L('Start from', 'להתחיל מ')}</label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {PSA_TEMPLATES().map(t => (
-                  <button key={t.name} onClick={() => set({ name: t.name, role: t.role, avatar: t.avatar, instructions: t.instructions, abilities: t.abilities })}
+                  <button key={t.name} onClick={() => set({ name: t.name, role: t.role, instructions: t.instructions, abilities: t.abilities })}
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 11px', borderRadius: 999, fontSize: 12.5, fontWeight: 600, background: draft.name === t.name ? 'var(--primary-dim)' : 'var(--bg-card)', border: `1px solid ${draft.name === t.name ? 'rgba(239,159,39,0.55)' : 'var(--border)'}`, color: 'var(--text-2)' }}>
-                    <span>{t.avatar}</span>{t.name}
+                    {t.name}
                   </button>
                 ))}
               </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', gap: 10 }}>
-              <PsaField label={L('Icon', 'אייקון')}><input value={draft.avatar} onChange={e => set({ avatar: e.target.value.slice(0, 8) })} style={{ textAlign: 'center', fontSize: 18 }} /></PsaField>
-              <PsaField label={L('Name', 'שם')}><input value={draft.name} onChange={e => set({ name: e.target.value })} dir="auto" autoFocus maxLength={60} placeholder={L('e.g. Market analyst', 'למשל אנליסט שוק')} /></PsaField>
-            </div>
+            <PsaField label={L('Name', 'שם')}><input value={draft.name} onChange={e => set({ name: e.target.value })} dir="auto" autoFocus maxLength={60} placeholder={L('e.g. Market analyst', 'למשל אנליסט שוק')} /></PsaField>
             <PsaField label={L('Job, in a few words', 'התפקיד, בכמה מילים')}><input value={draft.role} onChange={e => set({ role: e.target.value })} dir="auto" maxLength={120} placeholder={L('e.g. Follows the stock market', 'למשל עוקב אחרי שוק ההון')} /></PsaField>
             <PsaField label={L('Reports to', 'כפוף ל')}>
               <select value={draft.parentId} onChange={e => set({ parentId: e.target.value })}>
-                {canManage.map(a => <option key={a.id} value={a.id}>{`${'— '.repeat(a.depth)}${a.avatar ? `${a.avatar} ` : ''}${a.name}`}</option>)}
+                {canManage.map(a => <option key={a.id} value={a.id}>{`${'— '.repeat(a.depth)}${a.name}`}</option>)}
               </select>
             </PsaField>
             <PsaField label={L('Instructions', 'הנחיות')} hint={L('A full job description: what it does, how, and what a good answer looks like. Its manager can hand it work by itself.', 'תיאור תפקיד מלא: מה הוא עושה, איך, ואיך נראית תשובה טובה. המנהל שלו יכול להעביר לו עבודה בעצמו.')}>
@@ -14448,7 +14468,7 @@ npm run migrate            # run it`}</Block>
             <PsaField label={L('Title', 'כותרת')}><input value={title} onChange={e => setTitle(e.target.value)} dir="auto" autoFocus maxLength={120} placeholder={L('e.g. Weekly market summary', 'למשל סיכום שוק שבועי')} /></PsaField>
             <PsaField label={L('Who runs it', 'מי מריץ')}>
               <select value={assignee} onChange={e => setAssignee(e.target.value)}>
-                {psaRows(agents).map(({ agent: a, depth }) => <option key={a.id} value={a.id}>{`${'— '.repeat(depth)}${a.avatar ? `${a.avatar} ` : ''}${a.name}`}</option>)}
+                {psaRows(agents).map(({ agent: a, depth }) => <option key={a.id} value={a.id}>{`${'— '.repeat(depth)}${a.name}`}</option>)}
               </select>
             </PsaField>
             <PsaField label={L('What to do each time', 'מה לעשות בכל פעם')} hint={L('Written as a message to the agent. Its answer lands in its conversation.', 'נכתב כהודעה לסוכן. התשובה שלו מגיעה לשיחה איתו.')}>
@@ -14563,7 +14583,7 @@ npm run migrate            # run it`}</Block>
             actions={<Btn variant="primary" icon={Icons.plus} onClick={onNew}>{L('New schedule', 'תזמון חדש')}</Btn>} />}
           {stacked && <div style={{ marginBottom: 12 }}><Btn variant="primary" icon={Icons.plus} onClick={onNew} style={{ width: '100%' }}>{L('New schedule', 'תזמון חדש')}</Btn></div>}
           {sorted.length === 0 ? (
-            <EmptyState icon="⏰" title={L('Nothing scheduled yet', 'אין עדיין תזמונים')}
+            <EmptyState icon={<PsaGlyph name="clock" size={22} />} title={L('Nothing scheduled yet', 'אין עדיין תזמונים')}
               subtitle={L('Try telling your chief: "Every Sunday at 09:00, send me the week\'s top news in my field."', 'נסו לכתוב לראש המטה: "כל יום ראשון ב-09:00 שלח לי את החדשות החשובות של השבוע בתחום שלי."')} />
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'repeat(auto-fill, minmax(360px, 1fr))', gap: 12 }}>
@@ -14713,7 +14733,7 @@ npm run migrate            # run it`}</Block>
   }
 
   /* ── one agent's profile ── */
-  const psaDraft = (a) => ({ name: a.name, role: a.role, avatar: a.avatar, instructions: a.instructions, model: a.model, parentId: a.parentId, abilities: { ...a.abilities } });
+  const psaDraft = (a) => ({ name: a.name, role: a.role, instructions: a.instructions, model: a.model, parentId: a.parentId, abilities: { ...a.abilities } });
 
   function PsaProfile({ agent, agents, tasks, memory, onSaved, onDeleted, onClose, onNewTask, onEditTask, onChanged, onOpenAgent, stacked }) {
     const [draft, setDraft] = useState(() => psaDraft(agent));
@@ -14751,15 +14771,12 @@ npm run migrate            # run it`}</Block>
         )}
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: stacked ? '14px 16px 24px' : '16px 16px 28px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '64px 1fr', gap: 10 }}>
-              <PsaField label={L('Icon', 'אייקון')}><input value={draft.avatar} onChange={e => set({ avatar: e.target.value.slice(0, 8) })} style={{ textAlign: 'center', fontSize: 18 }} /></PsaField>
-              <PsaField label={L('Name', 'שם')}><input value={draft.name} onChange={e => set({ name: e.target.value })} dir="auto" maxLength={60} /></PsaField>
-            </div>
+            <PsaField label={L('Name', 'שם')}><input value={draft.name} onChange={e => set({ name: e.target.value })} dir="auto" maxLength={60} /></PsaField>
             <PsaField label={L('Job', 'תפקיד')}><input value={draft.role} onChange={e => set({ role: e.target.value })} dir="auto" maxLength={120} /></PsaField>
             {agent.parentId && (
               <PsaField label={L('Reports to', 'כפוף ל')}>
                 <select value={draft.parentId || ''} onChange={e => set({ parentId: e.target.value })}>
-                  {managers.map(a => <option key={a.id} value={a.id}>{`${'— '.repeat(a.depth)}${a.avatar ? `${a.avatar} ` : ''}${a.name}`}</option>)}
+                  {managers.map(a => <option key={a.id} value={a.id}>{`${'— '.repeat(a.depth)}${a.name}`}</option>)}
                 </select>
               </PsaField>
             )}
@@ -14917,7 +14934,7 @@ npm run migrate            # run it`}</Block>
           style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '8px 10px', borderRadius: 10, textAlign: 'start', background: on ? 'var(--bg-card)' : 'transparent', border: `1px solid ${on ? 'var(--border)' : 'transparent'}`, color: on ? 'var(--text)' : 'var(--text-2)', fontWeight: on ? 700 : 600, fontSize: 13.5 }}
           onMouseEnter={e => { if (!on) e.currentTarget.style.background = 'var(--bg-hover)'; }}
           onMouseLeave={e => { if (!on) e.currentTarget.style.background = 'transparent'; }}>
-          <span style={{ width: 28, textAlign: 'center', fontSize: 15 }}>{icon}</span>
+          <span style={{ width: 28, display: 'flex', justifyContent: 'center' }}><PsaGlyph name={icon} size={16} /></span>
           <span style={{ flex: 1 }}>{label}</span>
           {count != null && <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: MONO }}>{count}</span>}
         </button>
@@ -14965,8 +14982,8 @@ npm run migrate            # run it`}</Block>
             </div>
             <PsaTeamTree big agents={agents} selectedId={null} onSelect={openAgent} />
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
-              <MobileListRow badge="⏰" label={L('Schedules', 'תזמונים')} note={countOf(scheduleCount, ['active', 'active'], ['פעיל', 'פעילים'])} onClick={() => setPanel('schedules')} />
-              <MobileListRow badge="🧠" label={L('Knowledge', 'ידע')} note={L('What your team knows about you', 'מה שהצוות יודע עליך')} onClick={() => setPanel('knowledge')} />
+              <MobileListRow badge={<PsaGlyph name="clock" size={15} />} label={L('Schedules', 'תזמונים')} note={countOf(scheduleCount, ['active', 'active'], ['פעיל', 'פעילים'])} onClick={() => setPanel('schedules')} />
+              <MobileListRow badge={<PsaGlyph name="memory" size={15} />} label={L('Knowledge', 'ידע')} note={L('What your team knows about you', 'מה שהצוות יודע עליך')} onClick={() => setPanel('knowledge')} />
             </div>
           </div>
         );
@@ -14989,8 +15006,8 @@ npm run migrate            # run it`}</Block>
             <PsaTeamTree agents={agents} selectedId={panel === 'chat' ? selectedId : null} onSelect={openAgent} />
           </div>
           <div style={{ padding: '10px 10px 14px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {navRow('schedules', '⏰', L('Schedules', 'תזמונים'), scheduleCount)}
-            {navRow('knowledge', '🧠', L('Knowledge', 'ידע'), knowledgeCount)}
+            {navRow('schedules', 'clock', L('Schedules', 'תזמונים'), scheduleCount)}
+            {navRow('knowledge', 'memory', L('Knowledge', 'ידע'), knowledgeCount)}
             {unreadTotal > 0 && <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '6px 10px 0' }}>{countOf(unreadTotal, ['unread answer', 'unread answers'], ['תשובה שלא נקראה', 'תשובות שלא נקראו'])}</div>}
           </div>
         </aside>
