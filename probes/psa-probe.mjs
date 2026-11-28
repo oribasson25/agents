@@ -64,10 +64,12 @@ reset();
 globalThis.__db = (raw, params) => {
   const t = raw.replace(/\s+/g, ' ').trim();
   if (/select \* from platform_billing/.test(t)) return [{ openrouter_key: seal('sk-or-v1-TEST'), default_model: 'anthropic/claude-sonnet-5.5', monthly_ceiling_usd: '100' }];
-  if (/with want as \(/.test(t)) return [{ balance: null, balance_hold: null, wanted: [{ scope: 'platform', key: '', amt: 0.01 }], held: ['platform'] }];
+  if (/with want as \(/.test(t)) return [{ wanted: [{ scope: 'platform', key: '', amt: 0.01 }], held: ['platform'] }];
+  if (/left join org_model_keys k on k.org_id = o.id/.test(t)) return [{ model_source: 'platform', platform_enabled: true, provider: null, api_key: null, default_model: null }];
   if (/insert into llm_usage/.test(t)) { db.usage.push(params); return []; }
   if (/llm_month_spend|insert into error_log/.test(t)) return [];
-  if (/from users u left join user_settings/.test(t)) return [{ assistant_language: 'en', language_chosen: true, org_id: 'org-1', model: 'anthropic/claude-sonnet-5.5', allowed_models: [], platform_ready: true }];
+  if (/from users u left join user_settings/.test(t)) return [{ assistant_language: 'en', language_chosen: true, org_id: 'org-1', source: 'platform', platform_enabled: true,
+    platform_model: 'anthropic/claude-sonnet-5.5', platform_ready: true, key_provider: null, key_model: '' }];
   if (/select username from users/.test(t)) return [{ username: 'dana' }];
   if (/select org_id from users/.test(t)) return [{ org_id: 'org-1' }];
 
@@ -305,7 +307,7 @@ await check('the chief delegates, the researcher searches, and the answer comes 
 
   assert.ok(db.usage.length >= 4, 'every model call is counted');
   for (const row of db.usage) {
-    const [org, user, source] = row.slice(-11);
+    const [org, user, , source] = row.slice(-12);
     assert.deepEqual([org, user, source], ['org-1', USER, 'psa'], 'charged to the person, as the group');
   }
   assert.deepEqual(db.unknown, [], 'no statement the probe did not expect');

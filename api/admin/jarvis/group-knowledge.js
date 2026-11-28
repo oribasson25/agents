@@ -1,6 +1,6 @@
 import { waitUntil } from '@vercel/functions';
 import { jarvisGate, numberInScope, ownerInScope } from '../../_jarvisAccess.js';
-import { getUserSettings, resolveApiConfig, configUsable } from '../../_settings.js';
+import { getUserSettings, resolveApiConfig, configUsable, NOT_SET_UP_MESSAGE } from '../../_settings.js';
 import { getNumber } from '../../_waControl.js';
 import { describeClaudeError, getGroup } from '../../_waGroups.js';
 import { buildKnowledge, digestPart, jobState, setKnowledge } from '../../_waGroupKnowledge.js';
@@ -51,7 +51,7 @@ export default async function handler(req, res) {
 
   const cfg = resolveApiConfig(await getUserSettings(number.owner_user_id));
   if (!configUsable(cfg)) {
-    return res.status(400).json({ error: 'The platform has not chosen a model for this account yet.' });
+    return res.status(400).json({ error: NOT_SET_UP_MESSAGE });
   }
   const body = req.body || {};
 

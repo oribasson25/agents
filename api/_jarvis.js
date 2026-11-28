@@ -1,6 +1,6 @@
 import { sql } from './_db.js';
 import { nowBlock, PLATFORM_TZ } from './_now.js';
-import { getUserSettings, resolveApiConfig, configUsable } from './_settings.js';
+import { getUserSettings, resolveApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText, webSearch, isStopped, stopMessage } from './_llm.js';
 
 /*
@@ -254,7 +254,7 @@ export async function runJarvisTurn({ person, number, texts, attachments = [] })
 
   const cfg = resolveApiConfig(await getUserSettings(number.owner_user_id));
   if (!configUsable(cfg)) {
-    const reply = 'Jarvis is not set up yet: the 8Legs admin has not chosen a model for this account.';
+    const reply = `Jarvis is not set up yet. ${NOT_SET_UP_MESSAGE}`;
     await recordAssistantMessage(person.id, reply);
     return reply;
   }
@@ -310,7 +310,7 @@ export async function runJarvisTurn({ person, number, texts, attachments = [] })
     if (!reply) reply = 'Sorry, I got stuck on that one. Could you ask again?';
   } catch (err) {
     console.error(`[jarvis ${person.id}] turn failed:`, err.message);
-    // Out of money (the organization's balance, or the platform's month): the platform's stop message.
+    // Stopped (a monthly cap or ceiling, or no model source): the platform's stop message.
     reply = isStopped(err)
       ? await stopMessage((texts || []).join(' '))
       : 'Sorry, something went wrong on my side. Please try again in a moment.';

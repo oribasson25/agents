@@ -163,7 +163,7 @@ r = fakeRes();
 check('and the platform admin passes', !!(await A.requireAdmin({ headers: { authorization: tokenOf('p') } }, r)));
 check('the admin endpoints this probe owns all ask the database',
       ['admin/users.js', 'admin/users/[userId]/index.js', 'admin/users/[userId]/agents.js', 'admin/users/[userId]/reset-password.js',
-       'admin/orgs.js', 'admin/orgs/[id].js', 'admin/invite-codes.js', 'admin/invite-codes/[id].js']
+       'admin/orgs.js', 'admin/orgs/[id].js', 'admin/billing.js']
         .every(f => /await requireAdmin\(req, res\)/.test(fs.readFileSync(`${ROOT}/api/${f}`, 'utf8'))));
 
 r = fakeRes();
@@ -186,7 +186,7 @@ db.throttle.set('ip:10.9.9.9', { fails: 5, locked_until: null });
 await call('auth/login.js', 'POST', { body: { username: 'viewer', password: 'password-1' }, headers: { 'x-real-ip': '10.9.9.9' } });
 check('a successful sign-in does not wipe its address\'s record', db.throttle.get('ip:10.9.9.9')?.fails === 5, JSON.stringify(db.throttle.get('ip:10.9.9.9')));
 
-const reg = (body) => call('auth/register.js', 'POST', { body: { phone: '0500000000', inviteCode: 'X', ...body } });
+const reg = (body) => call('auth/register.js', 'POST', { body: { phone: '0500000000', ...body } });
 check('registration refuses a short password', (await reg({ username: 'newbie', password: 'short' })).statusCode === 400);
 check('and a username with a space in it', (await reg({ username: 'new bie', password: 'long-enough-1' })).statusCode === 400);
 

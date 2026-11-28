@@ -304,7 +304,7 @@ const def = (name, title, annotations, description, inputSchema, run) =>
 /* ── the account ── */
 
 def('get_account', 'Who am I', R,
-  'The person this connection acts as: username, organization, role and access, whether they can create things, the interface language, the organization\'s default model and the models it may choose, and its model balance.',
+  'The person this connection acts as: username, organization, role and access, whether they can create things, the interface language, where the organization\'s models come from (its own Claude or OpenAI key, or 8Legs tokens), its default model and the models it may choose.',
   input(),
   async (ctx) => {
     const [me, settings, models] = await Promise.all([
@@ -320,15 +320,18 @@ def('get_account', 'Who am I', R,
       can_create: !!me.canCreate,
       platform_admin: me.isAdmin || undefined,
       interface_language: settings.assistantLanguage,
-      model_balance_usd: settings.balance === undefined ? undefined : settings.balance,
+      model_source: settings.source === 'platform' ? '8Legs tokens' : settings.source === 'anthropic' ? 'own Claude key'
+        : settings.source === 'openai' ? 'own OpenAI key' : 'not set up: the organization admin chooses in Settings › Models',
       default_model: models.defaultModel,
-      models: (models.models || []).map(m => drop({ id: m.id, name: m.name !== m.id ? m.name : undefined,
+      /* On 8Legs tokens every OpenRouter model is allowed: hundreds. The first ones and a count are enough to read. */
+      models: (models.models || []).slice(0, 60).map(m => drop({ id: m.id, name: m.name !== m.id ? m.name : undefined,
         usd_per_million_in: m.inputPerM ?? undefined, usd_per_million_out: m.outputPerM ?? undefined })),
+      models_total: (models.models || []).length > 60 ? (models.models || []).length : undefined,
     }));
   });
 
 def('get_organization', 'Organization: members and usage', R,
-  'For an organization admin: the members with their roles and access, and this month\'s model usage and balance. Others get only what they may see.',
+  'For an organization admin: the members with their roles and access, and this month\'s model usage. Others get only what they may see.',
   input(),
   async (ctx) => {
     const out = {};

@@ -1,7 +1,9 @@
 /**
- * The model gateway (api/_llm.js) and how settings resolve now that models
- * come only from the platform's OpenRouter key. No network, no database:
- * fetch is a recorder and the database is the stub in neon-stub.mjs.
+ * The model gateway (api/_llm.js) and how settings resolve: an organization
+ * runs on the platform's OpenRouter key (8Legs tokens, once the platform admin
+ * turns them on), on its own Claude or OpenAI key, or on nothing until its
+ * admin chooses. No network, no database: fetch is a recorder and the
+ * database is the stub in neon-stub.mjs.
  *
  *   node --import ./probes/stub-db.mjs probes/llm-probe.mjs
  */
@@ -21,23 +23,32 @@ const errors = [];
 let platformRow = { openrouter_key: seal('sk-or-v1-PLATFORM'), default_model: 'anthropic/claude-sonnet-4.5', monthly_ceiling_usd: '50' };
 let spent = 0;
 let settingsRow = null;
-let balanceRow = null;   // org_billing.balance_usd for the org under test; null: no limit
+let routeRow = { model_source: 'platform', platform_enabled: true, provider: null, api_key: null, default_model: null };   // where the org under test runs
+let orgCap = null;       // org_billing.monthly_cap_usd for the org under test; null: none of its own
+let orgCharged = 0;      // what it was charged this month on the platform's tokens
 let limits = { item: null, member: null };   // usage_limits for the item and member under test
 let used = { item: 0, member: 0 };           // what they were charged this month
 const releases = [];
 globalThis.__db = (text, params) => {
   if (/select \* from platform_billing/.test(text)) return platformRow ? [platformRow] : [];
+  if (/left join org_model_keys k on k.org_id = o.id/.test(text) && /where o.id = /.test(text)) return routeRow ? [routeRow] : [];
   /* The hold (api/_llm.js reserve): one statement that holds on every counter
-     with a cap and on the balance. Its SQL is checked against a real Postgres
-     separately; here it answers as that statement would for the state below:
-     a counter holds while what it has spent is under its cap, and the balance
-     gives what it has left, up to the estimate, while it is above zero. */
+     with a cap. Its SQL is checked against a real Postgres separately; here it
+     answers as that statement would for the state below: a counter holds
+     while what it has spent is under its cap. */
   if (/with want as \(/.test(text)) {
-    const [ceiling, publicKey, , publicDefault, itemKey, , , , memberKey, , , est] = params;
-    const wanted = [{ scope: 'platform', key: '', amt: est }];
+    const [platformKey, ceiling, publicKey, , publicDefault, orgKey, , itemKey, , , , memberKey, , , est] = params;
+    const wanted = [];
     const held = [];
-    if (spent < Number(ceiling)) held.push('platform');
+    if (platformKey !== null) {
+      wanted.push({ scope: 'platform', key: '', amt: est });
+      if (spent < Number(ceiling)) held.push('platform');
+    }
     if (publicKey && publicDefault !== null) { wanted.push({ scope: 'org-public', key: publicKey, amt: est }); held.push('org-public'); }
+    if (orgKey && orgCap !== null) {
+      wanted.push({ scope: 'org', key: orgKey, amt: est });
+      if (Number(orgCap) > 0 && orgCharged < Number(orgCap)) held.push('org');
+    }
     if (itemKey && limits.item !== null) {
       wanted.push({ scope: 'item', key: itemKey, amt: est });
       if (Number(limits.item) > 0 && used.item < Number(limits.item)) held.push('item');
@@ -46,12 +57,10 @@ globalThis.__db = (text, params) => {
       wanted.push({ scope: 'member', key: memberKey, amt: est });
       if (Number(limits.member) > 0 && used.member < Number(limits.member)) held.push('member');
     }
-    const hold = balanceRow !== null && balanceRow > 0 ? Math.min(Number(est), balanceRow) : null;
-    return [{ balance: balanceRow === null ? null : String(balanceRow), balance_hold: hold, wanted, held }];
+    return [{ wanted, held }];
   }
   if (/update llm_month_spend s set held_usd = greatest/.test(text)) { releases.push(params); return []; }
   if (/select spent_usd as usd from llm_month_spend/.test(text)) return [{ usd: String(spent) }];
-  if (/select balance_usd from org_billing/.test(text)) return balanceRow === null ? [] : [{ balance_usd: String(balanceRow) }];
   if (/insert into llm_usage/.test(text)) { writes.push(params); return []; }
   if (/insert into error_log/.test(text)) { errors.push(params); return []; }
   if (/select org_id from users/.test(text)) return [{ org_id: 'org-from-user' }];
@@ -95,11 +104,11 @@ await check('a call goes to OpenRouter with the platform key, on the organizatio
 await check('the call is written to llm_usage with the tokens and the cost OpenRouter reported', async () => {
   const row = writes[0];
   assert.ok(row, 'a row was written');
-  // The statement first reads the markup and charges the balance, moves the counters, then writes the row.
-  const [markupOrg, chargeCost] = row;
-  assert.deepEqual([markupOrg, chargeCost], ['org-1', 0.00213], 'charged to the same organization, on OpenRouter\'s cost');
-  const [org, user, source, itemType, itemId, model, input, output, read, write, cost] = row.slice(-11);
-  assert.deepEqual([org, user, source, itemType, itemId], ['org-1', 'u1', 'test-chat', 'agent', 'a1']);
+  // The statement first reads the markup and works out the charge, moves the counters, then writes the row.
+  const [markupOrg, own, chargeCost] = row;
+  assert.deepEqual([markupOrg, own, chargeCost], ['org-1', false, 0.00213], 'charged to the same organization, on OpenRouter\'s cost');
+  const [org, user, via, source, itemType, itemId, model, input, output, read, write, cost] = row.slice(-12);
+  assert.deepEqual([org, user, via, source, itemType, itemId], ['org-1', 'u1', 'openrouter', 'test-chat', 'agent', 'a1']);
   assert.equal(model, 'anthropic/claude-sonnet-4.5');
   assert.deepEqual([input, output, read, write], [1200, 80, 1000, 0]);
   assert.equal(cost, 0.00213);
@@ -161,19 +170,40 @@ await check('at the monthly ceiling every call is refused before anything is sen
   spent = 0;
 });
 
-await check('an organization whose balance is used up is refused before anything is sent; with money left it goes through', async () => {
+await check('an organization at its monthly cap on 8Legs tokens is refused before anything is sent; under it the call goes through', async () => {
   const { calls, fetchImpl } = recorder(chatAnswer());
-  for (const left of [0, -0.02]) {
-    balanceRow = left;
-    const { llmFetch, pingConfig } = await fresh();
-    await assert.rejects(() => llmFetch({ cfg: CFG, body: { messages: [] }, fetchImpl }), (e) => e.code === 'ORG_BALANCE' && e.status === 402);
-    assert.equal((await pingConfig(CFG, { fetchImpl })).ok, false);
-  }
+  orgCap = '20'; orgCharged = 20;
+  let gw = await fresh();
+  await assert.rejects(() => gw.llmFetch({ cfg: CFG, body: { messages: [] }, fetchImpl }), (e) => e.code === 'ORG_CAP' && e.status === 402 && gw.isStopped(e));
+  orgCap = '0'; orgCharged = 0;
+  gw = await fresh();
+  await assert.rejects(() => gw.llmFetch({ cfg: CFG, body: { messages: [] }, fetchImpl }), (e) => e.code === 'ORG_CAP', 'a cap of 0 stops it outright');
   assert.equal(calls.length, 0);
-  balanceRow = 0.01;
-  assert.equal((await (await fresh()).llmFetch({ cfg: CFG, body: { messages: [] }, fetchImpl })).ok, true, 'a cent left is enough to try');
-  balanceRow = null;
-  assert.equal((await (await fresh()).llmFetch({ cfg: CFG, body: { messages: [] }, fetchImpl })).ok, true, 'no balance: no limit of its own');
+  orgCap = '20'; orgCharged = 19.99;
+  assert.equal((await (await fresh()).llmFetch({ cfg: CFG, body: { messages: [] }, fetchImpl })).ok, true);
+  orgCap = null; orgCharged = 0;
+  assert.equal((await (await fresh()).llmFetch({ cfg: CFG, body: { messages: [] }, fetchImpl })).ok, true, 'no cap: only the platform\'s ceiling applies');
+});
+
+await check('an organization that has not chosen a model source reaches nothing; its strangers get the stop message', async () => {
+  const { calls, fetchImpl } = recorder(chatAnswer());
+  routeRow = { model_source: null, platform_enabled: false, provider: null, api_key: null, default_model: null };
+  const gw = await fresh();
+  await assert.rejects(() => gw.llmFetch({ cfg: CFG, body: { messages: [] }, meta: { source: 'agents', public: true }, fetchImpl }),
+    (e) => e.code === 'NOT_SET_UP' && gw.isStopped(e) && /Settings › Models/.test(e.message));
+  const ping = await gw.pingConfig(CFG, { fetchImpl });
+  assert.equal(ping.ok, false);
+  assert.equal(calls.length, 0, 'not one call on the platform\'s key');
+  routeRow = { model_source: 'platform', platform_enabled: true, provider: null, api_key: null, default_model: null };
+});
+
+await check('on 8Legs tokens that the platform admin has not turned on, nothing is sent', async () => {
+  const { calls, fetchImpl } = recorder(chatAnswer());
+  routeRow = { model_source: 'platform', platform_enabled: false, provider: null, api_key: null, default_model: null };
+  const gw = await fresh();
+  await assert.rejects(() => gw.llmFetch({ cfg: CFG, body: { messages: [] }, fetchImpl }), (e) => e.code === 'PLATFORM_OFF' && gw.isStopped(e));
+  assert.equal(calls.length, 0);
+  routeRow = { model_source: 'platform', platform_enabled: true, provider: null, api_key: null, default_model: null };
 });
 
 await check('strangers get the stop message in their language, in the admin\'s words when written', async () => {
@@ -185,7 +215,7 @@ await check('strangers get the stop message in their language, in the admin\'s w
   assert.equal(await again.stopMessage('שלום'), 'נחזור בקרוב');
   assert.equal(await again.stopMessage('hi'), STOP_MESSAGE_DEFAULT.en, 'an empty one falls back to the built-in text');
   platformRow = { ...platformRow, stop_message_he: '', stop_message_en: '' };
-  assert.equal(isStopped({ code: 'ORG_BALANCE' }) && isStopped({ code: 'BUDGET' }) && !isStopped({ code: 'NO_MODEL' }), true);
+  assert.equal(isStopped({ code: 'ORG_CAP' }) && isStopped({ code: 'BUDGET' }) && isStopped({ code: 'NOT_SET_UP' }) && !isStopped({ code: 'NO_MODEL' }), true);
 });
 
 await check('an item or a member at its monthly limit is refused; under it, the call goes through', async () => {
@@ -204,12 +234,18 @@ await check('an item or a member at its monthly limit is refused; under it, the 
   limits = { item: null, member: null }; used = { item: 0, member: 0 };
 });
 
-await check('an item runs on the model it chose only while the organization\'s list has it', async () => {
-  const s = { ...settingsRow, model: 'org/default', allowed_models: ['openai/gpt-4o-mini'], platform_ready: true, ready: true, org_id: 'org-9' };
-  assert.equal(resolveApiConfig(s, { model: 'openai/gpt-4o-mini' }).model, 'openai/gpt-4o-mini');
-  assert.equal(resolveApiConfig(s, { model: 'openai/gpt-5-pro' }).model, 'org/default', 'a model off the list falls back to the default');
-  assert.equal(resolveApiConfig(s, { model: '' }).model, 'org/default');
-  assert.equal(resolveApiConfig(s, { model: 'org/default' }).model, 'org/default', 'the default is always allowed');
+await check('on 8Legs tokens an item may run any OpenRouter model; on an own key, that provider\'s', async () => {
+  const platform = { provider: 'openrouter', source: 'platform', model: 'org/default', ready: true, org_id: 'org-9' };
+  assert.equal(resolveApiConfig(platform, { model: 'openai/gpt-5-pro' }).model, 'openai/gpt-5-pro', 'every OpenRouter model is allowed');
+  assert.equal(resolveApiConfig(platform, { model: 'not a model id' }).model, 'org/default', 'something that is no model id falls back');
+  assert.equal(resolveApiConfig(platform, { model: '' }).model, 'org/default');
+  const claude = { provider: 'anthropic', source: 'anthropic', model: 'claude-sonnet-5-5', ready: true, org_id: 'org-9' };
+  assert.equal(resolveApiConfig(claude, { model: 'claude-opus-5-5' }).model, 'claude-opus-5-5');
+  assert.equal(resolveApiConfig(claude, { model: 'anthropic/claude-haiku-4.5' }).model, 'claude-haiku-4-5', 'a model saved on 8Legs tokens is translated');
+  assert.equal(resolveApiConfig(claude, { model: 'openai/gpt-4o' }).model, 'claude-sonnet-5-5', 'another provider\'s falls back to the default');
+  const openai = { provider: 'openai', source: 'openai', model: 'gpt-4o', ready: true, org_id: 'org-9' };
+  assert.equal(resolveApiConfig(openai, { model: 'openai/gpt-4.1' }).model, 'gpt-4.1');
+  assert.equal(resolveApiConfig(openai, { model: 'claude-opus-5-5' }).model, 'gpt-4o');
 });
 
 await check('a ceiling of 0 stops every call, as a limit of 0 does (migration 037 turned old zeros into 100000)', async () => {
@@ -227,10 +263,10 @@ await check('strangers on an organization that used its share of the ceiling get
   const realDb = globalThis.__db;
   globalThis.__db = (text, params) => {
     if (/with want as \(/.test(text)) {
-      const [, publicKey, , , , , , , , , , est] = params;
+      const [, , publicKey, , , , , , , , , , , , est] = params;
       const wanted = [{ scope: 'platform', key: '', amt: est }];
       if (publicKey) wanted.push({ scope: 'org-public', key: publicKey, amt: est });
-      return [{ balance: null, balance_hold: null, wanted, held: ['platform'] }];
+      return [{ wanted, held: ['platform'] }];
     }
     return realDb(text, params);
   };
@@ -295,7 +331,7 @@ await check('an SDK-free caller with no org in meta is counted against the owner
   const { llmFetch } = await fresh();
   const { fetchImpl } = recorder(chatAnswer());
   await llmFetch({ cfg: { ...CFG, orgId: null }, body: { messages: [] }, meta: { ownerId: 'owner-1', source: 'jarvis', itemType: 'number', itemId: 'n1' }, fetchImpl });
-  const [org, user] = writes[0].slice(-11);
+  const [org, user] = writes[0].slice(-12);
   assert.equal(org, 'org-from-user');
   assert.equal(user, null, 'the owner paid; nobody in the browser set it off');
 });
@@ -335,28 +371,40 @@ await check('chatUsage and replyText read OpenRouter\'s answer, and tolerate jun
 
 /* ── settings ── */
 
-await check('settings: everyone is on OpenRouter; the organization\'s own model wins over the default', async () => {
-  settingsRow = { assistant_language: 'he', language_chosen: true, org_id: 'org-9', model: 'openai/gpt-4o-mini', platform_ready: true };
+await check('settings: on 8Legs tokens, the organization\'s own model wins over the default', async () => {
+  settingsRow = { assistant_language: 'he', language_chosen: true, org_id: 'org-9', source: 'platform', platform_enabled: true,
+                  platform_model: 'openai/gpt-4o-mini', platform_ready: true, key_provider: null, key_model: '' };
   const s = await getUserSettings('u9');
   assert.equal(s.provider, 'openrouter');
   assert.equal(s.api_key, '');
   assert.equal(s.model, 'openai/gpt-4o-mini');
   const cfg = resolveApiConfig(s, { apiConfig: { provider: 'claude', apiKey: 'sk-ant-AGENT' } });
-  assert.deepEqual(cfg, { provider: 'openrouter', apiKey: '', model: 'openai/gpt-4o-mini', ollamaHost: '', ready: true, orgId: 'org-9' },
+  assert.deepEqual(cfg, { provider: 'openrouter', source: 'platform', apiKey: '', model: 'openai/gpt-4o-mini', defaultModel: 'openai/gpt-4o-mini', ollamaHost: '', ready: true, orgId: 'org-9' },
     'an agent\'s own stored key never comes back into play');
   assert.equal(configUsable(cfg), true);
 });
 
-await check('settings: no model chosen, or no platform key → not usable', async () => {
-  settingsRow = { ...settingsRow, model: '' };
-  assert.equal(configUsable(resolveApiConfig(await getUserSettings('u9'))), false);
-  settingsRow = { ...settingsRow, model: 'x/y', platform_ready: false };
-  assert.equal(configUsable(resolveApiConfig(await getUserSettings('u9'))), false);
+await check('settings: on an own key, its provider and model; the key itself never reaches a config', async () => {
+  settingsRow = { ...settingsRow, source: 'anthropic', key_provider: 'anthropic', key_model: 'claude-sonnet-5-5' };
+  const s = await getUserSettings('u9');
+  const cfg = resolveApiConfig(s);
+  assert.deepEqual([cfg.provider, cfg.model, cfg.apiKey, configUsable(cfg)], ['anthropic', 'claude-sonnet-5-5', '', true]);
+  settingsRow = { ...settingsRow, key_provider: 'openai' };
+  assert.equal(configUsable(resolveApiConfig(await getUserSettings('u9'))), false, 'a key of the other provider is not this source');
+});
+
+await check('settings: not chosen, tokens not turned on, no model or no platform key → not usable', async () => {
+  for (const patch of [{ source: null }, { source: 'platform', platform_enabled: false }, { source: 'platform', platform_model: '' },
+                       { source: 'platform', platform_ready: false }]) {
+    settingsRow = { assistant_language: 'en', language_chosen: true, org_id: 'org-9', source: 'platform', platform_enabled: true,
+                    platform_model: 'x/y', platform_ready: true, key_provider: null, key_model: '', ...patch };
+    assert.equal(configUsable(resolveApiConfig(await getUserSettings('u9'))), false, JSON.stringify(patch));
+  }
 });
 
 await check('settings: someone with no settings at all still resolves, unusable', async () => {
   const cfg = resolveApiConfig(null);
-  assert.equal(cfg.provider, 'openrouter');
+  assert.equal(cfg.provider, 'none');
   assert.equal(configUsable(cfg), false);
 });
 

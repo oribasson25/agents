@@ -46,7 +46,8 @@ export async function getOrg(orgId) {
 /** Every organization, for the platform admin. */
 export async function listOrgs() {
   return sql`
-    select o.id, o.name, o.created_at,
+    select o.id, o.name, o.created_at, coalesce(o.signed_up, false) as signed_up,
+           (select b.model_source from org_billing b where b.org_id = o.id)                   as model_source,
            (select count(*)::int from users u where u.org_id = o.id)                          as members,
            (select count(*)::int from users u where u.org_id = o.id and u.org_role = 'admin') as admins,
            (select count(*)::int from agents a where a.org_id = o.id)                         as agents,

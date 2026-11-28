@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { sql } from './_db.js';
 import { nowBlock, PLATFORM_TZ } from './_now.js';
-import { getUserSettings, resolveApiConfig, configUsable } from './_settings.js';
+import { getUserSettings, resolveApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText, webSearch, isStopped, MEMBER_LIMIT_MESSAGE, BILLING_UNAVAILABLE_MESSAGE } from './_llm.js';
 import { nextRun, nextRunAfter, nextCron } from './_schedule.js';
 import { safeFetch } from './_netGuard.js';
@@ -988,7 +988,8 @@ function asModelText(row) {
 
 function errorReply(err, status, data) {
   const code = (err && err.code) || (data && data.error && data.error.code);
-  if (isStopped(err) || code === 'BUDGET' || code === 'ORG_BALANCE') return 'I can\'t work right now: the organization\'s model budget is used up. It starts again once it is topped up or at the start of the month.';
+  if (code === 'NOT_SET_UP' || code === 'PLATFORM_OFF') return (err && err.message) || NOT_SET_UP_MESSAGE;
+  if (isStopped(err) || code === 'BUDGET' || code === 'ORG_CAP') return 'I can\'t work right now: the organization reached its monthly model limit. It starts again at the start of the month, or once the limit is raised.';
   if (code === 'MEMBER_LIMIT') return MEMBER_LIMIT_MESSAGE;
   if (code === 'BILLING_UNAVAILABLE') return BILLING_UNAVAILABLE_MESSAGE;
   if (code === 'NO_MODEL' || code === 'NO_PLATFORM_KEY') return 'I am not set up yet: the platform has not chosen a model for your organization.';
@@ -1052,7 +1053,7 @@ export async function runTurn({ userId, agentId, text, from = null, task = null,
   try {
     const settings = await getUserSettings(userId);
     const cfg = resolveApiConfig(settings, { model: agent.model });
-    if (!configUsable(cfg)) return finish('I am not set up yet: the platform has not chosen a model for your organization.', [], false);
+    if (!configUsable(cfg)) return finish(`I am not set up yet. ${NOT_SET_UP_MESSAGE}`, [], false);
     const meta = { orgId: cfg.orgId, userId, source: 'psa' };
     if (!person) {
       const [u] = await sql`select username from users where id = ${userId}`;

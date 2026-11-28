@@ -1,5 +1,5 @@
 import { sql } from './_db.js';
-import { resolveAgentApiConfig, configUsable } from './_settings.js';
+import { resolveAgentApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { getNumber } from './_waControl.js';
 import {
   LATE_MS, contextWindow, describeClaudeError, groupSettingsOf, insertGroupMessage, listDates, logGroupEvent,
@@ -33,7 +33,7 @@ export async function resolveSpeaker(number, group) {
   ` : [];
   if (!agentRow) return { error: 'No AI Chatbot of this number\'s organization is set for this group or this number.' };
   const apiConfig = await resolveAgentApiConfig(agentRow);
-  if (!configUsable(apiConfig)) return { error: 'The platform has not chosen a model for this account yet.' };
+  if (!configUsable(apiConfig)) return { error: NOT_SET_UP_MESSAGE };
   return { agentRow, apiConfig };
 }
 

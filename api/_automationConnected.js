@@ -15,7 +15,7 @@ import { enqueue, recipientOf } from './_waOutbox.js';
 import { sendMail, searchMail } from './_mail.js';
 import { getTable, listRows, addRow, updateRow } from './_tables.js';
 import { runAgentTurn } from './_agentRunner.js';
-import { getUserSettings, resolveApiConfig, resolveAgentApiConfig, configUsable } from './_settings.js';
+import { getUserSettings, resolveApiConfig, resolveAgentApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText } from './_llm.js';
 import { fieldsToObject, waitSeconds } from './_automationSpec.js';
 
@@ -174,7 +174,7 @@ function parseJsonReply(text) {
 async function ai(config, ctx) {
   // The step's own model, if the organization's list has it; otherwise the organization's default.
   const cfg = resolveApiConfig(await getUserSettings(ctx.ownerId), { model: config.model });
-  if (!configUsable(cfg)) throw new Error('the platform has not finished setting up models for this organization');
+  if (!configUsable(cfg)) throw new Error(NOT_SET_UP_MESSAGE);
   const prompt = String(config.prompt ?? '').trim();
   if (!prompt) throw new Error('has no prompt');
   const wantsJson = !!config.json;

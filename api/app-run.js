@@ -3,7 +3,7 @@ import { loadAppById, mayOpen } from './_apps.js';
 import { linkId, aiOf } from './_appFiles.js';
 import { getTable, listRows, addRow, updateRow, deleteRow } from './_tables.js';
 import { runAgentTurn, saveSession, claimSession, publicHistory, storedTranscript, validSessionId, appBaseUrl } from './_agentRunner.js';
-import { getUserSettings, resolveApiConfig, configUsable } from './_settings.js';
+import { getUserSettings, resolveApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText, isStopped, stopMessage } from './_llm.js';
 import { branchForSession, loadForConversation } from './_branches.js';
 import { logError } from './_errorLog.js';
@@ -82,7 +82,7 @@ export default async function handler(req, res) {
       if (!msgs.some((m) => m.role === 'user')) return res.status(400).json({ error: 'legs.ai needs a prompt or messages.' });
       if (body.json) msgs.unshift({ role: 'system', content: 'Answer with a single JSON value and nothing else: no explanation, no code fence.' });
       const cfg = resolveApiConfig(await getUserSettings(ownerId), { model: ai.model });
-      if (!configUsable(cfg)) return res.status(503).json({ error: 'The platform has not finished setting up models for this organization.' });
+      if (!configUsable(cfg)) return res.status(503).json({ error: NOT_SET_UP_MESSAGE, code: 'NOT_SET_UP' });
       const maxTokens = Math.min(Math.max(Number(body.maxTokens) || 1500, 16), 4000);
       try {
         const { ok, status, data } = await llmFetch({

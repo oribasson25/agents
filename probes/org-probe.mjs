@@ -179,7 +179,8 @@ globalThis.__db = (text, p) => {
     const u = userById(p[0]); if (!u) return [];
     const s = db.userSettings[u.id];
     return [{ assistant_language: s?.assistant_language || 'en', language_chosen: !!s?.language_chosen,
-              org_id: u.org_id, model: 'anthropic/claude-sonnet-4.5', platform_ready: true }];
+              org_id: u.org_id, source: 'platform', platform_enabled: true, platform_model: 'anthropic/claude-sonnet-4.5',
+              platform_ready: true, key_provider: null, key_model: '' }];
   }
   if (t.startsWith('insert into user_settings')) { db.userSettings[p[0]] = { assistant_language: p[1], language_chosen: p[2] }; return []; }
   if (t.startsWith('insert into org_settings')) {
@@ -310,8 +311,8 @@ const adminSave = await call('settings.js', 'PUT', { as: 'a', body: { provider: 
 check('neither can the organization\'s admin set a key', adminSave.statusCode === 200 && db.orgSettings.o1.api_key === 'ORG-KEY' &&
       adminSave.payload.canEditModel === false, JSON.stringify(adminSave.payload));
 const memberView = (await call('settings.js', 'GET', { as: 'v' })).payload;
-check('everyone reads the platform\'s model, with no key at all',
-      memberView.provider === 'openrouter' && memberView.model === 'anthropic/claude-sonnet-4.5' && memberView.usable === true &&
+check('on 8Legs tokens everyone reads the organization\'s model, with no key at all',
+      memberView.provider === 'openrouter' && memberView.source === 'platform' && memberView.model === 'anthropic/claude-sonnet-4.5' && memberView.usable === true &&
       !('apiKey' in memberView), JSON.stringify(memberView));
 
 /* ── Jarvis: each organization's admin runs its own ─────────────────────── */

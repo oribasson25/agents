@@ -2,17 +2,19 @@ import { sql } from '../_db.js';
 import { manageableOrg, errorReply } from '../_orgs.js';
 
 /**
- * An organization's model money, for its admin (or the platform admin, with
- * ?org=<id>): what it has left, its top-ups, what it was charged this month
- * and for what, and the monthly limits on its items and members.
+ * An organization's model spend, for its admin (or the platform admin, with
+ * ?org=<id>): what it was charged this month and for what, and the monthly
+ * limits on its items and members.
  *
- *   GET → { balance, low, stopped, topups, month: { from, charged, calls, items, members } }
+ *   GET → { source, month: { from, charged, calls, items, members } }
  *   PUT { kind, targetId, monthlyUsd } → sets a monthly limit; monthlyUsd null removes it.
  *       kind: 'agent' | 'app' | 'automation' | 'number' | 'member'
  *
- * Only what the organization is charged is shown here (OpenRouter's cost plus
- * its markup). What the calls cost the platform, and the markup itself, are
- * the platform admin's and never leave Admin › Billing.
+ * On the platform's tokens, `charged` is what the organization is charged
+ * (OpenRouter's cost plus its markup); what the calls cost the platform, and
+ * the markup itself, are the platform admin's and never leave Admin › Billing.
+ * On its own key nobody charges anything: `charged` is the provider's list
+ * price for the calls, which is also what its limits count.
  */
 export default async function handler(req, res) {
   const scope = await manageableOrg(req, res);
@@ -70,21 +72,12 @@ const SOURCE_NAMES = {
 export async function orgBilling(orgId) {
   const now = new Date();
   const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-  const [[b], topups, used, things, people, limits] = await Promise.all([
-    sql`
-      select ob.balance_usd,
-             (select t.amount_usd from org_topups t where t.org_id = o.id and t.amount_usd > 0 order by t.at desc, t.id desc limit 1) as last_topup
-      from organizations o left join org_billing ob on ob.org_id = o.id
-      where o.id = ${orgId}
-    `,
-    sql`
-      select amount_usd, balance_after, note, at from org_topups
-      where org_id = ${orgId} order by at desc, id desc limit 50
-    `,
+  const [[b], used, things, people, limits] = await Promise.all([
+    sql`select model_source from org_billing where org_id = ${orgId}`,
     sql`
       select item_type, item_id, source, user_id,
              count(*)::int as calls,
-             coalesce(sum(charged_usd), 0) as charged
+             coalesce(sum(coalesce(charged_usd, cost_usd)), 0) as charged
       from llm_usage
       where org_id = ${orgId} and at >= ${from}
       group by 1, 2, 3, 4
@@ -140,15 +133,8 @@ export async function orgBilling(orgId) {
     limit: limitOf.get(`member:${p.id}`) ?? null,
   })).sort((x, y) => y.charged - x.charged || x.username.localeCompare(y.username));
 
-  const balance = b && b.balance_usd !== null && b.balance_usd !== undefined ? round(b.balance_usd) : null;
-  const lastTopup = b && b.last_topup !== null && b.last_topup !== undefined ? Number(b.last_topup) : null;
   return {
-    balance,
-    low: balance !== null && balance > 0 && lastTopup !== null && balance < lastTopup * 0.2,
-    stopped: balance !== null && balance <= 0,
-    topups: topups.map((t) => ({
-      amountUsd: Number(t.amount_usd), balanceAfter: t.balance_after === null ? null : Number(t.balance_after), note: t.note, at: t.at,
-    })),
+    source: (b && b.model_source) || null,
     month: {
       from,
       charged: round(items.reduce((a, l) => a + l.charged, 0)),

@@ -2,31 +2,33 @@ import { sql } from '../_db.js';
 import { requireAdmin } from '../_auth.js';
 import { listOrgs } from '../_orgs.js';
 import {
-  platformKey, savePlatformKey, savePlatformSettings, describeOpenRouterKey, openRouterModels, monthSpendUsd, STOP_MESSAGE_DEFAULT, topUpOrg,
+  platformKey, savePlatformKey, savePlatformSettings, describeOpenRouterKey, openRouterModels, monthSpendUsd, STOP_MESSAGE_DEFAULT, forgetOrgRoute,
 } from '../_llm.js';
 
 /**
  * The platform's models: the OpenRouter key, the default model, the monthly
- * ceiling, the model each organization runs on, each organization's balance
- * and markup, and what each organization used and was charged this month.
+ * ceiling, where each organization's models come from, which organizations
+ * may use the platform's tokens and up to what each month, their markup, what
+ * each used and was charged this month, and the requests to buy tokens.
  * Platform admin only.
  *
- *   GET                         → { key, defaultModel, ceilingUsd, stopMessage, month, orgs }
+ *   GET                         → { key, defaultModel, ceilingUsd, stopMessage, month, orgs, requests }
  *   GET ?catalog=1              → { models } — OpenRouter's catalog, with prices
- *   GET ?topups=<orgId>         → { topups } — that organization's top-ups, newest first
  *   PUT { key }                 → stores the key once OpenRouter has accepted it ('' removes it)
  *   PUT { defaultModel?, ceilingUsd?, stopMessage?: { he?, en? }, publicCapPct? }
  *                               ceilingUsd: more than 0 (there is no "no ceiling": 0 would stop everything).
  *                               publicCapPct: the share of the ceiling, 1–100, that strangers on one
  *                               organization's widget, apps and WhatsApp may use up (100: no share of its own)
- *   PUT { orgId, model }        → the organization's own model ('' = the platform's default)
- *   PUT { orgId, models: [ids] } → the models its items may choose from (its default always may)
- *   PUT { orgId, topupUsd, note? }  → adds to its balance (negative corrects it). The first
- *                                   one gives an organization with no limit a balance.
+ *   PUT { orgId, model }        → the organization's model on the platform's tokens ('' = the platform's default)
+ *   PUT { orgId, platformEnabled } → lets it use the platform's tokens (once it has paid), or stops it.
+ *                                 Turning them on moves an organization that has chosen nothing onto
+ *                                 them; turning them off moves one on them to its own key, or to nothing.
+ *   PUT { orgId, monthlyCapUsd } → what it may be charged on the platform's tokens a month (USD, as
+ *                                 charged: cost plus markup); null: no cap of its own
  *   PUT { orgId, markupPct }    → percent added to OpenRouter's cost for that organization
- *   PUT { orgId, unlimited: true } → removes its balance: only the platform's ceiling applies
  *   PUT { orgId, publicCapUsd } → what strangers on its chatbots may spend this month (OpenRouter's
  *                                 cost, USD); null goes back to the platform's share
+ *   PUT { requestId, status }   → a request to buy tokens is 'done', 'dismissed' or 'open' again
  */
 export default async function handler(req, res) {
   const admin = await requireAdmin(req, res);
@@ -35,18 +37,6 @@ export default async function handler(req, res) {
   try {
     if (req.method === 'GET') {
       if (req.query && req.query.catalog) return res.json({ models: await openRouterModels() });
-      if (req.query && req.query.topups) {
-        const topups = await sql`
-          select t.id, t.amount_usd, t.balance_after, t.note, t.at, u.username as by
-          from org_topups t left join users u on u.id = t.by_user
-          where t.org_id = ${String(req.query.topups)}
-          order by t.at desc, t.id desc limit 100
-        `;
-        return res.json({ topups: topups.map((t) => ({
-          id: Number(t.id), amountUsd: Number(t.amount_usd), balanceAfter: t.balance_after === null ? null : Number(t.balance_after),
-          note: t.note, at: t.at, by: t.by || null,
-        })) });
-      }
       return res.json(await view());
     }
 
@@ -64,19 +54,58 @@ export default async function handler(req, res) {
         return res.json(await view());
       }
 
+      if (b.requestId !== undefined) {
+        const status = String(b.status || '');
+        if (!['open', 'done', 'dismissed'].includes(status)) return res.status(400).json({ error: 'The status is open, done or dismissed.' });
+        const [row] = await sql`
+          update token_requests
+             set status = ${status},
+                 handled_by = ${status === 'open' ? null : admin.userId},
+                 handled_at = ${status === 'open' ? null : new Date().toISOString()}
+           where id = ${Number(b.requestId) || 0}
+          returning id
+        `;
+        if (!row) return res.status(404).json({ error: 'No such request.' });
+        return res.json(await view());
+      }
+
       if (b.orgId) {
         const orgId = String(b.orgId);
         const [org] = await sql`select id from organizations where id = ${orgId}`;
         if (!org) return res.status(404).json({ error: 'No such organization.' });
 
-        if (has('topupUsd')) {
-          const amount = Math.round(Number(b.topupUsd) * 100) / 100;
-          if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 100000) {
-            return res.status(400).json({ error: 'A top-up is an amount in dollars, like 20 (or -5 to correct one).' });
-          }
-          await topUpOrg(orgId, amount, String(b.note || '').trim().slice(0, 200), admin.userId);
+        if (has('platformEnabled')) {
+          const on = b.platformEnabled === true;
+          await sql`
+            insert into org_billing (org_id, platform_enabled, model_source, updated_at)
+            values (${orgId}, ${on}, ${on ? 'platform' : null}, now())
+            on conflict (org_id) do update
+              set platform_enabled = excluded.platform_enabled,
+                  model_source = case
+                    when ${on}::boolean and org_billing.model_source is null then 'platform'
+                    when not ${on}::boolean and org_billing.model_source = 'platform'
+                      then (select k.provider from org_model_keys k where k.org_id = ${orgId})
+                    else org_billing.model_source end,
+                  updated_at = now()
+          `;
+          forgetOrgRoute(orgId);
           return res.json(await view());
         }
+        if (has('monthlyCapUsd')) {
+          let usd = null;
+          if (b.monthlyCapUsd !== null && b.monthlyCapUsd !== '') {
+            usd = Math.round(Number(b.monthlyCapUsd) * 100) / 100;
+            if (!Number.isFinite(usd) || usd < 0 || usd > 100000) {
+              return res.status(400).json({ error: 'The monthly cap is an amount in dollars, like 50 (0 stops it), or empty for none.' });
+            }
+          }
+          await sql`
+            insert into org_billing (org_id, monthly_cap_usd, updated_at) values (${orgId}, ${usd}, now())
+            on conflict (org_id) do update set monthly_cap_usd = excluded.monthly_cap_usd, updated_at = now()
+          `;
+          return res.json(await view());
+        }
+
         if (has('markupPct')) {
           const pct = Number(b.markupPct);
           if (!Number.isFinite(pct) || pct < 0 || pct > 1000) {
@@ -85,22 +114,6 @@ export default async function handler(req, res) {
           await sql`
             insert into org_billing (org_id, markup_pct, updated_at) values (${orgId}, ${pct}, now())
             on conflict (org_id) do update set markup_pct = excluded.markup_pct, updated_at = now()
-          `;
-          return res.json(await view());
-        }
-        if (has('models')) {
-          /* Up to 1000, so "Select all" in the picker fits OpenRouter's whole catalog. */
-          if (!Array.isArray(b.models) || b.models.length > 1000) {
-            return res.status(400).json({ error: 'models must be a list of at most 1000 OpenRouter model ids.' });
-          }
-          const ids = [...new Set(b.models.map((m) => String(m || '').trim()).filter(Boolean))];
-          const known = await openRouterModels().then((list) => new Set(list.map((m) => m.id))).catch(() => null);
-          for (const id of ids) {
-            if (id.length > 200 || (known && !known.has(id))) return res.status(400).json({ error: `OpenRouter has no model "${id.slice(0, 200)}".` });
-          }
-          await sql`
-            insert into org_billing (org_id, allowed_models, updated_at) values (${orgId}, ${ids}, now())
-            on conflict (org_id) do update set allowed_models = excluded.allowed_models, updated_at = now()
           `;
           return res.json(await view());
         }
@@ -118,18 +131,6 @@ export default async function handler(req, res) {
           `;
           return res.json(await view());
         }
-        if (b.unlimited === true) {
-          const [was] = await sql`select balance_usd from org_billing where org_id = ${orgId}`;
-          if (was && was.balance_usd !== null) {
-            await sql`update org_billing set balance_usd = null, updated_at = now() where org_id = ${orgId}`;
-            await sql`
-              insert into org_topups (org_id, amount_usd, balance_after, note, by_user)
-              values (${orgId}, 0, null, ${`Limit removed (the balance was $${Number(was.balance_usd).toFixed(2)})`}, ${admin.userId})
-            `;
-          }
-          return res.json(await view());
-        }
-
         const model = String(b.model || '').trim();
         if (model) {
           const bad = await unknownModel(model);
@@ -202,24 +203,36 @@ async function view() {
 
   const now = new Date();
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-  const [orgs, billing, usage] = await Promise.all([
+  const [orgs, billing, usage, requests] = await Promise.all([
     listOrgs(),
     sql`
-      select b.*,
-             (select t.amount_usd from org_topups t where t.org_id = b.org_id and t.amount_usd > 0 order by t.at desc, t.id desc limit 1) as last_topup
+      select b.*, k.provider as key_provider, o.signed_up
       from org_billing b
+      left join org_model_keys k on k.org_id = b.org_id
+      left join organizations o  on o.id = b.org_id
     `,
     sql`
       select org_id, count(*)::int as calls,
              coalesce(sum(input_tokens), 0)::bigint  as input,
              coalesce(sum(output_tokens), 0)::bigint as output,
-             coalesce(sum(cost_usd), 0)               as usd,
+             -- What the platform paid OpenRouter: own-key calls cost it nothing.
+             coalesce(sum(cost_usd) filter (where via = 'openrouter'), 0) as usd,
              coalesce(sum(charged_usd), 0)            as charged,
-             -- Profit counts only calls that were charged: those before balances existed never were.
-             coalesce(sum(cost_usd) filter (where charged_usd is not null), 0) as charged_cost
+             coalesce(sum(cost_usd) filter (where charged_usd is not null), 0) as charged_cost,
+             count(*) filter (where via <> 'openrouter')::int as own_calls
       from llm_usage where at >= ${monthStart}
       group by org_id
     `,
+    sql`
+      select r.id, r.org_id, o.name as org_name, r.amount_usd, r.note, r.status, r.created_at, r.handled_at,
+             u.username, u.phone, h.username as handled_by
+      from token_requests r
+      left join organizations o on o.id = r.org_id
+      left join users u on u.id = r.requested_by
+      left join users h on h.id = r.handled_by
+      order by (r.status = 'open') desc, r.created_at desc
+      limit 100
+    `.catch(() => []),
   ]);
   const own = new Map(billing.map((r) => [r.org_id, r.default_model || '']));
   const money = new Map(billing.map((r) => [r.org_id, r]));
@@ -229,39 +242,39 @@ async function view() {
   const defaultModel = (p && p.default_model) || '';
   const spent = round(await monthSpendUsd({ fresh: true }).catch(() => 0));
   const publicPct = p && p.org_public_cap_pct != null ? Number(p.org_public_cap_pct) : 50;
+  const num = (v) => (v === null || v === undefined ? null : Number(v));
 
   const charged = round(usage.reduce((a, u) => a + Number(u.charged || 0), 0));
   const rows = orgs.map((o) => {
       const u = used.get(o.id);
       const usd = round(u && u.usd);
       const m = money.get(o.id);
-      const balance = m && m.balance_usd !== null && m.balance_usd !== undefined ? round(m.balance_usd) : null;
       const markupPct = m ? Number(m.markup_pct || 0) : 0;
-      const lastTopup = m && m.last_topup !== null && m.last_topup !== undefined ? Number(m.last_topup) : null;
+      const cap = num(m && m.monthly_cap_usd);
       return {
         id: o.id,
         name: o.name,
         members: o.members,
         agents: o.agents,
+        signedUp: !!(m && m.signed_up),
+        // Where its models come from: 'platform' | 'anthropic' | 'openai' | null (not chosen yet).
+        source: (m && m.model_source) || null,
+        // The provider of its own key, when it saved one (it may be on the platform's tokens anyway).
+        keyProvider: (m && m.key_provider) || null,
+        platformEnabled: !!(m && m.platform_enabled),
         model: own.get(o.id) || '',
         runsOn: own.get(o.id) || defaultModel,
-        // What its AI Chatbots, apps and automations may choose from, besides runsOn.
-        models: (m && Array.isArray(m.allowed_models)) ? m.allowed_models : [],
-        // null: no limit of its own. Otherwise what it has left, in USD as it is charged.
-        balance,
         markupPct,
-        lastTopup,
-        // Low: under a fifth of its last top-up. Stopped: nothing left.
-        low: balance !== null && balance > 0 && lastTopup !== null && balance < lastTopup * 0.2,
-        stopped: balance !== null && balance <= 0,
-        // What its balance can still buy of OpenRouter, at its markup.
-        canStillCostUsd: balance === null ? null : round(Math.max(balance, 0) / (1 + markupPct / 100)),
+        // What it may be charged on the platform's tokens this month; null: no cap of its own.
+        monthlyCapUsd: cap,
+        capReached: cap !== null && Number((u && u.charged) || 0) >= cap,
         // What strangers on its chatbots may spend this month: its own cap, or the platform's share.
-        publicCapUsd: m && m.public_monthly_cap_usd !== null && m.public_monthly_cap_usd !== undefined ? Number(m.public_monthly_cap_usd) : null,
-        publicCapEffectiveUsd: m && m.public_monthly_cap_usd !== null && m.public_monthly_cap_usd !== undefined
-          ? Number(m.public_monthly_cap_usd) : (publicPct < 100 && ceiling > 0 ? round(ceiling * publicPct / 100) : null),
+        publicCapUsd: num(m && m.public_monthly_cap_usd),
+        publicCapEffectiveUsd: num(m && m.public_monthly_cap_usd) !== null
+          ? num(m.public_monthly_cap_usd) : (publicPct < 100 && ceiling > 0 ? round(ceiling * publicPct / 100) : null),
         month: {
           calls: u ? u.calls : 0,
+          ownKeyCalls: u ? u.own_calls : 0,
           input: u ? Number(u.input) : 0,
           output: u ? Number(u.output) : 0,
           usd,
@@ -272,11 +285,9 @@ async function view() {
       };
     }).sort((a, b) => b.month.usd - a.month.usd || a.name.localeCompare(b.name));
 
-  /* What the balances handed out can still spend at OpenRouter, against what
-     is left under this month's ceiling: past it, the ceiling stops everyone
-     before their balances run out. */
-  const promised = round(rows.reduce((a, o) => a + (o.canStillCostUsd || 0), 0));
-  const left = ceiling > 0 ? round(Math.max(ceiling - spent, 0)) : null;
+  /* The caps given out, against the ceiling: past it, the ceiling stops everyone before their caps do. */
+  const capsTotal = round(rows.filter((o) => o.platformEnabled && o.monthlyCapUsd !== null).reduce((a, o) => a + o.monthlyCapUsd, 0));
+  const uncapped = rows.filter((o) => o.platformEnabled && o.source === 'platform' && o.monthlyCapUsd === null).length;
 
   return {
     key: { set: !!key, hint: (p && p.key_hint) || '', updatedAt: (p && p.updated_at) || null, info },
@@ -298,7 +309,12 @@ async function view() {
       output: usage.reduce((a, u) => a + Number(u.output), 0),
       share: ceiling > 0 ? Math.min(spent / ceiling, 1) : null,
     },
-    balances: { promisedCostUsd: promised, leftUnderCeilingUsd: left, over: left !== null && promised > left },
+    caps: { totalUsd: capsTotal, uncapped },
     orgs: rows,
+    requests: requests.map((r) => ({
+      id: Number(r.id), orgId: r.org_id, orgName: r.org_name || '', username: r.username || '', phone: r.phone || '',
+      amountUsd: r.amount_usd === null ? null : Number(r.amount_usd), note: r.note || '', status: r.status,
+      at: r.created_at, handledAt: r.handled_at || null, handledBy: r.handled_by || null,
+    })),
   };
 }

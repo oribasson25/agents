@@ -1,26 +1,35 @@
 /**
- * The model gateway: every call to a model goes through here, on the
- * platform's one OpenRouter key. The key never leaves the server, and no
- * organization holds a key of its own.
+ * The model gateway: every call to a model goes through here.
+ *
+ * Where it goes depends on the organization's model source (api/_settings.js):
+ *
+ *   'platform'   the platform's one OpenRouter key, which never leaves the
+ *                server, on any OpenRouter model, once the platform admin has
+ *                turned the platform's tokens on for the organization
+ *   'anthropic'  the organization's own key (org_model_keys, sealed), through
+ *   'openai'     api/_providers.js; free on 8legs
+ *   null         nowhere: the call is refused (NOT_SET_UP)
  *
  * Callers send the chat-completions shape (OpenRouter's, which is OpenAI's)
- * and get OpenRouter's answer back unchanged. The model is always the one the
- * platform admin chose for the caller's organization, whatever the request
- * asked for.
+ * and get that shape back, whichever provider answered.
  *
- * Money, before each call: what the call can cost at most is HELD, in one
- * statement, against everything that may refuse it — the platform's monthly
- * ceiling, the share of it one organization's strangers may use, the
- * organization's balance, and the monthly limits its admin set on the item
- * and on the member. Any one refuses the call, with a message, and nothing is
- * sent. Holding (rather than only checking) is what stops fifty calls sent at
- * once from all seeing the same balance and all going through.
+ * Money, before each call on the platform's tokens: what the call can cost at
+ * most is HELD, in one statement, against everything that may refuse it — the
+ * platform's monthly ceiling, the share of it one organization's strangers may
+ * use, the monthly cap the platform admin gave the organization, and the
+ * monthly limits its admin set on the item and on the member. Any one refuses
+ * the call, with a message, and nothing is sent. Holding (rather than only
+ * checking) is what stops fifty calls sent at once from all going through.
+ * On an organization's own key only its admin's limits apply: the money is
+ * its own.
  *
  * After the call, the hold is settled to what the call really cost: the
- * llm_usage row is written, the organization charged (OpenRouter's cost plus
- * its markup), and the monthly counters (llm_month_spend) moved on, all in
- * one statement. A call that failed gives its hold back, and is still counted
- * when OpenRouter says it cost something.
+ * llm_usage row is written and the monthly counters (llm_month_spend) moved
+ * on, in one statement. On the platform's tokens the organization is charged
+ * OpenRouter's cost plus its markup, and the platform admin bills it from the
+ * report; on an own key the cost is the provider's list price, an estimate
+ * for the organization's own limits, and nobody is charged. A call that failed
+ * gives its hold back, and is still counted when it cost something.
  *
  * Where it cannot tell, it refuses: a database that cannot be read means no
  * call is made (money fails closed), except while migration 037 has not run
@@ -29,6 +38,7 @@
 import { sql } from './_db.js';
 import { seal, unseal } from './_connections.js';
 import { logError } from './_errorLog.js';
+import { providerChat, providerModels, catalogIdOf } from './_providers.js';
 
 /* Overridable for local testing against a stand-in server; never set in production. */
 export const OPENROUTER_BASE = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
@@ -280,48 +290,106 @@ export async function monthSpendUsd({ fresh = false } = {}) {
 
 export const BUDGET_MESSAGE = 'The platform\'s model budget for this month is used up. It starts again on the 1st.';
 export const ORG_PUBLIC_CAP_MESSAGE = 'This organization\'s chatbots reached their share of the platform\'s model budget for this month.';
-export const ORG_BALANCE_MESSAGE = 'Your organization\'s model balance is used up. Ask the platform admin to top it up.';
+export const ORG_CAP_MESSAGE = 'Your organization reached its monthly limit on 8Legs tokens. It starts again on the 1st, or ask 8Legs to raise it.';
+export const NOT_SET_UP_MESSAGE = 'Your organization has not set up AI models yet. Its admin can do it in Settings › Models.';
+export const PLATFORM_OFF_MESSAGE = 'Your organization\'s 8Legs tokens are not active. Its admin can buy tokens, or connect its own Claude or OpenAI key, in Settings › Models.';
 export const ITEM_LIMIT_MESSAGE = 'This reached its monthly model limit. It starts again on the 1st, or when the organization\'s admin raises it.';
 export const MEMBER_LIMIT_MESSAGE = 'You reached your monthly model limit. Ask your organization\'s admin to raise it.';
 export const BILLING_UNAVAILABLE_MESSAGE = 'The model budget cannot be checked right now. Try again in a moment.';
 
-/* ─────────────────── the organization's balance ─────────────────── */
+/* ─────────────────── where an organization's calls go ─────────────────── */
 
 /** The organization a call is charged to: the one named, or the person's. */
 async function orgFor(cfg, meta = {}) {
   return meta.orgId || (cfg && cfg.orgId) || (await orgOf(meta.userId || meta.ownerId).catch(() => null)) || null;
 }
 
-/** What the organization has left in USD, or null when it has no limit of its own. */
-export async function orgBalanceUsd(orgId) {
-  if (!orgId) return null;
+const routeCache = new Map();   // org id -> { at, route }
+const ROUTE_TTL_MS = 30_000;
+
+/**
+ * Where one organization's calls go: `{ source, platformEnabled, provider,
+ * key, defaultModel }`. A call that belongs to no organization runs on the
+ * platform's tokens (only the platform's own ceiling applies).
+ */
+export async function orgRoute(orgId) {
+  if (!orgId) return { source: 'platform', platformEnabled: true, provider: null, key: '', defaultModel: '' };
+  const hit = routeCache.get(orgId);
+  if (hit && Date.now() - hit.at < ROUTE_TTL_MS) return hit.route;
+  let row;
   try {
-    const [row] = await sql`select balance_usd from org_billing where org_id = ${orgId}`;
-    return row && row.balance_usd !== null && row.balance_usd !== undefined ? Number(row.balance_usd) : null;
+    [row] = await sql`
+      select b.model_source, coalesce(b.platform_enabled, false) as platform_enabled,
+             k.provider, k.api_key, k.default_model
+      from organizations o
+      left join org_billing b    on b.org_id = o.id
+      left join org_model_keys k on k.org_id = o.id
+      where o.id = ${orgId}
+    `;
   } catch (err) {
-    console.warn('[llm] could not read an organization\'s balance:', err.message);
-    return null;
+    console.error('[llm] could not read where an organization\'s calls go:', err.message);
+    throw fail(BILLING_UNAVAILABLE_MESSAGE, 'BILLING_UNAVAILABLE', 503);
   }
+  let key = '';
+  if (row && row.api_key) {
+    try { key = String(unseal(row.api_key) || ''); } catch (err) {
+      console.warn('[llm] an organization\'s model key cannot be read:', err.message);
+    }
+  }
+  const route = {
+    source: (row && row.model_source) || null,
+    platformEnabled: !!(row && row.platform_enabled),
+    provider: (row && row.provider) || null,
+    key,
+    defaultModel: (row && row.default_model) || '',
+  };
+  routeCache.set(orgId, { at: Date.now(), route });
+  return route;
 }
 
-/*
- * Adds to an organization's balance and writes it down, in one statement.
- * An organization with no limit yet starts from zero, so its first top-up is
- * its balance.
+/** Forgets what this instance read about an organization's route, after its admin changes it. */
+export function forgetOrgRoute(orgId) {
+  if (orgId) routeCache.delete(orgId); else routeCache.clear();
+  if (orgId) modelListCache.delete(orgId); else modelListCache.clear();
+}
+
+/**
+ * Stores an organization's own key (sealed) and the model it runs on by
+ * default. `key` empty keeps the stored one (to change only the model).
  */
-export async function topUpOrg(orgId, amount, note, userId) {
-  const [row] = await sql`
-    with b as (
-      insert into org_billing (org_id, balance_usd, updated_at) values (${orgId}, ${amount}, now())
+export async function saveOrgKey(orgId, { provider, key, defaultModel }, userId) {
+  const k = String(key || '').trim();
+  if (k) {
+    await sql`
+      insert into org_model_keys (org_id, provider, api_key, key_hint, default_model, checked_at, updated_by, updated_at)
+      values (${orgId}, ${provider}, ${seal(k)}, ${k.slice(-4)}, ${String(defaultModel || '')}, now(), ${userId || null}, now())
       on conflict (org_id) do update
-        set balance_usd = coalesce(org_billing.balance_usd, 0) + excluded.balance_usd, updated_at = now()
-      returning balance_usd
-    )
-    insert into org_topups (org_id, amount_usd, balance_after, note, by_user)
-    select ${orgId}, ${amount}, balance_usd, ${note || ''}, ${userId || null} from b
-    returning balance_after
-  `;
-  return row ? Number(row.balance_after) : null;
+        set provider = excluded.provider, api_key = excluded.api_key, key_hint = excluded.key_hint,
+            default_model = excluded.default_model, checked_at = now(), updated_by = excluded.updated_by, updated_at = now()
+    `;
+  } else {
+    await sql`
+      update org_model_keys set default_model = ${String(defaultModel || '')}, updated_by = ${userId || null}, updated_at = now()
+      where org_id = ${orgId}
+    `;
+  }
+  forgetOrgRoute(orgId);
+}
+
+const modelListCache = new Map();   // org id -> { at, ids: Set }
+const MODEL_LIST_TTL_MS = 10 * 60_000;
+
+/* The model ids an organization's own key reaches, or null when they cannot be read right now. */
+async function ownModelIds(orgId, route, fetchImpl) {
+  const hit = modelListCache.get(orgId);
+  if (hit && Date.now() - hit.at < MODEL_LIST_TTL_MS) return hit.ids;
+  try {
+    const ids = new Set((await providerModels({ provider: route.provider, key: route.key, fetchImpl })).map((m) => m.id));
+    modelListCache.set(orgId, { at: Date.now(), ids });
+    return ids;
+  } catch {
+    return null;
+  }
 }
 
 /* ─────────────────── holding ─────────────────── */
@@ -329,15 +397,24 @@ export async function topUpOrg(orgId, amount, note, userId) {
 const SCOPE_REFUSALS = {
   platform: () => fail(BUDGET_MESSAGE, 'BUDGET', 402),
   'org-public': () => fail(ORG_PUBLIC_CAP_MESSAGE, 'ORG_PUBLIC_CAP', 402),
+  org: () => fail(ORG_CAP_MESSAGE, 'ORG_CAP', 402),
   item: () => fail(ITEM_LIMIT_MESSAGE, 'ITEM_LIMIT', 402),
   member: () => fail(MEMBER_LIMIT_MESSAGE, 'MEMBER_LIMIT', 402),
 };
-const SCOPE_ORDER = ['platform', 'org-public', 'item', 'member'];
+const SCOPE_ORDER = ['platform', 'org-public', 'org', 'item', 'member'];
 
-/* The counters a call moves, and whether each counts what the organization is charged (or OpenRouter's cost). */
-function scopesFor(orgId, meta) {
-  const out = [{ scope: 'platform', key: '', charged: false }];
-  if (orgId && meta.public) out.push({ scope: 'org-public', key: String(orgId), charged: false });
+/*
+ * The counters a call moves, and whether each counts what the organization is
+ * charged (or OpenRouter's cost). A call on an organization's own key moves
+ * only its own limits, by what the provider charges.
+ */
+function scopesFor(orgId, meta, own = false) {
+  const out = [];
+  if (!own) {
+    out.push({ scope: 'platform', key: '', charged: false });
+    if (orgId && meta.public) out.push({ scope: 'org-public', key: String(orgId), charged: false });
+    if (orgId) out.push({ scope: 'org', key: String(orgId), charged: true });
+  }
   if (orgId && meta.itemType && meta.itemId) out.push({ scope: 'item', key: `${orgId}:${meta.itemType}:${meta.itemId}`, charged: true });
   if (orgId && meta.userId) out.push({ scope: 'member', key: `${orgId}:${meta.userId}`, charged: true });
   return out;
@@ -353,17 +430,19 @@ const asList = (v) => {
  * Holds what a call can cost against everything that may refuse it, in one
  * statement, and returns the hold (for settle / release). Throws the refusal.
  */
-async function reserve({ p, orgId, meta, est }) {
-  if (!(p.ceiling > 0)) throw SCOPE_REFUSALS.platform();
+async function reserve({ p, orgId, meta, est, own = false }) {
+  if (!own && !(p.ceiling > 0)) throw SCOPE_REFUSALS.platform();
   const month = monthKey();
-  if (!countersReady()) return legacyGate({ p, orgId, meta, month });
+  if (!countersReady()) return legacyGate({ p, orgId, meta, month, own });
 
   const itemType = meta.itemType ? String(meta.itemType) : null;
   const itemId = meta.itemId ? String(meta.itemId) : null;
   const userId = meta.userId ? String(meta.userId) : null;
   const itemKey = orgId && itemType && itemId ? `${orgId}:${itemType}:${itemId}` : null;
   const memberKey = orgId && userId ? `${orgId}:${userId}` : null;
-  const publicKey = orgId && meta.public ? String(orgId) : null;
+  const publicKey = !own && orgId && meta.public ? String(orgId) : null;
+  const orgKey = !own && orgId ? String(orgId) : null;
+  const platformKeyOf = own ? null : '';
   const publicDefault = p.publicPct > 0 && p.publicPct < 100 ? round6(p.ceiling * p.publicPct / 100) : null;
 
   let row;
@@ -371,9 +450,11 @@ async function reserve({ p, orgId, meta, est }) {
     [row] = await sql`
       with want as (
         select * from (values
-          ('platform'::text, ''::text, ${p.ceiling}::numeric, false),
+          ('platform'::text, ${platformKeyOf}::text, ${p.ceiling}::numeric, false),
           ('org-public', ${publicKey}::text,
              coalesce((select public_monthly_cap_usd from org_billing where org_id = ${orgId}), ${publicDefault}::numeric), false),
+          ('org', ${orgKey}::text,
+             (select monthly_cap_usd from org_billing where org_id = ${orgId}), true),
           ('item', ${itemKey}::text,
              (select monthly_usd from usage_limits where org_id = ${orgId} and kind = ${itemType} and target_id = ${itemId}), true),
           ('member', ${memberKey}::text,
@@ -382,7 +463,7 @@ async function reserve({ p, orgId, meta, est }) {
         where v.key is not null and v.cap is not null
       ), priced as (
         select scope, key, cap,
-               round(${est}::numeric * (case when charged
+               round(${est}::numeric * (case when charged and not ${own}::boolean
                  then 1 + coalesce((select markup_pct from org_billing where org_id = ${orgId}), 0) / 100 else 1 end), 6) as amt
         from want
       ), held as (
@@ -394,23 +475,15 @@ async function reserve({ p, orgId, meta, est }) {
               cap_usd  = excluded.cap_usd
           where s.spent_usd + (case when s.held_at < now() - interval '10 minutes' then 0 else s.held_usd end) < excluded.cap_usd
         returning s.scope
-      ), bal as (
-        update org_billing
-           set last_hold_usd = least(round(${est}::numeric * (1 + markup_pct / 100), 6), balance_usd),
-               balance_usd   = balance_usd - least(round(${est}::numeric * (1 + markup_pct / 100), 6), balance_usd)
-         where org_id = ${orgId} and balance_usd > 0
-        returning last_hold_usd
       )
-      select (select balance_usd from org_billing where org_id = ${orgId}) as balance,
-             (select last_hold_usd from bal) as balance_hold,
-             coalesce((select json_agg(json_build_object('scope', scope, 'key', key, 'amt', amt)) from priced), '[]'::json) as wanted,
+      select coalesce((select json_agg(json_build_object('scope', scope, 'key', key, 'amt', amt)) from priced), '[]'::json) as wanted,
              coalesce((select json_agg(scope) from held), '[]'::json) as held
     `;
   } catch (err) {
     if (isMissingSchema(err)) {
       countersMissingAt = Date.now();
       console.warn('[llm] the spend counters are not there yet (migration 037); using the older checks');
-      return legacyGate({ p, orgId, meta, month });
+      return legacyGate({ p, orgId, meta, month, own });
     }
     console.error('[llm] could not hold the cost of a call:', err.message);
     throw fail(BILLING_UNAVAILABLE_MESSAGE, 'BILLING_UNAVAILABLE', 503);
@@ -419,25 +492,18 @@ async function reserve({ p, orgId, meta, est }) {
   const wanted = asList(row && row.wanted).map((w) => ({ scope: w.scope, key: w.key, amt: Number(w.amt) || 0 }));
   const heldScopes = new Set(asList(row && row.held));
   const hold = {
-    month, orgId,
+    month, orgId, own,
     scopes: wanted.filter((w) => heldScopes.has(w.scope)),
-    balanceHold: row && row.balance_hold != null ? Number(row.balance_hold) || 0 : 0,
   };
   const refusedScope = SCOPE_ORDER.find((sc) => wanted.some((w) => w.scope === sc) && !heldScopes.has(sc));
-  const balance = row && row.balance !== null && row.balance !== undefined ? Number(row.balance) : null;
-  /* `balance` is the statement's starting snapshot, so under a race it can
-     still read positive after another call took the last of it; the `bal`
-     update re-checks after the row lock. An organization that has a balance
-     and got no hold is out of money, whatever the snapshot says. */
-  const balanceHeld = !!row && row.balance_hold !== null && row.balance_hold !== undefined;
-  let refusal = null;
-  if (refusedScope === 'platform' || refusedScope === 'org-public') refusal = SCOPE_REFUSALS[refusedScope]();
-  else if (balance !== null && !balanceHeld) refusal = fail(ORG_BALANCE_MESSAGE, 'ORG_BALANCE', 402);
-  else if (refusedScope) refusal = SCOPE_REFUSALS[refusedScope]();
+  const refusal = refusedScope ? SCOPE_REFUSALS[refusedScope]() : null;
   if (refusal) {
     await release(hold);
     if (refusal.code === 'ORG_PUBLIC_CAP') {
       await logError({ source: 'billing', message: `An organization's public chatbots reached their share of the platform's monthly budget`, context: { org: orgId, from: meta.source || null } });
+    }
+    if (refusal.code === 'ORG_CAP') {
+      await logError({ source: 'billing', message: 'An organization reached its monthly cap on the platform\'s tokens', context: { org: orgId, from: meta.source || null } });
     }
     throw refusal;
   }
@@ -448,17 +514,12 @@ async function reserve({ p, orgId, meta, est }) {
 async function release(hold) {
   if (!hold || hold.legacy) return;
   const scopes = hold.scopes || [];
-  if (!scopes.length && !(hold.balanceHold > 0)) return;
+  if (!scopes.length) return;
   try {
     await sql`
-      with c as (
-        update llm_month_spend s set held_usd = greatest(s.held_usd - r.amt, 0)
-        from unnest(${scopes.map((x) => x.scope)}::text[], ${scopes.map((x) => x.key)}::text[], ${scopes.map((x) => x.amt)}::numeric[]) as r(scope, key, amt)
-        where s.scope = r.scope and s.key = r.key and s.month = ${hold.month}::date
-        returning 1
-      )
-      update org_billing set balance_usd = balance_usd + ${hold.balanceHold || 0}::numeric
-      where org_id = ${hold.orgId} and ${hold.balanceHold || 0}::numeric > 0 and balance_usd is not null
+      update llm_month_spend s set held_usd = greatest(s.held_usd - r.amt, 0)
+      from unnest(${scopes.map((x) => x.scope)}::text[], ${scopes.map((x) => x.key)}::text[], ${scopes.map((x) => x.amt)}::numeric[]) as r(scope, key, amt)
+      where s.scope = r.scope and s.key = r.key and s.month = ${hold.month}::date
     `;
   } catch (err) {
     console.warn('[llm] could not give a hold back:', err.message);
@@ -467,10 +528,10 @@ async function release(hold) {
 
 /*
  * Before migration 037: the platform's spend against the ceiling, then the
- * balance and the limits as sums. Nothing is held.
+ * organization's cap and the limits as sums. Nothing is held.
  */
-async function legacyGate({ p, orgId, meta, month }) {
-  if ((await monthSpendUsd()) >= p.ceiling) throw fail(BUDGET_MESSAGE, 'BUDGET', 402);
+async function legacyGate({ p, orgId, meta, month, own = false }) {
+  if (!own && (await monthSpendUsd()) >= p.ceiling) throw fail(BUDGET_MESSAGE, 'BUDGET', 402);
   if (orgId) {
     const itemType = meta.itemType ? String(meta.itemType) : null;
     const itemId = meta.itemId ? String(meta.itemId) : null;
@@ -478,39 +539,43 @@ async function legacyGate({ p, orgId, meta, month }) {
     let row;
     try {
       [row] = await sql`
-        select (select balance_usd from org_billing where org_id = ${orgId}) as balance,
+        select (select monthly_cap_usd from org_billing where org_id = ${orgId}) as org_cap,
                (select monthly_usd from usage_limits where org_id = ${orgId} and kind = ${itemType} and target_id = ${itemId}) as item_limit,
                (select monthly_usd from usage_limits where org_id = ${orgId} and kind = 'member' and target_id = ${userId}) as member_limit
       `;
     } catch (err) {
-      console.error('[llm] could not read the organization\'s balance and limits:', err.message);
+      console.error('[llm] could not read the organization\'s limits:', err.message);
       throw fail(BILLING_UNAVAILABLE_MESSAGE, 'BILLING_UNAVAILABLE', 503);
     }
     if (row) {
-      if (row.balance !== null && row.balance !== undefined && Number(row.balance) <= 0) throw fail(ORG_BALANCE_MESSAGE, 'ORG_BALANCE', 402);
-      const itemLimit = row.item_limit === null || row.item_limit === undefined ? null : Number(row.item_limit);
-      const memberLimit = row.member_limit === null || row.member_limit === undefined ? null : Number(row.member_limit);
-      if (itemLimit !== null || memberLimit !== null) {
+      const num = (v) => (v === null || v === undefined ? null : Number(v));
+      const orgCap = own ? null : num(row.org_cap);
+      const itemLimit = num(row.item_limit);
+      const memberLimit = num(row.member_limit);
+      if (orgCap !== null || itemLimit !== null || memberLimit !== null) {
         const [used] = await sql`
-          select coalesce(sum(charged_usd) filter (where item_type = ${itemType} and item_id = ${itemId}), 0) as item,
-                 coalesce(sum(charged_usd) filter (where user_id = ${userId}), 0) as member
+          select coalesce(sum(charged_usd), 0) as org,
+                 coalesce(sum(coalesce(charged_usd, cost_usd)) filter (where item_type = ${itemType} and item_id = ${itemId}), 0) as item,
+                 coalesce(sum(coalesce(charged_usd, cost_usd)) filter (where user_id = ${userId}), 0) as member
           from llm_usage where org_id = ${orgId} and at >= ${monthStart()}
         `;
+        if (orgCap !== null && Number(used.org) >= orgCap) throw fail(ORG_CAP_MESSAGE, 'ORG_CAP', 402);
         if (itemLimit !== null && Number(used.item) >= itemLimit) throw fail(ITEM_LIMIT_MESSAGE, 'ITEM_LIMIT', 402);
         if (memberLimit !== null && Number(used.member) >= memberLimit) throw fail(MEMBER_LIMIT_MESSAGE, 'MEMBER_LIMIT', 402);
       }
     }
   }
-  return { legacy: true, month, orgId, scopes: [], balanceHold: 0 };
+  return { legacy: true, month, orgId, own, scopes: [] };
 }
 
 /**
  * Whether an error means a stranger should get the stop message: the platform
- * or the organization is out of money, the organization's public share is
- * used up, or the item reached its monthly limit. (A member's own limit only
- * ever stops calls that member set off.)
+ * reached its ceiling, the organization reached its cap or its public share,
+ * the item reached its monthly limit, or the organization has no model to run
+ * on. (A member's own limit only ever stops calls that member set off.)
  */
-export const isStopped = (err) => !!err && (err.code === 'BUDGET' || err.code === 'ORG_BALANCE' || err.code === 'ITEM_LIMIT' || err.code === 'ORG_PUBLIC_CAP');
+export const STOP_CODES = ['BUDGET', 'ORG_CAP', 'ITEM_LIMIT', 'ORG_PUBLIC_CAP', 'NOT_SET_UP', 'PLATFORM_OFF'];
+export const isStopped = (err) => !!err && STOP_CODES.includes(err.code);
 
 export const STOP_MESSAGE_DEFAULT = {
   he: 'השירות לא זמין כרגע. נסו שוב מאוחר יותר.',
@@ -532,14 +597,16 @@ export async function stopMessage(theirText) {
 /* ─────────────────── sending ─────────────────── */
 
 /**
- * Sends one chat-completions request on the platform's key and returns
- * `{ ok, status, data }` — `data` is OpenRouter's JSON (an error body when not
- * ok). Throws only when the call cannot be made at all; `err.code` is
- * NO_MODEL, NO_PLATFORM_KEY, BUDGET (the platform's ceiling), ORG_PUBLIC_CAP
- * (the organization's strangers used their share of it), ORG_BALANCE (the
- * organization's balance is used up), ITEM_LIMIT or MEMBER_LIMIT (a monthly
- * limit its admin set) or BILLING_UNAVAILABLE, and `err.status` says how to
- * answer it.
+ * Sends one chat-completions request where the organization's calls go and
+ * returns `{ ok, status, data }` — `data` is a chat-completions body (an error
+ * body when not ok). Throws only when the call cannot be made at all;
+ * `err.code` is NOT_SET_UP (the organization has not chosen where its models
+ * come from), PLATFORM_OFF (it chose the platform's tokens and they are not
+ * turned on), NO_MODEL, NO_PLATFORM_KEY, BUDGET (the platform's ceiling),
+ * ORG_PUBLIC_CAP (the organization's strangers used their share of it),
+ * ORG_CAP (the organization's monthly cap on the platform's tokens),
+ * ITEM_LIMIT or MEMBER_LIMIT (a monthly limit its admin set) or
+ * BILLING_UNAVAILABLE, and `err.status` says how to answer it.
  *
  * @param {object} p
  * @param {object} p.cfg      what resolveApiConfig returns: { model, ready, orgId }
@@ -548,15 +615,24 @@ export async function stopMessage(theirText) {
  *                            llm_usage; `public` marks a call a stranger set off (widget, app, WhatsApp)
  */
 export async function llmFetch({ cfg, body, meta = {}, fetchImpl = fetch }) {
+  const orgId = await orgFor(cfg, meta);
+  const route = await orgRoute(orgId);
+  if (!route.source) throw fail(NOT_SET_UP_MESSAGE, 'NOT_SET_UP', 402);
+  if (route.source === 'anthropic' || route.source === 'openai') return ownKeyFetch({ route, orgId, cfg, body, meta, fetchImpl });
+  if (!route.platformEnabled) throw fail(PLATFORM_OFF_MESSAGE, 'PLATFORM_OFF', 402);
+
   const p = await platform();
   if (!p.key) throw fail('The platform has no OpenRouter key yet.', 'NO_PLATFORM_KEY', 503);
-  if (!cfg || !cfg.model) throw fail('The platform has not chosen a model for this organization yet.', 'NO_MODEL', 400);
-  const orgId = await orgFor(cfg, meta);
+  /* A config read before the organization moved to the platform names another provider's model. */
+  const model = cfg && cfg.model && cfg.provider === 'openrouter' ? cfg.model : '';
+  if (!model) throw fail('The platform has not chosen a model for this organization yet.', 'NO_MODEL', 400);
 
   /* Never streamed: an answer that is not one JSON body cannot be counted. */
-  const request = { ...body, model: cfg.model, stream: false, usage: { include: true } };
+  const request = { ...body, model, stream: false, usage: { include: true } };
   delete request.stream_options;
-  const hold = await reserve({ p, orgId, meta, est: estimateCostUsd(cfg.model, request) });
+  /* Any OpenRouter model may be named; one OpenRouter does not list runs on the default. */
+  if (catalogCache && !catalogCache.models.some((m) => m.id === model) && cfg.defaultModel && cfg.defaultModel !== model) request.model = cfg.defaultModel;
+  const hold = await reserve({ p, orgId, meta, est: estimateCostUsd(request.model, request) });
 
   let r;
   let text;
@@ -599,6 +675,46 @@ export async function llmFetch({ cfg, body, meta = {}, fetchImpl = fetch }) {
     data = { error: { message: `The platform's model account was refused: ${said}`, code: 'PROVIDER_REFUSED', upstream: data && data.error } };
   }
   return { ok: false, status, data };
+}
+
+/*
+ * One call on the organization's own key. Only its admin's limits on the item
+ * and the member apply, counted at the provider's list price.
+ */
+async function ownKeyFetch({ route, orgId, cfg, body, meta, fetchImpl }) {
+  if (route.provider !== route.source || !route.key) throw fail(NOT_SET_UP_MESSAGE, 'NOT_SET_UP', 402);
+  let model = cfg && cfg.model && cfg.provider === route.source ? cfg.model : route.defaultModel;
+  if (!model) throw fail(NOT_SET_UP_MESSAGE, 'NOT_SET_UP', 402);
+  if (model !== route.defaultModel && route.defaultModel) {
+    const ids = await ownModelIds(orgId, route, fetchImpl);
+    if (ids && !ids.has(model)) model = route.defaultModel;
+  }
+  const request = { ...body, model, stream: false };
+  const priceId = catalogIdOf(route.provider, model);
+  const hold = await reserve({ p: { ceiling: 0, publicPct: 0 }, orgId, meta, est: estimateCostUsd(priceId, request), own: true });
+
+  let result;
+  try {
+    result = await providerChat({ provider: route.provider, key: route.key, body: request, fetchImpl });
+  } catch (err) {
+    await release(hold);
+    throw err;
+  }
+  const usage = result.data && result.data.usage;
+  if (result.ok || (usage && (usage.prompt_tokens || usage.completion_tokens))) {
+    await recordCall({ orgId, meta, model: (result.data && result.data.model) || model, priceId, usage: usage || {}, hold, via: route.provider, fetchImpl });
+  } else {
+    await release(hold);
+  }
+  if (!result.ok) {
+    const said = (result.data && result.data.error && result.data.error.message) || `HTTP ${result.status}`;
+    await logError({
+      source: route.provider,
+      message: String(said).slice(0, 600),
+      context: { model, from: meta.source || null, org: orgId, status: result.status },
+    });
+  }
+  return result;
 }
 
 /** The text of a chat-completions answer. */
@@ -676,16 +792,21 @@ async function costOf(u, model, fetchImpl) {
 }
 
 /*
- * One statement settles a call: it writes the llm_usage row, takes what the
- * call is charged from the organization's balance (giving back what was held
- * for it), and moves the month's counters on (releasing their holds).
- * charged = OpenRouter's cost × (1 + markup / 100); an organization with no
- * balance (null) is charged on paper only.
+ * One statement settles a call: it writes the llm_usage row and moves the
+ * month's counters on (releasing their holds).
+ *
+ * On the platform's tokens the organization is charged OpenRouter's cost ×
+ * (1 + markup / 100). On its own key nothing is charged (charged_usd null),
+ * `via` names the provider, and the cost is the provider's list price
+ * (`priceId`, the model's id in OpenRouter's catalog), which the item's and
+ * the member's limits count.
  */
-async function recordCall({ orgId, meta, model, usage, hold, fetchImpl = fetch }) {
+async function recordCall({ orgId, meta, model, usage, hold, via = 'openrouter', priceId = null, fetchImpl = fetch }) {
   try {
+    const own = via !== 'openrouter';
     const u = chatUsage(usage);
-    const cost = await costOf(u, model, fetchImpl);
+    if (own) u.cost = null;   // a provider's own figure, if any, is not OpenRouter's
+    const cost = await costOf(u, priceId || model, fetchImpl);
     const source = String(meta.source || 'other').slice(0, 40);
     const itemType = meta.itemType ? String(meta.itemType).slice(0, 20) : null;
     const itemId = meta.itemId ? String(meta.itemId).slice(0, 80) : null;
@@ -696,54 +817,47 @@ async function recordCall({ orgId, meta, model, usage, hold, fetchImpl = fetch }
         with pct as (
           select coalesce((select markup_pct from org_billing where org_id = ${orgId}), 0) as markup
         ), charge as (
-          select (${cost}::numeric * (1 + markup / 100)) as usd from pct
-        ), taken as (
-          update org_billing set balance_usd = balance_usd - (select usd from charge)
-          where org_id = ${orgId} and balance_usd is not null and (select usd from charge) is not null
+          select (case when ${own}::boolean then null else ${cost}::numeric * (1 + markup / 100) end) as usd from pct
         )
         insert into llm_usage (org_id, user_id, via, source, item_type, item_id, model,
                                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, charged_usd)
-        values (${orgId || null}, ${meta.userId || null}, 'openrouter', ${source}, ${itemType}, ${itemId},
+        values (${orgId || null}, ${meta.userId || null}, ${via}, ${source}, ${itemType}, ${itemId},
                 ${modelName}, ${u.input}, ${u.output}, ${u.read}, ${u.write}, ${cost},
                 (select usd from charge))
       `;
     } else {
       const heldOf = new Map((hold.scopes || []).map((x) => [x.scope, x.amt]));
-      const scopes = scopesFor(orgId, { ...meta, itemType, itemId });
+      const scopes = scopesFor(orgId, { ...meta, itemType, itemId }, own);
       await sql`
         with pct as (
           select coalesce((select markup_pct from org_billing where org_id = ${orgId}), 0) as markup
         ), charge as (
-          select (${cost}::numeric * (1 + markup / 100)) as usd from pct
-        ), taken as (
-          update org_billing set balance_usd = balance_usd + ${hold.balanceHold || 0}::numeric - coalesce((select usd from charge), 0)
-          where org_id = ${orgId} and balance_usd is not null
-            and ((select usd from charge) is not null or ${hold.balanceHold || 0}::numeric > 0)
+          select (case when ${own}::boolean then null else ${cost}::numeric * (1 + markup / 100) end) as usd from pct
         ), r as (
           select * from unnest(${scopes.map((x) => x.scope)}::text[], ${scopes.map((x) => x.key)}::text[],
                                ${scopes.map((x) => x.charged)}::boolean[], ${scopes.map((x) => heldOf.get(x.scope) || 0)}::numeric[])
                    as r(scope, key, charged, hold)
         ), settled as (
           update llm_month_spend s
-             set spent_usd = s.spent_usd + coalesce(case when r.charged then (select usd from charge) else ${cost}::numeric end, 0),
+             set spent_usd = s.spent_usd + coalesce(case when r.charged then (select usd from charge) end, ${cost}::numeric, 0),
                  held_usd  = greatest(s.held_usd - r.hold, 0)
             from r
            where r.hold > 0 and s.scope = r.scope and s.key = r.key and s.month = ${hold.month}::date
         ), counted as (
           insert into llm_month_spend as s (scope, key, month, spent_usd)
           select r.scope, r.key, ${hold.month}::date,
-                 coalesce(case when r.charged then (select usd from charge) else ${cost}::numeric end, 0)
+                 coalesce(case when r.charged then (select usd from charge) end, ${cost}::numeric, 0)
             from r where r.hold <= 0
           on conflict (scope, key, month) do update set spent_usd = s.spent_usd + excluded.spent_usd
         )
         insert into llm_usage (org_id, user_id, via, source, item_type, item_id, model,
                                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, charged_usd)
-        values (${orgId || null}, ${meta.userId || null}, 'openrouter', ${source}, ${itemType}, ${itemId},
+        values (${orgId || null}, ${meta.userId || null}, ${via}, ${source}, ${itemType}, ${itemId},
                 ${modelName}, ${u.input}, ${u.output}, ${u.read}, ${u.write}, ${cost},
                 (select usd from charge))
       `;
     }
-    if (spendCache && cost) spendCache.usd += cost;
+    if (!own && spendCache && cost) spendCache.usd += cost;
   } catch (err) {
     console.warn('[llm] could not record a call:', err.message);
     await release(hold);
@@ -754,14 +868,25 @@ async function recordCall({ orgId, meta, model, usage, hold, fetchImpl = fetch }
 
 /** Whether a config can reach a model right now. For the browser, which holds no key. */
 export async function pingConfig(cfg, { fetchImpl = fetch } = {}) {
+  let route;
+  try { route = await orgRoute(cfg && cfg.orgId); } catch { return { ok: false, why: BILLING_UNAVAILABLE_MESSAGE }; }
+  if (!route.source) return { ok: false, why: NOT_SET_UP_MESSAGE };
+  if (route.source === 'anthropic' || route.source === 'openai') {
+    if (route.provider !== route.source || !route.key) return { ok: false, why: NOT_SET_UP_MESSAGE };
+    try {
+      await providerModels({ provider: route.provider, key: route.key, fetchImpl });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, why: `${route.provider === 'anthropic' ? 'Anthropic' : 'OpenAI'} answered: ${err.message}` };
+    }
+  }
+  if (!route.platformEnabled) return { ok: false, why: PLATFORM_OFF_MESSAGE };
   if (!cfg || !cfg.model) return { ok: false, why: 'The platform has not chosen a model for this organization yet.' };
   const p = await platform();
   if (!(p.ceiling > 0)) return { ok: false, why: BUDGET_MESSAGE };
   let spent;
   try { spent = await monthSpendUsd(); } catch { return { ok: false, why: BILLING_UNAVAILABLE_MESSAGE }; }
   if (spent >= p.ceiling) return { ok: false, why: BUDGET_MESSAGE };
-  const balance = await orgBalanceUsd(cfg.orgId);
-  if (balance !== null && balance <= 0) return { ok: false, why: ORG_BALANCE_MESSAGE };
   const info = await describeOpenRouterKey(p.key, { fetchImpl });
   return info.ok ? { ok: true } : { ok: false, why: info.why };
 }

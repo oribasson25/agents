@@ -138,6 +138,7 @@ export function callsAgent(text, names) {
 /** A Claude API error in words an admin can act on. */
 /** A model call that failed, in words for the admin's activity log. (Named before models moved to OpenRouter.) */
 export function describeClaudeError(err) {
+  if (err?.code === 'NOT_SET_UP' || err?.code === 'PLATFORM_OFF') return err.message;
   if (err?.code === 'NO_MODEL') return 'The platform has not chosen a model for this account yet.';
   if (err?.code === 'NO_PLATFORM_KEY') return 'The platform has no model key set up yet.';
   if (err?.status === 429) return 'The model is rate limited; try again in a minute.';
