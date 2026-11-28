@@ -18231,6 +18231,38 @@ npm run migrate            # run it`}</Block>
     const HERO_INK = '#f2f3f7';
     const HERO_INK_DIM = 'rgba(242,243,247,0.66)';
 
+    /* Everything the platform does, for the welcome panel. Keep it to what the
+       app really does: these are claims to someone deciding to sign up. */
+    const loginFeatures = [
+      { key: 'assistant', icon: Icons.sparkle, title: L('Just say what you need', 'פשוט אומרים מה צריך'),
+        text: L('Describe it in your own words. The built-in assistant builds the chatbot, automation or app for you.',
+                'מתארים במילים שלכם. העוזר המובנה בונה בשבילכם את הצ\'אטבוט, האוטומציה או האפליקציה.') },
+      { key: 'chatbots', icon: Icons.agents, title: L('AI Chatbots', 'צ\'אטבוטים'),
+        text: L('Instructions, skills, tools and knowledge from your files and website. They answer on WhatsApp and on your website, around the clock.',
+                'הנחיות, כישורים, כלים וידע מהקבצים ומהאתר שלכם. עונים בוואטסאפ ובאתר, מסביב לשעון.') },
+      { key: 'automations', icon: Icons.automations, title: L('Automations', 'אוטומציות'),
+        text: L('A WhatsApp message, an email, a webhook, a set time or a new row starts them. Steps send messages, ask for approval, run code and let the AI decide.',
+                'הודעת וואטסאפ, מייל, webhook, שעה קבועה או שורה חדשה מפעילים אותן. השלבים שולחים הודעות, מבקשים אישור, מריצים קוד ונותנים ל-AI להחליט.') },
+      { key: 'apps', icon: Icons.apps, title: L('Apps', 'אפליקציות'),
+        text: L('Describe a screen, like a booking form, a dashboard or an order desk, and get a working web app with its own link.',
+                'מתארים מסך, טופס הזמנה, דשבורד או עמדת הזמנות, ומקבלים אפליקציית ווב עובדת עם קישור משלה.') },
+      { key: 'tables', icon: Icons.rows, title: L('Tables', 'טבלאות'),
+        text: L('Leads, orders, price lists. One place your chatbots, automations and apps all read and write.',
+                'לידים, הזמנות, מחירונים. מקום אחד שהצ\'אטבוטים, האוטומציות והאפליקציות קוראים וכותבים אליו.') },
+      { key: 'personal', icon: Icons.psa, title: L('Personal assistants', 'עוזרים אישיים'),
+        text: L('A private AI team for each person. It searches the web, works on a schedule, remembers, and sends email and WhatsApp once you approve.',
+                'צוות AI פרטי לכל אחד בארגון. מחפש ברשת, עובד לפי לוח זמנים, זוכר, ושולח מיילים והודעות וואטסאפ אחרי שאישרתם.') },
+      { key: 'channels', icon: Icons.connections, title: L('WhatsApp and email', 'וואטסאפ ומייל'),
+        text: L('Link a WhatsApp number, Gmail or Microsoft 365 in a few clicks. Every conversation, from every channel, is kept in one place.',
+                'מחברים מספר וואטסאפ, Gmail או Microsoft 365 בכמה קליקים. כל השיחות, מכל הערוצים, נשמרות במקום אחד.') },
+      { key: 'mcp', icon: Icons.terminal, title: L('Built-in MCP', 'MCP מובנה'),
+        text: L('Claude, ChatGPT, Cursor or Claude Code can build in 8Legs for you, working as you, with exactly your access.',
+                'Claude,‏ ChatGPT,‏ Cursor או Claude Code בונים ב-8Legs בשבילכם, בשמכם ועם ההרשאות שלכם בדיוק.') },
+      { key: 'models', icon: Icons.key, title: L('Your models, your team', 'המודלים והצוות שלכם'),
+        text: L('Claude, GPT and more, on your own key or on 8Legs tokens. Pick a model for each chatbot, app and step, and what each member can reach.',
+                'Claude,‏ GPT ועוד, עם מפתח משלכם או עם טוקנים של 8Legs. בוחרים מודל לכל צ\'אטבוט, אפליקציה ושלב, ומה כל משתמש יכול לראות.') },
+    ];
+
     const isMobile = useIsMobile();   // on a phone the form is the whole screen
     const submit = mode === 'login' ? handleLogin : handleRegister;
     const canSubmit = mode === 'login' ? !!(username && password) : !!(username.trim() && password && phone.trim());
@@ -18249,60 +18281,84 @@ npm run migrate            # run it`}</Block>
 
     return (
       <div style={{ display: 'flex', height: 'calc(100vh / var(--ui-zoom))', background: 'var(--bg-app)', overflow: 'hidden' }}>
-        {/* Left panel - branding */}
-        <div style={{ flex: 1, display: isMobile ? 'none' : 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #0b0d10 0%, #0f1320 100%)', borderRight: '1px solid var(--border)', position: 'relative', overflow: 'hidden' }}>
+        {/* Left panel: what 8Legs is, all of it. The form sits on the right,
+            so this is the one place a visitor sees everything the platform
+            does before they sign up. It scrolls on a short screen. */}
+        <div style={{ flex: 1, minWidth: 0, display: isMobile ? 'none' : 'block', background: 'linear-gradient(135deg, #0b0d10 0%, #0f1320 100%)', borderRight: '1px solid var(--border)', position: 'relative', overflow: 'hidden' }}>
           {/* Decorative glow */}
-          <div style={{ position: 'absolute', top: '30%', left: '50%', transform: 'translate(-50%,-50%)', width: 400, height: 400, borderRadius: '50%', background: 'radial-gradient(circle, rgba(239,159,39,0.08) 0%, transparent 70%)', pointerEvents: 'none' }} />
+          <div style={{ position: 'absolute', top: '22%', left: '50%', transform: 'translate(-50%,-50%)', width: 520, height: 520, borderRadius: '50%', background: 'radial-gradient(circle, rgba(239,159,39,0.08) 0%, transparent 70%)', pointerEvents: 'none' }} />
           {/* Watermark logo */}
           {/* The watermark is tuned for the light page; on this dark panel the
               same opacity reads as a second logo. */}
           <BgLogo size={420} wrapStyle={{ bottom: '-60px', left: '-60px', opacity: 0.35 }} />
-          <div style={{ position: 'relative', zIndex: 1, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-            <svg viewBox="200 20 280 230" width="220" height="90" role="img" xmlns="http://www.w3.org/2000/svg">
-              <ellipse cx="340" cy="108" rx="21" ry="29" fill="#EF9F27"/>
-              <ellipse cx="340" cy="72" rx="14" ry="14" fill="#EF9F27"/>
-              <circle cx="335" cy="70" r="3.5" fill="#854F0B"/>
-              <circle cx="345" cy="70" r="3.5" fill="#854F0B"/>
-              <path d="M345,136 C372,138 390,122 390,98 C390,72 374,56 379,38" fill="none" stroke="#EF9F27" strokeWidth="8" strokeLinecap="round"/>
-              <polygon points="375,40 382,24 389,40" fill="#D85A30"/>
-              <polyline points="319,95 293,80 278,72" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-              <polyline points="319,105 291,102 276,100" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-              <polyline points="319,115 291,119 276,124" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-              <polyline points="319,125 293,136 281,146" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-              <polyline points="361,95 387,80 402,72" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-              <polyline points="361,105 389,102 404,100" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-              <polyline points="361,115 389,119 404,124" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-              <polyline points="361,125 387,136 399,146" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-              <path d="M328,62 L313,48" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round"/>
-              <path d="M313,48 L304,40" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
-              <path d="M313,48 L309,57" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
-              <path d="M352,62 L367,48" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round"/>
-              <path d="M367,48 L376,40" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
-              <path d="M367,48 L371,57" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
-              <text x="340" y="210" textAnchor="middle" fontFamily="'Plus Jakarta Sans','Segoe UI',sans-serif" fontSize="52" fontWeight="700">
-                <tspan fill={HERO_INK}>8Legs</tspan><tspan fill="#EF9F27">.ai</tspan>
-              </text>
-            </svg>
-            <div style={{ marginTop: 28 }}>
-              <div style={{ fontSize: 20, fontWeight: 800, color: HERO_INK, letterSpacing: '-0.02em', marginBottom: 10 }}>Your AI Chatbots. Your Rules.</div>
-              <div style={{ fontSize: 14, color: HERO_INK_DIM, maxWidth: 280, lineHeight: 1.7 }}>Build, configure and deploy AI Chatbots in minutes — no code required.</div>
+          <div data-login-showcase style={{ position: 'relative', zIndex: 1, height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '40px 56px 18px' }}>
+            {/* margin:auto centres the content when it fits and lets it
+                scroll from the top when it doesn't. */}
+            <div style={{ margin: 'auto 0', width: '100%', maxWidth: 1000, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+              <svg viewBox="200 20 280 230" width="180" height="74" role="img" aria-label="8Legs.ai" xmlns="http://www.w3.org/2000/svg">
+                <ellipse cx="340" cy="108" rx="21" ry="29" fill="#EF9F27"/>
+                <ellipse cx="340" cy="72" rx="14" ry="14" fill="#EF9F27"/>
+                <circle cx="335" cy="70" r="3.5" fill="#854F0B"/>
+                <circle cx="345" cy="70" r="3.5" fill="#854F0B"/>
+                <path d="M345,136 C372,138 390,122 390,98 C390,72 374,56 379,38" fill="none" stroke="#EF9F27" strokeWidth="8" strokeLinecap="round"/>
+                <polygon points="375,40 382,24 389,40" fill="#D85A30"/>
+                <polyline points="319,95 293,80 278,72" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <polyline points="319,105 291,102 276,100" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <polyline points="319,115 291,119 276,124" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <polyline points="319,125 293,136 281,146" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <polyline points="361,95 387,80 402,72" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <polyline points="361,105 389,102 404,100" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <polyline points="361,115 389,119 404,124" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <polyline points="361,125 387,136 399,146" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M328,62 L313,48" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round"/>
+                <path d="M313,48 L304,40" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
+                <path d="M313,48 L309,57" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
+                <path d="M352,62 L367,48" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round"/>
+                <path d="M367,48 L376,40" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
+                <path d="M367,48 L371,57" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
+                <text x="340" y="210" textAnchor="middle" fontFamily="'Plus Jakarta Sans','Segoe UI',sans-serif" fontSize="52" fontWeight="700">
+                  <tspan fill={HERO_INK}>8Legs</tspan><tspan fill="#EF9F27">.ai</tspan>
+                </text>
+              </svg>
+              <div dir={uiDir()} style={{ marginTop: 22, textAlign: 'center' }}>
+                <div style={{ fontSize: 26, fontWeight: 800, color: HERO_INK, letterSpacing: '-0.02em', lineHeight: 1.25, textWrap: 'balance' }}>
+                  {L('Bring AI into your organization. Simply, and fast.', 'מכניסים AI לארגון. פשוט ומהר.')}
+                </div>
+                <div style={{ fontSize: 14.5, color: HERO_INK_DIM, maxWidth: 600, lineHeight: 1.7, margin: '12px auto 0', textWrap: 'balance' }}>
+                  {L('One platform for AI chatbots, automations, apps and personal assistants, with WhatsApp and email connected in a few clicks. Say what you need and it gets built. No code.',
+                     'פלטפורמה אחת לצ\'אטבוטים, אוטומציות, אפליקציות ועוזרים אישיים מבוססי AI, עם וואטסאפ ומייל שמתחברים בכמה קליקים. אומרים מה צריך וזה נבנה. בלי קוד.')}
+                </div>
+              </div>
+
+              {/* Everything in the platform: plain text under a line icon, no
+                  cards around it. */}
+              <div dir={uiDir()} style={{ width: '100%', marginTop: 40, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', columnGap: 40, rowGap: 30 }}>
+                {loginFeatures.map(f => (
+                  <div key={f.key} data-login-feature={f.key} style={{ textAlign: 'start', borderTop: '1px solid rgba(242,243,247,0.12)', paddingTop: 16 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9, color: HERO_INK, marginBottom: 7 }}>
+                      <span style={{ display: 'flex', opacity: 0.9 }}>{React.cloneElement(f.icon, { width: 17, height: 17, 'aria-hidden': true })}</span>
+                      <span style={{ fontSize: 14.5, fontWeight: 700, letterSpacing: '-0.01em' }}>{f.title}</span>
+                    </div>
+                    <div style={{ fontSize: 13, color: HERO_INK_DIM, lineHeight: 1.6 }}>{f.text}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div dir={uiDir()} style={{ marginTop: 34, fontSize: 12.5, color: 'rgba(242,243,247,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
+                {L('Works with WhatsApp, Gmail, Microsoft 365, a widget on your website, Claude, ChatGPT and Cursor.',
+                   'עובד עם וואטסאפ, Gmail,‏ Microsoft 365, וידג\'ט באתר שלכם, Claude,‏ ChatGPT ו-Cursor.')}
+              </div>
             </div>
-            {/* Feature pills */}
-            <div style={{ display: 'flex', gap: 8, marginTop: 32, flexWrap: 'wrap', justifyContent: 'center' }}>
-              {['Claude & GPT models', 'RAG knowledge base', 'Custom tools'].map(f => (
-                <span key={f} style={{ fontSize: 11, fontWeight: 600, padding: '5px 12px', borderRadius: 20, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.14)', color: HERO_INK_DIM }}>{f}</span>
-              ))}
+            {/* Footer */}
+            {/* Publicly reachable, and linked from the app's front door: Google's
+                OAuth review looks for exactly this before it will let the Gmail
+                connection out of testing. */}
+            <div style={{ marginTop: 32, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, fontSize: 11, color: 'rgba(242,243,247,0.45)', letterSpacing: '0.04em' }}>
+              <span>by <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Ori Basson</span></span>
+              <span style={{ opacity: 0.4 }}>·</span>
+              <a href="/privacy" target="_blank" rel="noreferrer" style={{ color: 'rgba(242,243,247,0.62)', textDecoration: 'none', borderBottom: '1px solid rgba(242,243,247,0.25)' }}>Privacy</a>
+              <a href="/terms" target="_blank" rel="noreferrer" style={{ color: 'rgba(242,243,247,0.62)', textDecoration: 'none', borderBottom: '1px solid rgba(242,243,247,0.25)' }}>Terms</a>
             </div>
-          </div>
-          {/* Footer */}
-          {/* Publicly reachable, and linked from the app's front door: Google's
-              OAuth review looks for exactly this before it will let the Gmail
-              connection out of testing. */}
-          <div style={{ position: 'absolute', bottom: 18, display: 'flex', alignItems: 'center', gap: 14, fontSize: 11, color: 'rgba(242,243,247,0.45)', letterSpacing: '0.04em' }}>
-            <span>by <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Ori Basson</span></span>
-            <span style={{ opacity: 0.4 }}>·</span>
-            <a href="/privacy" target="_blank" rel="noreferrer" style={{ color: 'rgba(242,243,247,0.62)', textDecoration: 'none', borderBottom: '1px solid rgba(242,243,247,0.25)' }}>Privacy</a>
-            <a href="/terms" target="_blank" rel="noreferrer" style={{ color: 'rgba(242,243,247,0.62)', textDecoration: 'none', borderBottom: '1px solid rgba(242,243,247,0.25)' }}>Terms</a>
           </div>
         </div>
         {/* Right panel - form */}
