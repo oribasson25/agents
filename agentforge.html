@@ -1036,8 +1036,12 @@
     /* Out of money: say so in the interface's language, wherever the answer is shown. */
     const d = await r.clone().json().catch(() => null);
     const code = d && d.error && d.error.code;
-    const said = code === 'ORG_BALANCE'
-      ? L('The organization\'s model balance is used up. Ask the platform admin to top it up.', 'יתרת המודלים של הארגון נגמרה. בקשו מאדמין הפלטפורמה לטעון אותה.')
+    const said = code === 'ORG_CAP'
+      ? L('The organization reached its monthly limit on 8Legs tokens. It starts again on the 1st, or ask 8Legs to raise it.', 'הארגון הגיע למגבלה החודשית שלו על הטוקנים של 8Legs. היא מתחדשת ב-1 לחודש, או שאפשר לבקש מ-8Legs להעלות אותה.')
+      : code === 'NOT_SET_UP'
+      ? L('Your organization has not set up AI models yet. Its admin can do it in Settings › AI models.', 'הארגון עוד לא הגדיר מודלי AI. האדמין יכול לעשות את זה בהגדרות › מודלי AI.')
+      : code === 'PLATFORM_OFF'
+      ? L('Your organization\'s 8Legs tokens are not active. Its admin can buy tokens, or connect its own Claude or OpenAI key, in Settings › AI models.', 'הטוקנים של 8Legs לא פעילים בארגון. האדמין יכול לרכוש טוקנים, או לחבר מפתח Claude או OpenAI משלו, בהגדרות › מודלי AI.')
       : code === 'BUDGET'
       ? L('The platform\'s model budget for this month is used up. It starts again on the 1st.', 'תקציב המודלים של הפלטפורמה לחודש הזה נגמר. הוא מתחדש ב-1 לחודש.')
       : code === 'ITEM_LIMIT'
@@ -1396,23 +1400,6 @@
     if (!r.ok) throw new Error(d.error || `Delete failed (${r.status})`);
     return d;
   }
-  /* ── invitations ──
-     The code comes back from POST and from nowhere else: the row holds only a
-     hash of it, so there is no call that reads one back. */
-  async function adminListInvites() { return apiJson('/api/admin/invite-codes'); }
-  async function adminCreateInvite() {
-    const r = await apiFetch('/api/admin/invite-codes', { method: 'POST', body: JSON.stringify({}) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `Could not make a code (${r.status})`);
-    return d;
-  }
-  async function adminRevokeInvite(id) {
-    const r = await apiFetch(`/api/admin/invite-codes/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `Could not cancel it (${r.status})`);
-    return d;
-  }
-
   async function adminDeleteAgent(agentId) { return apiFetch(`/api/admin/agents/${seg(agentId)}`, { method: 'DELETE' }); }
   async function adminUpdateAgent(agent) { return apiJson(`/api/admin/agents/${seg(agent.id)}`, { method: 'PUT', body: JSON.stringify(agent) }); }
   async function adminDuplicateTo(agentId, targetUserId) { return apiJson(`/api/admin/agents/${seg(agentId)}/duplicate-to/${seg(targetUserId)}`, { method: 'POST' }); }
@@ -2720,15 +2707,15 @@ function markSvgString(color, size = 30) {
           </div>
         </div>
 
-        {/* The model: one of the organization's, chosen here; the platform provides it */}
+        {/* The model: one of what the organization's model source offers, chosen here */}
         <div data-agent-model style={sec(false)}>
           <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Model', 'מודל')}</div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.6 }}>
             {accountApiUsable()
-              ? L('Every channel this AI Chatbot answers on runs on this model, from the list the platform gave the organization.',
-                  'כל ערוץ שה-AI Chatbot הזה עונה בו רץ על המודל הזה, מתוך הרשימה שהפלטפורמה נתנה לארגון.')
-              : L('The platform admin has not finished setting up models for this organization. Until then, no AI Chatbot will answer.',
-                  'אדמין הפלטפורמה עוד לא סיים להגדיר מודלים לארגון. עד אז אף AI Chatbot לא יענה.')}
+              ? L('Every channel this AI Chatbot answers on runs on this model, from what the organization\'s model source offers.',
+                  'כל ערוץ שה-AI Chatbot הזה עונה בו רץ על המודל הזה, מתוך מה שמקור המודלים של הארגון מציע.')
+              : L('The organization has not set up AI models yet (Settings › AI models). Until then, no AI Chatbot will answer.',
+                  'הארגון עוד לא הגדיר מודלי AI (הגדרות › מודלי AI). עד אז אף AI Chatbot לא יענה.')}
           </div>
           <ItemModelField value={agent.model || ''} onChange={v => update(['model'], v)} what={L('this AI Chatbot', 'ה-AI Chatbot הזה')} />
         </div>
@@ -3578,7 +3565,7 @@ function markSvgString(color, size = 30) {
 
         {noKey && (
           <div style={{ background: 'rgba(245,158,11,0.15)', borderBottom: '1px solid rgba(245,158,11,0.3)', padding: '8px 16px', fontSize: 12, color: 'var(--warning)', textAlign: 'center' }}>
-            {L('The platform has not set up a model for this organization yet, so the assistant cannot answer.', 'הפלטפורמה עוד לא הגדירה מודל לארגון, ולכן האסיסטנט לא יכול לענות.')}
+            {L('The organization has not set up AI models yet (Settings › AI models), so the assistant cannot answer.', 'הארגון עוד לא הגדיר מודלי AI (הגדרות › מודלי AI), ולכן האסיסטנט לא יכול לענות.')}
           </div>
         )}
 
@@ -3955,7 +3942,7 @@ function markSvgString(color, size = 30) {
         </div>
         {noKey && (
           <div style={{ background: 'rgba(245,158,11,0.15)', borderBottom: '1px solid rgba(245,158,11,0.3)', padding: '8px 16px', fontSize: 12, color: 'var(--warning)', textAlign: 'center' }}>
-            {L('The platform has not set up a model for this organization yet, so it cannot be tested live.', 'הפלטפורמה עוד לא הגדירה מודל לארגון, ולכן אי אפשר לבדוק בשידור חי.')}
+            {L('The organization has not set up AI models yet (Settings › AI models), so it cannot be tested live.', 'הארגון עוד לא הגדיר מודלי AI (הגדרות › מודלי AI), ולכן אי אפשר לבדוק בשידור חי.')}
           </div>
         )}
         {/* Messages */}
@@ -6696,11 +6683,15 @@ function markSvgString(color, size = 30) {
           <Tip>Say the language, the tone, what is allowed and what is not, and what to do when there is no answer. A detailed prompt invents less.</Tip>
 
           <H3>The model</H3>
-          <P>Models come from the platform&rsquo;s own OpenRouter account; nobody in an organization sets or holds an API key. The platform admin gives the organization a <strong>default model</strong> and a <strong>list</strong> of others it may use. The <strong>Model</strong> card on the Settings tab of a chatbot picks one from that list, with what it costs per million tokens; left alone, the chatbot runs on the default. An automation&rsquo;s AI step and an app&rsquo;s AI have the same choice.</P>
-          <P>The choice is part of the chatbot like its prompt: it lands on the draft and goes live when you publish, and the test chat already runs on it. If the platform admin later takes the model off the list, the chatbot moves to the default on its own.</P>
-          <P>The same screen carries the <strong>interface language</strong> — English or Hebrew — which is the same setting the first screen asks about.</P>
-          <Warn>Until the platform has set up a model for the organization, no chatbot answers on any channel and the assistants are locked. The note in the top corner shows the state on every screen. When the platform&rsquo;s monthly budget is used up, everything stops with a message until the 1st.</Warn>
-          <P><strong>Balance.</strong> The platform admin may give the organization a balance in dollars and top it up. Every call to a model then comes off it, and when it reaches zero everything in the organization stops: chatbots, automations, Jarvis and the assistants. People writing to its chatbots on the website or WhatsApp get a short &ldquo;not available right now&rdquo; message instead of an answer, and a banner across the top tells everyone in the organization. The organization&rsquo;s admin sees the balance, every top-up, and what this month was charged for, item by item, in <strong>Team › Usage &amp; limits</strong>; a banner warns them when less than a fifth of the last top-up is left.</P>
+          <P>The organization&rsquo;s admin chooses where its models come from, in <strong>Settings › AI models</strong>:</P>
+          <UL>
+            <li><strong>Your own key</strong> — a Claude (Anthropic) or OpenAI API key. Under the organization&rsquo;s control, paid to the provider directly at its prices, and free on 8Legs. The key is stored encrypted and never shown again; only its last four characters are. Chatbots can run on any model that key reaches.</li>
+            <li><strong>Tokens bought from 8Legs</strong> — every model on OpenRouter (Claude, GPT, Gemini, Llama and more), on one bill. <strong>Request tokens</strong> records the request and opens a ready-made email to 8Legs in your mail app; 8Legs turns the tokens on once the purchase goes through, with a monthly cap.</li>
+          </UL>
+          <P>The organization runs on a <strong>default model</strong>; the <strong>Model</strong> card on the Settings tab of a chatbot picks another from what the source offers, with what it costs per million tokens. An automation&rsquo;s AI step and an app&rsquo;s AI have the same choice. The choice is part of the chatbot like its prompt: it lands on the draft and goes live when you publish, and the test chat already runs on it. A model the current source does not offer (after switching from 8Legs tokens to an own key, say) runs on the default instead.</P>
+          <P>The <strong>interface language</strong> — English or Hebrew — is in Settings too, and is the same setting the first screen asks about.</P>
+          <Warn>A new organization has no model source: until its admin connects a key, or its 8Legs tokens are turned on, no chatbot answers on any channel and the assistants are locked. A banner across the top says so on every screen. On 8Legs tokens, when the organization reaches its monthly cap, or the platform its monthly budget, everything stops with a message until the 1st.</Warn>
+          <P>People writing to a stopped organization&rsquo;s chatbots on the website or WhatsApp get a short &ldquo;not available right now&rdquo; message instead of an answer. The organization&rsquo;s admin sees what this month cost, item by item, in <strong>Team › Usage &amp; limits</strong> — on an own key, at the provider&rsquo;s list price.</P>
           <P><strong>Monthly limits.</strong> In the same place the organization&rsquo;s admin can cap what one chatbot, app, automation or WhatsApp agent may be charged in a month, and what one member may set off in the platform. A chatbot at its limit answers with the short &ldquo;not available&rdquo; message until the 1st or until the limit is raised; a member at theirs is told so, and nobody else is stopped.</P>
 
           <H3>DLP — keeping sensitive data out</H3>
@@ -16682,8 +16673,8 @@ npm run migrate            # run it`}</Block>
 
         {noKey && (
           <div style={{ background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: 'var(--r-md)', padding: '10px 14px', fontSize: 13, color: 'var(--warning)', marginBottom: 12 }}>
-            {L('The platform has not set up a model for this organization yet, so the assistant cannot answer.',
-                'הפלטפורמה עוד לא הגדירה מודל לארגון, ולכן האסיסטנט לא יכול לענות.')}
+            {L('The organization has not set up AI models yet (Settings › AI models), so the assistant cannot answer.',
+                'הארגון עוד לא הגדיר מודלי AI (הגדרות › מודלי AI), ולכן האסיסטנט לא יכול לענות.')}
           </div>
         )}
 
@@ -16810,7 +16801,7 @@ npm run migrate            # run it`}</Block>
       talking: 'שיחה עם האסיסטנט',
       newChat: 'שיחה חדשה',
       thinking: 'חושב…',
-      noKey: 'הפלטפורמה עוד לא הגדירה מודל לארגון.',
+      noKey: 'הארגון עוד לא הגדיר מודלי AI (הגדרות › מודלי AI).',
       foot: '8Legs.ai בונה בפועל, ולא רק מסביר איך: AI Chatbots, אוטומציות, אפליקציות וטבלאות.',
       pick: 'או על משהו שכבר קיים: לחץ עליו ואז כתוב מה לשנות או לבדוק',
       about: 'על',
@@ -16855,7 +16846,7 @@ npm run migrate            # run it`}</Block>
       talking: 'Talking to the assistant',
       newChat: 'New chat',
       thinking: 'Thinking…',
-      noKey: 'The platform has not set up a model for this organization yet.',
+      noKey: 'The organization has not set up AI models yet (Settings › AI models).',
       foot: '8Legs.ai builds it for real, not just explains how: AI Chatbots, automations, apps and tables.',
       pick: 'Or about something you already have: pick it, then say what to change or check',
       about: 'About',
@@ -17842,40 +17833,6 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  /* ─────────────────── API KEY REMINDER ─────────────────── */
-  // Pinned top-right of the content area, in both languages. One key serves the
-  // whole account, and nothing answers until it is set.
-  function ApiKeyNote() {
-    const cfg = accountApi();
-    const missing = !accountApiUsable(cfg);
-    const headline = { he: 'המודלים עוד לא הוגדרו', en: 'Models are not set up yet' };
-    const body = {
-      he: 'הארגון רץ על המודלים של הפלטפורמה, ואדמין הפלטפורמה עוד לא סיים להגדיר אותם. עד אז שום דבר לא יענה.',
-      en: 'The organization runs on the platform\'s models, and the platform admin has not finished setting them up. Nothing answers until then.',
-    };
-    const strongStyle = { color: missing ? 'var(--warning)' : 'var(--text)' };
-
-    /* What the key IS is on permanent display in the sidebar's runtime card.
-       This banner exists only for the case where there isn't one. */
-    if (!missing) return null;
-
-    return (
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
-        <div style={{
-          maxWidth: 470, display: 'flex', gap: 9, alignItems: 'flex-start',
-          padding: '10px 13px', borderRadius: 'var(--r-md)', fontSize: 12, lineHeight: 1.6,
-          background: missing ? 'rgba(245,158,11,0.10)' : 'var(--bg-card)',
-          border: `1px solid ${missing ? 'rgba(245,158,11,0.35)' : 'var(--border)'}`,
-          color: 'var(--text-2)',
-        }}>
-          <span style={{ flexShrink: 0, display: 'flex', paddingTop: 2 }}>{Icons.key}</span>
-          <div dir={uiDir()} style={{ minWidth: 0, textAlign: uiHe() ? 'right' : 'left' }}>
-            <strong style={strongStyle}>{headline[uiLang()]}</strong>{' — '}{body[uiLang()]}
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   /* ─────────────────── SIDEBAR ─────────────────── */
 
@@ -18193,38 +18150,28 @@ npm run migrate            # run it`}</Block>
 
   /* ─────────────────── LOGIN GATE ─────────────────── */
   /**
-   * The front door.
+   * The front door: sign in, or sign up.
    *
-   * There is no way to create an account from here. Sign-up is invitation
-   * only: an admin mints a code, hands it over, and the code screen is the
-   * only thing that opens a registration form. The check that screen makes is
-   * a courtesy — the server refuses a registration with no code, so the old
-   * two-tab toggle is gone rather than hidden.
+   * Anyone can sign up. A username, a password and a phone number make a new
+   * organization with the person signing up as its admin; they add the rest
+   * of its people from Team. The organization reaches no AI model until its
+   * admin chooses where models come from (Settings › Models), so the first
+   * thing a new admin sees is that choice.
    */
   function LoginGate({ onLogin }) {
-    const [mode, setMode] = useState('login');   // 'login' | 'code' | 'register'
+    const [mode, setMode] = useState('login');   // 'login' | 'register'
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [phone, setPhone] = useState('');
-    const [code, setCode] = useState('');
-    const [accepted, setAccepted] = useState('');   // the code the form is being filled in against
+    const [orgName, setOrgName] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
-
-    /* Typed in whatever shape it arrived — lower case, no dashes, dashes in
-       the wrong places, a trailing space off a paste. Regrouped as they type
-       so what is on screen matches what was handed to them; the server
-       ignores the punctuation either way. */
-    function tidyCode(raw) {
-      const bare = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
-      return bare.replace(/(.{4})(?=.)/g, '$1-');
-    }
 
     function goto(next) {
       setMode(next);
       setError('');
-      if (next === 'login') { setCode(''); setAccepted(''); setUsername(''); setPassword(''); setPhone(''); }
-      if (next === 'code') { setAccepted(''); setUsername(''); setPassword(''); setPhone(''); }
+      setPassword('');
+      if (next === 'login') { setPhone(''); setOrgName(''); }
     }
 
     async function handleLogin() {
@@ -18242,71 +18189,38 @@ npm run migrate            # run it`}</Block>
           sessionStorage.setItem('agentforge_auth', JSON.stringify(data));
           onLogin(data);
         } else {
-          setError('Invalid username or password.');
+          setError(L('Invalid username or password.', 'שם משתמש או סיסמה שגויים.'));
         }
       } catch {
-        setError('Could not connect to server.');
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    /* Only asks whether the code is still open. It reserves nothing: the code
-       is spent by the registration itself, in one statement, so two people
-       racing the same code cannot both get through. */
-    async function handleCheckCode() {
-      if (code.replace(/[^A-Z0-9]/gi, '').length < 12) return;
-      setLoading(true);
-      setError('');
-      try {
-        const resp = await fetch('/api/auth/invite-check', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code }),
-        });
-        if (resp.ok) {
-          setAccepted(code);
-          setMode('register');
-        } else {
-          const body = await resp.json().catch(() => ({}));
-          setError(body.error || 'That code is not valid.');
-        }
-      } catch {
-        setError('Could not connect to server.');
+        setError(L('Could not connect to server.', 'אין חיבור לשרת.'));
       } finally {
         setLoading(false);
       }
     }
 
     async function handleRegister() {
-      if (!username || !password || !phone || !accepted) return;
+      if (!username || !password || !phone) return;
+      if (password.length < 8) { setError(L('A password needs at least 8 characters.', 'סיסמה צריכה לפחות 8 תווים.')); return; }
       setLoading(true);
       setError('');
       try {
         const resp = await fetch('/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password, phone, inviteCode: accepted }),
+          body: JSON.stringify({ username: username.trim(), password, phone: phone.trim(), orgName: orgName.trim() }),
         });
         if (resp.ok) {
           const data = await resp.json();
           sessionStorage.setItem('agentforge_auth', JSON.stringify(data));
+          /* A new organization's first stop is where its models come from. */
+          try { sessionStorage.setItem('8legs_open_models', '1'); } catch { /* fine without it */ }
           onLogin(data);
         } else {
           const body = await resp.json().catch(() => ({}));
-          /* The code went in the seconds between the check and this — somebody
-             else used it, or it was cancelled. Send them back to the one
-             screen where that can be put right. */
-          if (resp.status === 403) {
-            setMode('code');
-            setAccepted('');
-            setError(body.error || 'That code is no longer valid.');
-          } else {
-            setError(body.error || 'Registration failed.');
-          }
+          setError(body.error || L('Could not create the account.', 'לא הצלחנו ליצור את החשבון.'));
         }
       } catch {
-        setError('Could not connect to server.');
+        setError(L('Could not connect to server.', 'אין חיבור לשרת.'));
       } finally {
         setLoading(false);
       }
@@ -18318,17 +18232,14 @@ npm run migrate            # run it`}</Block>
     const HERO_INK_DIM = 'rgba(242,243,247,0.66)';
 
     const isMobile = useIsMobile();   // on a phone the form is the whole screen
-    const submit = mode === 'login' ? handleLogin : mode === 'code' ? handleCheckCode : handleRegister;
-    const canSubmit = mode === 'login' ? !!(username && password)
-      : mode === 'code' ? code.replace(/[^A-Z0-9]/gi, '').length === 12
-      : !!(username && password && phone);
-    const heading = mode === 'login' ? 'Welcome back' : mode === 'code' ? 'Invitation code' : 'Create account';
-    const sub = mode === 'login' ? 'Sign in to access your AI Chatbots'
-      : mode === 'code' ? '8Legs.ai is invitation only. Paste the code you were given.'
-      : 'One code, one account.';
+    const submit = mode === 'login' ? handleLogin : handleRegister;
+    const canSubmit = mode === 'login' ? !!(username && password) : !!(username.trim() && password && phone.trim());
+    const heading = mode === 'login' ? L('Welcome back', 'ברוכים השבים') : L('Create your organization', 'יצירת ארגון');
+    const sub = mode === 'login' ? L('Sign in to access your AI Chatbots', 'התחברו כדי להגיע ל-AI Chatbots שלכם')
+      : L('You will be its admin, and can add your team afterwards.', 'אתם תהיו האדמין שלו, ותוכלו להוסיף את הצוות אחר כך.');
     const cta = loading
-      ? (mode === 'login' ? 'Signing in…' : mode === 'code' ? 'Checking…' : 'Creating…')
-      : (mode === 'login' ? 'Sign in' : mode === 'code' ? 'Check code' : 'Create account');
+      ? (mode === 'login' ? L('Signing in…', 'מתחבר…') : L('Creating…', 'יוצר…'))
+      : (mode === 'login' ? L('Sign in', 'כניסה') : L('Create account', 'יצירת חשבון'));
 
     const backLink = {
       display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600,
@@ -18398,9 +18309,9 @@ npm run migrate            # run it`}</Block>
         <div style={{ width: isMobile ? '100%' : 420, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: isMobile ? '32px 24px' : '40px 48px' }}>
           <div style={{ width: '100%', maxWidth: 340 }}>
             {mode !== 'login' && (
-              <button onClick={() => goto(mode === 'register' ? 'code' : 'login')} style={backLink}>
+              <button onClick={() => goto('login')} style={backLink}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5" /><path d="m12 19-7-7 7-7" /></svg>
-                {mode === 'register' ? 'Use a different code' : 'Back to sign in'}
+                {L('Back to sign in', 'חזרה לכניסה')}
               </button>
             )}
 
@@ -18409,40 +18320,29 @@ npm run migrate            # run it`}</Block>
               <div style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 500, lineHeight: 1.6 }}>{sub}</div>
             </div>
 
-            {mode === 'register' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--success)', background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.22)', borderRadius: 'var(--r-sm)', padding: '9px 11px', marginBottom: 14, lineHeight: 1.5 }}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="20 6 9 17 4 12" /></svg>
-                <span>Code <strong style={{ fontFamily: MONO }}>{accepted}</strong> accepted</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-auth-form={mode}>
+              {mode === 'register' && (
+                <input type="text" value={orgName} onChange={e => setOrgName(e.target.value)} dir="auto"
+                  onKeyDown={e => e.key === 'Enter' && submit()} maxLength={80}
+                  placeholder={L('Organization name (optional)', 'שם הארגון (לא חובה)')} autoFocus data-org-name />
+              )}
+              <div style={{ position: 'relative' }}>
+                <div style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', display: 'flex' }}>{Icons.user}</div>
+                <input type="text" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username"
+                  onKeyDown={e => e.key === 'Enter' && submit()}
+                  placeholder={L('Username', 'שם משתמש')} autoFocus={mode === 'login'} style={{ paddingLeft: 38 }} />
               </div>
-            )}
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {mode === 'code' ? (
-                <input type="text" value={code} onChange={e => setCode(tidyCode(e.target.value))}
-                  onKeyDown={e => e.key === 'Enter' && handleCheckCode()}
-                  placeholder="XXXX-XXXX-XXXX" autoFocus spellCheck={false} autoComplete="off"
-                  style={{ fontFamily: MONO, fontSize: 15, letterSpacing: '0.18em', textAlign: 'center',
-                    borderColor: 'var(--primary)', background: 'var(--primary-dim)', boxShadow: '0 0 0 3px var(--primary-glow)' }} />
-              ) : (
-                <React.Fragment>
-                  <div style={{ position: 'relative' }}>
-                    <div style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', display: 'flex' }}>{Icons.user}</div>
-                    <input type="text" value={username} onChange={e => setUsername(e.target.value)}
-                      onKeyDown={e => e.key === 'Enter' && submit()}
-                      placeholder="Username" autoFocus style={{ paddingLeft: 38 }} />
-                  </div>
-                  <div style={{ position: 'relative' }}>
-                    <div style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', display: 'flex' }}>{Icons.lock}</div>
-                    <input type="password" value={password} onChange={e => setPassword(e.target.value)}
-                      onKeyDown={e => e.key === 'Enter' && submit()}
-                      placeholder="Password" style={{ paddingLeft: 38 }} />
-                  </div>
-                  {mode === 'register' && (
-                    <input type="tel" value={phone} onChange={e => setPhone(e.target.value)}
-                      onKeyDown={e => e.key === 'Enter' && handleRegister()}
-                      placeholder="Phone number" />
-                  )}
-                </React.Fragment>
+              <div style={{ position: 'relative' }}>
+                <div style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', display: 'flex' }}>{Icons.lock}</div>
+                <input type="password" value={password} onChange={e => setPassword(e.target.value)}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  onKeyDown={e => e.key === 'Enter' && submit()}
+                  placeholder={mode === 'login' ? L('Password', 'סיסמה') : L('Password (8 characters or more)', 'סיסמה (8 תווים לפחות)')} style={{ paddingLeft: 38 }} />
+              </div>
+              {mode === 'register' && (
+                <input type="tel" value={phone} onChange={e => setPhone(e.target.value)} dir="ltr" autoComplete="tel"
+                  onKeyDown={e => e.key === 'Enter' && submit()}
+                  placeholder={L('Phone number', 'מספר טלפון')} data-phone />
               )}
             </div>
 
@@ -18461,9 +18361,21 @@ npm run migrate            # run it`}</Block>
               {cta}
             </button>
 
-            {mode === 'login' && (
+            {mode === 'login' ? (
               <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--border)', fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.7 }}>
-                {L('No account? Your organization\'s admin creates one for you.', 'אין לך משתמש? אדמין הארגון שלך יוצר אותו.')}
+                {L('New here?', 'חדשים כאן?')}{' '}
+                <button data-goto-register onClick={() => goto('register')}
+                  style={{ background: 'none', border: 'none', padding: 0, color: 'var(--sel-ink)', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>
+                  {L('Create an organization', 'צרו ארגון')}
+                </button>
+                <div style={{ fontSize: 12, marginTop: 4 }}>{L('Joining a team? Its admin creates your user.', 'מצטרפים לצוות? האדמין שלו יוצר לכם משתמש.')}</div>
+              </div>
+            ) : (
+              <div style={{ marginTop: 16, fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.6 }}>
+                {L('By creating an account you agree to the ', 'ביצירת חשבון אתם מסכימים ל')}
+                <a href="/terms" target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'underline' }}>{L('Terms', 'תנאי השימוש')}</a>
+                {L(' and the ', ' ול')}
+                <a href="/privacy" target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'underline' }}>{L('Privacy policy', 'מדיניות הפרטיות')}</a>.
               </div>
             )}
           </div>
@@ -18594,263 +18506,6 @@ npm run migrate            # run it`}</Block>
   /** "1 skill", "2 skills" — a count reads wrong without it. */
   function plural(n, noun) { return `${n} ${noun}${n === 1 ? '' : 's'}`; }
 
-  /* ─────────────────── ADMIN: INVITATIONS ─────────────────── */
-  /**
-   * The only way an account gets made.
-   *
-   * A code is shown in full exactly once — at the moment it is minted, in the
-   * band under the button — because the row keeps only a hash of it. That is
-   * the same reason the list shows a prefix and not a code: there is nothing
-   * to show. An admin who loses one mints another and cancels the first.
-   */
-  function InvitationsPanel() {
-    const [rows, setRows] = useState(null);
-    const [fresh, setFresh] = useState(null);     // { code, expiresAt } — this session only
-    const [copied, setCopied] = useState(false);
-    const [busy, setBusy] = useState('');
-    const [error, setError] = useState('');
-
-    const load = useCallback(() => (
-      adminListInvites().then(setRows).catch(err => { setRows([]); setError(err.message); })
-    ), []);
-    useEffect(() => { load(); }, [load]);
-
-    async function mint() {
-      setBusy('new'); setError(''); setCopied(false);
-      try {
-        const made = await adminCreateInvite();
-        setFresh(made);
-        await load();
-      } catch (err) { setError(err.message); }
-      finally { setBusy(''); }
-    }
-
-    async function revoke(id) {
-      setBusy(id); setError('');
-      try { await adminRevokeInvite(id); await load(); }
-      catch (err) { setError(err.message); }
-      finally { setBusy(''); }
-    }
-
-    function copy() {
-      /* clipboard is unavailable over plain http and in some embedded views,
-         and a Copy that silently does nothing is worse than one that says so. */
-      try {
-        navigator.clipboard.writeText(fresh.code);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1800);
-      } catch { setError('Could not reach the clipboard — select the code and copy it.'); }
-    }
-
-    const day = iso => (iso ? new Date(iso).toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
-    const tone = { open: 'teal', used: 'neutral', revoked: 'danger', expired: 'danger' };
-    const th = { padding: '13px 18px 9px', textAlign: 'start', whiteSpace: 'nowrap' };
-    const td = { padding: '12px 18px', fontSize: 13, borderTop: '1px solid var(--border)', color: 'var(--text-2)', verticalAlign: 'middle' };
-
-    return (
-      <div style={{ marginBottom: 18, borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', border: '1px solid var(--border)', overflow: 'hidden' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', padding: '15px 18px', borderBottom: '1px solid var(--border)' }}>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 14 }}>Invitations</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.6, maxWidth: 480 }}>
-              Nobody can sign up without one. A code works once, and expires by itself after 14 days if nobody uses it.
-            </div>
-          </div>
-          <Btn size="sm" variant="primary" icon={Icons.plus} onClick={mint} disabled={busy === 'new'}>
-            {busy === 'new' ? 'Making…' : 'Generate code'}
-          </Btn>
-        </div>
-
-        {fresh && (
-          <div style={{ margin: '15px 18px', padding: '14px 16px', borderRadius: 'var(--r-md)', background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.35)', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-            <div>
-              <Eyebrow style={{ padding: 0 }}>New code — copy it now</Eyebrow>
-              <div style={{ fontFamily: MONO, fontSize: 20, fontWeight: 700, letterSpacing: '0.1em', color: 'var(--text)', marginTop: 4, userSelect: 'all' }}>{fresh.code}</div>
-            </div>
-            <Btn size="sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</Btn>
-            <span style={{ fontSize: 12, color: 'var(--text-2)' }}>Expires {day(fresh.expiresAt)}</span>
-            <div style={{ flexGrow: 1 }} />
-            <span style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 300, lineHeight: 1.5 }}>
-              This is the only time it can be read. Lose it and generate another.
-            </span>
-          </div>
-        )}
-
-        {error && <div style={{ padding: '0 18px 12px', fontSize: 13, color: 'var(--danger)' }}>{error}</div>}
-
-        {!rows ? (
-          <div style={{ padding: '18px', fontSize: 13, color: 'var(--text-muted)' }}>Loading…</div>
-        ) : rows.length === 0 ? (
-          <div style={{ padding: '18px', fontSize: 13, color: 'var(--text-muted)' }}>
-            No codes yet. Generate one and hand it to whoever is joining.
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table className="m-cards" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 620 }}>
-              <thead>
-                <tr>{['Code', 'Created', 'Status', 'Used by', ''].map((h, n) => (
-                  <th key={n} style={th}><Eyebrow>{h}</Eyebrow></th>
-                ))}</tr>
-              </thead>
-              <tbody>
-                {rows.map(r => (
-                  <tr key={r.id}>
-                    <td style={{ ...td, fontFamily: MONO, fontSize: 13, color: 'var(--text)', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>
-                      {r.prefix}<span style={{ color: 'var(--text-muted)' }}>-••••-••••</span>
-                    </td>
-                    <td data-label="Created" style={{ ...td, whiteSpace: 'nowrap' }}>{day(r.createdAt)}</td>
-                    <td data-label="Status" style={td}>
-                      <Chip tone={tone[r.state] || 'neutral'}>{r.state[0].toUpperCase() + r.state.slice(1)}</Chip>
-                      {r.state === 'open' && (
-                        <span style={{ fontSize: 12, color: 'var(--text-muted)', marginInlineStart: 8 }}>until {day(r.expiresAt)}</span>
-                      )}
-                    </td>
-                    <td data-label="Used by" style={{ ...td, color: r.usedBy ? 'var(--text)' : 'var(--text-2)', fontWeight: r.usedBy ? 650 : 400 }}>{r.usedBy || '—'}</td>
-                    <td style={{ ...td, textAlign: 'end' }}>
-                      {r.state === 'open' && (
-                        <Btn size="sm" danger onClick={() => revoke(r.id)} disabled={busy === r.id}>
-                          {busy === r.id ? '…' : 'Revoke'}
-                        </Btn>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  function StarterAgentsPanel() {
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(null);      // the id being worked on
-    const [error, setError] = useState('');
-    const [picking, setPicking] = useState(false);
-
-    const load = useCallback(() => (
-      adminStarterAgent()
-        .then(d => { setData(d); setError(d.error || ''); })
-        .catch(err => { setData({ starters: [], candidates: [] }); setError(err.message); })
-    ), []);
-    useEffect(() => { load(); }, [load]);
-
-    async function act(key, fn) {
-      setBusy(key); setError('');
-      try { await fn(); await load(); }
-      catch (err) { setError(err.message); }
-      finally { setBusy(null); }
-    }
-
-    const starters = (data && data.starters) || [];
-    const candidates = ((data && data.candidates) || []).filter(c => !c.isStarter);
-
-    const card = {
-      padding: '15px 18px', marginBottom: 18, borderRadius: 'var(--r-lg)',
-      background: 'var(--bg-card)', border: '1px solid var(--border)',
-    };
-
-    return (
-      <div style={card}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>Starter AI Chatbots</div>
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', flex: 1, minWidth: 200 }}>
-            Copied into every new account on sign-up, exactly as they were when you marked them.
-          </div>
-          <Btn size="sm" icon={picking ? undefined : Icons.plus} onClick={() => setPicking(p => !p)}>
-            {picking ? 'Close' : 'Add one of yours'}
-          </Btn>
-        </div>
-
-        {picking && (
-          <div style={{
-            marginBottom: 14, padding: 10, borderRadius: 'var(--r-md)',
-            background: 'var(--bg-panel)', border: '1px solid var(--border)',
-          }}>
-            {candidates.length === 0 ? (
-              <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '6px 4px' }}>
-                Every AI Chatbot you own is already a starter.
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 220, overflowY: 'auto' }}>
-                {candidates.map(c => (
-                  <button key={c.id} disabled={!!busy}
-                    onClick={() => act(c.id, () => adminAddStarter(c.id)).then(() => setPicking(false))}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 10, textAlign: 'start',
-                      padding: '8px 10px', borderRadius: 8, background: 'transparent',
-                      border: '1px solid transparent', color: 'var(--text)', fontSize: 13,
-                    }}
-                    onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; }}
-                    onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
-                    <span dir="auto" style={{ fontWeight: 650, flex: 1, minWidth: 0 }}>{c.name}</span>
-                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      {c.owner} · {c.documents} docs
-                    </span>
-                    <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 650 }}>
-                      {busy === c.id ? '…' : 'Freeze as starter'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {starters.length === 0 ? (
-          <div style={{
-            fontSize: 13, color: 'var(--warning)', padding: '10px 12px', lineHeight: 1.6,
-            background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.35)',
-            borderRadius: 'var(--r-md)',
-          }}>
-            No starters are marked, so a new account begins with nothing in it.
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {starters.map(s => (
-              <div key={s.id} style={{
-                display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
-                padding: '10px 12px', borderRadius: 'var(--r-md)',
-                background: 'var(--bg-panel)', border: '1px solid var(--border)',
-              }}>
-                <span dir="auto" style={{ fontWeight: 700, fontSize: 14, minWidth: 120 }}>{s.name}</span>
-                <span style={{ fontSize: 12, color: 'var(--text-muted)', flex: 1, minWidth: 180 }}>
-                  {plural(s.skills, 'skill')} · {plural(s.tools, 'tool')} · {plural(s.documents, 'doc')}
-                  {s.takenAt ? ` · frozen ${new Date(s.takenAt).toLocaleDateString()}` : ''}
-                </span>
-                {!s.sourceExists && (
-                  <Chip tone="neutral" title="The AI Chatbot this was taken from has been deleted. The copy here still works.">
-                    source deleted
-                  </Chip>
-                )}
-                {s.sourceExists && s.sourceChanged && (
-                  <Chip tone="tools" title="Your own copy has been edited since this snapshot was taken. New accounts still get the snapshot.">
-                    source has changed
-                  </Chip>
-                )}
-                {s.sourceExists && (
-                  <Btn size="sm" disabled={busy === s.id}
-                    title="Take the snapshot again from the AI Chatbot it came from"
-                    onClick={() => act(s.id, () => adminRefreshStarter(s.id, s.sourceAgentId))}>
-                    {busy === s.id ? '…' : 'Refresh'}
-                  </Btn>
-                )}
-                <Btn size="sm" danger icon={Icons.trash} disabled={busy === s.id}
-                  title="Stop handing this to new accounts"
-                  onClick={() => act(s.id, () => adminRemoveStarter(s.id))}>
-                  Remove
-                </Btn>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {error && <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 10 }}>{error}</div>}
-      </div>
-    );
-  }
-
   /* ─────────────────── ORGANIZATIONS & TEAM ─────────────────── */
   async function orgCall(path, opts, what) {
     const r = await apiFetch(path, opts);
@@ -18903,7 +18558,7 @@ npm run migrate            # run it`}</Block>
    * The people of one organization and what each reaches. Its admin sees their
    * own; the platform admin opens any from Admin → Organizations (orgId).
    */
-  /* The tab Team opens on; the low-balance banner sets it to 'usage' before it navigates here. */
+  /* The tab Team opens on; a link to usage sets it to 'usage' before it navigates here. */
   let teamTabMemory = 'people';
 
   function TeamView({ orgId, onBack }) {
@@ -19291,8 +18946,10 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  /* The organization's models, for the pickers on its items. Read once per page. */
+  /* The organization's models, for the pickers on its items. Read once per page,
+     and again once its admin changes where models come from. */
   let ORG_MODELS = null;
+  window.addEventListener('8legs:models', () => { ORG_MODELS = null; });
   function apiOrgModels() {
     if (!ORG_MODELS) {
       ORG_MODELS = apiFetch('/api/models').then(r => (r.ok ? r.json() : { defaultModel: '', models: [] }))
@@ -19320,20 +18977,24 @@ npm run migrate            # run it`}</Block>
           defaultTag={L('organization default', 'ברירת המחדל של הארגון')} onOpen={() => setOpen(true)} />
         {gone && (
           <div style={{ fontSize: 12, color: 'var(--warning)', marginTop: 5, lineHeight: 1.5 }}>
-            {L(`${v} is no longer on the organization's list, so ${what || 'this'} runs on the default.`, `${v} כבר לא ברשימה של הארגון, אז ${what || 'זה'} רץ על ברירת המחדל.`)}
+            {L(`${v} is not available where the organization's models come from now, so ${what || 'this'} runs on the default.`, `${v} לא זמין במקור המודלים הנוכחי של הארגון, אז ${what || 'זה'} רץ על ברירת המחדל.`)}
           </div>
         )}
         {only && !gone && (
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 5, lineHeight: 1.5 }}>
-            {L('The platform admin has not given the organization other models to choose from yet.', 'אדמין הפלטפורמה עוד לא נתן לארגון מודלים נוספים לבחירה.')}
+            {org.source
+              ? L('No other model is available right now.', 'אין כרגע מודל אחר זמין.')
+              : L('The organization has not set up AI models yet: its admin does that in Settings › AI models.', 'הארגון עוד לא הגדיר מודלי AI: האדמין עושה את זה בהגדרות › מודלי AI.')}
           </div>
         )}
         {open && org && (
           <ModelPicker catalog={list} value={gone ? '' : v} withDefault defaultModel={org.defaultModel} toolsFirst={false}
             title={L('Which model', 'איזה מודל')}
             defaultLabel={L('The organization\'s default', 'ברירת המחדל של הארגון')}
-            defaultNote={L('follows it when the platform admin changes it', 'משתנה כשאדמין הפלטפורמה משנה אותה')}
-            priceNote={L('Prices are what the organization is charged, in USD per million tokens.', 'המחירים הם מה שהארגון משלם, בדולרים למיליון טוקנים.')}
+            defaultNote={L('follows it when it changes', 'משתנה כשהיא משתנה')}
+            priceNote={org.source === 'anthropic' || org.source === 'openai'
+              ? L('Prices are the provider\'s list prices, which your organization pays it directly, in USD per million tokens.', 'המחירים הם מחירי המחירון של הספק, שהארגון משלם לו ישירות, בדולרים למיליון טוקנים.')
+              : L('Prices are what the organization is charged, in USD per million tokens.', 'המחירים הם מה שהארגון משלם, בדולרים למיליון טוקנים.')}
             onClose={() => setOpen(false)} onPick={(id) => { setOpen(false); if (id !== v) onChange(id); }} />
         )}
       </div>
@@ -19595,19 +19256,14 @@ npm run migrate            # run it`}</Block>
 
   /* ── an organization's model money ── */
 
-  /** How many models an organization's list may hold; api/admin/billing.js refuses more. */
+
+  /** How many models the picker's multi mode may hold at once. */
   const ORG_MODELS_MAX = 1000;
 
   /** Dollars with cents, and a minus sign before the dollar sign: -$0.04. */
   const usdMoney = (v) => (v === null || v === undefined ? '—' : `${Number(v) < 0 ? '-' : ''}$${Math.abs(Number(v)).toFixed(2)}`);
   const moneyDate = (t) => new Date(t).toLocaleDateString(uiHe() ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
-  async function apiBillingTopups(orgId) {
-    const r = await apiFetch(`/api/admin/billing?topups=${encodeURIComponent(orgId)}`);
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `Billing answered ${r.status}`);
-    return d.topups || [];
-  }
   async function apiOrgBilling() {
     const r = await apiFetch('/api/org/billing');
     const d = await r.json().catch(() => ({}));
@@ -19615,73 +19271,44 @@ npm run migrate            # run it`}</Block>
     return d;
   }
 
-  /** Top-ups, newest first. */
-  function TopupList({ topups }) {
-    if (!topups) return <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>;
-    if (!topups.length) return <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('No top-ups yet.', 'עוד לא היו טעינות.')}</div>;
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }} data-topups>
-        {topups.map((t, i) => (
-          <div key={t.id || i} style={{ display: 'flex', gap: 12, alignItems: 'baseline', padding: '7px 0', borderTop: i ? '1px solid var(--border)' : 'none', fontSize: 13 }}>
-            <span style={{ color: 'var(--text-muted)', minWidth: 92 }}>{moneyDate(t.at)}</span>
-            <span dir="ltr" style={{ fontWeight: 700, minWidth: 70, color: t.amountUsd < 0 ? 'var(--danger)' : t.amountUsd > 0 ? 'var(--success)' : 'var(--text-2)' }}>
-              {t.amountUsd > 0 ? '+' : ''}{t.amountUsd ? usdMoney(t.amountUsd) : '—'}
-            </span>
-            <span dir="auto" style={{ flex: 1, minWidth: 0, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.note || ''}</span>
-            <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-              {t.balanceAfter === null ? L('no limit', 'ללא הגבלה') : <>{L('left', 'נשאר')} <span dir="ltr">{usdMoney(t.balanceAfter)}</span></>}
-            </span>
-          </div>
-        ))}
-      </div>
-    );
-  }
+  const SOURCE_LABEL = () => ({
+    platform: L('8Legs tokens', 'טוקנים של 8Legs'), anthropic: L('Own Claude key', 'מפתח Claude משלו'),
+    openai: L('Own OpenAI key', 'מפתח OpenAI משלו'), none: L('Not set up', 'לא הוגדר'),
+  });
 
   /**
-   * One organization's money, for the platform admin: its balance and what it
-   * can still cost at OpenRouter, a top-up, its markup, removing its limit,
-   * and every top-up so far. Every change saves on its own and comes back in
-   * `org`, so what is shown is what is stored.
+   * One organization's access to the platform's tokens, for the platform
+   * admin: turning them on once it has paid (or off), its monthly cap, its
+   * markup and what strangers on its chatbots may spend. Every change saves on
+   * its own and comes back in `org`, so what is shown is what is stored.
    */
-  function OrgMoneyDialog({ org, onClose, put, busy, error, catalog }) {
-    const [amount, setAmount] = useState('');
-    /* The list is kept here as well, so two quick clicks in the picker both
-       count: each save sends the whole list as it now stands. */
-    const [list, setList] = useState(org.models || []);
-    const [picking, setPicking] = useState(false);
-    useEffect(() => { setList(org.models || []); }, [JSON.stringify(org.models || [])]);
-    const saveList = (next) => { setList(next); put('models', { orgId: org.id, models: next }); };
-    const byId = new Map((catalog || []).map(m => [m.id, m]));
-    const factor = 1 + (Number(org.markupPct) || 0) / 100;
-    const [note, setNote] = useState('');
+  function OrgMoneyDialog({ org, onClose, put, busy, error }) {
+    const [cap, setCap] = useState(org.monthlyCapUsd == null ? '' : String(org.monthlyCapUsd));
     const [markup, setMarkup] = useState(String(org.markupPct));
-    const [history, setHistory] = useState(null);
-    const [sure, setSure] = useState(false);
     const [publicCap, setPublicCap] = useState(org.publicCapUsd == null ? '' : String(org.publicCapUsd));
-    useEffect(() => { apiBillingTopups(org.id).then(setHistory).catch(() => setHistory([])); }, [org.id, org.balance]);
+    useEffect(() => { setCap(org.monthlyCapUsd == null ? '' : String(org.monthlyCapUsd)); }, [org.monthlyCapUsd]);
     useEffect(() => { setMarkup(String(org.markupPct)); }, [org.markupPct]);
     useEffect(() => { setPublicCap(org.publicCapUsd == null ? '' : String(org.publicCapUsd)); }, [org.publicCapUsd]);
     useEffect(() => {
-      // While the picker is open, Esc is the picker's.
-      const esc = (e) => { if (e.key === 'Escape' && !picking) onClose(); };
+      const esc = (e) => { if (e.key === 'Escape') onClose(); };
       window.addEventListener('keydown', esc);
       return () => window.removeEventListener('keydown', esc);
-    }, [onClose, picking]);
+    }, [onClose]);
 
-    const amt = Number(amount);
-    const amtOk = amount.trim() !== '' && Number.isFinite(amt) && amt !== 0 && Math.abs(amt) <= 100000;
-    const after = amtOk ? Math.round(((org.balance === null ? 0 : org.balance) + amt) * 100) / 100 : null;
+    /* Empty: no cap of its own. 0 stops it. */
+    const capNum = Number(cap);
+    const capOk = cap.trim() === '' || (Number.isFinite(capNum) && capNum >= 0 && capNum <= 100000);
+    const capDirty = capOk && (cap.trim() === '' ? org.monthlyCapUsd != null : capNum !== org.monthlyCapUsd);
     const pct = Number(markup);
     const markupOk = markup.trim() !== '' && Number.isFinite(pct) && pct >= 0 && pct <= 1000;
     const markupDirty = markupOk && pct !== org.markupPct;
-    /* Empty: the platform's share of its ceiling. 0 stops its public chatbots. */
-    const capNum = Number(publicCap);
-    const capOk = publicCap.trim() === '' || (Number.isFinite(capNum) && capNum >= 0 && capNum <= 100000);
-    const capDirty = capOk && (publicCap.trim() === '' ? org.publicCapUsd != null : capNum !== org.publicCapUsd);
-    const limited = org.balance !== null;
-    const tone = org.stopped ? 'var(--danger)' : org.low ? 'var(--warning)' : 'var(--text)';
+    const pcapNum = Number(publicCap);
+    const pcapOk = publicCap.trim() === '' || (Number.isFinite(pcapNum) && pcapNum >= 0 && pcapNum <= 100000);
+    const pcapDirty = pcapOk && (publicCap.trim() === '' ? org.publicCapUsd != null : pcapNum !== org.publicCapUsd);
     const block = { padding: '14px 18px', borderTop: '1px solid var(--border)' };
     const sub = { fontSize: 12, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.6 };
+    const labels = SOURCE_LABEL();
+    const onTokens = org.source === 'platform';
 
     return (
       <div className="m-scrim" onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'min(30px, 3vw)' }}>
@@ -19691,41 +19318,57 @@ npm run migrate            # run it`}</Block>
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 18px 12px' }}>
             <div dir="auto" style={{ fontWeight: 800, fontSize: 16, flex: 1 }}>{org.name}</div>
+            {org.signedUp && <Chip tone="draft">{L('Signed up', 'נרשם לבד')}</Chip>}
             <button type="button" onClick={onClose} aria-label={L('Close', 'סגירה')} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: 'var(--text-muted)', padding: 4, lineHeight: 1 }}>✕</button>
           </div>
 
-          {/* what is left */}
+          {/* where its models come from, and the platform's tokens */}
           <div style={{ padding: '0 18px 14px' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-              <span data-org-balance style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', color: tone }}>{limited ? usdMoney(org.balance) : L('No limit', 'ללא הגבלה')}</span>
-              {org.stopped && <Chip tone="danger">{L('Stopped', 'עצור')}</Chip>}
-              {org.low && <Chip tone="draft">{L('Running low', 'מתקרב לסוף')}</Chip>}
+              <span data-org-source style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>{labels[org.source || 'none']}</span>
+              {org.capReached && <Chip tone="danger">{L('Cap reached', 'הגיע לתקרה')}</Chip>}
             </div>
             <div style={sub}>
-              {limited
-                ? L(`At its ${org.markupPct}% markup, that is ${usdMoney(org.canStillCostUsd)} of OpenRouter. This month it was charged ${usdMoney(org.month.charged)} for ${usdMoney(org.month.usd)} of OpenRouter: ${usdMoney(org.month.profit)} to you.`,
-                    `לפי תוספת של ${org.markupPct}%, זה ${usdMoney(org.canStillCostUsd)} של OpenRouter. החודש הוא חויב ${usdMoney(org.month.charged)} על ${usdMoney(org.month.usd)} של OpenRouter: ${usdMoney(org.month.profit)} אצלך.`)
-                : L('Only the platform\'s monthly ceiling stops it. Its first top-up becomes its balance, and from then on every call comes off it.',
-                    'רק התקרה החודשית של הפלטפורמה עוצרת אותו. הטעינה הראשונה הופכת ליתרה שלו, ומאז כל קריאה יורדת ממנה.')}
+              {L(`This month: charged ${usdMoney(org.month.charged)} for ${usdMoney(org.month.usd)} of OpenRouter (${usdMoney(org.month.profit)} to you)${org.month.ownKeyCalls ? `, plus ${org.month.ownKeyCalls} calls on its own key` : ''}.`,
+                 `החודש: חויב ${usdMoney(org.month.charged)} על ${usdMoney(org.month.usd)} של OpenRouter (${usdMoney(org.month.profit)} אצלך)${org.month.ownKeyCalls ? `, ועוד ${org.month.ownKeyCalls} קריאות על המפתח שלו` : ''}.`)}
             </div>
           </div>
 
-          {/* a top-up */}
-          <div style={block}>
-            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{limited ? L('Top up', 'טעינה') : L('Set a balance', 'הגדרת יתרה')}</div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <input data-topup-amount inputMode="decimal" dir="ltr" value={amount} onChange={e => setAmount(e.target.value)} placeholder="20" style={{ flex: '0 1 110px' }}
-                onKeyDown={e => { if (e.key === 'Enter' && amtOk) put('topup', { orgId: org.id, topupUsd: amt, note }, () => { setAmount(''); setNote(''); }); }} />
-              <input data-topup-note dir="auto" value={note} onChange={e => setNote(e.target.value)} placeholder={L('Note, e.g. invoice 1042', 'הערה, למשל חשבונית 1042')} style={{ flex: '1 1 200px' }} />
-              <Btn variant="primary" disabled={!amtOk || busy === 'topup'}
-                onClick={() => put('topup', { orgId: org.id, topupUsd: amt, note }, () => { setAmount(''); setNote(''); })}>
-                {busy === 'topup' ? L('Adding…', 'מוסיף…') : L('Add', 'הוספה')}
-              </Btn>
+          <div style={block} data-org-platform>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ fontWeight: 700, fontSize: 14, flex: 1 }}>{L('8Legs tokens', 'טוקנים של 8Legs')}</div>
+              {org.platformEnabled
+                ? <Btn size="sm" danger disabled={busy === 'platform'} onClick={() => put('platform', { orgId: org.id, platformEnabled: false })}>{L('Turn off', 'כיבוי')}</Btn>
+                : <Btn size="sm" variant="primary" disabled={busy === 'platform'} onClick={() => put('platform', { orgId: org.id, platformEnabled: true })}>{L('Turn on', 'הפעלה')}</Btn>}
             </div>
             <div style={sub}>
-              {amtOk
-                ? <>{L('New balance', 'יתרה חדשה')}: <strong dir="ltr" style={{ color: after <= 0 ? 'var(--danger)' : 'var(--text)' }}>{usdMoney(after)}</strong>{after <= 0 ? L(' — everything in the organization stops.', ' — כל מה שבארגון ייעצר.') : ''}</>
-                : L('In dollars, as the organization pays you. A negative amount corrects a mistake.', 'בדולרים, כמו שהארגון משלם לך. סכום שלילי מתקן טעות.')}
+              {org.platformEnabled
+                ? (onTokens
+                    ? L('On: it runs on the platform\'s OpenRouter key, on any model, up to its monthly cap.', 'פעיל: הוא רץ על מפתח ה-OpenRouter של הפלטפורמה, על כל מודל, עד התקרה החודשית שלו.')
+                    : L('On, but its admin chose its own key. They can switch to the tokens in Settings › AI models.', 'פעיל, אבל האדמין שלו בחר מפתח משלו. אפשר לעבור לטוקנים בהגדרות › מודלי AI.'))
+                : L('Off. Turn them on once it has paid. An organization that has chosen nothing moves onto them; turning them off moves it to its own key, or to nothing.',
+                    'כבוי. הפעילו אחרי שהוא שילם. ארגון שעוד לא בחר כלום יעבור אליהם; כיבוי מעביר אותו למפתח שלו, או לכלום.')}
+            </div>
+          </div>
+
+          {/* its monthly cap */}
+          <div style={block} data-org-cap>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{L('Monthly cap', 'תקרה חודשית')}</div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13, color: 'var(--text-2)' }}>$</span>
+              <input data-monthly-cap inputMode="decimal" dir="ltr" value={cap} onChange={e => setCap(e.target.value)} style={{ width: 110 }}
+                placeholder={L('no cap', 'ללא תקרה')} />
+              {capDirty && <Btn size="sm" variant="primary" disabled={busy === 'cap'}
+                onClick={() => put('cap', { orgId: org.id, monthlyCapUsd: cap.trim() === '' ? null : capNum })}>{L('Save', 'שמור')}</Btn>}
+              <span style={{ fontSize: 13, color: 'var(--text-2)' }}>
+                {L('Used', 'נוצל')}: <strong dir="ltr">{usdMoney(org.month.charged)}</strong>
+              </span>
+            </div>
+            <div style={sub}>
+              {capOk
+                ? L('What it may be charged on the platform\'s tokens in a calendar month, with its markup. Past it, everything in the organization stops until the 1st. Empty: only the platform\'s ceiling. 0 stops it.',
+                    'כמה מותר לחייב אותו על הטוקנים של הפלטפורמה בחודש קלנדרי, כולל התוספת. מעבר לזה הכל בארגון נעצר עד ה-1 בחודש. ריק: רק התקרה של הפלטפורמה. 0 עוצר אותו.')
+                : L('An amount in dollars, like 50, or empty.', 'סכום בדולרים, למשל 50, או ריק.')}
             </div>
           </div>
 
@@ -19739,8 +19382,8 @@ npm run migrate            # run it`}</Block>
             </div>
             <div style={sub}>
               {markupOk
-                ? L(`A call that costs $1.00 at OpenRouter takes $${(1 + pct / 100).toFixed(2)} from the balance. So ${pct ? Math.round(pct / (100 + pct) * 1000) / 10 : 0}% of what the organization pays is yours.`,
-                    `קריאה שעולה $1.00 ב-OpenRouter מורידה $${(1 + pct / 100).toFixed(2)} מהיתרה. כלומר ${pct ? Math.round(pct / (100 + pct) * 1000) / 10 : 0}% ממה שהארגון משלם נשאר אצלך.`)
+                ? L(`A call that costs $1.00 at OpenRouter is charged $${(1 + pct / 100).toFixed(2)}. So ${pct ? Math.round(pct / (100 + pct) * 1000) / 10 : 0}% of what the organization pays is yours.`,
+                    `קריאה שעולה $1.00 ב-OpenRouter מחויבת $${(1 + pct / 100).toFixed(2)}. כלומר ${pct ? Math.round(pct / (100 + pct) * 1000) / 10 : 0}% ממה שהארגון משלם נשאר אצלך.`)
                 : L('A percentage from 0 to 1000.', 'אחוז בין 0 ל-1000.')}
             </div>
           </div>
@@ -19752,112 +19395,56 @@ npm run migrate            # run it`}</Block>
               <span style={{ fontSize: 13, color: 'var(--text-2)' }}>$</span>
               <input data-public-cap inputMode="decimal" dir="ltr" value={publicCap} onChange={e => setPublicCap(e.target.value)} style={{ width: 110 }}
                 placeholder={L('platform share', 'חלק הפלטפורמה')} />
-              {capDirty && <Btn size="sm" variant="primary" disabled={busy === 'publiccap'}
-                onClick={() => put('publiccap', { orgId: org.id, publicCapUsd: publicCap.trim() === '' ? null : capNum })}>{L('Save', 'שמור')}</Btn>}
+              {pcapDirty && <Btn size="sm" variant="primary" disabled={busy === 'publiccap'}
+                onClick={() => put('publiccap', { orgId: org.id, publicCapUsd: publicCap.trim() === '' ? null : pcapNum })}>{L('Save', 'שמור')}</Btn>}
               <span style={{ fontSize: 13, color: 'var(--text-2)' }}>
                 {L('In effect', 'בפועל')}: <strong dir="ltr">{org.publicCapEffectiveUsd == null ? L('no cap of its own', 'בלי תקרה משלו') : usdMoney(org.publicCapEffectiveUsd)}</strong>
               </span>
             </div>
             <div style={sub}>
-              {capOk
-                ? L('What people outside the organization (its website widget, apps and WhatsApp) may use up in a month, in OpenRouter\'s cost, so one organization\'s visitors cannot use up the ceiling for everyone. Empty: the platform\'s share. 0 stops its public chatbots.',
-                    'כמה אנשים מחוץ לארגון (הווידג׳ט באתר, אפליקציות ו-WhatsApp) יכולים לנצל בחודש, בעלות של OpenRouter, כדי שמבקרים של ארגון אחד לא ימצו את התקרה של כולם. ריק: החלק של הפלטפורמה. 0 עוצר את הבוטים הציבוריים שלו.')
+              {pcapOk
+                ? L('What people outside the organization (its website widget, apps and WhatsApp) may use up in a month on the platform\'s tokens, in OpenRouter\'s cost, so one organization\'s visitors cannot use up the ceiling for everyone. Empty: the platform\'s share. 0 stops its public chatbots.',
+                    'כמה אנשים מחוץ לארגון (הווידג׳ט באתר, אפליקציות ו-WhatsApp) יכולים לנצל בחודש על הטוקנים של הפלטפורמה, בעלות של OpenRouter, כדי שמבקרים של ארגון אחד לא ימצו את התקרה של כולם. ריק: החלק של הפלטפורמה. 0 עוצר את הבוטים הציבוריים שלו.')
                 : L('An amount in dollars, like 20, or empty.', 'סכום בדולרים, למשל 20, או ריק.')}
             </div>
           </div>
 
-          {/* the models its items may choose */}
-          <div style={block} data-org-models>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-              <div style={{ fontWeight: 700, fontSize: 14, flex: 1 }}>{L('Models it can choose', 'מודלים שהוא יכול לבחור')}</div>
-              {list.length > 0 && <Btn size="sm" onClick={() => saveList([])}>{L('Remove all', 'הסרת הכל')}</Btn>}
-              <Btn size="sm" onClick={() => setPicking(true)}>{L('Add or remove', 'הוספה והסרה')}</Btn>
-            </div>
-            <div style={{ ...sub, marginTop: 0, marginBottom: 8 }}>
-              {L(`Its AI Chatbots, apps and automation AI steps can run on any of these. Anything that picks none, or one you take off, runs on its default: ${org.runsOn || '—'}. Prices are with its ${org.markupPct}% markup.`,
-                 `הבוטים, האפליקציות וצעדי ה-AI באוטומציות שלו יכולים לרוץ על כל אחד מאלה. מה שלא בחר, או בחר מודל שהסרת, רץ על ברירת המחדל שלו: ${org.runsOn || '—'}. המחירים כוללים את התוספת שלו (${org.markupPct}%).`)}
-            </div>
-            {list.length === 0
-              ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('None yet: everything runs on its default.', 'עוד אין: הכל רץ על ברירת המחדל.')}</div>
-              : <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {list.map(id => {
-                    const m = byId.get(id);
-                    const look = makerLook(id, catalog);
-                    return (
-                      <div key={id} data-org-model={id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 8px', borderRadius: 'var(--r-md)', background: 'var(--bg-panel)' }}>
-                        <MakerBadge look={look} size={24} />
-                        <span style={{ flex: 1, minWidth: 0 }}>
-                          <span style={{ display: 'block', fontWeight: 600, fontSize: 13 }}>{m ? shortModelName(m) : id}</span>
-                          <span dir="ltr" style={{ display: 'block', fontFamily: MONO, fontSize: 11, color: 'var(--text-muted)' }}>{id}</span>
-                        </span>
-                        {m && <span dir="ltr" style={{ fontSize: 12, color: 'var(--text-2)', whiteSpace: 'nowrap' }}>
-                          {perMFmt(m.inputPerM === null ? null : m.inputPerM * factor)} / {perMFmt(m.outputPerM === null ? null : m.outputPerM * factor)}
-                        </span>}
-                        <IconBtn danger title={L('Take it off the list', 'הסרה מהרשימה')} onClick={() => saveList(list.filter(x => x !== id))}>✕</IconBtn>
-                      </div>
-                    );
-                  })}
-                </div>}
-          </div>
-
           {error && <div style={{ ...block, color: 'var(--danger)', fontSize: 13, unicodeBidi: 'plaintext' }}>{error}</div>}
-
-          {/* history */}
-          <div style={block}>
-            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>{L('Top-ups', 'טעינות')}</div>
-            <TopupList topups={history} />
-          </div>
-
-          {limited && (
-            <div style={{ ...block, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              {!sure
-                ? <Btn size="sm" onClick={() => setSure(true)}>{L('Remove the limit', 'הסרת ההגבלה')}</Btn>
-                : <>
-                    <span style={{ fontSize: 13, color: 'var(--text-2)', flex: 1 }}>{L('Its balance is dropped and only the platform\'s ceiling applies. Sure?', 'היתרה נמחקת ורק התקרה של הפלטפורמה חלה. בטוח?')}</span>
-                    <Btn size="sm" onClick={() => setSure(false)}>{L('Cancel', 'ביטול')}</Btn>
-                    <Btn size="sm" danger disabled={busy === 'unlimited'} onClick={() => put('unlimited', { orgId: org.id, unlimited: true }, () => setSure(false))}>{L('Remove', 'הסרה')}</Btn>
-                  </>}
-            </div>
-          )}
         </div>
-        {picking && (
-          <div onClick={e => e.stopPropagation()}>
-          <ModelPicker catalog={catalog} multi selected={list} onClose={() => setPicking(false)}
-            title={L(`Models for ${org.name}`, `מודלים ל-${org.name}`)}
-            onToggle={(id) => saveList(list.includes(id) ? list.filter(x => x !== id) : [...list, id])}
-            onSetMany={(ids) => saveList([...new Set(ids)])} />
-          </div>
-        )}
       </div>
     );
   }
 
-  /** The line across every screen when the organization ran out of model money, or is running low. */
-  function BalanceBanner({ settings, onOpenUsage }) {
-    const b = (settings || accountApi()).balance;
-    if (!b || !b.limited || (!b.stopped && !b.low)) return null;
+  /**
+   * The line across every screen while nothing in the organization can reach
+   * an AI model: it has not chosen where models come from yet (a new sign-up),
+   * or chose 8Legs tokens that are not turned on yet. Its admin gets a button
+   * to Settings › Models; everyone else learns why things do not answer.
+   */
+  function ModelSetupBanner({ settings, onOpenModels, compact }) {
+    const s = settings || null;
+    if (!s || s.usable !== false || !('source' in s)) return null;
     const admin = isOrgAdminNow();
-    if (!b.stopped && !admin) return null;
-    const amount = typeof b.usd === 'number' ? usdMoney(b.usd) : '';
+    const waiting = s.source === 'platform';
+    const title = s.source === null
+      ? L('Your organization is not connected to AI models yet.', 'הארגון עוד לא מחובר למודלי AI.')
+      : waiting
+        ? L('Your 8Legs tokens are not active yet.', 'הטוקנים של 8Legs עוד לא פעילים.')
+        : L('Your organization\'s model key needs attention.', 'מפתח המודלים של הארגון דורש טיפול.');
+    const line = admin
+      ? (waiting
+          ? L('They are turned on once your purchase goes through. Meanwhile you can connect your own Claude or OpenAI key.', 'הם יופעלו כשהרכישה תושלם. בינתיים אפשר לחבר מפתח Claude או OpenAI משלכם.')
+          : L('Connect your own Claude or OpenAI key, or buy tokens from 8Legs. Until then chatbots and automations do not answer.', 'חברו מפתח Claude או OpenAI משלכם, או רכשו טוקנים מ-8Legs. עד אז הבוטים והאוטומציות לא עונים.'))
+      : L('Chatbots and automations do not answer until your organization\'s admin sets this up.', 'הבוטים והאוטומציות לא עונים עד שהאדמין של הארגון יגדיר את זה.');
     return (
-      <div data-balance-banner={b.stopped ? 'stopped' : 'low'} dir={uiDir()} style={{
-        display: 'flex', alignItems: 'center', gap: 10, padding: '9px 34px', fontSize: 13, lineHeight: 1.55,
-        background: b.stopped ? 'rgba(220,38,38,0.08)' : 'rgba(245,158,11,0.10)',
-        borderBottom: `1px solid ${b.stopped ? 'rgba(220,38,38,0.25)' : 'rgba(245,158,11,0.32)'}`, color: 'var(--text)',
+      <div data-model-banner={s.source || 'none'} dir={uiDir()} style={{
+        display: 'flex', alignItems: 'center', gap: 10, padding: compact ? '8px 16px' : '9px 34px', fontSize: compact ? 12.5 : 13, lineHeight: 1.55, flexWrap: 'wrap',
+        background: 'rgba(245,158,11,0.10)', [compact ? 'borderTop' : 'borderBottom']: '1px solid rgba(245,158,11,0.32)', color: 'var(--text)',
       }}>
-        <span style={{ flex: 1 }}>
-          <strong style={{ color: b.stopped ? 'var(--danger)' : 'var(--warning)' }}>
-            {b.stopped ? L('The model balance is used up.', 'יתרת המודלים נגמרה.') : L(`The model balance is running low${amount ? `: ${amount} left` : ''}.`, `יתרת המודלים מתקרבת לסוף${amount ? `: נשארו ${amount}` : ''}.`)}
-          </strong>{' '}
-          {b.stopped
-            ? session().isAdmin
-              ? L('Chatbots, automations and assistants in the organization are stopped until it is topped up in Admin › Usage.', 'הבוטים, האוטומציות והעוזרים בארגון עצורים עד שתטען אותה ב-Admin › Usage.')
-              : L('Chatbots, automations and assistants in the organization are stopped until the platform admin tops it up.', 'הבוטים, האוטומציות והעוזרים בארגון עצורים עד שאדמין הפלטפורמה יטען אותה.')
-            : session().isAdmin
-            ? L('Top it up in Admin › Usage before everything stops.', 'כדאי לטעון אותה ב-Admin › Usage לפני שהכל נעצר.')
-            : L('Ask the platform admin to top it up before everything stops.', 'כדאי לבקש מאדמין הפלטפורמה לטעון אותה לפני שהכל נעצר.')}
+        <span style={{ flex: '1 1 260px' }}>
+          <strong style={{ color: 'var(--warning)' }}>{title}</strong>{' '}{line}
         </span>
-        {admin && onOpenUsage && <Btn size="sm" onClick={onOpenUsage}>{L('Usage', 'שימוש')}</Btn>}
+        {admin && onOpenModels && <Btn size="sm" variant="primary" onClick={onOpenModels}>{L('Set up models', 'הגדרת מודלים')}</Btn>}
       </div>
     );
   }
@@ -19903,14 +19490,10 @@ npm run migrate            # run it`}</Block>
   }
 
   /**
-   * For the organization's admin: what is left, what this month was charged
-   * for, item by item and member by member with a monthly limit on any of
-   * them, and the top-ups.
-   */
-  /**
-   * The organization's money, on Team › Usage & limits: its balance, what this
-   * month cost and the model it all runs on, then what used it — item by item
-   * and person by person, each with a monthly limit — and the top-ups.
+   * The organization's model spend, on Team › Usage & limits: where its models
+   * come from, what this month cost and the model it all runs on, then what
+   * used it — item by item and person by person, each with a monthly limit.
+   * On its own key the cost is the provider's list price, paid to the provider.
    */
   function OrgUsagePanel() {
     const [d, setD] = useState(null);
@@ -19957,14 +19540,17 @@ npm run migrate            # run it`}</Block>
         {!d && !error && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>}
         {d && <>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-            {stat(L('Balance', 'יתרה'), d.balance === null ? L('No limit', 'ללא הגבלה') : usdMoney(d.balance),
-              d.stopped ? L('Used up: everything is stopped', 'נגמרה: הכל עצור') : d.low ? L('Running low', 'מתקרבת לסוף') : d.balance === null ? L('Set by the platform admin', 'נקבע על ידי אדמין הפלטפורמה') : '',
-              d.stopped ? 'var(--danger)' : d.low ? 'var(--warning)' : null)}
-            {stat(L('Charged this month', 'חויב החודש'), usdMoney(d.month.charged), `${d.month.calls} ${L('calls to a model', 'קריאות למודל')}`)}
+            {stat(L('Models from', 'מודלים מ'),
+              d.source === 'platform' ? L('8Legs tokens', 'טוקנים של 8Legs') : d.source === 'anthropic' ? L('Your Claude key', 'מפתח Claude שלכם')
+                : d.source === 'openai' ? L('Your OpenAI key', 'מפתח OpenAI שלכם') : L('Not set up yet', 'עוד לא הוגדר'),
+              L('Change it in Settings › AI models', 'משנים בהגדרות › מודלי AI'), d.source ? null : 'var(--warning)', true)}
+            {d.source === 'anthropic' || d.source === 'openai'
+              ? stat(L('Cost this month', 'עלות החודש'), usdMoney(d.month.charged), `${d.month.calls} ${L('calls · list price, paid to the provider', 'קריאות · מחיר מחירון, משולם לספק')}`)
+              : stat(L('Charged this month', 'חויב החודש'), usdMoney(d.month.charged), `${d.month.calls} ${L('calls to a model', 'קריאות למודל')}`)}
             <div data-managed-model style={{ flex: '1 1 220px', display: 'flex' }}>
               {stat(L('Model', 'מודל'), usable ? (modelName || '—') : L('Not set up yet', 'עוד לא הוגדר'),
-                usable ? L('Provided by the platform; there is no key to set', 'מסופק על ידי הפלטפורמה; אין מפתח להגדיר')
-                       : L('The platform admin has not finished setting up models for this organization yet.', 'אדמין הפלטפורמה עוד לא סיים להגדיר מודלים לארגון הזה.'),
+                usable ? L('The default; each chatbot, app or automation step may pick another', 'ברירת המחדל; כל בוט, אפליקציה או שלב באוטומציה יכולים לבחור אחר')
+                       : L('Nothing answers until the organization\'s models are set up in Settings › AI models.', 'שום דבר לא עונה עד שמגדירים את מודלי הארגון בהגדרות › מודלי AI.'),
                 usable ? null : 'var(--warning)', true)}
             </div>
           </div>
@@ -20024,11 +19610,6 @@ npm run migrate            # run it`}</Block>
               </div>
             </div>
           </div>
-
-          <div style={{ ...card, padding: '0 0 14px' }}>
-            {cardHead(L('Top-ups', 'טעינות'))}
-            <div style={{ padding: '0 18px' }}><TopupList topups={d.topups} /></div>
-          </div>
         </>}
       </div>
     );
@@ -20047,7 +19628,7 @@ npm run migrate            # run it`}</Block>
     const [busy, setBusy] = useState('');
     const [catalog, setCatalog] = useState(null);
     const [picker, setPicker] = useState(null);   // 'default' or an organization's id, while its picker is open
-    const [moneyFor, setMoneyFor] = useState(null);   // the organization whose balance dialog is open
+    const [moneyFor, setMoneyFor] = useState(null);   // the organization whose tokens dialog is open
     const [stopDraft, setStopDraft] = useState(null);   // { he, en } while the stop message is being edited
     const [platformDraft, setPlatformDraft] = useState(null);   // { defaultModel, ceilingUsd } while editing
     const load = useCallback(() => apiBilling().then(d => { setData(d); setError(''); }).catch(e => setError(e.message)), []);
@@ -20059,8 +19640,8 @@ npm run migrate            # run it`}</Block>
       try {
         setData(await apiBilling('PUT', body));
         if (after) after();
-        // The banner across the top follows the admin's own organization's balance.
-        if (body && body.orgId) window.dispatchEvent(new Event('8legs:balance'));
+        // The banner across the top follows the admin's own organization's models.
+        if (body && body.orgId) window.dispatchEvent(new Event('8legs:models'));
       }
       catch (e) { setError(e.message); }
       finally { setBusy(''); }
@@ -20117,24 +19698,69 @@ npm run migrate            # run it`}</Block>
                 {L('When the month reaches the ceiling, every chatbot, assistant and automation stops with a message until the 1st. Set it at or below the budget on OpenRouter.',
                    'כשהחודש מגיע לתקרה, כל הבוטים, העוזרים והאוטומציות נעצרים עם הודעה עד ה-1 לחודש. כדאי שהתקרה תהיה שווה לתקציב ב-OpenRouter או נמוכה ממנו.')}
               </div>
-              {data.balances && data.balances.over && (
-                <div data-balances-over style={{ marginTop: 10, padding: '9px 12px', borderRadius: 'var(--r-md)', background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.32)', fontSize: 13, lineHeight: 1.6 }}>
-                  {L(`The balances you gave out can still buy ${usdFmt(data.balances.promisedCostUsd)} of OpenRouter, but only ${usdFmt(data.balances.leftUnderCeilingUsd)} is left under this month's ceiling. The ceiling will stop everyone before their balances run out: raise it, and the budget on OpenRouter with it.`,
-                     `היתרות שחילקת יכולות לקנות עוד ${usdFmt(data.balances.promisedCostUsd)} של OpenRouter, אבל מתחת לתקרה החודש נשארו רק ${usdFmt(data.balances.leftUnderCeilingUsd)}. התקרה תעצור את כולם לפני שהיתרות שלהם ייגמרו: כדאי להעלות אותה, ואיתה את התקציב ב-OpenRouter.`)}
+              {data.caps && data.caps.uncapped > 0 && (
+                <div data-uncapped style={{ marginTop: 10, padding: '9px 12px', borderRadius: 'var(--r-md)', background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.32)', fontSize: 13, lineHeight: 1.6 }}>
+                  {L(`${data.caps.uncapped} ${data.caps.uncapped === 1 ? 'organization runs' : 'organizations run'} on your tokens with no monthly cap: only the ceiling stops ${data.caps.uncapped === 1 ? 'it' : 'them'}. Click its source to set one.`,
+                     `${data.caps.uncapped} ${data.caps.uncapped === 1 ? 'ארגון רץ' : 'ארגונים רצים'} על הטוקנים שלך בלי תקרה חודשית: רק התקרה הכללית עוצרת. לחיצה על המקור שלו מגדירה תקרה.`)}
                 </div>
               )}
             </div>
+
+            {/* requests to buy tokens */}
+            {(data.requests || []).length > 0 && (
+              <div style={card} data-token-requests>
+                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Requests to buy tokens', 'בקשות לרכישת טוקנים')}</div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.6 }}>
+                  {L('Sent from Settings › AI models; the same request reaches you by email. Once it has paid, turn its tokens on.', 'נשלחו מהגדרות › מודלי AI; אותה בקשה מגיעה אליך גם במייל. אחרי שהארגון שילם, הפעל לו את הטוקנים.')}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {data.requests.map(r => {
+                    const org = data.orgs.find(o => o.id === r.orgId);
+                    const open = r.status === 'open';
+                    return (
+                      <div key={r.id} data-token-request={r.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '9px 10px', borderRadius: 'var(--r-md)', background: open ? 'var(--bg-panel)' : 'transparent', opacity: open ? 1 : 0.6 }}>
+                        <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                          <div style={{ fontWeight: 650, fontSize: 13 }}>
+                            <span dir="auto">{r.orgName || r.orgId}</span>
+                            {r.amountUsd ? <span dir="ltr" style={{ marginInlineStart: 8, color: 'var(--text-2)' }}>{usdMoney(r.amountUsd)}</span> : null}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                            <span dir="auto">{r.username}</span>{r.phone ? <> · <span dir="ltr">{r.phone}</span></> : null} · {moneyDate(r.at)}
+                            {!open && <> · {r.status === 'done' ? L('done', 'טופל') : L('dismissed', 'נדחה')}</>}
+                          </div>
+                          {r.note && <div dir="auto" style={{ fontSize: 12.5, color: 'var(--text-2)', marginTop: 3, whiteSpace: 'pre-wrap' }}>{r.note}</div>}
+                        </div>
+                        {open ? (
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {org && !org.platformEnabled && (
+                              <Btn size="sm" variant="primary" disabled={!!busy}
+                                onClick={() => put('platform', { orgId: r.orgId, platformEnabled: true }, () => { apiBilling('PUT', { requestId: r.id, status: 'done' }).then(setData).catch(() => {}); setMoneyFor(r.orgId); })}>
+                                {L('Turn tokens on', 'הפעלת טוקנים')}
+                              </Btn>
+                            )}
+                            <Btn size="sm" disabled={!!busy} onClick={() => put('request', { requestId: r.id, status: 'done' })}>{L('Done', 'טופל')}</Btn>
+                            <Btn size="sm" disabled={!!busy} onClick={() => put('request', { requestId: r.id, status: 'dismissed' })}>{L('Dismiss', 'דחייה')}</Btn>
+                          </div>
+                        ) : (
+                          <Btn size="sm" disabled={!!busy} onClick={() => put('request', { requestId: r.id, status: 'open' })}>{L('Reopen', 'פתיחה מחדש')}</Btn>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* per organization */}
             <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
               <div style={{ padding: '16px 18px 4px' }}>
                 <div style={{ fontWeight: 700, fontSize: 15 }}>{L('Organizations this month', 'ארגונים החודש')}</div>
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 3 }}>{L('The model, balance and markup of each one. Click a balance or a markup to change it.', 'המודל, היתרה והתוספת של כל ארגון. לחיצה על יתרה או תוספת משנה אותן.')}</div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 3 }}>{L('Where each one\'s models come from, its model on your tokens, its monthly cap and markup. Click its source or cap to change them.', 'מאיפה מגיעים המודלים של כל ארגון, המודל שלו על הטוקנים שלך, התקרה החודשית והתוספת. לחיצה על המקור או התקרה משנה אותם.')}</div>
               </div>
               <table dir={uiDir()} style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1060 }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                    {[L('Organization', 'ארגון'), L('Model', 'מודל'), L('Balance', 'יתרה'), L('Markup', 'תוספת'), L('Tokens in / out', 'טוקנים קלט / פלט'), L('Calls', 'קריאות'), L('Cost', 'עלות'), L('Charged', 'חויב'), L(`Share of ${usdFmt(data.ceilingUsd)}`, `חלק מתוך ${usdFmt(data.ceilingUsd)}`)].map(h => (
+                    {[L('Organization', 'ארגון'), L('Models from', 'מודלים מ'), L('Model on your tokens', 'מודל על הטוקנים שלך'), L('Monthly cap', 'תקרה חודשית'), L('Markup', 'תוספת'), L('Tokens in / out', 'טוקנים קלט / פלט'), L('Calls', 'קריאות'), L('Cost', 'עלות'), L('Charged', 'חויב'), L(`Share of ${usdFmt(data.ceilingUsd)}`, `חלק מתוך ${usdFmt(data.ceilingUsd)}`)].map(h => (
                       <th key={h} style={th}><Eyebrow>{h}</Eyebrow></th>
                     ))}
                   </tr>
@@ -20143,19 +19769,25 @@ npm run migrate            # run it`}</Block>
                   {data.orgs.map(o => {
                     return (
                       <tr key={o.id} data-billing-org={o.id} style={{ borderTop: '1px solid var(--border)' }}>
-                        <td style={{ ...td, fontWeight: 600 }}><span dir="auto">{o.name}</span></td>
+                        <td style={{ ...td, fontWeight: 600 }}>
+                          <span dir="auto">{o.name}</span>
+                          {o.signedUp && <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginTop: 2 }}>{L('signed up', 'נרשם לבד')}</div>}
+                        </td>
+                        <td style={{ ...td, minWidth: 130 }}>
+                          <button type="button" data-org-money={o.id} onClick={() => setMoneyFor(o.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'start', color: 'inherit' }}>
+                            <span style={{ display: 'block', fontWeight: 700, color: o.source ? 'var(--text)' : 'var(--warning)' }}>{SOURCE_LABEL()[o.source || 'none']}</span>
+                            <span style={{ display: 'block', fontSize: 12, fontWeight: 700, color: o.platformEnabled ? 'var(--success)' : 'var(--primary)', marginTop: 2 }}>
+                              {o.platformEnabled ? L('Tokens on', 'טוקנים פעילים') : L('Turn tokens on', 'הפעלת טוקנים')}
+                            </span>
+                          </button>
+                        </td>
                         <td style={{ ...td, minWidth: 260 }}>
                           <ModelField catalog={catalog} value={o.model} defaultModel={data.defaultModel} testId={o.id}
                             busy={busy === o.id} onOpen={() => setPicker(o.id)} />
                         </td>
-                        <td style={{ ...td, minWidth: 110 }}>
-                          <button type="button" data-org-money={o.id} onClick={() => setMoneyFor(o.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'start', color: 'inherit' }}>
-                            <span style={{ display: 'block', fontWeight: 700, color: o.stopped ? 'var(--danger)' : o.low ? 'var(--warning)' : 'var(--text)' }}>
-                              {o.balance === null ? L('No limit', 'ללא הגבלה') : <span dir="ltr">{usdMoney(o.balance)}</span>}
-                            </span>
-                            <span style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--primary)', marginTop: 2 }}>
-                              {o.balance === null ? L('Set a balance', 'הגדרת יתרה') : L('Top up', 'טעינה')}
-                            </span>
+                        <td style={{ ...td, minWidth: 100 }}>
+                          <button type="button" onClick={() => setMoneyFor(o.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'start', color: o.capReached ? 'var(--danger)' : 'inherit', fontWeight: 700, fontSize: 13 }}>
+                            {o.monthlyCapUsd === null ? L('None', 'אין') : <span dir="ltr">{usdMoney(o.monthlyCapUsd)}</span>}
                           </button>
                         </td>
                         <td style={td}>
@@ -20322,12 +19954,12 @@ npm run migrate            # run it`}</Block>
 
   function OrganizationsPanel({ onOpenUsage }) {
     const [orgs, setOrgs] = useState(null);
-    const [money, setMoney] = useState({});   // organization id → its balance and this month, from billing
+    const [money, setMoney] = useState({});   // organization id → its model source and this month, from billing
     const [error, setError] = useState('');
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState('');
     const [adminName, setAdminName] = useState('');
-    const [opening, setOpening] = useState('');
+    const [cap, setCap] = useState('');
     const [markup, setMarkup] = useState('');
     const [busy, setBusy] = useState(false);
     const [fresh, setFresh] = useState(null);
@@ -20346,8 +19978,8 @@ npm run migrate            # run it`}</Block>
       if (!name.trim() || !adminName.trim() || busy) return;
       setBusy(true); setError('');
       try {
-        const made = await apiCreateOrg({ name: name.trim(), adminUsername: adminName.trim(), openingBalanceUsd: opening.trim(), markupPct: markup.trim() });
-        setFresh(made.admin); setCreating(false); setName(''); setAdminName(''); setOpening(''); setMarkup(''); await load();
+        const made = await apiCreateOrg({ name: name.trim(), adminUsername: adminName.trim(), monthlyCapUsd: cap.trim(), markupPct: markup.trim() });
+        setFresh(made.admin); setCreating(false); setName(''); setAdminName(''); setCap(''); setMarkup(''); await load();
       } catch (e) { setError(e.message); }
       finally { setBusy(false); }
     }
@@ -20373,8 +20005,8 @@ npm run migrate            # run it`}</Block>
                 <input value={adminName} dir="ltr" onChange={e => setAdminName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') create(); }} placeholder="acme-admin" />
               </div>
               <div style={{ flex: '0 1 150px' }}>
-                <label className="field-label">{L('Opening balance ($)', 'יתרת פתיחה ($)')}</label>
-                <input data-opening-balance value={opening} dir="ltr" inputMode="decimal" onChange={e => setOpening(e.target.value)} placeholder={L('no limit', 'ללא הגבלה')} />
+                <label className="field-label">{L('Monthly cap ($)', 'תקרה חודשית ($)')}</label>
+                <input data-opening-cap value={cap} dir="ltr" inputMode="decimal" onChange={e => setCap(e.target.value)} placeholder={L('no cap', 'ללא תקרה')} />
               </div>
               <div style={{ flex: '0 1 110px' }}>
                 <label className="field-label">{L('Markup (%)', 'תוספת (%)')}</label>
@@ -20386,8 +20018,8 @@ npm run migrate            # run it`}</Block>
               </div>
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
-              {L('The organization starts with the starter AI Chatbots and the Chat app, like a sign-up does. With an opening balance, its calls to models come off it (OpenRouter\'s cost plus the markup) and it stops at zero; without one, only the platform\'s monthly ceiling stops it. Both can be changed later in Usage.',
-                 'הארגון מתחיל עם בוטי הפתיחה ואפליקציית ה-Chat, כמו בהרשמה. עם יתרת פתיחה, הקריאות שלו למודלים יורדות ממנה (העלות ב-OpenRouter ועוד התוספת) והוא נעצר באפס; בלי יתרה, רק התקרה החודשית של הפלטפורמה עוצרת אותו. אפשר לשנות את שניהם אחר כך ב-Usage.')}
+              {L('The organization starts with the starter AI Chatbots and the Chat app, like a sign-up does, on your tokens (turned on). It is charged OpenRouter\'s cost plus the markup, and stops for the month at its cap; without one, only the platform\'s monthly ceiling stops it. Its admin can switch to their own Claude or OpenAI key in Settings. Both can be changed later in Usage.',
+                 'הארגון מתחיל עם בוטי הפתיחה ואפליקציית ה-Chat, כמו בהרשמה, על הטוקנים שלך (מופעלים). הוא מחויב בעלות ב-OpenRouter ועוד התוספת, ונעצר לחודש בתקרה שלו; בלי תקרה, רק התקרה החודשית של הפלטפורמה עוצרת אותו. האדמין שלו יכול לעבור למפתח Claude או OpenAI משלו בהגדרות. אפשר לשנות את שניהם אחר כך ב-Usage.')}
             </div>
           </div>
         )}
@@ -20406,8 +20038,8 @@ npm run migrate            # run it`}</Block>
                 {money[o.id] && (
                   <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
                     {[
-                      [L('Balance', 'יתרה'), money[o.id].balance === null ? L('No limit', 'ללא הגבלה') : usdMoney(money[o.id].balance),
-                        money[o.id].stopped ? 'var(--danger)' : money[o.id].low ? 'var(--warning)' : 'var(--text)'],
+                      [L('Models from', 'מודלים מ'), SOURCE_LABEL()[money[o.id].source || 'none'],
+                        money[o.id].source ? 'var(--text)' : 'var(--warning)'],
                       [L('This month', 'החודש'), usdFmt((money[o.id].month || {}).charged || 0), 'var(--text)'],
                     ].map(([k, v, color]) => (
                       <div key={k} style={{ flex: 1, minWidth: 0, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 12, padding: '9px 12px' }}>
@@ -23389,16 +23021,276 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /* ─────────────────── SETTINGS › AI MODELS ─────────────────── */
+  const apiModelSource = () => apiJson('/api/org/models');
+  const apiOrgModelsSend = (method, body) => apiJson('/api/org/models', { method, body: JSON.stringify(body || {}) });
+  const PROVIDER_NAME = { anthropic: 'Claude (Anthropic)', openai: 'OpenAI' };
+
+  /**
+   * Where the organization's AI models come from. Its admin picks one of two:
+   * its own Claude or OpenAI key (under its control, paid to the provider,
+   * free on 8Legs), or tokens bought from 8Legs (every model on OpenRouter),
+   * which start with a request: it is recorded for the platform admin and
+   * opens a ready-made email to them. Members see where things stand.
+   */
+  function ModelSourceSection({ sectionStyle, sectionHeader }) {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState('');
+    const [provider, setProvider] = useState('anthropic');
+    const [keyText, setKeyText] = useState('');
+    const [models, setModels] = useState(null);        // what a checked (or the stored) key reaches
+    const [model, setModel] = useState('');
+    const [amount, setAmount] = useState('');
+    const [note, setNote] = useState('');
+    const [sent, setSent] = useState(null);            // { mailto } once a request went out
+    const [confirmRemove, setConfirmRemove] = useState(false);
+    const phone = useIsMobile();
+
+    const load = useCallback(() => apiModelSource().then(d => {
+      setData(d);
+      if (d.key) { setProvider(d.key.provider); setModel(d.key.defaultModel || ''); }
+    }).catch(e => setError(e.message)), []);
+    useEffect(() => { load(); }, [load]);
+    /* The key's models, for changing the default without pasting the key again. */
+    useEffect(() => {
+      if (!data || !data.canManage || !data.key || keyText) return;
+      apiJson('/api/org/models?models=1').then(d => setModels(d.models || [])).catch(() => {});
+    }, [data && data.key && data.key.provider, data && data.canManage]);
+
+    async function run(what, fn) {
+      setBusy(what); setError('');
+      try { await fn(); } catch (e) { setError(e.message); } finally { setBusy(''); }
+    }
+    const changed = () => window.dispatchEvent(new Event('8legs:models'));
+
+    function checkKey() {
+      return run('check', async () => {
+        const r = await apiOrgModelsSend('POST', { action: 'check', provider, apiKey: keyText.trim() });
+        if (!r.ok) throw new Error(r.why || L('That key did not work.', 'המפתח לא עבד.'));
+        setModels(r.models || []);
+        setModel(r.suggested || ((r.models || [])[0] || {}).id || '');
+      });
+    }
+    function saveKey() {
+      return run('save', async () => {
+        const d = await apiOrgModelsSend('PUT', { provider, apiKey: keyText.trim() || undefined, defaultModel: model || undefined });
+        setData(d); setKeyText(''); changed();
+      });
+    }
+    function usePlatform() {
+      return run('platform', async () => { setData(await apiOrgModelsSend('PUT', { source: 'platform' })); changed(); });
+    }
+    function removeKey() {
+      return run('remove', async () => {
+        setData(await apiOrgModelsSend('DELETE')); setModels(null); setModel(''); setConfirmRemove(false); changed();
+      });
+    }
+    function requestTokens() {
+      return run('request', async () => {
+        const r = await apiOrgModelsSend('POST', { action: 'request-tokens', amountUsd: amount.trim() || undefined, note: note.trim(), lang: UI_LANG });
+        setSent({ mailto: r.mailto });
+        setAmount(''); setNote('');
+        await load();
+        window.location.href = r.mailto;
+      });
+    }
+
+    const money = (v) => (v === null || v === undefined ? '—' : `$${Number(v).toFixed(2)}`);
+    const card = (on) => ({
+      flex: '1 1 300px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12, padding: 16,
+      borderRadius: 'var(--r-lg)', background: 'var(--bg-panel)',
+      border: `1px solid ${on ? 'var(--primary)' : 'var(--border)'}`, boxShadow: on ? '0 0 0 3px var(--primary-glow)' : 'none',
+    });
+    const pro = (text) => (
+      <div style={{ display: 'flex', gap: 7, fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.5 }}>
+        <span style={{ color: 'var(--success)', flexShrink: 0 }}>✓</span><span>{text}</span>
+      </div>
+    );
+    const tag = (text, tone = 'var(--success)') => (
+      <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 20, color: tone, border: `1px solid ${tone}`, whiteSpace: 'nowrap' }}>{text}</span>
+    );
+
+    const src = data ? data.source : undefined;
+    const key = data && data.key;
+    const plat = (data && data.platform) || {};
+    const keyOn = !!key && src === key.provider;
+    const platOn = src === 'platform';
+
+    let status = L('Loading…', 'טוען…');
+    let tone = 'var(--text-muted)';
+    if (data) {
+      if (keyOn) { status = L(`On your own ${PROVIDER_NAME[key.provider]} key, on ${key.defaultModel || '—'} by default.`, `על מפתח ${PROVIDER_NAME[key.provider]} שלכם, ברירת מחדל ${key.defaultModel || '—'}.`); tone = 'var(--success)'; }
+      else if (platOn && plat.enabled) {
+        status = L(`On 8Legs tokens, on ${plat.model || '—'} by default. This month: ${money(plat.usedThisMonthUsd)}${plat.monthlyCapUsd !== null ? ` of ${money(plat.monthlyCapUsd)}` : ''}.`,
+                   `על טוקנים של 8Legs, ברירת מחדל ${plat.model || '—'}. החודש: ${money(plat.usedThisMonthUsd)}${plat.monthlyCapUsd !== null ? ` מתוך ${money(plat.monthlyCapUsd)}` : ''}.`);
+        tone = 'var(--success)';
+      } else if (platOn) { status = L('Waiting for your 8Legs tokens to be turned on.', 'ממתינים להפעלת הטוקנים של 8Legs.'); tone = 'var(--warning)'; }
+      else { status = L('Not set up yet: nothing in the organization answers until a source is chosen.', 'עוד לא הוגדר: שום דבר בארגון לא עונה עד שבוחרים מקור.'); tone = 'var(--warning)'; }
+    }
+
+    return (
+      <div id="set-models" data-model-source={src === undefined ? 'loading' : (src || 'none')} style={sectionStyle}>
+        <div style={sectionHeader}>{L('AI models', 'מודלי AI')}</div>
+        <div style={{ padding: '16px 18px 18px', display: 'flex', flexDirection: 'column', gap: 14 }} dir={uiDir()}>
+          <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 }}>
+            {L('Where every AI Chatbot, automation and assistant in the organization gets its model.', 'מאיפה כל ה-AI Chatbots, האוטומציות והעוזרים בארגון מקבלים מודל.')}
+            <div data-model-status style={{ marginTop: 6, fontWeight: 650, color: tone }}>{status}</div>
+          </div>
+          {error && <div style={{ fontSize: 12.5, color: 'var(--danger)', unicodeBidi: 'plaintext' }}>{error}</div>}
+          {data && !data.canManage && (
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('Only your organization\'s admin can change this.', 'רק האדמין של הארגון יכול לשנות את זה.')}</div>
+          )}
+
+          {data && data.canManage && (
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', flexDirection: phone ? 'column' : 'row' }}>
+              {/* ── its own key ── */}
+              <div data-own-key style={card(keyOn)}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+                  <div style={{ fontSize: 14.5, fontWeight: 750 }}>{L('Your own key', 'מפתח משלכם')}</div>
+                  {keyOn && tag(L('In use', 'בשימוש'))}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {pro(L('Under your organization\'s control', 'בשליטה של הארגון'))}
+                  {pro(L('You pay Anthropic or OpenAI directly, at their prices', 'משלמים ישירות ל-Anthropic או ל-OpenAI, במחירים שלהם'))}
+                  {pro(L('Free on 8Legs', 'בחינם ב-8Legs'))}
+                </div>
+                {key && !keyText ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ fontSize: 12.5, color: 'var(--text-2)' }}>
+                      {PROVIDER_NAME[key.provider]} · <span dir="ltr" style={{ fontFamily: MONO }}>••••{key.hint}</span>
+                    </div>
+                    {models && models.length > 0 && (
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, color: 'var(--text-muted)' }}>
+                        {L('Default model', 'מודל ברירת מחדל')}
+                        <select value={model} onChange={e => setModel(e.target.value)} dir="ltr" data-key-model>
+                          {models.map(m => <option key={m.id} value={m.id}>{m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {(!keyOn || (model && model !== key.defaultModel)) && (
+                        <Btn variant="primary" size="sm" disabled={!!busy} onClick={saveKey}>
+                          {busy === 'save' ? L('Saving…', 'שומר…') : keyOn ? L('Save model', 'שמירת מודל') : L('Use this key', 'שימוש במפתח הזה')}
+                        </Btn>
+                      )}
+                      <Btn size="sm" disabled={!!busy} onClick={() => { setKeyText(' '); setModels(null); }}>{L('Replace key', 'החלפת מפתח')}</Btn>
+                      <Btn size="sm" danger disabled={!!busy} onClick={() => setConfirmRemove(true)}>{L('Remove', 'הסרה')}</Btn>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <SegTabs value={provider} onChange={v => { setProvider(v); setModels(null); setModel(''); }} style={{ alignSelf: 'flex-start' }}
+                      items={[{ id: 'anthropic', label: 'Claude' }, { id: 'openai', label: 'OpenAI' }]} />
+                    <input type="password" value={keyText.trim() ? keyText : ''} onChange={e => { setKeyText(e.target.value); setModels(null); }}
+                      dir="ltr" autoComplete="off" spellCheck={false} data-key-input
+                      placeholder={provider === 'anthropic' ? 'sk-ant-…' : 'sk-…'} style={{ fontFamily: MONO }} />
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                      {provider === 'anthropic'
+                        ? L('From console.anthropic.com › API keys. It is stored encrypted and never shown again.', 'מ-console.anthropic.com › API keys. נשמר מוצפן ולא מוצג שוב.')
+                        : L('From platform.openai.com › API keys. It is stored encrypted and never shown again.', 'מ-platform.openai.com › API keys. נשמר מוצפן ולא מוצג שוב.')}
+                    </div>
+                    {models && models.length > 0 && (
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, color: 'var(--text-muted)' }}>
+                        {L('Default model', 'מודל ברירת מחדל')}
+                        <select value={model} onChange={e => setModel(e.target.value)} dir="ltr" data-key-model>
+                          {models.map(m => <option key={m.id} value={m.id}>{m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {!models ? (
+                        <Btn variant="primary" size="sm" disabled={!keyText.trim() || !!busy} onClick={checkKey}>
+                          {busy === 'check' ? L('Checking…', 'בודק…') : L('Check key', 'בדיקת מפתח')}
+                        </Btn>
+                      ) : (
+                        <Btn variant="primary" size="sm" disabled={!model || !!busy} onClick={saveKey}>
+                          {busy === 'save' ? L('Saving…', 'שומר…') : L('Save and use', 'שמירה ושימוש')}
+                        </Btn>
+                      )}
+                      {key && <Btn size="sm" disabled={!!busy} onClick={() => { setKeyText(''); setModels(null); setProvider(key.provider); setModel(key.defaultModel || ''); }}>{L('Cancel', 'ביטול')}</Btn>}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* ── 8Legs tokens ── */}
+              <div data-platform-tokens style={card(platOn && plat.enabled)}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+                  <div style={{ fontSize: 14.5, fontWeight: 750 }}>{L('Buy tokens from 8Legs', 'רכישת טוקנים מ-8Legs')}</div>
+                  {platOn && plat.enabled ? tag(L('In use', 'בשימוש')) : plat.enabled ? tag(L('Active', 'פעיל')) : data.request ? tag(L('Requested', 'נשלחה בקשה'), 'var(--warning)') : null}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {pro(L('Every model on OpenRouter: Claude, GPT, Gemini, Llama and more', 'כל המודלים ב-OpenRouter: Claude, GPT, Gemini, Llama ועוד'))}
+                  {pro(L('No key to manage, one bill from 8Legs', 'בלי מפתח לנהל, חשבון אחד מ-8Legs'))}
+                </div>
+                {plat.enabled ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.55 }}>
+                      {plat.monthlyCapUsd !== null
+                        ? L(`Up to ${money(plat.monthlyCapUsd)} a month. Used this month: ${money(plat.usedThisMonthUsd)}.`, `עד ${money(plat.monthlyCapUsd)} בחודש. נוצל החודש: ${money(plat.usedThisMonthUsd)}.`)
+                        : L(`Used this month: ${money(plat.usedThisMonthUsd)}.`, `נוצל החודש: ${money(plat.usedThisMonthUsd)}.`)}
+                    </div>
+                    {!platOn && (
+                      <div><Btn variant="primary" size="sm" disabled={!!busy} onClick={usePlatform}>
+                        {busy === 'platform' ? L('Switching…', 'מעביר…') : L('Use 8Legs tokens', 'שימוש בטוקנים של 8Legs')}
+                      </Btn></div>
+                    )}
+                  </div>
+                ) : null}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {data.request && (
+                    <div data-request-open style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.55 }}>
+                      {L(`Request sent ${new Date(data.request.at).toLocaleDateString(uiHe() ? 'he-IL' : 'en-GB')}${data.request.amountUsd ? ` for ${money(data.request.amountUsd)}` : ''}. 8Legs turns the tokens on once the purchase goes through.`,
+                         `נשלחה בקשה ב-${new Date(data.request.at).toLocaleDateString(uiHe() ? 'he-IL' : 'en-GB')}${data.request.amountUsd ? ` על ${money(data.request.amountUsd)}` : ''}. 8Legs יפעילו את הטוקנים כשהרכישה תושלם.`)}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input value={amount} onChange={e => setAmount(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" dir="ltr"
+                      placeholder={L('Amount in $ (optional)', 'סכום ב-$ (לא חובה)')} style={{ flex: '0 1 220px', minWidth: 0 }} data-token-amount />
+                  </div>
+                  <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} dir="auto" maxLength={1000}
+                    placeholder={L('Anything to add: which models, how much you expect to use… (optional)', 'משהו להוסיף: אילו מודלים, כמה שימוש צפוי… (לא חובה)')} style={{ resize: 'vertical' }} />
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <Btn variant={plat.enabled ? 'ghost' : 'primary'} size="sm" disabled={!!busy} onClick={requestTokens}>
+                      {busy === 'request' ? L('Preparing…', 'מכין…') : plat.enabled ? L('Buy more tokens', 'רכישת טוקנים נוספים') : L('Request tokens', 'בקשת טוקנים')}
+                    </Btn>
+                    {sent && <a href={sent.mailto} style={{ fontSize: 12.5, color: 'var(--sel-ink)' }}>{L('Open the email again', 'פתיחת המייל שוב')}</a>}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    {sent
+                      ? L(`Your email app opened with the request to ${data.email}. If it did not, write to ${data.email}.`, `אפליקציית המייל נפתחה עם הבקשה ל-${data.email}. אם היא לא נפתחה, כתבו ל-${data.email}.`)
+                      : L(`Opens a ready-made email to ${data.email}, to send from your own mail app.`, `פותח מייל מוכן ל-${data.email}, לשליחה מאפליקציית המייל שלכם.`)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+        {confirmRemove && (
+          <ConfirmDialog
+            title={L('Remove the key?', 'להסיר את המפתח?')}
+            body={keyOn
+              ? (plat.enabled
+                  ? L('The organization moves to 8Legs tokens.', 'הארגון יעבור לטוקנים של 8Legs.')
+                  : L('Nothing in the organization will reach a model until you connect a key or 8Legs tokens are turned on.', 'שום דבר בארגון לא יגיע למודל עד שתחברו מפתח או שהטוקנים של 8Legs יופעלו.'))
+              : L('The stored key is deleted.', 'המפתח השמור יימחק.')}
+            confirmLabel={L('Remove', 'הסרה')} busy={busy === 'remove'}
+            onConfirm={removeKey} onCancel={() => setConfirmRemove(false)} />
+        )}
+      </div>
+    );
+  }
+
   function SettingsPanel({ user, onLogout, settings, onSaveSettings, stacked }) {
     const [draft, setDraft] = useState(() => settings || accountApi());
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
     const [error, setError] = useState(null);
-    const [section, setSection] = useState('set-interface');
+    const [section, setSection] = useState('set-models');
     const [changingPassword, setChangingPassword] = useState(false);
     /* A token made in the MCP section shows up in the tokens list at once. */
     const [tokensNonce, setTokensNonce] = useState(0);
-    /* Models come from the platform: there is nothing here to set but the language. */
 
     // Adopt the settings once they arrive, unless the user is already editing.
     const dirty = JSON.stringify(draft) !== JSON.stringify(settings || {});
@@ -23447,6 +23339,7 @@ npm run migrate            # run it`}</Block>
        you connect, and your account. The organization's usage and limits
        are in Team. */
     const SECTIONS = [
+      { id: 'set-models',    label: L('AI models', 'מודלי AI') },
       { id: 'set-interface', label: L('Interface', 'ממשק') },
       { id: 'set-mcp',       label: L('Connect an AI', 'חיבור AI') },
       { id: 'set-account',   label: L('Account', 'חשבון') },
@@ -23462,7 +23355,7 @@ npm run migrate            # run it`}</Block>
     return (
       <div>
         {!stacked && <PageHeader title="Settings"
-          subtitle={L('Just yours: how 8Legs looks to you, the AIs you connect, and your account.', 'רק שלך: איך 8Legs נראה אצלך, ה-AI שאת/ה מחבר/ת, והחשבון שלך.')} />}
+          subtitle={L('Where the organization\'s AI models come from, how 8Legs looks to you, the AIs you connect, and your account.', 'מאיפה מגיעים מודלי ה-AI של הארגון, איך 8Legs נראה אצלך, ה-AI שאת/ה מחבר/ת, והחשבון שלך.')} />}
 
         <div style={{ display: 'flex', gap: 22, alignItems: 'flex-start' }}>
           {/* Where the settings live, so a long page never hides one */}
@@ -23490,6 +23383,7 @@ npm run migrate            # run it`}</Block>
           </div>
 
           <div style={{ flex: 1, minWidth: 0, maxWidth: stacked ? 'none' : 720, display: 'flex', flexDirection: 'column', gap: stacked ? 16 : 22 }}>
+        <ModelSourceSection sectionStyle={sectionStyle} sectionHeader={sectionHeader} />
         <div id="set-interface" data-tour="api-key" style={sectionStyle}>
           <div style={sectionHeader}>{L('Interface', 'ממשק')}</div>
           <div style={{ padding: '16px 18px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -24472,6 +24366,8 @@ npm run migrate            # run it`}</Block>
       <MobilePageContext.Provider value={setPage}>
       <div className="m-root m-app" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg-app)' }}>
         <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>{screen}</div>
+        {/* Above the tab bar rather than at the top, where a phone's notch sits. */}
+        {!inEditor && !page && nav !== 'settings' && <ModelSetupBanner compact settings={settings} onOpenModels={() => go('settings')} />}
         {!inEditor && !page && <MobileBottomNav active={navActive} onNav={go} marks={marks} />}
         <MobileSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="8Legs.ai">
           <div style={{ overflowY: 'auto' }}>
@@ -24547,7 +24443,9 @@ npm run migrate            # run it`}</Block>
     const [nav, setNav] = useState(() => (/^#app\//.test(window.location.hash || '') ? 'apps'
       : /^#automation\//.test(window.location.hash || '') ? 'automations'
       : /^#table\//.test(window.location.hash || '') ? 'tables'
-      : /[?&]connection(_error)?=/.test(window.location.search || '') ? 'connections' : 'home'));
+      : /[?&]connection(_error)?=/.test(window.location.search || '') ? 'connections'
+      /* Straight after signing up: the new organization's first stop is where its models come from. */
+      : (() => { try { const go = sessionStorage.getItem('8legs_open_models'); sessionStorage.removeItem('8legs_open_models'); return go ? 'settings' : 'home'; } catch { return 'home'; } })()));
     const [loading, setLoading] = useState(true);
     const [adminSelectedUser, setAdminSelectedUser] = useState(null);
 
@@ -24600,14 +24498,16 @@ npm run migrate            # run it`}</Block>
       apiGetSettings()
         .then(s => { setAccountApi(s); setSettings(s); })
         .catch(() => setSettings(accountApi()));
-      /* The balance changes while the page is open: a top-up, or the last
-         call that used it up. The banner follows within a few minutes. */
+      /* Where the organization's models come from changes while the page is
+         open: its admin connects a key, or the platform admin turns its
+         tokens on. The banner follows at once on this page, and within a few
+         minutes on everyone else's. */
       const reread = () => {
-        apiGetSettings().then(s => { setAccountApi({ balance: s.balance }); setSettings(prev => ({ ...(prev || {}), balance: s.balance })); }).catch(() => {});
+        apiGetSettings().then(s => { setAccountApi(s); setSettings(prev => ({ ...(prev || {}), ...s })); }).catch(() => {});
       };
       const t = setInterval(reread, 3 * 60 * 1000);
-      window.addEventListener('8legs:balance', reread);
-      return () => { clearInterval(t); window.removeEventListener('8legs:balance', reread); };
+      window.addEventListener('8legs:models', reread);
+      return () => { clearInterval(t); window.removeEventListener('8legs:models', reread); };
     }, []);
 
     async function handleSaveSettings(patch) {
@@ -25133,7 +25033,7 @@ npm run migrate            # run it`}</Block>
         <Crumbs trail={trail} onSearch={() => setPaletteOpen(true)}
           onAssistant={nav === 'home' ? null : () => window.dispatchEvent(new Event('assistant:toggle'))}
           assistantOpen={assistantOpen} />
-        <BalanceBanner settings={settings} onOpenUsage={() => { teamTabMemory = 'usage'; handleNav('team'); }} />
+        <ModelSetupBanner settings={settings} onOpenModels={() => handleNav('settings')} />
         {/* Home fills the frame and scrolls its own thread; every other screen
             is a page in the padded column below. */}
         <ErrorBoundary name={`screen:${nav}`} resetKey={`${nav}|${state.view}|${state.editingId || ''}|${navNonce}`}>
@@ -25176,7 +25076,6 @@ npm run migrate            # run it`}</Block>
             padding: roomy ? '26px 30px 26px' : '30px 34px 80px',
             minHeight: '100%', display: 'flex', flexDirection: 'column',
           }}>
-          <ApiKeyNote />
           <CrumbContext.Provider value={setSubCrumb}>
           <React.Fragment key={navNonce}>
           {nav === 'assistant' ? (

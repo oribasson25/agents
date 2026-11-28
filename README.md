@@ -20,7 +20,7 @@ product.
 - **Frontend** — one file, `agentforge.html`: React 18 + Babel + Monaco loaded from CDNs
 - **Backend** — Vercel Serverless Functions under `api/` (Node) plus two Python functions
 - **Database** — Neon Postgres; an agent is a single JSONB row in `agents`
-- **Models** — any model on OpenRouter, through the platform's one key; the platform admin picks the model each organization runs on
+- **Models** — each organization's admin chooses: its own Anthropic or OpenAI key, or tokens bought from the platform (any model on OpenRouter, through the platform's one key)
 - **Tools** — user Python executed by `api/run_tool.py` in a child process with only the tool's own variables, with `pip install` on demand; meant to run as a separate Vercel project (`tool-runner/`) that holds no platform secrets
 - **Crawler** — `api/_crawlSite.js`, plain fetch over a site's own HTML and its sitemap
 - **Live scraper** — Playwright + Chromium (`api/scrape_browser.js`), renders JS, one page at a time
@@ -34,12 +34,12 @@ api/
   _auth.js                 JWT sign/verify, checkAuth, checkAdmin
   _db.js                   Neon client
   _gmail.js                per-agent Gmail: token refresh, send
-  _invites.js              invitation codes: mint, check, claim, release
+  _providers.js            an organization's own key: Anthropic (SDK) and OpenAI, in the chat-completions shape
   _settings.js             the account's provider/key/model, and resolving it
   _whatsappClaim.js        a phone number belongs to one agent
   agents.js, agents/[id]/  CRUD, documents, RAG retrieval, crawl
-  admin/                   users, chat history, per-user agents, invitation codes
-  auth/                    login, register (invitation only), invite-check
+  admin/                   users, chat history, per-user agents, organizations, billing
+  auth/                    login, register (open: makes an organization and its admin)
   chat-sessions.js         the Interactions list, filtered
   gmail/                   OAuth start, callback, status, disconnect, send
   whatsapp/                webhook, connection test
@@ -73,7 +73,7 @@ npm install
 | `JWT_SECRET` | yes | signs login tokens and the Gmail OAuth state |
 | `GOOGLE_CLIENT_ID` | for Gmail | OAuth client for the `send_email` tool |
 | `GOOGLE_CLIENT_SECRET` | for Gmail | same |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | first run | used once, to create the first administrator on a database with no users. After that the admin mints invitation codes |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | first run | used once, to create the first administrator on a database with no users. After that anyone signs up from the login screen |
 | `CRON_SECRET` | yes | the crons (`/api/cron/*`, `/api/wa/*`) refuse every caller without it |
 | `TOOL_RUNNER_URL` / `TOOL_RUNNER_SECRET` | recommended | where tool code runs: a separate Vercel project made from `tool-runner/` (see its README). Without them it runs in this project's `/api/run-tool`, next to the platform's secrets |
 | `CONNECTIONS_KEY` | recommended | encrypts connection tokens and linked WhatsApp keys; derived from `JWT_SECRET` when unset, so set it before ever rotating `JWT_SECRET` |
@@ -96,63 +96,86 @@ them, spending the owner's API credits, one call per ~9k characters.
 
 ## Models
 
-Models come only from the platform. Every call to a model goes through the server — the gateway
-in `api/_llm.js` — on the platform's one OpenRouter key, in the chat-completions shape. No
-organization holds a key: there is nothing to set in Settings, and migration `033` deletes the
-keys and Ollama addresses organizations had stored, and every agent's own `apiConfig`.
+Every call to a model goes through the server — the gateway in `api/_llm.js` — in the
+chat-completions shape. Where it goes is the organization's **model source**
+(`org_billing.model_source`, migration `044`), which its admin chooses in **Settings › AI models**
+(`/api/org/models`):
 
-The platform admin sets it up under **Admin › Platform** (the key, default model and ceiling) and **Admin › Usage** (each organization's model, balance and markup): the OpenRouter key (sealed in
-`platform_billing` like a connection's tokens, checked with OpenRouter before it is stored), a
-default model, a model per organization where it should differ (`org_billing`), and a monthly
-ceiling in dollars. `getUserSettings` resolves every person to provider `openrouter` with their
-organization's model; `configUsable` is true once the platform has a key and a model. On every
-call the model is the organization's, whatever the request asked for.
+- `'anthropic'` / `'openai'` — **its own key** (`org_model_keys`, sealed like a connection's
+  tokens; only the last four characters ever come back). `api/_providers.js` sends the call: to
+  OpenAI as it is (less what only OpenRouter takes, `max_tokens` as `max_completion_tokens`), or to
+  Anthropic through the official SDK, translated to the Messages API and back — system messages,
+  tools and tool calls, tool results, pictures, JSON schemas (`output_config.format`), web search
+  (Anthropic's own tool), prompt caching, and the server-side refusal fallback on the models that
+  take it. Forced tool choice and sampling parameters are dropped, because current Claude models
+  refuse them. Free on 8Legs: the platform's ceiling, its share for strangers and the markup do
+  not apply; the organization admin's own limits do, counted at the provider's list price (priced
+  from OpenRouter's catalog, `catalogIdOf`). The key is checked (its model list read) before it is
+  stored. Web search on an OpenAI key is refused with a message.
+- `'platform'` — **tokens bought from the platform**: the platform's one OpenRouter key, on any
+  OpenRouter model, once the platform admin has turned them on (`org_billing.platform_enabled`).
+  The admin of an organization asks for them from Settings, which records a `token_requests` row
+  (Admin › Usage lists them) and opens a ready-made email to the platform admin.
+- `null` — not chosen yet: every call is refused with `NOT_SET_UP`, and a banner across the top
+  sends the organization's admin to Settings. **Every organization made by sign-up starts here**,
+  with the platform's tokens off, so an open door never reaches the platform's OpenRouter money.
+
+The platform admin sets the platform side up under **Admin › Platform** (the OpenRouter key,
+default model and ceiling) and **Admin › Usage** (each organization's tokens on or off, its model on
+them, monthly cap and markup): the OpenRouter key (sealed in `platform_billing`, checked with
+OpenRouter before it is stored), a default model, a model per organization where it should differ
+(`org_billing.default_model`), and a monthly ceiling in dollars. `getUserSettings` resolves every
+person to their organization's source and default model; `configUsable` is true once that source
+can reach a model. `orgRoute` (cached 30 seconds per instance, dropped on a change) is what the
+gateway reads before each call.
 
 The browser's calls (the test chat, the building assistants, Autopilot, the home chat) post to
 `/api/llm`; the server ones (the channels, knowledge processing, the automation AI step, Jarvis,
 the groups and learning a group) call `llmFetch` directly. Jarvis's web search is a tool of its own
-that asks OpenRouter's `web` plugin on the same model (`webSearch`). The groups ask for their
-decision as a JSON schema when the model supports structured outputs, and in words otherwise;
-prompt caching is marked only for `anthropic/` models.
+that asks OpenRouter's `web` plugin on the same model (`webSearch`), or Anthropic's search tool on
+a Claude key. The groups ask for their decision as a JSON schema when the model supports
+structured outputs, and in words otherwise; prompt caching is marked only for `anthropic/` models.
 
 Every successful call is a row in `llm_usage`: organization, the member who set it off (none for a
-widget or WhatsApp visitor), what it is charged to (`item_type`/`item_id`), tokens, and the cost
-OpenRouter reported. Before each call the month's spend (UTC calendar month) is compared with the
-ceiling, and once it is reached every call is refused with a message until the 1st — the platform
-stops itself rather than wait for OpenRouter's own budget to refuse. A 402 from OpenRouter (no
-credit) or a 403 (a workspace budget) is OpenRouter refusing the platform's account: the caller
-gets `PROVIDER_REFUSED` with OpenRouter's own words, and the error log keeps them (source
-`openrouter`). `npm run probe:llm` checks the gateway and the settings resolution.
+widget or WhatsApp visitor), what it is charged to (`item_type`/`item_id`), tokens, `via`
+(`openrouter`, `anthropic` or `openai`) and the cost. On the platform's tokens, before each call
+the month's spend (UTC calendar month) is compared with the ceiling, and once it is reached every
+call is refused with a message until the 1st — the platform stops itself rather than wait for
+OpenRouter's own budget to refuse. A 402 from OpenRouter (no credit) or a 403 (a workspace budget)
+is OpenRouter refusing the platform's account: the caller gets `PROVIDER_REFUSED` with OpenRouter's
+own words, and the error log keeps them (source `openrouter`). `npm run probe:llm` checks the
+gateway and the settings resolution, `npm run probe:signup` sign-up and the own-key path.
 
-### Balances and markup
+### Monthly caps and markup
 
-The platform admin sells model use to organizations (migration `034`). An organization can have a
-balance in USD (`org_billing.balance_usd`; null means no limit of its own, which is how every
-organization starts) and a markup percentage. Every call costs it OpenRouter's cost × (1 + markup
-/ 100): one statement in `recordCall` writes the `llm_usage` row with `charged_usd` and takes the
-same amount off the balance, so calls finishing together all come off it. Before each call the
-gateway refuses with `ORG_BALANCE` once the balance is at or below zero (the last call may take it
-a little below). Top-ups, corrections and a limit being removed are rows in `org_topups`, with the
-balance after each; the admin types them in Admin › Usage (or an opening balance and markup when
-creating an organization), since organizations pay outside the platform.
+There is no prepaid balance (migration `045` drops the old one, with its top-ups). The platform
+admin sells tokens outside the platform and, once an organization has paid, turns its tokens on
+and gives it a **monthly cap** in USD (`org_billing.monthly_cap_usd`; null means no cap of its own,
+only the ceiling) and a markup percentage. Every call on the platform's tokens costs it
+OpenRouter's cost × (1 + markup / 100), written as `charged_usd`; the cap is held and settled like
+every other counter (`llm_month_spend` scope `org`), and the gateway refuses with `ORG_CAP` once it
+is reached. An organization made by the platform admin in Admin › Organizations starts on the
+platform's tokens, turned on, with the cap and markup typed there.
 
-When an organization has run out, or the platform has reached its ceiling, strangers on the
-widget, WhatsApp and Jarvis get the platform's stop message (`stopMessage`, Hebrew when they wrote
-in Hebrew; set in Admin › Platform, with a built-in default), members see a banner, and the organization's
-admin sees the balance, top-ups and this month's charges by item in Team › Usage & limits
-(`/api/org/billing`) — only what they were charged, never the cost or the markup. Admin › Usage shows
-the month's charges and profit (counting only calls made since balances existed), and warns when
-the balances handed out can buy more at OpenRouter than is left under the ceiling.
+When an organization has reached its cap, or the platform its ceiling, or the organization has no
+model source, strangers on the widget, WhatsApp and Jarvis get the platform's stop message
+(`stopMessage`, Hebrew when they wrote in Hebrew; set in Admin › Platform, with a built-in
+default), members see a banner, and the organization's admin sees this month's charges by item in
+Team › Usage & limits (`/api/org/billing`) — only what they were charged, never the cost or the
+markup; on an own key, the provider's list price. Admin › Usage shows the month's charges and
+profit, which organizations are on what, the token requests, and warns about organizations on the
+platform's tokens with no cap.
 
 ### Models per item, and monthly limits
 
-The platform admin gives each organization a list of models (`org_billing.allowed_models`,
-migration `035`) besides its default. An AI Chatbot (`data.model`), an automation's AI step
-(`config.model`) and an app (`app.json` `"ai": { "model" }`) may name one; `resolveApiConfig(settings,
-{ model })` uses it only while the list has it, and the default otherwise, so taking a model off
-the list moves its users back without touching them. The browser's test chat sends the draft's
-model to `/api/llm` the same way. `/api/models` gives a member the list with the organization's
-prices (OpenRouter's × the markup) for the pickers.
+An AI Chatbot (`data.model`), an automation's AI step (`config.model`) and an app (`app.json`
+`"ai": { "model" }`) may name a model. On the platform's tokens any OpenRouter model goes (one
+OpenRouter does not list runs on the default); on an own key, any model that key reaches — a
+model saved under the other source is translated when there is an obvious match
+(`providerIdOf`: `anthropic/claude-sonnet-4.5` → `claude-sonnet-4-5`), and anything else runs on
+the default. The browser's test chat sends the draft's model to `/api/llm` the same way.
+`/api/models` gives a member the source's models with their prices for the pickers: OpenRouter's
+whole catalog × the markup, or the key's own models at the provider's list price.
 
 `legs.ai(prompt | { system, prompt, messages, json, maxTokens })` lets an app call a model directly
 (`op: 'ai'` in `api/app-run.js`), only when its `app.json` has `"ai"`; it is charged to the app.
@@ -164,8 +187,7 @@ card frames it with `?thumb=1` (sandboxed to scripts alone, pointer events off).
 courtesy in the handle, not a boundary on `/api/app-run`.
 
 `usage_limits` holds the organization admin's monthly caps, in charged USD, on an item (`agent`,
-`app`, `automation`, `number`) or a `member`. `gate()` in `api/_llm.js` reads the balance and both
-caps in one query before each call and refuses with `ITEM_LIMIT` (strangers get the stop message)
+`app`, `automation`, `number`) or a `member`. The gateway holds against both before each call and refuses with `ITEM_LIMIT` (strangers get the stop message)
 or `MEMBER_LIMIT` (only that member is stopped). They are set in Team › Usage & limits
 (`PUT /api/org/billing { kind, targetId, monthlyUsd }`).
 
@@ -205,36 +227,19 @@ directions: a second person signing in on the same machine was never asked, and 
 on a new laptop was asked again. It also runs on a phone, where the tour does not — a spotlight
 over a phone's nav is a different design, but this is a screen with two buttons on it.
 
-## Invitation-only sign-up
+## Sign-up
 
-There is no way to create an account from the login screen. An admin mints a code in
-**Admin -> Invitations**, hands it over, and that code is the only door in.
+Anyone can sign up from the login screen: a username, a password (8 characters or more), a phone
+number and, optionally, an organization name. `api/auth/register.js` makes a new organization with
+the person as its admin, seeds the starter AI Chatbots and the Chat app, and signs them in on
+Settings, where the first thing they meet is **AI models**. The organization has no model source
+and the platform's tokens off until its admin connects a key or the platform admin turns its tokens
+on, so nothing it does can spend the platform's money. The admin adds the rest of its people from
+**Team**, each with a temporary password shown once.
 
-The code is `7QF4-2MKD-8RTV`: twelve characters from a 31-letter alphabet with no `0/O` and no
-`1/I/L`, because it gets read out over the phone. About 59 bits, which is far past guessable at
-one HTTP request a go. Case, spaces and misplaced dashes all wash out on the way in
-(`normalizeCode`), so a code retyped in lower case with the dashes in the wrong places is still
-the same code.
-
-**It is stored the way a password is** — `invite_codes.code_hash` holds a sha256 and nothing
-else. The plain text exists for the length of one response; there is no endpoint that reads one
-back, and the list shows `prefix` (the first four characters) because there is nothing else to
-show. An admin who loses one mints another and revokes the first.
-
-**One code, one account.** `/api/auth/invite-check` is public and tells the login screen whether
-to show a form; it reserves nothing. The gate is `claimInvite`, one UPDATE with `used_at is null`
-in its WHERE, so two people racing the same code both reach it and Postgres lets exactly one of
-them change the row. Registration checks the username first (a name already taken must not cost
-somebody their invitation), claims the code, then writes the account — and hands the claim back
-with `releaseInvite` if that last step falls over. `used_by` is filled in afterwards, because it
-is a foreign key and there is no user to point at yet.
-
-Codes expire by themselves after 14 days and can be revoked while open. `inviteState` reduces a
-row to one of `open` / `used` / `revoked` / `expired`, and `refusal` turns that into the sentence
-the person at the door reads.
-
-`probes/invite-probe.mjs` covers the alphabet, the normalising, the race, the release on a failed
-registration, and that the plain code never appears among the values written to the database.
+A taken name is answered as such, which is a small enumeration oracle, so one address may probe
+only so fast (`reg-ip:` bucket), and make only five organizations an hour (`signup-ip:`).
+Invitation codes are gone: migration `045` drops `invite_codes`.
 
 ## Two tours
 
@@ -706,7 +711,8 @@ npm run migrate            # apply it
 
 `npm run migrate -- --upto 032` stops after the files numbered up to 032 and leaves the rest
 pending — for a release whose later migration must wait until its code is live (033 deletes the
-model keys the code before 032 still reads).
+model keys the code before 032 still reads; 045 drops the balances and invitation codes the code
+before 044 still reads, so that release runs `--upto 044`, then the rest once it is live).
 
 `DATABASE_URL` is read from the environment or from a local `.env`. Each file is written to be
 idempotent, so a first run against a database whose early migrations were applied by hand
@@ -956,11 +962,11 @@ WhatsApp and the Personal Service Agents Group's schedules (`/api/cron/psa`), an
   default). Watch **Interactions** and Admin › Usage for volume.
 - Viewers of a chatbot never receive its WhatsApp token, app secret or tool variable values;
   editors do.
-- `/privacy`, `/terms` and `/api/auth/invite-check` are public on purpose. The first two have to
-  be, for Google's review; the third reserves nothing and refuses a malformed code without
-  touching the database.
-- Sign-up is invitation only, and an invitation code is stored as a sha256 — like a password, it
-  cannot be read back by anyone, including an admin.
+- `/privacy` and `/terms` are public on purpose, for Google's review.
+- Sign-up is open, and a new organization reaches no model until its admin connects its own key or
+  the platform admin turns its tokens on. An organization's own model key is sealed like the
+  platform's and only its last four characters ever leave the server; checking a key is rate
+  limited, so the endpoint cannot be used to test stolen keys in bulk.
 - DLP masks credit-card and Israeli-ID shaped numbers before they reach the model and before
   history is stored. It is a filter for those two patterns, not a guarantee.
 
@@ -1088,7 +1094,4 @@ deletes fields from a live agent.
 
 Several probes lift source straight out of `agentforge.html` and run it, so a
 boundary comment they slice on is load-bearing — inserting code between two of
-those markers silently changes what a probe is testing. `invite-probe.mjs`
-additionally asserts on the login screen's source: that the sign-in/register
-toggle is gone, that registration carries a code, and that the server refuses
-one without.
+those markers silently changes what a probe is testing.

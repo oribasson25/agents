@@ -299,9 +299,21 @@ export const BILLING_UNAVAILABLE_MESSAGE = 'The model budget cannot be checked r
 
 /* ─────────────────── where an organization's calls go ─────────────────── */
 
-/** The organization a call is charged to: the one named, or the person's. */
+/*
+ * The organization a call is charged to: the one named, or the person's. A
+ * database that cannot say whose it is refuses the call: a call that belongs
+ * to no organization runs on the platform's tokens, so guessing "none" would
+ * let anyone's call through on them.
+ */
 async function orgFor(cfg, meta = {}) {
-  return meta.orgId || (cfg && cfg.orgId) || (await orgOf(meta.userId || meta.ownerId).catch(() => null)) || null;
+  const named = meta.orgId || (cfg && cfg.orgId);
+  if (named) return named;
+  try {
+    return (await orgOf(meta.userId || meta.ownerId)) || null;
+  } catch (err) {
+    console.error('[llm] could not read whose organization a call is:', err.message);
+    throw fail(BILLING_UNAVAILABLE_MESSAGE, 'BILLING_UNAVAILABLE', 503);
+  }
 }
 
 const routeCache = new Map();   // org id -> { at, route }

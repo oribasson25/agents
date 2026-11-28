@@ -92,9 +92,10 @@
   is up to you, and so is telling those people about it.</p>
 
   <h3>Credentials you connect</h3>
-  <p>Your Anthropic or OpenAI API key, and the access tokens for any Gmail mailbox, WhatsApp number
-  or GitHub repository you connect. These are held so the platform can act as you asked it to, and
-  are never shown to anybody but you.</p>
+  <p>Your organization's Anthropic or OpenAI API key, if its admin connects one, and the access
+  tokens for any Gmail mailbox, WhatsApp number or GitHub repository you connect. These are held
+  encrypted so the platform can act as you asked it to, and are never shown to anybody — an API key
+  not even to you, once saved: only its last four characters.</p>
 
   <h3>Operational records</h3>
   <p>Sign-in times and server-side error logs, which include the request that failed. No advertising
@@ -150,10 +151,10 @@
   platform cannot work without them:</p>
 
   <ul>
-    <li><strong>Anthropic and OpenAI</strong> — whichever you configured. The prompt for each turn
-    goes to them: your chatbot's instructions, the relevant passages from your documents, and the
-    conversation so far. They process it to generate the reply. Whose key it is, and therefore whose
-    terms apply, is yours.</li>
+    <li><strong>The model provider</strong> — Anthropic or OpenAI on your organization's own key,
+    or, on tokens bought from 8Legs, OpenRouter and the provider of the model you picked. The prompt
+    for each turn goes to them: your chatbot's instructions, the relevant passages from your
+    documents, and the conversation so far. They process it to generate the reply.</li>
     <li><strong>Neon</strong> — the Postgres database where everything above is stored.</li>
     <li><strong>Vercel</strong> — hosting for the application and its server functions.</li>
     <li><strong>Google</strong> — only the mail you send through a connected mailbox.</li>
