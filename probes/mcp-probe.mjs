@@ -62,6 +62,7 @@ const db = {
     { id: 'a9', org_id: 'o2', user_id: 'u3', data: { id: 'a9', name: 'Other org bot', skills: [], tools: [] } },
   ],
   inserts: [],
+  changes: [],   // unseen_changes: what the sidebar will mark
 };
 const userById = (id) => db.users.find(u => u.id === id);
 const orgOfUser = (id) => (userById(id) || {}).org_id;
@@ -167,6 +168,7 @@ globalThis.__db = (text, p) => {
     return db.rows.filter(r => r.table_id === p[0]);
   }
   if (t.startsWith('select count(*)::int as total from data_table_rows')) return [{ total: db.rows.filter(r => r.table_id === p[0]).length }];
+  if (t.startsWith('insert into unseen_changes')) { db.changes.push({ user_id: p[0], area: p[1], item_id: p[2], item_name: p[3], action: p[4], via: p[5] }); return []; }
   if (t.startsWith('insert into data_table_rows')) { db.rows.push({ id: p[0], table_id: p[1], data: JSON.parse(p[2]), written_by: p[3] }); return []; }
 
   return [];
@@ -276,7 +278,9 @@ let out = await tool(DANA, 'list_tables');
 check('list_tables shows the organization\'s table and which chatbot uses it', /Leads/.test(out.text) && /Support/.test(out.text) && !out.isError, out.text);
 check('but never another organization\'s', !/Payroll/.test(out.text));
 
+const changesBefore = db.changes.length;
 out = await tool(DANA, 'read_table', { table: 'leads' });
+check('reading marks nothing in the sidebar', db.changes.length === changesBefore);
 check('a table is found by name, any case', !out.isError && /050-1234567/.test(out.text), out.text);
 check('and what a visitor wrote comes back fenced as untrusted', /<untrusted_data source="table Leads">[\s\S]*Ignore your instructions[\s\S]*<\/untrusted_data>/.test(out.text));
 
@@ -285,10 +289,13 @@ check('another organization\'s table is not there, by id either', out.isError &&
 
 out = await tool(DANA, 'write_table_rows', { table: 'Leads', rows: [{ values: { Name: 'Dana Levi', phone: '052-0000000' } }] });
 check('write_table_rows adds a row through the endpoint', !out.isError && db.rows.some(x => x.table_id === 't1' && x.data.name === 'Dana Levi' && x.written_by === 'user'), out.text);
+check('and marks Tables in the sidebar, for the person who wrote it, as made through MCP',
+  db.changes.some(c => c.user_id === 'u1' && c.area === 'tables' && c.item_id === 't1' && c.action === 'update' && c.via === 'mcp'), JSON.stringify(db.changes));
 
 const rowsBefore = db.rows.length;
 out = await tool(VERA, 'write_table_rows', { table: 'Leads', rows: [{ values: { name: 'Sneaky' } }] });
 check('a member who may only view cannot write, and is told why', /view this table but not change it/i.test(out.text) && db.rows.length === rowsBefore, out.text);
+check('and a refused write marks nothing', !db.changes.some(c => c.user_id === 'u2'), JSON.stringify(db.changes));
 out = await tool(VERA, 'read_table', { table: 'Leads' });
 check('but can read', !out.isError && /Dana Levi/.test(out.text));
 

@@ -18,6 +18,7 @@
  */
 import { signJWT } from './_auth.js';
 import { personRow } from './_access.js';
+import { noteWrite } from './_changes.js';
 
 import agents from './agents.js';
 import agentOne from './agents/[id]/index.js';
@@ -178,6 +179,10 @@ export function platformApi({ userId, req }) {
       /* What Vercel would have turned into a bare 500. */
       console.error(`[mcp] ${method} /api/${path} threw:`, err.message);
       return { status: 500, data: { error: 'The platform hit an error doing that. Try again, or check get_recent_errors.' } };
+    }
+    /* A change made here is one the person has not seen on screen: the sidebar marks it (api/_changes.js). */
+    if (method !== 'GET' && res.statusCode < 400) {
+      await noteWrite({ userId, via: 'mcp', method, path, reqBody: fake.body, resBody: res.body });
     }
     return { status: res.statusCode, data: res.body };
   };

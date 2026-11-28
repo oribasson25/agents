@@ -865,6 +865,35 @@ by `fetch` and a database in memory.
 Migrations `040` and `041` must be applied before this code goes live: the screen and the cron
 read their tables and columns.
 
+## The dots in the sidebar
+
+A section gets an orange dot only for something you have not seen: what you changed in it from
+outside these screens, through the MCP server (Claude or another assistant acting as you) or the
+CLI, until you open the section; and, on Personal agents, an answer you have not read. A new
+feature gets no dot.
+
+- **Noting a change** (`api/_changes.js`, migration `042`). Both ways in already pass through one
+  place each: the MCP server calls the platform's endpoints through `platformApi`
+  (`api/_mcpDispatch.js`), and the CLI's personal access tokens are taken only by
+  `checkAuthOrToken` (`api/_auth.js`). There, a write that succeeded is classified by its path
+  (`changeOf`: chatbots and their knowledge, apps, automations, tables, connections, settings,
+  team; a search, a test run or a tool run is no change) and kept in `unseen_changes`, one row per
+  changed thing. A hundred rows written to one table are one change. The browser's own writes go
+  through neither, so what you do on screen never marks it. The CLI's answer is not held up: the
+  note is written under `waitUntil`.
+- **Showing it** — `GET /api/changes` gives each section's count, up to three names (read from the
+  things themselves, so a rename shows) and whether it came through MCP or the CLI, plus the group's
+  unread answers. The screen reads it on load, every 45 s while the tab is in front, and on coming
+  back to it; the dot's tooltip says what changed. The phone has the same dots on its tabs, on the
+  ☰ and in the More list.
+- **Clearing it** — opening a section (or clicking its item again) sends `POST /api/changes
+  { seen }`, which deletes its rows; the chatbot list, which the app keeps in memory, is read again
+  then. The screen open when the page loads counts as seen too, since it read its data then.
+
+`npm run probe:changes` covers the classification, the one-row-per-thing upsert, the CLI's
+successful and refused writes, and the endpoint; `mcp-probe` checks an MCP write marks its section
+and a read or a refused write does not.
+
 ## Scheduled work
 
 `vercel.json` registers two daily crons that re-crawl the configured sites (oldest first, each

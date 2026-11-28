@@ -15,7 +15,7 @@ const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathn
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
 
 /* Hand the probe the components it wants to render. */
-const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen'];
+const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -178,6 +178,22 @@ for (const needle of ['Home', 'AI Chatbots', 'סוכן למעקב הזמנות']
   if (side && !side.includes(needle)) { console.log(`✗ the sidebar is missing: ${needle}`); failed++; }
 }
 if (side && side.includes('>Assistant<')) { console.log('✗ the sidebar still carries the Assistant tab'); failed++; }
+
+/* ── the dots: only what changed that you have not seen, never "new" ── */
+if (side && (/title="New"/.test(side) || side.includes('Changed through') || side.includes('unread answer'))) { console.log('✗ the sidebar shows a dot with nothing unseen'); failed++; }
+const sideMarks = { agents: { changes: 3, names: ['bobi', 'Leads bot'], via: 'mcp' }, tables: { changes: 1, names: [], via: 'cli' }, psa: { unread: 2 } };
+const marked = render('Sidebar with unseen changes', React.createElement(probe.Sidebar, { activeNav: 'home', onNav() {}, user: { username: 'ori' }, recents: [], marks: sideMarks }));
+for (const needle of ['Changed through MCP since you last looked: bobi, Leads bot and 1 more', 'Changed through CLI since you last looked: 1 change', '2 unread answers']) {
+  if (marked && !marked.includes(needle)) { console.log(`✗ the sidebar's dots do not say: ${needle}`); failed++; }
+}
+if (marked && (marked.match(/role="img"/g) || []).length !== 3) { console.log('✗ the sidebar does not show exactly one dot per marked section'); failed++; }
+if (probe.sectionMarkNote({ changes: 0 }) !== '' || probe.sectionMarkNote({ unread: 0 }) !== '' || probe.sectionMarkNote(undefined) !== '') { console.log('✗ an empty mark still gets a dot'); failed++; }
+const tabs = render('MobileBottomNav with a mark', React.createElement(probe.MobileBottomNav, { active: 'home', onNav() {}, marks: { agents: { changes: 1, names: ['bobi'], via: 'mcp' } } }));
+if (tabs && !tabs.includes('Changed through MCP since you last looked: bobi')) { console.log('✗ the phone\'s AI Chatbots tab has no dot'); failed++; }
+const more = render('MobileMore with marks', React.createElement(probe.MobileMore, { user: { username: 'ori', isAdmin: false }, onLogout() {}, onOpen() {}, marks: { apps: { changes: 1, names: ['Shop'], via: 'mcp' }, psa: { unread: 1 } } }));
+for (const needle of ['since you last looked: Shop', '1 unread answer']) {
+  if (more && !more.includes(needle)) { console.log(`✗ the phone's More list does not say: ${needle}`); failed++; }
+}
 
 /* A saved chat title is whatever the user typed. Without dir="auto" a Hebrew
    one is truncated at its opening words and its "?" lands at the front. */

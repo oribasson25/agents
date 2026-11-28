@@ -198,6 +198,9 @@ export async function checkAuthOrToken(req, res) {
   }
   /* Best-effort: a failed bookkeeping write must not fail the request. */
   sql`update api_tokens set last_used_at = now() where id = ${row.id}`.catch(() => {});
+  /* What the CLI changes, the person has not seen on screen: the sidebar marks it (api/_changes.js). */
+  const { watchWrite } = await import('./_changes.js');
+  watchWrite(req, res, row.user_id, 'cli');
   return { userId: row.user_id, username: row.username, isAdmin: !!row.is_admin, viaToken: true };
 }
 

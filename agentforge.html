@@ -17753,18 +17753,102 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  function Sidebar({ activeNav, onNav, user, onLogout, settings, recents, activeSessionId, onPickRecent, onNewChat, language }) {
+  /* ─────────────────── the dots: what changed that you have not seen ───────────────────
+     A section gets a dot for what you changed in it from outside these screens
+     (through the MCP server, as Claude or another assistant, or through the
+     CLI) until you open it, and Personal agents gets one while an answer is
+     unread. New features do not get one. api/_changes.js keeps the list. */
+  const apiSectionMarks = () => apiJson('/api/changes').then(d => (d && d.marks) || {});
+  const apiSectionSeen = (area) => apiJson('/api/changes', { method: 'POST', body: JSON.stringify({ seen: area }) });
+  /* Cleared by opening the section (api/_changes.js CHANGE_AREAS). The group's dot is cleared by reading its answers. */
+  const SEEN_ON_OPEN = ['agents', 'apps', 'automations', 'tables', 'connections', 'settings', 'team'];
+  const MARKS_EVERY_MS = 45000;
+
+  /** What a section's dot says, or '' when it has none. */
+  function sectionMarkNote(mark) {
+    if (!mark) return '';
+    if (mark.unread > 0) return countOf(mark.unread, ['unread answer', 'unread answers'], ['תשובה שלא נקראה', 'תשובות שלא נקראו']);
+    if (!(mark.changes > 0)) return '';
+    const how = mark.via === 'cli' ? 'CLI' : 'MCP';
+    const names = Array.isArray(mark.names) ? mark.names : [];
+    const more = mark.changes - names.length;
+    const what = names.length
+      ? `${names.join(', ')}${more > 0 ? L(` and ${more} more`, ` ועוד ${more}`) : ''}`
+      : countOf(mark.changes, ['change', 'changes'], ['שינוי', 'שינויים']);
+    return L(`Changed through ${how} since you last looked: ${what}`, `השתנה דרך ${how} מאז שהסתכלת: ${what}`);
+  }
+
+  function MarkDot({ note, style }) {
+    if (!note) return null;
+    return <span role="img" title={note} aria-label={note} style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--primary)', flexShrink: 0, ...style }} />;
+  }
+
+  /**
+   * The dots for every section, read now, every 45 s while the tab is in front,
+   * and when it comes back to the front. Opening a section (a change of `nav`,
+   * or `opened(id)` for its item clicked again) marks what changed in it seen;
+   * the chatbot list, which the app keeps in memory, is read again then.
+   */
+  function useSectionMarks(nav, rereadAgents) {
+    const [marks, setMarks] = useState({});
+    const marksRef = useRef(marks);
+    marksRef.current = marks;
+    const navRef = useRef(nav);
+    navRef.current = nav;
+    const firstRead = useRef(true);
+
+    const refresh = useCallback(() => apiSectionMarks().then(next => {
+      /* The screen open when the page loaded read its data then, so what had changed is on it. */
+      const here = navRef.current;
+      if (firstRead.current && next[here] && next[here].changes && SEEN_ON_OPEN.includes(here)) {
+        apiSectionSeen(here).catch(() => {});
+        next = { ...next };
+        delete next[here];
+      }
+      firstRead.current = false;
+      setMarks(next);
+    }).catch(() => {}), []);
+
+    useEffect(() => {
+      refresh();
+      const inFront = () => { if (document.visibilityState === 'visible') refresh(); };
+      const timer = setInterval(inFront, MARKS_EVERY_MS);
+      document.addEventListener('visibilitychange', inFront);
+      window.addEventListener('focus', inFront);
+      return () => { clearInterval(timer); document.removeEventListener('visibilitychange', inFront); window.removeEventListener('focus', inFront); };
+    }, [refresh]);
+
+    const opened = useCallback((id) => {
+      const m = marksRef.current[id];
+      if (!m || !(m.changes > 0) || !SEEN_ON_OPEN.includes(id)) return;
+      setMarks(cur => { const next = { ...cur }; delete next[id]; return next; });
+      apiSectionSeen(id).catch(() => {});
+      if (id === 'agents' && rereadAgents) rereadAgents();
+    }, [rereadAgents]);
+
+    /* Entering a section clears it; leaving the group reads again, since its answers may have been read. */
+    const lastNav = useRef(nav);
+    useEffect(() => {
+      opened(nav);
+      if (lastNav.current === 'psa' && nav !== 'psa') refresh();
+      lastNav.current = nav;
+    }, [nav, opened, refresh]);
+
+    return { marks, opened };
+  }
+
+  function Sidebar({ activeNav, onNav, user, onLogout, settings, recents, activeSessionId, onPickRecent, onNewChat, language, marks }) {
     /* An organization's admin runs its people (Team) and its WhatsApp agent;
        the platform admin also has Admin, where every organization is. */
     const orgAdmin = isOrgAdminNow();
     const platformAdmin = !!(user && user.isAdmin);
     const ITEMS = {
       home:         { label: 'Home',                            icon: Icons.home },
-      psa:          { label: 'Personal agents',                 icon: Icons.psa, isNew: true, title: PSA_NAME },
+      psa:          { label: 'Personal agents',                 icon: Icons.psa, title: PSA_NAME },
       agents:       { label: 'AI Chatbots',                     icon: Icons.agents },
-      jarvis:       { label: 'WhatsApp agent',                  icon: Icons.jarvis, isNew: true },
+      jarvis:       { label: 'WhatsApp agent',                  icon: Icons.jarvis },
       apps:         { label: 'Apps',                            icon: Icons.apps },
-      automations:  { label: 'Automations',                     icon: Icons.automations, isNew: true },
+      automations:  { label: 'Automations',                     icon: Icons.automations },
       tables:       { label: 'Tables',                          icon: Icons.rows },
       connections:  { label: 'Connections',                     icon: Icons.connections },
       interactions: { label: 'Interactions',                    icon: Icons.interactions },
@@ -17813,7 +17897,7 @@ npm run migrate            # run it`}</Block>
         >
           <span style={{ display: 'flex', alignItems: 'center', color: active ? 'var(--primary)' : 'inherit', opacity: active ? 1 : 0.8 }}>{item.icon}</span>
           <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
-          {item.isNew && <span title={L('New', 'חדש')} aria-label={L('New', 'חדש')} style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--primary)', flexShrink: 0 }} />}
+          <MarkDot note={sectionMarkNote(marks && marks[id])} />
         </button>
       );
     };
@@ -23347,7 +23431,7 @@ npm run migrate            # run it`}</Block>
    * behind the ☰ in the top bar. Hidden on depth screens (editor, chat),
    * where the back button owns the corner.
    */
-  function MobileBottomNav({ active, onNav }) {
+  function MobileBottomNav({ active, onNav, marks = {} }) {
     const items = [
       { id: 'home',         label: 'Home',         icon: Icons.home },
       { id: 'agents',       label: 'AI Chatbots', icon: Icons.agents },
@@ -23362,7 +23446,10 @@ npm run migrate            # run it`}</Block>
             return (
               <button key={it.id} onClick={() => onNav(it.id)}
                 style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, paddingTop: 9, background: 'transparent', color: on ? 'var(--primary)' : 'var(--text-2)' }}>
-                <span style={{ display: 'flex', transform: 'scale(1.2)', transformOrigin: 'center' }}>{it.icon}</span>
+                <span style={{ position: 'relative', display: 'flex' }}>
+                  <span style={{ display: 'flex', transform: 'scale(1.2)', transformOrigin: 'center' }}>{it.icon}</span>
+                  <MarkDot note={sectionMarkNote(marks[it.id])} style={{ position: 'absolute', top: -3, insetInlineEnd: -6, boxShadow: '0 0 0 2px var(--bg-sidebar)' }} />
+                </span>
                 <span style={{ fontSize: 10.5, fontWeight: on ? 700 : 600 }}>{it.label}</span>
               </button>
             );
@@ -23497,14 +23584,15 @@ npm run migrate            # run it`}</Block>
   }
 
   /** Everything that is not one of the four tabs, as tappable rows. */
-  function MobileMore({ user, onLogout, onOpen }) {
-    const Row = ({ icon, label, hint, onClick, danger }) => (
+  function MobileMore({ user, onLogout, onOpen, marks = {} }) {
+    const Row = ({ icon, label, hint, onClick, danger, mark }) => (
       <button onClick={onClick} style={{ width: '100%', minHeight: 56, display: 'flex', alignItems: 'center', gap: 14, padding: '0 16px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', color: danger ? 'var(--danger)' : 'var(--text)', textAlign: 'left' }}>
         <span style={{ display: 'flex', color: danger ? 'var(--danger)' : 'var(--text-2)', transform: 'scale(1.15)' }}>{icon}</span>
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: 'block', fontWeight: 700, fontSize: 14.5 }}>{label}</span>
           {hint && <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{hint}</span>}
         </span>
+        <MarkDot note={sectionMarkNote(mark)} />
         {!danger && <span style={{ color: 'var(--text-muted)', display: 'flex' }}>{MobileIcons.chevron}</span>}
       </button>
     );
@@ -23520,13 +23608,13 @@ npm run migrate            # run it`}</Block>
         <div style={{ marginBottom: 6 }}>
           <RuntimeCard settings={accountApi()} onOpenSettings={() => onOpen('settings')} />
         </div>
-        <Row icon={Icons.psa} label={PSA_NAME} hint={L('Your private AI team: a chief and its assistants', 'צוות ה-AI הפרטי שלך: ראש מטה והעוזרים שלו')} onClick={() => onOpen('psa')} />
+        <Row icon={Icons.psa} label={PSA_NAME} mark={marks.psa} hint={L('Your private AI team: a chief and its assistants', 'צוות ה-AI הפרטי שלך: ראש מטה והעוזרים שלו')} onClick={() => onOpen('psa')} />
         {isOrgAdminNow() && <Row icon={Icons.jarvis} label="WhatsApp agent" hint={L('WhatsApp numbers and private assistants', 'מספרי וואטסאפ ועוזרים אישיים')} onClick={() => onOpen('jarvis')} />}
-        <Row icon={Icons.apps} label="Apps" hint={L('Your own interfaces, hosted here', 'ממשקים משלך, מתארחים כאן')} onClick={() => onOpen('apps')} />
-        <Row icon={Icons.automations} label="Automations" hint={L('Workflows the platform runs for you', 'תהליכים שהפלטפורמה מריצה בשבילך')} onClick={() => onOpen('automations')} />
-        <Row icon={Icons.connections} label="Connections" hint={L('Mailboxes and WhatsApp numbers your automations use', 'תיבות מייל ומספרי וואטסאפ שהאוטומציות משתמשות בהם')} onClick={() => onOpen('connections')} />
-        <Row icon={Icons.rows} label="Tables" hint={L('Shared rows your AI Chatbots read and write', 'שורות משותפות שה-AI Chatbots קוראים וכותבים')} onClick={() => onOpen('tables')} />
-        {isOrgAdminNow() && <Row icon={Icons.users} label="Team" hint={L('Who is in the organization, and what each may do', 'מי בארגון, ומה כל אחד רשאי')} onClick={() => onOpen('team')} />}
+        <Row icon={Icons.apps} label="Apps" mark={marks.apps} hint={L('Your own interfaces, hosted here', 'ממשקים משלך, מתארחים כאן')} onClick={() => onOpen('apps')} />
+        <Row icon={Icons.automations} label="Automations" mark={marks.automations} hint={L('Workflows the platform runs for you', 'תהליכים שהפלטפורמה מריצה בשבילך')} onClick={() => onOpen('automations')} />
+        <Row icon={Icons.connections} label="Connections" mark={marks.connections} hint={L('Mailboxes and WhatsApp numbers your automations use', 'תיבות מייל ומספרי וואטסאפ שהאוטומציות משתמשות בהם')} onClick={() => onOpen('connections')} />
+        <Row icon={Icons.rows} label="Tables" mark={marks.tables} hint={L('Shared rows your AI Chatbots read and write', 'שורות משותפות שה-AI Chatbots קוראים וכותבים')} onClick={() => onOpen('tables')} />
+        {isOrgAdminNow() && <Row icon={Icons.users} label="Team" mark={marks.team} hint={L('Who is in the organization, and what each may do', 'מי בארגון, ומה כל אחד רשאי')} onClick={() => onOpen('team')} />}
         {user.isAdmin && <Row icon={Icons.admin} label="Admin" hint={L('Users and the template AI Chatbots', 'משתמשים וAI Chatbots של התבנית')} onClick={() => onOpen('admin')} />}
         <Row icon={Icons.docs} label="Documentation" hint={L('How every part of this works', 'איך כל חלק במערכת עובד')} onClick={() => onOpen('docs')} />
         <div style={{ height: 6 }} />
@@ -23887,7 +23975,7 @@ npm run migrate            # run it`}</Block>
   function MobileApp({
     state, dispatch, nav, setNav, user, onLogout, settings, onSaveSettings,
     onCreate, onUpdate, onDelete, onDuplicate, editingAgent, chatAgent, editorTab, setEditorTab,
-    adminSelectedUser, setAdminSelectedUser, onReload, children,
+    adminSelectedUser, setAdminSelectedUser, onReload, children, marks = {}, onOpenedSection,
   }) {
     const [assistantOpen, setAssistantOpen] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
@@ -23910,16 +23998,19 @@ npm run migrate            # run it`}</Block>
 
     function go(id) {
       setMoreOpen(false);
+      if (id === nav && onOpenedSection) onOpenedSection(id);
       setNav(id);
       if (id === 'agents') dispatch({ type: 'SET_VIEW', view: 'list' });
       if (id !== 'admin') setAdminSelectedUser(null);
     }
 
-    /* The ☰ that opens everything the four tabs do not carry. */
+    /* The ☰ that opens everything the four tabs do not carry, with a dot when something in there has one. */
+    const moreNote = Object.keys(marks).filter(id => !TABS.includes(id)).map(id => sectionMarkNote(marks[id])).find(Boolean) || '';
     const burger = (
       <button onClick={() => setMoreOpen(true)} aria-label="More" title="More"
-        style={{ width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', color: 'var(--text-2)', borderRadius: 10, flexShrink: 0 }}>
+        style={{ position: 'relative', width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', color: 'var(--text-2)', borderRadius: 10, flexShrink: 0 }}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="17" x2="21" y2="17"/></svg>
+        <MarkDot note={moreNote} style={{ position: 'absolute', top: 8, insetInlineEnd: 6, boxShadow: '0 0 0 2px var(--bg-sidebar)' }} />
       </button>
     );
     function openAgent(id) { setNav('agents'); setEditorTab(null); dispatch({ type: 'SET_VIEW', view: 'editor', editingId: id }); }
@@ -24080,10 +24171,10 @@ npm run migrate            # run it`}</Block>
       <MobilePageContext.Provider value={setPage}>
       <div className="m-root m-app" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg-app)' }}>
         <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>{screen}</div>
-        {!inEditor && !page && <MobileBottomNav active={navActive} onNav={go} />}
+        {!inEditor && !page && <MobileBottomNav active={navActive} onNav={go} marks={marks} />}
         <MobileSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="8Legs.ai">
           <div style={{ overflowY: 'auto' }}>
-            <MobileMore user={user} onLogout={onLogout} onOpen={go} />
+            <MobileMore user={user} onLogout={onLogout} onOpen={go} marks={marks} />
           </div>
         </MobileSheet>
         {chatAgent && (
@@ -24234,6 +24325,8 @@ npm run migrate            # run it`}</Block>
     ), []);
 
     useEffect(() => { hydrate(); }, [hydrate]);
+
+    const { marks, opened: openedSection } = useSectionMarks(nav, hydrate);
 
     // Returning from the Gmail OAuth flow: reopen the agent whose mailbox was
     // just connected, on the tab the button lives on.
@@ -24594,6 +24687,7 @@ npm run migrate            # run it`}</Block>
          Apps, where that would throw away an unsaved edit. */
       clearItemHash();
       if (id === nav && id !== 'settings' && id !== 'apps') backToList();
+      if (id === nav) openedSection(id);
       setNav(id);
       if (id === 'agents') dispatch({ type: 'SET_VIEW', view: 'list' });
       setAdminSelectedUser(null);
@@ -24672,7 +24766,7 @@ npm run migrate            # run it`}</Block>
         editingAgent={editingAgent} chatAgent={chatAgent}
         editorTab={editorTab} setEditorTab={setEditorTab}
         adminSelectedUser={adminSelectedUser} setAdminSelectedUser={setAdminSelectedUser}
-        onReload={hydrate}
+        onReload={hydrate} marks={marks} onOpenedSection={openedSection}
       >
       {deleteDialog}
       {saveFailureNode}
@@ -24733,7 +24827,7 @@ npm run migrate            # run it`}</Block>
       <div style={{ display: 'flex', height: 'calc(100vh / var(--ui-zoom))', overflow: 'hidden' }}>
         <Sidebar activeNav={nav} onNav={handleNav} user={user} onLogout={onLogout} settings={settings}
           recents={recents} activeSessionId={homeSessionId} onPickRecent={pickRecent}
-          onNewChat={newHomeChat} language={assistantLanguage} />
+          onNewChat={newHomeChat} language={assistantLanguage} marks={marks} />
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg-app)' }}>
         <Crumbs trail={trail} onSearch={() => setPaletteOpen(true)}
           onAssistant={nav === 'home' ? null : () => window.dispatchEvent(new Event('assistant:toggle'))}

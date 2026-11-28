@@ -191,6 +191,16 @@ export async function overview(userId) {
   };
 }
 
+/** How many answers across the group are unread, for the sidebar's dot: the same rule as overview's. */
+export async function unreadTotal(userId) {
+  const [row] = await sql`
+    select count(*)::int as n
+    from psa_messages m join psa_agents a on a.id = m.agent_id
+    where a.user_id = ${userId} and m.role = 'assistant' and m.created_at > a.seen_at and not (m.meta ? 'for')
+  `;
+  return (row && row.n) || 0;
+}
+
 /* ─────────────────── making and changing agents ─────────────────── */
 
 function cleanAbilities(input, fallback = {}) {
