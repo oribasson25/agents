@@ -6,12 +6,14 @@
  * Also here, because it arrives the same way a WhatsApp trigger does: the
  * reply to an approval question, which wakes the run that asked it.
  */
+import crypto from 'crypto';
 import { sql } from './_db.js';
 import { startRun, workRun, eachLimited } from './_automations.js';
 import { useConnection } from './_connections.js';
 import { pollMailbox } from './_mail.js';
 import { normalizePhone } from './_waControl.js';
 import { readAnswer } from './_automationConnected.js';
+import { mightRead } from './_ocr.js';
 
 const hostOf = (baseUrl) => { try { return new URL(baseUrl).host; } catch { return null; } };
 
@@ -21,6 +23,55 @@ function workSoon(runId, host) {
 }
 
 /* ─────────────────── WhatsApp ─────────────────── */
+
+/* A file a WhatsApp message brought is kept up to this size. */
+export const WA_FILE_MAX_BYTES = 5 * 1024 * 1024;
+
+/** Does this definition have a step that reads files (Read document)? */
+export const readsFiles = (def) => !!def && Array.isArray(def.steps) && def.steps.some(s => s && s.type === 'ocr');
+
+/**
+ * The file a message brought (a photo, a PDF), kept for a run that will read
+ * it, as the reference a Read document step takes:
+ *
+ *   { file: 'whatsapp', id, name, mime, size }
+ *
+ * A file can only be downloaded while the number's connection is open, so it
+ * is fetched now (`media()`, at most once a message) and kept in
+ * automation_files, once for each organization, for 30 days. One that is too
+ * large, or not a kind of file a step can read, is not kept: its reference
+ * has no id and says why.
+ */
+export function fileKeeper(message, media) {
+  const isFile = message && (message.kind === 'image' || message.kind === 'document');
+  let fetched = null;
+  const kept = new Map();
+  return async (orgId) => {
+    if (!isFile || typeof media !== 'function' || !orgId) return null;
+    if (!fetched) {
+      fetched = Promise.resolve().then(media).catch((err) => {
+        console.warn('[automations] could not download a WhatsApp file:', err.message);
+        return null;
+      });
+    }
+    const m = await fetched;
+    if (!m) return null;
+    const about = { file: 'whatsapp', name: String(m.name || ''), mime: String(m.mime || ''), size: m.bytes ? m.bytes.length : Number(m.size) || 0 };
+    if (!m.bytes) return { ...about, id: null, note: `Not kept: larger than ${WA_FILE_MAX_BYTES / 1048576} MB` };
+    if (!mightRead(m.name, m.mime)) return { ...about, id: null, note: 'Not kept: not a PDF, a Word file or a picture' };
+    if (!kept.has(orgId)) {
+      const id = crypto.randomUUID();
+      kept.set(orgId, sql`
+        insert into automation_files (id, org_id, name, mime, size, data)
+        values (${id}, ${orgId}, ${about.name}, ${about.mime}, ${about.size}, ${m.bytes.toString('base64')})
+      `.then(() => ({ ...about, id }), (err) => {
+        console.warn('[automations] could not keep a WhatsApp file:', err.message);
+        return { ...about, id: null, note: 'Not kept: it could not be saved' };
+      }));
+    }
+    return kept.get(orgId);
+  };
+}
 
 function whatsappMatches(config, message) {
   const text = String(message.text || '');
@@ -45,10 +96,11 @@ function whatsappMatches(config, message) {
  * Returns `{ consumed }` — true when the message was the automation's and
  * the number's chatbot or Jarvis should not also answer it.
  */
-export async function onWhatsAppMessage({ numberId, message, baseUrl, triggers = true }) {
+export async function onWhatsAppMessage({ numberId, message, baseUrl, triggers = true, media = null }) {
   const host = hostOf(baseUrl);
   const phone = message.senderPhone;
   if (!phone) return { consumed: false };
+  const fileFor = fileKeeper(message, media);
 
   /* One look for a run waiting on this person (partial index on number and
      phone, migration 039): an approval first when this is a yes or a no,
@@ -56,7 +108,9 @@ export async function onWhatsAppMessage({ numberId, message, baseUrl, triggers =
   const answer = readAnswer(message.text);
   const kinds = answer ? ['approval', 'reply'] : ['reply'];
   const [waiting] = await sql`
-    select id, state->'wait'->>'kind' as kind from automation_runs
+    select id, org_id, state->'wait'->>'kind' as kind,
+           jsonb_path_exists(definition, '$.steps[*] ? (@.type == "ocr")') as reads_files
+    from automation_runs
     where status = 'waiting'
       and state->'wait'->>'numberId' = ${numberId}
       and state->'wait'->>'phone' = ${phone}
@@ -69,7 +123,8 @@ export async function onWhatsAppMessage({ numberId, message, baseUrl, triggers =
     const given = waiting.kind === 'approval'
       ? { answer, text: String(message.text || '').slice(0, 500), at: new Date().toISOString() }
       : { text: String(message.text || '').slice(0, 4000), name: message.senderName || '',
-          kind: message.kind || 'text', at: new Date(message.ts || Date.now()).toISOString() };
+          kind: message.kind || 'text', at: new Date(message.ts || Date.now()).toISOString(),
+          ...(waiting.reads_files ? { file: await fileFor(waiting.org_id) } : {}) };
     const [woken] = await sql`
       update automation_runs
       set state = jsonb_set(state, '{wait,answer}', ${JSON.stringify(given)}::jsonb), resume_at = now()
@@ -109,7 +164,8 @@ export async function onWhatsAppMessage({ numberId, message, baseUrl, triggers =
       const runId = await startRun({
         row, mode: 'live', source: 'whatsapp', host,
         input: { from: phone, name: message.senderName || '', text: String(message.text || ''),
-                 kind: message.kind || 'text', at: new Date(message.ts || Date.now()).toISOString() },
+                 kind: message.kind || 'text', at: new Date(message.ts || Date.now()).toISOString(),
+                 ...(readsFiles(row.published) ? { file: await fileFor(row.org_id) } : {}) },
       });
       started.push(runId);
       workSoon(runId, host);
@@ -222,7 +278,8 @@ export async function pollEmailTriggers({ budgetMs = 90 * 1000, concurrency = 8 
       const { messages, cursor } = await pollMailbox(conn, { since, query: config.query });
       for (const m of messages) {
         await startRun({ row, mode: 'live', source: 'email', host: row.last_host || null,
-                         input: { id: m.id, from: m.from, fromName: m.fromName, to: m.to, subject: m.subject, text: m.text, date: m.date } });
+                         input: { id: m.id, from: m.from, fromName: m.fromName, to: m.to, subject: m.subject, text: m.text, date: m.date,
+                                  attachments: m.attachments || [] } });
         since = m.date;
         started++;
         await save({ since, polling: new Date().toISOString() });

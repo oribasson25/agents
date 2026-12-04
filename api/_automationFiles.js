@@ -210,8 +210,8 @@ step by it, so renaming one means updating every \`{{id.…}}\` that reads it.
 | \`manual\` | \`fields: [{ key, value }]\` — the inputs, with example values | \`{{trigger.<key>}}\` |
 | \`webhook\` | \`respond\`: \`"now"\` or \`"wait"\` (answer with the Output); \`secret\`: a secret's name to require in \`X-Hook-Secret\` | \`{{trigger.body}}\`, \`.query\`, \`.headers\`, \`.method\` |
 | \`schedule\` | \`mode: "every"\` + \`every\`, \`unit\` (minutes/hours/days) · \`mode: "daily"\` + \`time\` ("09:00"), \`days\` (0=Sunday) · \`mode: "cron"\` + \`cron\`. Israel time. | \`{{trigger.scheduledFor}}\` |
-| \`whatsapp\` | \`connection\`: a WhatsApp connection's name; \`match\`: \`"any"\`, \`"contains"\` or \`"starts"\` + \`text\`; \`from\`: phone numbers to listen to (empty = everyone); \`alsoChatbot\`: true to let the number's chatbot answer too | \`{{trigger.from}}\`, \`.name\`, \`.text\` |
-| \`email\` | \`connection\`: a Gmail or Microsoft 365 connection's name; \`query\`: only mail matching this search | \`{{trigger.from}}\`, \`.subject\`, \`.text\`, \`.id\` |
+| \`whatsapp\` | \`connection\`: a WhatsApp connection's name; \`match\`: \`"any"\`, \`"contains"\` or \`"starts"\` + \`text\`; \`from\`: phone numbers to listen to (empty = everyone); \`alsoChatbot\`: true to let the number's chatbot answer too | \`{{trigger.from}}\`, \`.name\`, \`.text\`, \`.kind\`; \`.file\` — the photo or document sent, when the automation has an \`ocr\` step |
+| \`email\` | \`connection\`: a Gmail or Microsoft 365 connection's name; \`query\`: only mail matching this search | \`{{trigger.from}}\`, \`.subject\`, \`.text\`, \`.id\`, \`.attachments\` |
 | \`table\` | \`table\`: a Table's id — fires for each row added to it | \`{{trigger.row.<column>}}\`, \`{{trigger.rowId}}\` |
 
 ### Steps
@@ -229,12 +229,20 @@ step by it, so renaming one means updating every \`{{id.…}}\` that reads it.
 | \`output\` | \`fields\` — what the automation returns | (none) | the fields |
 | \`whatsapp\` | \`connection\`, \`to\` (a phone number with country code, or a group id), \`text\` | out | \`queued\`, \`to\` |
 | \`approval\` | \`connection\`, \`to\`, \`text\`, \`timeoutHours\` — asks a person on WhatsApp and waits for yes or no | yes, no, timeout | \`answer\`, \`text\` |
-| \`wa_reply\` | \`connection\`, \`from\` (the person's phone number), \`amount\`, \`unit\` (minutes/hours/days) — waits for that person's next WhatsApp message. It sends nothing: put a \`whatsapp\` step before it to ask. | reply, timeout | \`text\`, \`replied\`, \`from\`, \`name\` |
+| \`wa_reply\` | \`connection\`, \`from\` (the person's phone number), \`amount\`, \`unit\` (minutes/hours/days) — waits for that person's next WhatsApp message. It sends nothing: put a \`whatsapp\` step before it to ask. | reply, timeout | \`text\`, \`replied\`, \`from\`, \`name\`, \`kind\`; \`file\` when they sent one and the automation has an \`ocr\` step |
 | \`email\` | \`connection\`, \`to\`, \`subject\`, \`body\`, \`cc\` | out | \`id\` |
-| \`email_search\` | \`connection\`, \`query\`, \`limit\` | out | \`messages\` (from, subject, text, id) |
+| \`email_search\` | \`connection\`, \`query\`, \`limit\` | out | \`messages\` (from, subject, text, id, attachments) |
 | \`table\` | \`table\` (id), \`action\`: \`find\` (\`q\`, \`limit\`), \`add\` (\`fields\`), \`update\` (\`rowId\`, \`fields\`) | out | \`rows\` / \`row\` |
 | \`agent\` | \`agentId\`, \`message\` — asks one of your AI Chatbots | out | \`text\` |
 | \`ai\` | \`prompt\`, \`json\` (true to get an object back), \`model\` (optional) | out | \`text\`, or the object |
+| \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` |
+
+An \`ocr\` step (Read document) reads PDF, Word (.docx) and pictures (JPEG,
+PNG, WebP, GIF) up to 10 MB, and hands on the text as it is written: put an
+\`ai\` step with \`json: true\` after it to pull out fields (an invoice's
+number and total), and a \`table\` step to keep them. A WhatsApp file is kept
+30 days and only for an automation with an \`ocr\` step; an email attachment
+is fetched from the mailbox when it is read.
 
 Any step may also carry \`"onError": "continue"\` (the next step reads the
 failure as \`{{id.error}}\`) and \`"retries": 1..3\`.

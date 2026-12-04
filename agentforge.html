@@ -8398,6 +8398,7 @@ npm run migrate            # run it`}</Block>
     agent: autoSvg('M8 10h.01|M12 10h.01|M16 10h.01|M21 12a8 8 0 0 1-11.5 7.2L4 20l1-4.6A8 8 0 1 1 21 12z'),
     ai: autoSvg('M9 2v3|M15 2v3|M9 19v3|M15 19v3|M2 9h3|M2 15h3|M19 9h3|M19 15h3', <rect x="5" y="5" width="14" height="14" rx="2" />),
     vars: autoSvg('M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1|M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1'),
+    doc: autoSvg('M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z|M14 3v5h5|M9 13h6|M9 17h4'),
   };
 
   /* What each kind of step is called, looks like, and is for. */
@@ -8437,6 +8438,8 @@ npm run migrate            # run it`}</Block>
                   note: L('One of your chatbots answers, with its knowledge and tools', 'אחד הצ׳טבוטים שלך עונה, עם הידע והכלים שלו') },
       ai:       { label: 'AI', icon: AutoIcons.ai,
                   note: L('One prompt to the model: classify, summarise, extract', 'פרומפט אחד למודל: סיווג, סיכום, חילוץ') },
+      ocr:      { label: L('Read document', 'קריאת מסמך'), icon: AutoIcons.doc,
+                  note: L('OCR: the text of a PDF, a scan, a photo or a Word file', 'OCR: הטקסט של PDF, סריקה, צילום או קובץ Word') },
     };
   }
   function autoTriggerMeta() {
@@ -8490,6 +8493,7 @@ npm run migrate            # run it`}</Block>
       case 'table': return { table: '', action: 'find', q: '', limit: 20, rowId: '', fields: [] };
       case 'agent': return { agentId: '', message: '' };
       case 'ai': return { prompt: '', json: false, model: '' };
+      case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
       default: return {};
     }
   }
@@ -8528,6 +8532,7 @@ npm run migrate            # run it`}</Block>
       case 'email_search': return cut(c.query || L('Latest mail', 'מיילים אחרונים'));
       case 'table': return ({ find: L('Find rows', 'חיפוש שורות'), add: L('Add a row', 'הוספת שורה'), update: L('Update a row', 'עדכון שורה') })[c.action || 'find'];
       case 'agent': case 'ai': return cut(c.message || c.prompt || '');
+      case 'ocr': return c.document ? cut(typeof c.document === 'string' ? c.document : JSON.stringify(c.document)) : L('No document yet', 'עוד אין מסמך');
       default: return '';
     }
   }
@@ -8673,9 +8678,12 @@ npm run migrate            # run it`}</Block>
       onChange(text.slice(0, at) + token + text.slice(end));
       setPicking(false);
     }
+    /* The insert button sits at the end of the page's line (left in Hebrew),
+       while the text takes its own direction ({{trigger.file}} reads left to
+       right): the room kept for the button is on the button's side. */
     const common = {
       ref, value: text, placeholder, dir: 'auto', onChange: e => onChange(e.target.value),
-      style: { fontSize: 13, fontFamily: mono || /\{\{/.test(text) ? MONO : 'inherit', paddingInlineEnd: 34, ...style },
+      style: { fontSize: 13, fontFamily: mono || /\{\{/.test(text) ? MONO : 'inherit', [uiDir() === 'rtl' ? 'paddingLeft' : 'paddingRight']: 34, ...style },
     };
     return (
       <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
@@ -9238,7 +9246,7 @@ npm run migrate            # run it`}</Block>
                   ? <AutoTriggerSettings trigger={def.trigger} onChange={onTrigger} auto={auto} />
                   : <AutoStepSettings node={node} onConfig={config => onStep({ ...node, config })} others={others} selfId={auto.id} onTest={onTest} testing={testing} />}
 
-                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai'].includes(node.type) && (
+                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr'].includes(node.type) && (
                   <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <AutoField label={L('If this step fails', 'אם הצעד נכשל')}>
                       <AutoSeg value={node.onError === 'continue' ? 'continue' : 'stop'} onChange={onError => onStep({ ...node, onError })} options={[
@@ -9724,6 +9732,36 @@ npm run migrate            # run it`}</Block>
             </label>
           </div>
         );
+      case 'ocr': {
+        const pick = (v) => (
+          <button key={v} onClick={() => set({ document: v })} dir="ltr"
+            style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 999, padding: '3px 10px', fontSize: 12, fontFamily: MONO, color: 'var(--text-2)', cursor: 'pointer' }}>{v}</button>
+        );
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <AutoField label={L('Document', 'מסמך')}
+              hint={L('A photo or file sent on WhatsApp is {{trigger.file}}; an email\'s attached files are {{trigger.attachments}} (each one is read). A link to a file works too. Reads PDF, Word (.docx) and pictures, up to 10 MB.',
+                      'צילום או קובץ שנשלח בוואטסאפ הוא {{trigger.file}}; הקבצים המצורפים למייל הם {{trigger.attachments}} (כל אחד נקרא). אפשר גם קישור לקובץ. קורא PDF, Word (.docx) ותמונות, עד 10MB.')}>
+              <AutoExpr value={typeof c.document === 'string' ? c.document : JSON.stringify(c.document ?? '')} onChange={v => set({ document: v })} placeholder="{{trigger.file}}" mono />
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>{['{{trigger.file}}', '{{trigger.attachments}}'].map(pick)}</div>
+            </AutoField>
+            <AutoField label={L('How to read it', 'איך לקרוא')}
+              hint={(c.mode || 'auto') === 'ai'
+                ? L('The model reads every page as a picture: best for scans, handwriting and forms, and paid for like an AI step.', 'המודל קורא כל עמוד כתמונה: הכי טוב לסריקות, כתב יד וטפסים, ומשולם כמו צעד AI.')
+                : L('A PDF that has its own text is read as it is, for free. Scans and photos are read by the model, paid for like an AI step. For tables and forms, "Always with AI" keeps the layout.', 'PDF שיש בו טקסט נקרא כמו שהוא, בחינם. סריקות וצילומים נקראים על ידי המודל, ומשולמים כמו צעד AI. לטבלאות ולטפסים, "תמיד עם AI" שומר על המבנה.')}>
+              <AutoSeg value={c.mode || 'auto'} onChange={mode => set({ mode })} options={[
+                { id: 'auto', label: L('Text first, AI for scans', 'קודם טקסט, AI לסריקות') }, { id: 'ai', label: L('Always with AI', 'תמיד עם AI') }]} />
+            </AutoField>
+            <AutoField label={L('Model', 'מודל')} hint={L('Used for scans and photos. It has to be one that reads pictures and PDFs.', 'משמש לסריקות ולצילומים. צריך להיות מודל שקורא תמונות ו-PDF.')}>
+              <ItemModelField value={c.model || ''} onChange={v => set({ model: v })} what={L('this step', 'הצעד הזה')} />
+            </AutoField>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              {L(`Later steps read the text as {{${node.id}.text}}. To pull fields out of it, like an invoice's number and total, add an AI step after this one and tick "Answer as JSON".`,
+                 `צעדים מאוחרים קוראים את הטקסט כ-{{${node.id}.text}}. כדי לחלץ ממנו שדות, כמו מספר חשבונית וסכום, מוסיפים אחריו צעד AI ומסמנים "לענות כ-JSON".`)}
+            </div>
+          </div>
+        );
+      }
       default:
         return null;
     }
@@ -9750,7 +9788,7 @@ npm run migrate            # run it`}</Block>
             <span>{L('Let the number\'s chatbot answer the message as well', 'לתת גם לצ׳טבוט של המספר לענות להודעה')}</span>
           </label>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-            {L('Steps read the message as {{trigger.text}}, who sent it as {{trigger.from}} and their name as {{trigger.name}}.', 'הצעדים קוראים את ההודעה כ-{{trigger.text}}, את השולח כ-{{trigger.from}} ואת השם שלו כ-{{trigger.name}}.')}
+            {L('Steps read the message as {{trigger.text}}, who sent it as {{trigger.from}} and their name as {{trigger.name}}. A photo or document they sent is {{trigger.file}}, for a Read document step.', 'הצעדים קוראים את ההודעה כ-{{trigger.text}}, את השולח כ-{{trigger.from}} ואת השם שלו כ-{{trigger.name}}. צילום או מסמך שנשלח הוא {{trigger.file}}, לצעד "קריאת מסמך".')}
           </div>
         </React.Fragment>
       );
@@ -9763,7 +9801,7 @@ npm run migrate            # run it`}</Block>
             <input value={c.query || ''} dir="ltr" onChange={e => set({ query: e.target.value })} placeholder="from:orders@example.com" style={{ fontSize: 13, fontFamily: MONO }} />
           </AutoField>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-            {L('Steps read it as {{trigger.from}}, {{trigger.subject}} and {{trigger.text}}.', 'הצעדים קוראים אותו כ-{{trigger.from}}, {{trigger.subject}} ו-{{trigger.text}}.')}
+            {L('Steps read it as {{trigger.from}}, {{trigger.subject}} and {{trigger.text}}, and its attached files as {{trigger.attachments}}, for a Read document step.', 'הצעדים קוראים אותו כ-{{trigger.from}}, {{trigger.subject}} ו-{{trigger.text}}, ואת הקבצים המצורפים כ-{{trigger.attachments}}, לצעד "קריאת מסמך".')}
           </div>
         </React.Fragment>
       );
@@ -10245,7 +10283,7 @@ npm run migrate            # run it`}</Block>
     const groups = [
       [L('Do something', 'לעשות משהו'), ['http', 'code', 'set', 'call']],
       [L('Reach people', 'להגיע לאנשים'), ['whatsapp', 'wa_reply', 'approval', 'email', 'email_search']],
-      [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai']],
+      [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai', 'ocr']],
       [L('Decide and repeat', 'להחליט ולחזור'), ['if', 'switch', 'loop', 'wait']],
       [L('Finish', 'לסיים'), ['output']],
     ];
@@ -10614,8 +10652,8 @@ npm run migrate            # run it`}</Block>
     if (seen(AUTO_TRIGGER) && samples[AUTO_TRIGGER] !== null) autoPaths(samples[AUTO_TRIGGER], 'trigger', trig, 0);
     else if (def.trigger.type === 'webhook') ['body', 'query', 'headers', 'method'].forEach(k => trig.push({ path: `trigger.${k}` }));
     else if (def.trigger.type === 'schedule') ['scheduledFor', 'firedAt'].forEach(k => trig.push({ path: `trigger.${k}` }));
-    else if (def.trigger.type === 'whatsapp') ['text', 'from', 'name'].forEach(k => trig.push({ path: `trigger.${k}` }));
-    else if (def.trigger.type === 'email') ['from', 'fromName', 'subject', 'text', 'date', 'id'].forEach(k => trig.push({ path: `trigger.${k}` }));
+    else if (def.trigger.type === 'whatsapp') ['text', 'from', 'name', 'kind', 'file'].forEach(k => trig.push({ path: `trigger.${k}` }));
+    else if (def.trigger.type === 'email') ['from', 'fromName', 'subject', 'text', 'date', 'id', 'attachments'].forEach(k => trig.push({ path: `trigger.${k}` }));
     else if (def.trigger.type === 'table') ['row', 'rowId'].forEach(k => trig.push({ path: `trigger.${k}` }));
     else (def.trigger.config.fields || []).filter(f => f.key).forEach(f => trig.push({ path: `trigger.${f.key}`, sample: f.value }));
     if (trig.length) groups.push({ id: AUTO_TRIGGER, label: L('Trigger', 'טריגר'), seen: seen(AUTO_TRIGGER), paths: trig });
@@ -10641,7 +10679,8 @@ npm run migrate            # run it`}</Block>
       else {
         paths.push({ path: s.id });
         const usual = { http: ['status', 'body', 'headers', 'ok'], loop: ['count', 'results'], if: ['result'], switch: ['case'],
-                        approval: ['answer', 'approved', 'text'], wa_reply: ['text', 'replied', 'from', 'name'], email_search: ['count', 'messages'], agent: ['text'], ai: s.config.json ? [] : ['text'],
+                        approval: ['answer', 'approved', 'text'], wa_reply: ['text', 'replied', 'from', 'name', 'file'], email_search: ['count', 'messages'], agent: ['text'], ai: s.config.json ? [] : ['text'],
+                        ocr: ['text', 'name', 'pages', 'method'],
                         table: (s.config.action || 'find') === 'find' ? ['rows', 'first', 'count', 'total'] : ['row', 'row.id'] }[s.type] || [];
         usual.forEach(k => paths.push({ path: `${s.id}.${k}` }));
         if (s.type === 'set') (s.config.fields || []).filter(f => f.key).forEach(f => paths.push({ path: `${s.id}.${f.key}` }));
@@ -17889,9 +17928,9 @@ npm run migrate            # run it`}</Block>
         'An automation is one trigger and steps connected by edges.',
         'trigger: { type, config }. Types: manual { fields:[{key,value}] } (value is an example) · webhook { respond:"now"|"wait" } · schedule { mode:"every", every, unit:"minutes"|"hours"|"days" } or { mode:"daily", time:"09:00", days:[0-6] } or { mode:"cron", cron } · whatsapp { connection, match:"any"|"starts"|"contains", text } · email { connection, query } · table { table:<table id> }.',
         'steps: [{ id, type, name, config }]. id is lowercase letters, digits and _. Types and their config:',
-        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items } · wait { amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { connection, to, text, timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message } · ai { prompt, json:true|false }.',
+        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items } · wait { amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { connection, to, text, timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message } · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo or Word file and returns its text).',
         'edges: [{ from, to, port }]. from is "trigger" or a step id. port is omitted for most steps; an if leaves by "yes" or "no", an approval by "yes", "no" or "timeout", a wa_reply by "reply" or "timeout", a switch by a case id or "default", a loop by "each" (run for every item) or "done".',
-        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved · wa_reply → text, replied · code → whatever run returns.',
+        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved · wa_reply → text, replied, file · ocr → text, pages · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
         'Never put a key or password in a step: use {{secrets.NAME}} and tell the user to add the secret in the automation\'s Settings tab. A connection is referred to by its name from list_automations; if the one needed does not exist, say the organization\'s admin adds it under Connections.',
       ].join('\n'),
       input_schema: {

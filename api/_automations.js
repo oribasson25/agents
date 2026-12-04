@@ -724,6 +724,8 @@ export async function dueRuns(limit = 20) {
 /** Old runs go after 30 days; their steps go with them. */
 export async function pruneRuns() {
   await sql`delete from automation_runs where started_at < now() - interval '30 days' and status in ('done', 'failed', 'stopped')`;
+  /* Files WhatsApp brought (migration 048) go with the runs they came for. */
+  await sql`delete from automation_files where created_at < now() - interval '30 days'`.catch(() => {});
 }
 
 /** The automation a webhook address belongs to. */

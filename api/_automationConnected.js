@@ -1,6 +1,6 @@
 /**
  * The steps that reach into the organization: its connections, its tables,
- * its AI Chatbots and its model key.
+ * its AI Chatbots, its model key, and the files that reached it.
  *
  * Each is handed its settings already filled in, and `ctx` for where it is
  * running: `orgId` and `ownerId` (whose automation this is — everything is
@@ -12,12 +12,15 @@
 import { sql } from './_db.js';
 import { useConnection } from './_connections.js';
 import { enqueue, recipientOf } from './_waOutbox.js';
-import { sendMail, searchMail } from './_mail.js';
+import { sendMail, searchMail, mailAttachment } from './_mail.js';
 import { getTable, listRows, addRow, updateRow } from './_tables.js';
 import { runAgentTurn } from './_agentRunner.js';
 import { getUserSettings, resolveApiConfig, resolveAgentApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText } from './_llm.js';
 import { fieldsToObject, waitSeconds } from './_automationSpec.js';
+import { internalSecret } from './_auth.js';
+import { safeFetch } from './_netGuard.js';
+import { readDocuments, nameFromDisposition, OCR_LIMITS } from './_ocr.js';
 
 const source = (ctx) => `automation:${ctx.automationId || ''}`;
 
@@ -84,7 +87,8 @@ async function waReply(config, ctx) {
   if (ctx.parked) {
     const got = ctx.parked.answer;
     if (got) {
-      return { output: { replied: true, text: got.text || '', from: ctx.parked.phone, name: got.name || '', kind: got.kind || 'text', at: got.at || null }, port: 'reply' };
+      return { output: { replied: true, text: got.text || '', from: ctx.parked.phone, name: got.name || '', kind: got.kind || 'text', at: got.at || null,
+                         ...(got.file !== undefined ? { file: got.file } : {}) }, port: 'reply' };
     }
     if (now >= ctx.parked.until) return { output: { replied: false, text: '', from: ctx.parked.phone, name: '', kind: '', at: null }, port: 'timeout' };
     return { park: ctx.parked };
@@ -193,4 +197,75 @@ async function ai(config, ctx) {
   return { output: wantsJson ? parseJsonReply(text) : { text }, port: 'out' };
 }
 
-export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai };
+/* ─────────────────── Read document (OCR) ─────────────────── */
+
+/** How long a call may take: `wantedMs`, cut to what the run has left. */
+const within = (wantedMs, ctx) => Math.max(1000, Math.min(wantedMs, ctx && ctx.hardDeadline ? ctx.hardDeadline - Date.now() - 2000 : Infinity));
+
+/** A document at a link, from the public internet only (api/_netGuard.js). */
+async function download(url, ctx) {
+  let response;
+  try {
+    response = await safeFetch(url, { timeoutMs: within(60_000, ctx), maxBytes: OCR_LIMITS.bytes, fetch: ctx.fetch, allowPrivate: !!ctx.allowPrivate });
+  } catch (err) {
+    if (err.code === 'TOO_LARGE') throw new Error(`the file at the link is larger than ${OCR_LIMITS.bytes / 1048576} MB, more than this step reads`);
+    throw err;
+  }
+  if (!response.ok) throw new Error(`the link answered ${response.status}, not with the file`);
+  return {
+    bytes: Buffer.from(await response.arrayBuffer()),
+    name: nameFromDisposition(response.headers.get('content-disposition')),
+    mime: String(response.headers.get('content-type') || '').split(';')[0].trim(),
+  };
+}
+
+/** A PDF's or a Word file's own text, by api/extract_file.py: `{ text, pages }`. */
+async function textLayer(bytes, name, ctx) {
+  if (!ctx.baseUrl) throw new Error('the text reader cannot be reached from here');
+  const res = await (ctx.fetch || fetch)(`${String(ctx.baseUrl).replace(/\/+$/, '')}/api/extract-file`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': internalSecret() },
+    body: JSON.stringify({ filename: name, content_b64: bytes.toString('base64') }),
+    signal: AbortSignal.timeout(within(60_000, ctx)),
+  });
+  const data = await res.json().catch(() => null);
+  if (!data || typeof data !== 'object') throw new Error(`the text reader answered ${res.status}`);
+  if (data.error) throw new Error(String(data.error));
+  return { text: String(data.text || ''), pages: Number(data.pages) || null };
+}
+
+/** The organization's model (or the step's own) reads a scan or a photo. */
+async function readWithModel(parts, config, ctx) {
+  const cfg = resolveApiConfig(await getUserSettings(ctx.ownerId), { model: config.model });
+  if (!configUsable(cfg)) throw new Error(NOT_SET_UP_MESSAGE);
+  const meta = { orgId: ctx.orgId || cfg.orgId || null, ownerId: ctx.ownerId, source: 'automation', itemType: 'automation', itemId: ctx.automationId || null };
+  const { ok, status, data: d } = await llmFetch({
+    cfg, meta, fetchImpl: ctx.fetch || fetch,
+    body: { max_tokens: OCR_LIMITS.answerTokens, messages: [{ role: 'user', content: parts }] },
+  });
+  if (!ok) throw new Error(`the model could not read the document: ${(d.error && d.error.message) || `it answered ${status}`}`);
+  const choice = d && d.choices && d.choices[0];
+  return { text: replyText(d), cut: !!choice && choice.finish_reason === 'length' };
+}
+
+/**
+ * Reads a document — a PDF, a scan, a photo, a Word file — and hands on its
+ * text. What it can be handed, and how each kind is read: api/_ocr.js.
+ */
+async function ocr(config, ctx) {
+  const io = {
+    whatsappFile: async (id) => {
+      const [row] = await sql`select name, mime, data from automation_files where id = ${id} and org_id = ${ctx.orgId}`;
+      return row ? { bytes: Buffer.from(String(row.data || ''), 'base64'), name: row.name || '', mime: row.mime || '' } : null;
+    },
+    mailAttachment: async (name, ref) => mailAttachment(await connection({ connection: name }, ctx, ['gmail', 'microsoft']), ref,
+                                                         { fetchImpl: ctx.fetch, maxBytes: OCR_LIMITS.bytes }),
+    download: (url) => download(url, ctx),
+    textLayer: ({ bytes, name }) => textLayer(bytes, name, ctx),
+    model: ({ parts }) => readWithModel(parts, config, ctx),
+  };
+  const output = await readDocuments(config.document, { name: String(config.name || ''), mode: config.mode === 'ai' ? 'ai' : 'auto', io });
+  return { output, port: 'out' };
+}
+
+export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr };

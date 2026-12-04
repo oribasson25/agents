@@ -15,7 +15,8 @@ import { appendExchange, normalizeHistory, likePrefix, HISTORY_TURNS } from './_
 const STALE_MS = 10 * 60 * 1000;
 // A quick burst of messages from one person becomes one turn.
 const DEBOUNCE_MS = 2500;
-// Images and PDFs bigger than this are described, not read.
+// Images and PDFs bigger than this are described, not read; an automation
+// keeps no file bigger than this (WA_FILE_MAX_BYTES in _automationTriggers.js).
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 // A conversation with the number's AI Chatbot ends after this much silence.
 const SESSION_IDLE_MS = 30 * 60 * 1000;
@@ -101,7 +102,7 @@ export function createRouter(wa, numberId, { baseUrl, deadline = null }) {
        message on the number does not see theirs, unless an admin chose that
        for the number (group_settings.automationsSeeJarvis). */
     const triggers = !person || n.group_settings?.automationsSeeJarvis === true;
-    const taken = await onWhatsAppMessage({ numberId, message: m, baseUrl, triggers }).catch((err) => {
+    const taken = await onWhatsAppMessage({ numberId, message: m, baseUrl, triggers, media: () => mediaOf(m) }).catch((err) => {
       console.error(`[wa ${numberId}] automations could not look at a message:`, err.message);
       return null;
     });
@@ -250,6 +251,25 @@ export function createRouter(wa, numberId, { baseUrl, deadline = null }) {
       await wa.sendText(chatJid, reply);
       await noteReply(chatJid);
     }
+  }
+
+  /**
+   * The file a message brought (a photo, a PDF, a Word file), for an
+   * automation that reads it: `{ bytes, name, mime }`, or without `bytes`
+   * when it is larger than an automation keeps.
+   */
+  async function mediaOf(m) {
+    const media = m.raw.message?.imageMessage || m.raw.message?.documentMessage
+      || m.raw.message?.documentWithCaptionMessage?.message?.documentMessage;
+    if (!media) return null;
+    const mime = String(media.mimetype || '').split(';')[0].trim();
+    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }[mime] || 'jpg';
+    const name = String(media.fileName || (m.kind === 'image' ? `photo.${ext}` : 'document'));
+    const size = Number(media.fileLength || 0);
+    if (size > MAX_MEDIA_BYTES) return { name, mime, size };
+    const bytes = await wa.downloadMedia(m.raw);
+    if (bytes.length > MAX_MEDIA_BYTES) return { name, mime, size: bytes.length };
+    return { bytes, name, mime };
   }
 
   /** Images and PDFs, read as the model's own input when this person's Jarvis may read them. */

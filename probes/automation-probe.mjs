@@ -635,10 +635,10 @@ const gmailApi = (messages) => async (url) => {
 await check('mail is read into one shape, whichever mailbox', async () => {
   const found = await searchMail(mailbox('gmail'), { query: 'from:dana', limit: 5 },
     { fetchImpl: gmailApi([{ id: 'a', at: 1_800_000_000_000, from: 'Dana Levi <dana@example.com>', subject: 'Order', text: 'Where is it?' }]) });
-  assert.deepEqual(found, [{ id: 'a', from: 'dana@example.com', fromName: 'Dana Levi', to: '', subject: 'Order', text: 'Where is it?', date: new Date(1_800_000_000_000).toISOString() }]);
+  assert.deepEqual(found, [{ id: 'a', from: 'dana@example.com', fromName: 'Dana Levi', to: '', subject: 'Order', text: 'Where is it?', date: new Date(1_800_000_000_000).toISOString(), attachments: [] }]);
   const ms = await searchMail(mailbox('microsoft'), { query: 'order' }, { fetchImpl: async () => jsonResponse({ value: [
     { id: 'g1', subject: 'Order', from: { emailAddress: { address: 'dana@example.com', name: 'Dana' } }, toRecipients: [], receivedDateTime: '2026-11-16T10:00:00Z', body: { content: 'Where?' } }] }) });
-  assert.deepEqual(ms[0], { id: 'g1', from: 'dana@example.com', fromName: 'Dana', to: '', subject: 'Order', text: 'Where?', date: '2026-11-16T10:00:00Z' });
+  assert.deepEqual(ms[0], { id: 'g1', from: 'dana@example.com', fromName: 'Dana', to: '', subject: 'Order', text: 'Where?', date: '2026-11-16T10:00:00Z', attachments: [] });
 });
 
 await check('"mail since" gives only what is newer, oldest first', async () => {

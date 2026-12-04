@@ -4,7 +4,15 @@
  * One shape in and out whichever mailbox is behind it — a Gmail connection
  * or a Microsoft 365 one — so a step does not care which it was given:
  *
- *   message = { id, from, fromName, to, subject, text, date }
+ *   message = { id, from, fromName, to, subject, text, date, attachments }
+ *
+ * `attachments` lists the files that came with it (not the pictures inside
+ * the body) as references a "Read document" step can read:
+ *
+ *   { file: 'email', connection, message, attachment, name, mime, size }
+ *
+ * Only the reference travels; the file is fetched from the mailbox when a
+ * step reads it (`mailAttachment`).
  */
 import { accessToken } from './_connections.js';
 
@@ -88,7 +96,29 @@ function gmailBody(payload) {
                     .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim() : '';
 }
 
-function gmailMessage(m) {
+/* A picture the message's own HTML shows (a logo in a signature) is part of the
+   body, not something sent along with it. */
+const gmailInlinePicture = (part) => {
+  const h = Object.fromEntries((part.headers || []).map(x => [String(x.name).toLowerCase(), String(x.value || '')]));
+  return /^image\//i.test(part.mimeType || '') && /^\s*inline/i.test(h['content-disposition'] || '') && !!h['content-id'];
+};
+
+/** The files that came with a Gmail message, as references to them. */
+export function gmailAttachments(payload, messageId, connectionName) {
+  const out = [];
+  const walk = (part) => {
+    if (!part) return;
+    if (part.filename && part.body && part.body.attachmentId && !gmailInlinePicture(part)) {
+      out.push({ file: 'email', connection: connectionName, message: messageId, attachment: part.body.attachmentId,
+                 name: String(part.filename), mime: String(part.mimeType || ''), size: Number(part.body.size) || 0 });
+    }
+    for (const child of part.parts || []) walk(child);
+  };
+  walk(payload);
+  return out;
+}
+
+function gmailMessage(m, connectionName = '') {
   const h = Object.fromEntries(((m.payload && m.payload.headers) || []).map(x => [x.name.toLowerCase(), x.value]));
   const from = /<([^>]+)>/.exec(h.from || '');
   return {
@@ -99,15 +129,16 @@ function gmailMessage(m) {
     subject: h.subject || '',
     text: clip(gmailBody(m.payload) || m.snippet || ''),
     date: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : null,
+    attachments: gmailAttachments(m.payload, m.id, connectionName),
   };
 }
 
-const gmailFetchAll = (token, ids, fetchImpl) =>
-  eachLimited(ids, 5, async (id) => gmailMessage(await call(`${GMAIL}/messages/${id}?format=full`, token, {}, fetchImpl)));
+const gmailFetchAll = (token, ids, fetchImpl, connectionName) =>
+  eachLimited(ids, 5, async (id) => gmailMessage(await call(`${GMAIL}/messages/${id}?format=full`, token, {}, fetchImpl), connectionName));
 
-async function gmailList(token, q, limit, fetchImpl) {
+async function gmailList(token, q, limit, fetchImpl, connectionName) {
   const list = await call(`${GMAIL}/messages?${new URLSearchParams({ q, maxResults: String(limit) })}`, token, {}, fetchImpl);
-  return gmailFetchAll(token, (list.messages || []).map(m => m.id), fetchImpl);
+  return gmailFetchAll(token, (list.messages || []).map(m => m.id), fetchImpl, connectionName);
 }
 
 /** Every id a Gmail search finds (newest first), page after page, up to `cap`. */
@@ -129,7 +160,7 @@ async function gmailIds(token, q, cap, fetchImpl) {
 
 const GRAPH = 'https://graph.microsoft.com/v1.0/me';
 const TEXT_BODY = { Prefer: 'outlook.body-content-type="text"' };
-const GRAPH_FIELDS = 'id,subject,from,toRecipients,receivedDateTime,bodyPreview,body';
+const GRAPH_FIELDS = 'id,subject,from,toRecipients,receivedDateTime,bodyPreview,body,hasAttachments';
 
 const graphMessage = (m) => ({
   id: m.id,
@@ -139,7 +170,34 @@ const graphMessage = (m) => ({
   subject: m.subject || '',
   text: clip((m.body && m.body.content) || m.bodyPreview || ''),
   date: m.receivedDateTime || null,
+  attachments: [],
+  hasAttachments: !!m.hasAttachments,
 });
+
+/**
+ * Microsoft lists a message's attachments only on request, so the messages a
+ * step or a trigger hands on are given theirs here, one call for each message
+ * that has any. A list that cannot be had leaves that message with none: the
+ * mail itself still arrives.
+ */
+async function graphWithAttachments(messages, token, connectionName, fetchImpl) {
+  await eachLimited(messages, 4, async (m) => {
+    const has = m.hasAttachments;
+    delete m.hasAttachments;
+    if (!has) return;
+    try {
+      const params = new URLSearchParams({ $select: 'id,name,contentType,size,isInline' });
+      const data = await call(`${GRAPH}/messages/${encodeURIComponent(m.id)}/attachments?${params}`, token, {}, fetchImpl);
+      m.attachments = (data.value || [])
+        .filter(a => a && a['@odata.type'] === '#microsoft.graph.fileAttachment' && !(a.isInline && /^image\//i.test(a.contentType || '')))
+        .map(a => ({ file: 'email', connection: connectionName, message: m.id, attachment: a.id,
+                     name: String(a.name || ''), mime: String(a.contentType || ''), size: Number(a.size) || 0 }));
+    } catch (err) {
+      console.warn('[mail] could not list the attachments of a message:', err.message);
+    }
+  });
+  return messages;
+}
 
 /* ─────────────────── the three things a step does ─────────────────── */
 
@@ -184,13 +242,13 @@ export async function sendMail(connection, { to, subject, body, cc }, { fetchImp
 export async function searchMail(connection, { query, limit = 10 }, { fetchImpl = fetch } = {}) {
   const n = Math.max(1, Math.min(25, Number(limit) || 10));
   const token = await accessToken(connection, { fetchImpl });
-  if (connection.kind === 'gmail') return gmailList(token, String(query || ''), n, fetchImpl);
+  if (connection.kind === 'gmail') return gmailList(token, String(query || ''), n, fetchImpl, connection.name);
   const q = String(query || '').trim();
   const params = q
     ? { $search: `"${q.replace(/"/g, '')}"`, $top: String(n), $select: GRAPH_FIELDS }
     : { $orderby: 'receivedDateTime desc', $top: String(n), $select: GRAPH_FIELDS };
   const data = await call(`${GRAPH}/messages?${new URLSearchParams(params)}`, token, { headers: TEXT_BODY }, fetchImpl);
-  return (data.value || []).map(graphMessage);
+  return graphWithAttachments((data.value || []).map(graphMessage), token, connection.name, fetchImpl);
 }
 
 /**
@@ -217,7 +275,7 @@ export async function pollMailbox(connection, { since, query, max = 25 }, { fetc
     /* Gmail lists newest first: take the oldest `max` of everything found. */
     const ids = await gmailIds(token, q, 500, fetchImpl);
     const oldest = ids.slice(-max).reverse();
-    const found = (await gmailFetchAll(token, oldest, fetchImpl)).filter(newer)
+    const found = (await gmailFetchAll(token, oldest, fetchImpl, connection.name)).filter(newer)
       .sort((a, b) => new Date(a.date) - new Date(b.date));
     const cursor = found.length ? found[found.length - 1].date : since;
     return { messages: found, cursor };
@@ -244,7 +302,7 @@ export async function pollMailbox(connection, { since, query, max = 25 }, { fetc
     url = data['@odata.nextLink'] || '';
     if (scanned >= 300) break;
   }
-  return { messages, cursor };
+  return { messages: await graphWithAttachments(messages, token, connection.name, fetchImpl), cursor };
 }
 
 /**
@@ -253,4 +311,27 @@ export async function pollMailbox(connection, { since, query, max = 25 }, { fetc
  */
 export async function mailSince(connection, { since, query }, { fetchImpl = fetch } = {}) {
   return (await pollMailbox(connection, { since, query, max: 10 }, { fetchImpl })).messages;
+}
+
+/**
+ * One attachment's file, from the mailbox it came to: `{ bytes, name, mime }`.
+ * `message` and `attachment` are the ids an attachment reference carries.
+ */
+export async function mailAttachment(connection, { message, attachment, name = '', mime = '' }, { fetchImpl = fetch, maxBytes = 10 * 1024 * 1024 } = {}) {
+  if (!message || !attachment) throw fail('the attachment reference is missing which message or which attachment it is');
+  const token = await accessToken(connection, { fetchImpl });
+  const checked = (bytes, called) => {
+    if (bytes.length > maxBytes) {
+      throw fail(`"${called || 'the attachment'}" is ${Math.round((bytes.length / 1048576) * 10) / 10} MB, more than ${Math.round(maxBytes / 1048576)} MB`);
+    }
+    return bytes;
+  };
+  if (connection.kind === 'gmail') {
+    const data = await call(`${GMAIL}/messages/${encodeURIComponent(message)}/attachments/${encodeURIComponent(attachment)}`, token, {}, fetchImpl);
+    return { bytes: checked(Buffer.from(String(data.data || ''), 'base64url'), name), name: String(name || ''), mime: String(mime || '') };
+  }
+  const data = await call(`${GRAPH}/messages/${encodeURIComponent(message)}/attachments/${encodeURIComponent(attachment)}`, token, {}, fetchImpl);
+  if (data['@odata.type'] && data['@odata.type'] !== '#microsoft.graph.fileAttachment') throw fail(`"${data.name || name || 'the attachment'}" is not a file (an attached email or a link to one)`);
+  const called = String(data.name || name || '');
+  return { bytes: checked(Buffer.from(String(data.contentBytes || ''), 'base64'), called), name: called, mime: String(data.contentType || mime || '') };
 }

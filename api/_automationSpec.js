@@ -47,6 +47,7 @@ export const STEPS = {
   table:        { label: 'Table',           ports: ['out'] },
   agent:        { label: 'Ask AI Chatbot',  ports: ['out'] },
   ai:           { label: 'AI',              ports: ['out'] },
+  ocr:          { label: 'Read document',   ports: ['out'] },
 };
 
 /* Steps that stop the run until something outside it happens. Like a long
@@ -118,6 +119,7 @@ export function defaultConfig(type, isTrigger = false) {
     case 'table': return { table: '', action: 'find', q: '', limit: 20, rowId: '', fields: [] };
     case 'agent': return { agentId: '', message: '' };
     case 'ai': return { prompt: '', json: false, model: '' };
+    case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
     default: return {};
   }
 }
@@ -529,6 +531,13 @@ function configProblems(step) {
     }
     case 'ai':
       return String(c.prompt || '').trim() ? [] : ['needs a prompt'];
+    case 'ocr': {
+      const out = [];
+      const d = c.document;
+      if (d === undefined || d === null || (typeof d === 'string' && !d.trim())) out.push('needs the document to read, such as {{trigger.file}}');
+      if (c.mode !== undefined && !['auto', 'ai'].includes(c.mode)) out.push('mode is "auto" or "ai"');
+      return out;
+    }
     default:
       return [];
   }
