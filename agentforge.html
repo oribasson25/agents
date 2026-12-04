@@ -757,6 +757,8 @@
       return () => { clearTimeout(landed); if (every) clearInterval(every); };
     }, []);
     const C = '#EF9F27', ink = 'currentColor';
+    /* Outlines take the ink around them; what is drawn on the white of a
+       job (the mail's flap, the chat's dots) stays dark in both themes. */
     const item = { fill: '#fff', stroke: ink, strokeWidth: 2.2, strokeLinejoin: 'round' };
     const leg = d => <path d={d} fill="none" stroke={C} strokeWidth="6" strokeLinecap="round"/>;
     const foot = (x, y) => <circle cx={x} cy={y} r="4.4" fill={C}/>;
@@ -797,13 +799,13 @@
               {/* mail */}
               <g className="mascot-item mi-2" style={{ transformOrigin: '19px 76px' }}>
                 <rect x="3" y="70" width="17" height="13" rx="2" {...item}/>
-                <path d="M4,71 L11.5,77.5 L19,71" fill="none" stroke={ink} strokeWidth="2" strokeLinejoin="round"/>
+                <path d="M4,71 L11.5,77.5 L19,71" fill="none" stroke={MASCOT_INK} strokeWidth="2" strokeLinejoin="round"/>
               </g>
               {/* chat */}
               <g className="mascot-item mi-3" style={{ transformOrigin: '101px 76px' }}>
                 <path d="M105,82 l-2.5,5.5 l7,-5.5" {...item}/>
                 <rect x="100" y="68" width="17" height="14" rx="4.5" {...item}/>
-                <circle cx="104.5" cy="75" r="1.4" fill={ink}/><circle cx="108.5" cy="75" r="1.4" fill={ink}/><circle cx="112.5" cy="75" r="1.4" fill={ink}/>
+                <circle cx="104.5" cy="75" r="1.4" fill={MASCOT_INK}/><circle cx="108.5" cy="75" r="1.4" fill={MASCOT_INK}/><circle cx="112.5" cy="75" r="1.4" fill={MASCOT_INK}/>
               </g>
               {mascotFace({ cx: 60, cy: 68, pupil: (p, s) => <g className={`mascot-pupil mp-${s}`}>{p}</g> })}
               {mascotHeadset({ cx: 60, cy: 68 })}
@@ -811,6 +813,23 @@
           </div>
         </div>
       </div>
+    );
+  }
+
+  /**
+   * Grey dots from the top edge of the box, fading out by its middle. Behind
+   * the sign-in panel and the home screen. The default ink follows the theme;
+   * the sign-in panel, always white, passes its own.
+   */
+  function DotsFade({ ink = 'color-mix(in srgb, var(--text) 18%, transparent)', style }) {
+    const fade = 'linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.55) 25%, transparent 50%)';
+    return (
+      <div aria-hidden="true" style={{
+        position: 'absolute', inset: 0, pointerEvents: 'none',
+        backgroundImage: `radial-gradient(circle, ${ink} 1.3px, transparent 1.7px)`,
+        backgroundSize: '22px 22px', backgroundPosition: '11px 11px',
+        WebkitMaskImage: fade, maskImage: fade, ...style,
+      }} />
     );
   }
 
@@ -19210,7 +19229,11 @@ npm run migrate            # run it`}</Block>
           flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
           alignItems: 'center', justifyContent: 'center',
           padding: stacked ? '0 18px 18px' : '0 34px 50px', overflowY: 'auto',
+          position: 'relative', isolation: 'isolate',
         }}>
+          {/* Under everything else on the screen: its own stacking context
+              lets z-index -1 sit above this box's background only. */}
+          <DotsFade style={{ zIndex: -1 }} />
           <HomeMascot size={stacked ? 150 : 200} />
           <div dir={dir} style={{
             fontSize: stacked ? 25 : 30, fontWeight: 800, letterSpacing: '-0.035em',
@@ -20237,13 +20260,7 @@ npm run migrate            # run it`}</Block>
             does before they sign up. It scrolls on a short screen. */}
         <div style={{ flex: 1, minWidth: 0, display: isMobile ? 'none' : 'block', background: '#ffffff', borderRight: '1px solid var(--border)', position: 'relative', overflow: 'hidden' }}>
           {/* Grey dots from the top edge, fading out by the middle */}
-          <div aria-hidden="true" style={{
-            position: 'absolute', inset: 0, pointerEvents: 'none',
-            backgroundImage: 'radial-gradient(circle, rgba(20,22,28,0.2) 1.3px, transparent 1.7px)',
-            backgroundSize: '22px 22px', backgroundPosition: '11px 11px',
-            WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.55) 25%, transparent 50%)',
-            maskImage: 'linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.55) 25%, transparent 50%)',
-          }} />
+          <DotsFade ink="rgba(20,22,28,0.2)" />
           {/* Decorative glow */}
           <div style={{ position: 'absolute', top: '22%', left: '50%', transform: 'translate(-50%,-50%)', width: 520, height: 520, borderRadius: '50%', background: 'radial-gradient(circle, rgba(239,159,39,0.08) 0%, transparent 70%)', pointerEvents: 'none' }} />
           {/* Watermark logo */}
