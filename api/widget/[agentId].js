@@ -1,5 +1,5 @@
 import { sql } from '../_db.js';
-import { markSvg, markColor } from '../_mark.js';
+import { avatarSvg, markColor } from '../_mark.js';
 
 function he(s) {
   return String(s)
@@ -52,8 +52,8 @@ export default async function handler(req, res) {
   const titleStr   = titleParam || String(agent.name || '') || 'Agent';
   /* An AI Chatbot wears the platform's mark in its own colour — the same
      drawing the app shows, so the widget in somebody's website matches.
-     markSvg only ever draws a hex colour, so nothing of the agent's text is in it. */
-  const avatarHtml = markSvg(markColor(agent.avatar), 30);
+     avatarSvg only ever draws a hex colour, so nothing of the agent's text is in it. */
+  const avatarHtml = avatarSvg(markColor(agent.avatar), 30);
   const openingStr = typeof agent.openingMessage === 'string' && agent.openingMessage ? agent.openingMessage : 'Hello!';
   const dlp = agent.dlp && typeof agent.dlp === 'object' ? { creditCard: !!agent.dlp.creditCard, israeliId: !!agent.dlp.israeliId } : {};
 

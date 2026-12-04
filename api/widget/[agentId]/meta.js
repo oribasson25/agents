@@ -1,10 +1,10 @@
 import { sql } from '../../_db.js';
-import { markSvg, markColor } from '../../_mark.js';
+import { avatarSvg, markColor } from '../../_mark.js';
 
 /**
  * What the floating button of the embed snippet shows on someone else's
  * website: the chatbot's mark and its name. The snippet puts avatarHtml into
- * the button with innerHTML, so it is only ever the mark drawn by markSvg —
+ * the button with innerHTML, so it is only ever the mark drawn by avatarSvg —
  * which draws a hex colour and nothing of the chatbot's own text — never
  * anything stored on the chatbot.
  */
@@ -16,7 +16,7 @@ export default async function handler(req, res) {
   if (!row) return res.status(404).json({ error: 'Agent not found' });
 
   const agent = row.data || {};
-  const avatarHtml = markSvg(markColor(agent.avatar), 32);
+  const avatarHtml = avatarSvg(markColor(agent.avatar), 32);
 
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-store, must-revalidate, max-age=0');

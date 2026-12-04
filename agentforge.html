@@ -272,6 +272,39 @@
     .spider-busy .sp-legs-l, .spider-busy .sp-legs-r { animation-duration: 1.05s; }
     .spider-busy .sp-halo { animation-duration: 1.4s; }
 
+    /* ── the home screen's spider ──
+       It comes down on its thread, settles with a bounce and then swings
+       gently from a point far above the screen. Once it has landed it takes
+       up one job at a time: a leg lifts, the job (coffee, phone, mail, chat)
+       pops into it, both eyes turn to it, and it is put down for the next.
+       `.mascot-job-N` on the stage says which job is up; HomeMascot steps it. */
+    @keyframes mascotDrop {
+      0%   { transform: translateY(-230%); }
+      62%  { transform: translateY(5%); }
+      80%  { transform: translateY(-2.5%); }
+      100% { transform: translateY(0); }
+    }
+    @keyframes mascotSway { 0%, 100% { transform: rotate(0deg); } 25% { transform: rotate(0.9deg); } 75% { transform: rotate(-0.9deg); } }
+    @keyframes mascotGlow { from { opacity: 0; } to { opacity: 1; } }
+    .mascot-drop { animation: mascotDrop 1.5s cubic-bezier(.25,.75,.35,1) both; }
+    .mascot-glow { animation: mascotGlow .9s ease 1s both; }
+    .mascot-sway { transform-origin: 50% -400%; animation: mascotSway 6s ease-in-out 1.5s infinite; }
+    .mascot-svg g { transform-box: view-box; }
+    .mascot-leg   { transition: transform .45s cubic-bezier(.34,1.56,.64,1); }
+    .mascot-leg.ml-0 { transform: rotate(-35deg); }
+    .mascot-leg.ml-1 { transform: rotate(35deg); }
+    .mascot-leg.ml-2 { transform: rotate(-25deg); }
+    .mascot-leg.ml-3 { transform: rotate(25deg); }
+    .mascot-item  { transform: scale(0); opacity: 0;
+                    transition: transform .45s cubic-bezier(.34,1.56,.64,1), opacity .2s ease; }
+    .mascot-job-0 .ml-0, .mascot-job-1 .ml-1, .mascot-job-2 .ml-2, .mascot-job-3 .ml-3 { transform: none; }
+    .mascot-job-0 .mi-0, .mascot-job-1 .mi-1, .mascot-job-2 .mi-2, .mascot-job-3 .mi-3 { transform: scale(1); opacity: 1; }
+    .mascot-pupil { transition: transform .35s ease; }
+    .mascot-job-0 .mp-l { transform: translate(-0.2px, -1.5px); } .mascot-job-0 .mp-r { transform: translate(-6.6px, -1.5px); }
+    .mascot-job-1 .mp-l { transform: translate(6.6px, -1.5px); }  .mascot-job-1 .mp-r { transform: translate(0.2px, -1.5px); }
+    .mascot-job-2 .mp-l { transform: translate(0px, 3px); }       .mascot-job-2 .mp-r { transform: translate(-6.4px, 3px); }
+    .mascot-job-3 .mp-l { transform: translate(6.4px, 3px); }     .mascot-job-3 .mp-r { transform: translate(0px, 3px); }
+
     .fade-in { animation: fadeIn 0.25s ease both; }
     .slide-in-right { animation: slideInRight 0.3s cubic-bezier(0.16,1,0.3,1) both; }
     .card-highlight { animation: cardHighlight 1.2s ease-out; }
@@ -613,8 +646,20 @@
    * prefers-reduced-motion flattens every animation in this file, so this one
    * needs no separate escape hatch.
    */
-  function SpiderLogo({ size = 168, busy, still, style }) {
+  function SpiderLogo({ size = 168, busy, still, mascot, style }) {
     const cls = ['spider-stage', still ? '' : 'spider-anim', busy ? 'spider-busy' : ''].filter(Boolean).join(' ');
+    if (mascot) return (
+      <div className={cls} style={{
+        position: 'relative', width: size, height: size, flexShrink: 0,
+        display: 'flex', alignItems: 'center', justifyContent: 'center', ...style,
+      }}>
+        <div className="sp-body" style={{ display: 'flex' }}>
+          <svg viewBox={MASCOT_VIEWBOX} width={size} height={size} aria-hidden="true">
+            {mascotMarkPaths('#EF9F27')}
+          </svg>
+        </div>
+      </div>
+    );
     return (
       <div className={cls} style={{
         position: 'relative', width: size, height: size, flexShrink: 0,
@@ -629,6 +674,141 @@
                aria-hidden="true" style={{ overflow: 'visible' }}>
             {spiderSvgPaths}
           </svg>
+        </div>
+      </div>
+    );
+  }
+
+  /* ── the mascot ──
+     A round spider on a headset, one eye on each side. It is every AI
+     Chatbot's avatar (in the chatbot's colour) and the home screen's logo.
+     The sidebar, the watermark and the other screens still draw the older
+     mark above. The legs and feet are listed once here; markSvgString below
+     and `api/_mark.js` draw the same shape as a string. */
+  const MASCOT_LEGS = [
+    'M50,56 C40,40 28,38 20,48', 'M48,64 C36,54 22,56 15,66', 'M48,72 C36,70 24,76 19,86', 'M51,80 C44,86 36,94 33,102',
+    'M70,56 C80,40 92,38 100,48', 'M72,64 C84,54 98,56 105,66', 'M72,72 C84,70 96,76 101,86', 'M69,80 C76,86 84,94 87,102',
+  ];
+  const MASCOT_FEET = [[20, 48], [15, 66], [19, 86], [33, 102], [100, 48], [105, 66], [101, 86], [87, 102]];
+  const MASCOT_VIEWBOX = '8 18 104 104';
+  const MASCOT_INK = '#2B1A06';
+
+  /* The face: whites, pupils, an open smile. Shared by the avatar and the
+     home screen, which moves the pupils (`pupil` wraps each one). */
+  function mascotFace({ cx = 60, cy = 66, pupil = p => p } = {}) {
+    const dx = cx - 60, dy = cy - 66;
+    return (
+      <>
+        <ellipse cx={51 + dx} cy={60 + dy} rx="7.5" ry="9" fill="#fff"/>
+        <ellipse cx={69 + dx} cy={60 + dy} rx="7.5" ry="9" fill="#fff"/>
+        {pupil(<circle cx={47.8 + dx} cy={58.5 + dy} r="4.2" fill={MASCOT_INK}/>, 'l')}
+        {pupil(<circle cx={72.2 + dx} cy={58.5 + dy} r="4.2" fill={MASCOT_INK}/>, 'r')}
+        <path d={`M${52 + dx},${71 + dy} Q${60 + dx},${82 + dy} ${68 + dx},${71 + dy} Z`} fill={MASCOT_INK}/>
+        <ellipse cx={60 + dx} cy={75.4 + dy} rx="3.6" ry="2" fill="#D85A30"/>
+      </>
+    );
+  }
+
+  /* The headset takes the text colour around it, so it stays visible on a
+     dark screen and on a selected row. */
+  function mascotHeadset({ cx = 60, cy = 66 } = {}) {
+    const dx = cx - 60, dy = cy - 66;
+    return (
+      <>
+        <path d={`M${32 + dx},${64 + dy} A28,28 0 0 1 ${88 + dx},${64 + dy}`} fill="none" stroke="currentColor" strokeWidth="4.5" strokeLinecap="round"/>
+        <rect x={27 + dx} y={56 + dy} width="10" height="17" rx="4" fill="currentColor"/>
+        <rect x={83 + dx} y={56 + dy} width="10" height="17" rx="4" fill="currentColor"/>
+        <path d={`M${32 + dx},${72 + dy} Q${34 + dx},${86 + dy} ${46 + dx},${84 + dy}`} fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"/>
+        <circle cx={48.5 + dx} cy={83.5 + dy} r="3.6" fill="currentColor"/>
+      </>
+    );
+  }
+
+  /* The avatar. Legs are grouped per side (with their own pivot) so a
+     SpiderLogo drawn with `mascot` steps them like the older mark. */
+  function mascotMarkPaths(color = '#EF9F27') {
+    const side = (from) => (
+      <g className={from === 0 ? 'sp-legs-l' : 'sp-legs-r'} style={{ transformOrigin: '60px 66px' }}>
+        {MASCOT_LEGS.slice(from, from + 4).map(d => <path key={d} d={d} fill="none" stroke={color} strokeWidth="6" strokeLinecap="round"/>)}
+        {MASCOT_FEET.slice(from, from + 4).map(([x, y]) => <circle key={x + ',' + y} cx={x} cy={y} r="4.4" fill={color}/>)}
+      </g>
+    );
+    return (
+      <>
+        {side(0)}{side(4)}
+        <circle cx="60" cy="66" r="25" fill={color}/>
+        {mascotFace()}
+        {mascotHeadset()}
+      </>
+    );
+  }
+
+  /**
+   * The home screen's logo: the mascot comes down on its thread, then holds
+   * up one job after another — coffee, phone, mail, chat. The motion lives
+   * in CSS (see "the home screen's spider"); this only says which job is up.
+   */
+  function HomeMascot({ size = 200 }) {
+    const [job, setJob] = useState(-1);   // nothing in hand until it lands
+    useEffect(() => {
+      let i = -1, every = null;
+      const next = () => { i = (i + 1) % 4; setJob(i); };
+      const landed = setTimeout(() => { next(); every = setInterval(next, 2400); }, 1600);
+      return () => { clearTimeout(landed); if (every) clearInterval(every); };
+    }, []);
+    const C = '#EF9F27', ink = 'currentColor';
+    const item = { fill: '#fff', stroke: ink, strokeWidth: 2.2, strokeLinejoin: 'round' };
+    const leg = d => <path d={d} fill="none" stroke={C} strokeWidth="6" strokeLinecap="round"/>;
+    const foot = (x, y) => <circle cx={x} cy={y} r="4.4" fill={C}/>;
+    return (
+      <div className={`spider-anim mascot-job-${job}`} style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+        <div className="mascot-glow" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+          <div className="sp-halo" style={{
+            position: 'absolute', inset: 0, borderRadius: '50%',
+            background: 'radial-gradient(circle, rgba(239,159,39,0.30) 0%, rgba(239,159,39,0.10) 42%, rgba(239,159,39,0) 68%)',
+          }} />
+        </div>
+        <div className="mascot-drop" style={{ position: 'absolute', inset: 0 }}>
+          <div className="mascot-sway" style={{ width: '100%', height: '100%' }}>
+            <svg className="mascot-svg" viewBox="0 0 120 120" width={size} height={size} aria-hidden="true" style={{ overflow: 'visible', display: 'block' }}>
+              {/* the thread, long enough to reach the top of any screen */}
+              <line x1="60" y1="-1500" x2="60" y2="50" stroke="#B8A68C" strokeWidth="1.2"/>
+              {/* standing legs */}
+              {leg('M47,84 C38,88 30,96 26,104')}{leg('M53,88 C49,96 45,104 44,112')}
+              {leg('M73,84 C82,88 90,96 94,104')}{leg('M67,88 C71,96 75,104 76,112')}
+              {foot(26, 104)}{foot(44, 112)}{foot(94, 104)}{foot(76, 112)}
+              {/* the four legs that hold a job; each rests until its job comes up */}
+              <g className="mascot-leg ml-0" style={{ transformOrigin: '47px 56px' }}>{leg('M47,56 C40,44 33,37 26,33')}{foot(26, 33)}</g>
+              <g className="mascot-leg ml-1" style={{ transformOrigin: '73px 56px' }}>{leg('M73,56 C80,44 87,37 94,33')}{foot(94, 33)}</g>
+              <g className="mascot-leg ml-2" style={{ transformOrigin: '43px 80px' }}>{leg('M43,80 C34,78 26,76 20,76')}{foot(20, 76)}</g>
+              <g className="mascot-leg ml-3" style={{ transformOrigin: '77px 80px' }}>{leg('M77,80 C86,78 94,76 100,76')}{foot(100, 76)}</g>
+              <circle cx="60" cy="68" r="25" fill={C}/>
+              {/* coffee */}
+              <g className="mascot-item mi-0" style={{ transformOrigin: '22px 30px' }}>
+                <path d="M18,13 q-2.5,-3 0,-6 M24,13 q-2.5,-3 0,-6" fill="none" stroke="#B8A68C" strokeWidth="1.8" strokeLinecap="round"/>
+                <path d="M28,20 h2.5 a3.6,3.6 0 0 1 0,7.2 h-2.5" fill="none" stroke={ink} strokeWidth="2.2"/>
+                <rect x="14" y="16" width="14" height="15" rx="2.5" {...item}/>
+              </g>
+              {/* phone */}
+              <g className="mascot-item mi-1" style={{ transformOrigin: '97px 30px' }}>
+                <rect x="91" y="9" width="13" height="23" rx="3" fill={ink}/>
+                <rect x="93.5" y="12.5" width="8" height="15" rx="1.2" fill="#FFE2B0"/>
+              </g>
+              {/* mail */}
+              <g className="mascot-item mi-2" style={{ transformOrigin: '19px 76px' }}>
+                <rect x="3" y="70" width="17" height="13" rx="2" {...item}/>
+                <path d="M4,71 L11.5,77.5 L19,71" fill="none" stroke={ink} strokeWidth="2" strokeLinejoin="round"/>
+              </g>
+              {/* chat */}
+              <g className="mascot-item mi-3" style={{ transformOrigin: '101px 76px' }}>
+                <path d="M105,82 l-2.5,5.5 l7,-5.5" {...item}/>
+                <rect x="100" y="68" width="17" height="14" rx="4.5" {...item}/>
+                <circle cx="104.5" cy="75" r="1.4" fill={ink}/><circle cx="108.5" cy="75" r="1.4" fill={ink}/><circle cx="112.5" cy="75" r="1.4" fill={ink}/>
+              </g>
+              {mascotFace({ cx: 60, cy: 68, pupil: (p, s) => <g className={`mascot-pupil mp-${s}`}>{p}</g> })}
+              {mascotHeadset({ cx: 60, cy: 68 })}
+            </svg>
+          </div>
         </div>
       </div>
     );
@@ -2345,36 +2525,26 @@
      copy of this, for the widget it serves. */
 function markSvgString(color, size = 30) {
   const c = /^#[0-9a-f]{6}$/i.test((color || '').trim()) ? color.trim() : '#EF9F27';
-  const dark = (hex, amount) => {
-    const n = parseInt(hex.slice(1), 16);
-    const mix = v => Math.round(v * (1 + amount));
-    return '#' + [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(mix)
-      .map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
-  };
-  const eye = dark(c, -0.55), tip = dark(c, -0.35);
-  const leg = (pts) => `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="272 20 136 136" width="${size}" height="${size}">`
-    + `<ellipse cx="340" cy="108" rx="21" ry="29" fill="${c}"/>`
-    + `<ellipse cx="340" cy="72" rx="14" ry="14" fill="${c}"/>`
-    + `<circle cx="335" cy="70" r="3.5" fill="${eye}"/><circle cx="345" cy="70" r="3.5" fill="${eye}"/>`
-    + `<path d="M345,136 C372,138 390,122 390,98 C390,72 374,56 379,38" fill="none" stroke="${c}" stroke-width="8" stroke-linecap="round"/>`
-    + `<polygon points="375,40 382,24 389,40" fill="${tip}"/>`
-    + leg('319,95 293,80 278,72') + leg('319,105 291,102 276,100') + leg('319,115 291,119 276,124') + leg('319,125 293,136 281,146')
-    + leg('361,95 387,80 402,72') + leg('361,105 389,102 404,100') + leg('361,115 389,119 404,124') + leg('361,125 387,136 399,146')
-    + `<path d="M328,62 L313,48" fill="none" stroke="${c}" stroke-width="4.5" stroke-linecap="round"/>`
-    + `<path d="M313,48 L304,40" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`
-    + `<path d="M313,48 L309,57" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`
-    + `<path d="M352,62 L367,48" fill="none" stroke="${c}" stroke-width="4.5" stroke-linecap="round"/>`
-    + `<path d="M367,48 L376,40" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`
-    + `<path d="M367,48 L371,57" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round"/>`
+  const ink = '#2B1A06';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 18 104 104" width="${size}" height="${size}">`
+    + MASCOT_LEGS.map(d => `<path d="${d}" fill="none" stroke="${c}" stroke-width="6" stroke-linecap="round"/>`).join('')
+    + MASCOT_FEET.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.4" fill="${c}"/>`).join('')
+    + `<circle cx="60" cy="66" r="25" fill="${c}"/>`
+    + `<ellipse cx="51" cy="60" rx="7.5" ry="9" fill="#fff"/><ellipse cx="69" cy="60" rx="7.5" ry="9" fill="#fff"/>`
+    + `<circle cx="47.8" cy="58.5" r="4.2" fill="${ink}"/><circle cx="72.2" cy="58.5" r="4.2" fill="${ink}"/>`
+    + `<path d="M52,71 Q60,82 68,71 Z" fill="${ink}"/><ellipse cx="60" cy="75.4" rx="3.6" ry="2" fill="#D85A30"/>`
+    + `<path d="M32,64 A28,28 0 0 1 88,64" fill="none" stroke="${ink}" stroke-width="4.5" stroke-linecap="round"/>`
+    + `<rect x="27" y="56" width="10" height="17" rx="4" fill="${ink}"/><rect x="83" y="56" width="10" height="17" rx="4" fill="${ink}"/>`
+    + `<path d="M32,72 Q34,86 46,84" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>`
+    + `<circle cx="48.5" cy="83.5" r="3.6" fill="${ink}"/>`
     + `</svg>`;
 }
 
   function AvatarDisplay({ value, size = 22, style: extraStyle = {} }) {
     return (
-      <svg viewBox="272 20 136 136" width={size} height={size} aria-hidden="true"
+      <svg viewBox={MASCOT_VIEWBOX} width={size} height={size} aria-hidden="true"
            style={{ flexShrink: 0, display: 'block', ...extraStyle }}>
-        {spiderPaths(avatarColor(value))}
+        {mascotMarkPaths(avatarColor(value))}
       </svg>
     );
   }
@@ -19041,7 +19211,7 @@ npm run migrate            # run it`}</Block>
           alignItems: 'center', justifyContent: 'center',
           padding: stacked ? '0 18px 18px' : '0 34px 50px', overflowY: 'auto',
         }}>
-          <SpiderLogo size={stacked ? 150 : 200} />
+          <HomeMascot size={stacked ? 150 : 200} />
           <div dir={dir} style={{
             fontSize: stacked ? 25 : 30, fontWeight: 800, letterSpacing: '-0.035em',
             textAlign: 'center', marginTop: -4,
@@ -19092,7 +19262,7 @@ npm run migrate            # run it`}</Block>
           padding: stacked ? '8px 16px 6px' : '14px 30px 10px',
         }}>
           <div style={tileStyle(38, 12)}>
-            <SpiderLogo size={34} busy={pending} />
+            <SpiderLogo size={34} busy={pending} mascot />
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div dir="auto" style={{ fontWeight: 800, fontSize: 15, letterSpacing: '-0.02em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
