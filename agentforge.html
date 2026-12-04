@@ -18797,9 +18797,6 @@ npm run migrate            # run it`}</Block>
       thinking: 'חושב…',
       noKey: 'הארגון עוד לא הגדיר מודלי AI (הגדרות › מודלי AI).',
       foot: '8Legs.ai בונה בפועל, ולא רק מסביר איך: AI Chatbots, אוטומציות, אפליקציות וטבלאות.',
-      tipLead: 'טיפ: לחסוך בטוקנים',
-      tip: 'אפשר לבנות מתוך Claude, ChatGPT או Cursor. מחברים אותם ב־MCP, והם בונים ומשנים כאן AI Chatbots, אוטומציות, אפליקציות וטבלאות, בשמכם.',
-      tipLink: 'איך מחברים',
       pick: 'או על משהו שכבר קיים: לחץ עליו ואז כתוב מה לשנות או לבדוק',
       about: 'על',
       aboutPlaceholder: name => `מה לשנות או לבדוק ב"${name}"?`,
@@ -18845,9 +18842,6 @@ npm run migrate            # run it`}</Block>
       thinking: 'Thinking…',
       noKey: 'The organization has not set up AI models yet (Settings › AI models).',
       foot: '8Legs.ai builds it for real, not just explains how: AI Chatbots, automations, apps and tables.',
-      tipLead: 'Tip: save tokens',
-      tip: 'Build from Claude, ChatGPT or Cursor instead. Connect them over MCP and they build and change your AI Chatbots, automations, apps and tables here, as you.',
-      tipLink: 'How to connect',
       pick: 'Or about something you already have: pick it, then say what to change or check',
       about: 'About',
       aboutPlaceholder: name => `What should change, or be checked, in "${name}"?`,
@@ -19073,9 +19067,10 @@ npm run migrate            # run it`}</Block>
 
   function HomeChatView({
     agents, user, onAgentsChanged, language, onOpenAgent, onTestAgent,
-    onSaved, onSessionChange, onHandoffUsed, restore, newChatNonce, seed, stacked, onOpenMcp,
+    onSaved, onSessionChange, onHandoffUsed, restore, newChatNonce, seed, stacked,
   }) {
     const copy = HOME_COPY[language === 'en' ? 'en' : 'he'];
+
     const dir = language === 'en' ? 'ltr' : 'rtl';
     const hasAgents = (agents || []).length > 0;
 
@@ -19228,76 +19223,92 @@ npm run migrate            # run it`}</Block>
       </div>
     ) : null;
 
+    /* With the MCP setup beside it, the middle column can be narrow; the long
+       placeholder would wrap and be cut off there, so where it would not fit
+       on one line the composer takes the short one. */
+    const homeColRef = useRef(null);
+    const [narrowCol, setNarrowCol] = useState(false);
+    useEffect(() => {
+      const el = homeColRef.current;
+      if (!el || typeof ResizeObserver !== 'function') return;
+      const ctx = document.createElement('canvas').getContext('2d');
+      const fit = () => {
+        const ta = el.querySelector('textarea');
+        if (!ta || !ctx) return;
+        const cs = getComputedStyle(ta);
+        ctx.font = cs.font;
+        const need = ctx.measureText(copy.placeholder).width + parseFloat(cs.paddingLeft || 0) + parseFloat(cs.paddingRight || 0);
+        setNarrowCol(need > ta.clientWidth);
+      };
+      const ro = new ResizeObserver(fit);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, [started, copy]);
+
     /* ── nothing said yet: the mark in the middle of the screen ── */
     if (!started) {
       return (
         <div style={{
-          flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
-          alignItems: 'center', justifyContent: 'center',
-          padding: stacked ? '0 18px 18px' : '0 34px 50px', overflowY: 'auto',
+          flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexWrap: 'wrap',
           position: 'relative', isolation: 'isolate',
         }}>
           {/* Under everything else on the screen: its own stacking context
               lets z-index -1 sit above this box's background only. */}
           <DotsFade style={{ zIndex: -1 }} />
-          {/* Top right: building here spends the organization's model
-              tokens; an AI connected over MCP thinks on its own account. */}
-          {!stacked && onOpenMcp && (
-            <div dir={dir} style={{
-              position: 'absolute', top: 18, right: 22, width: 290, textAlign: 'start',
-              background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 14,
-              padding: '13px 15px', fontSize: 13, fontWeight: 500, lineHeight: 1.55, color: 'var(--text)',
-            }}>
-              <div style={{ marginBottom: 5, fontSize: 14, fontWeight: 800, letterSpacing: '-0.01em' }}>
-                {copy.tipLead}
-              </div>
-              {copy.tip}{' '}
-              <button onClick={onOpenMcp}
-                style={{ background: 'none', padding: 0, cursor: 'pointer', font: 'inherit', fontWeight: 700, color: 'var(--text)', textDecoration: 'underline', textUnderlineOffset: 3 }}>
-                {copy.tipLink}
-              </button>
-            </div>
-          )}
-          <HomeMascot size={stacked ? 150 : 200} />
-          <div dir={dir} style={{
-            fontSize: stacked ? 25 : 30, fontWeight: 800, letterSpacing: '-0.035em',
-            textAlign: 'center', marginTop: -4,
-          }}>{hello}</div>
-          <div dir={dir} style={{
-            fontSize: 14, color: 'var(--text-2)', textAlign: 'center',
-            marginTop: 9, lineHeight: 1.65, maxWidth: 520,
-          }}>{firstRun ? copy.firstSub : copy.backSub}</div>
-
-          <div style={{ width: '100%', marginTop: 24 }}>
-            {keyWarning}
-            {subjectBar}
-            <HomeComposer value={input} onChange={setInput} onSend={() => askAbout(input)} fieldRef={composerRef}
-              disabled={pending || noKey} dir={dir}
-              placeholder={subject ? copy.aboutPlaceholder(subject.name) : (stacked ? copy.placeholderShort : copy.placeholder)} />
-          </div>
-
-          <div dir={dir} style={{
-            display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center',
-            marginTop: 18, width: 'min(760px, 100%)',
+          <div ref={homeColRef} style={{
+            flex: '1 1 420px', minWidth: 0, display: 'flex', flexDirection: 'column',
+            alignItems: 'center', justifyContent: 'center',
+            padding: stacked ? '0 18px 18px' : '0 34px 50px',
           }}>
-            {chips.map(text => (
-              <button key={text} onClick={() => send(text)} disabled={noKey}
-                style={{
-                  background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)',
-                  borderRadius: 999, padding: '8px 15px', fontSize: 13, fontWeight: 600,
-                }}
-                onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)'; e.currentTarget.style.color = 'var(--text)'; }}
-                onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text-2)'; }}
-              >{text}</button>
-            ))}
+            <HomeMascot size={stacked ? 150 : 200} />
+            <div dir={dir} style={{
+              fontSize: stacked ? 25 : 30, fontWeight: 800, letterSpacing: '-0.035em',
+              textAlign: 'center', marginTop: -4,
+            }}>{hello}</div>
+            <div dir={dir} style={{
+              fontSize: 14, color: 'var(--text-2)', textAlign: 'center',
+              marginTop: 9, lineHeight: 1.65, maxWidth: 520,
+            }}>{firstRun ? copy.firstSub : copy.backSub}</div>
+
+            <div style={{ width: '100%', marginTop: 24 }}>
+              {keyWarning}
+              {subjectBar}
+              <HomeComposer value={input} onChange={setInput} onSend={() => askAbout(input)} fieldRef={composerRef}
+                disabled={pending || noKey} dir={dir}
+                placeholder={subject ? copy.aboutPlaceholder(subject.name) : (stacked || narrowCol ? copy.placeholderShort : copy.placeholder)} />
+            </div>
+
+            <div dir={dir} style={{
+              display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center',
+              marginTop: 18, width: 'min(760px, 100%)',
+            }}>
+              {chips.map(text => (
+                <button key={text} onClick={() => send(text)} disabled={noKey}
+                  style={{
+                    background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)',
+                    borderRadius: 999, padding: '8px 15px', fontSize: 13, fontWeight: 600,
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)'; e.currentTarget.style.color = 'var(--text)'; }}
+                  onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text-2)'; }}
+                >{text}</button>
+              ))}
+            </div>
+
+            {agentPicker}
+
+            {!stacked && (
+              <div dir={dir} style={{ marginTop: 26, fontSize: 12, color: 'var(--text-muted)' }}>{copy.foot}</div>
+            )}
           </div>
 
-          {agentPicker}
-
+          {/* On the right, open: building here spends the organization's
+              model tokens; an AI connected over MCP thinks on its own
+              account. On a narrow window it wraps below the prompt. */}
           {!stacked && (
-            <div dir={dir} style={{ marginTop: 26, fontSize: 12, color: 'var(--text-muted)' }}>{copy.foot}</div>
+            <aside dir={uiDir()} style={{ flex: '0 0 400px', alignSelf: 'flex-start', margin: '0 auto', padding: '18px 22px 18px 0', boxSizing: 'border-box' }}>
+              <McpSection home />
+            </aside>
           )}
-
         </div>
       );
     }
@@ -24853,7 +24864,33 @@ npm run migrate            # run it`}</Block>
    * takes a header (Cursor, VS Code, Claude Code if preferred) gets a personal
    * token, minted here already wrapped in the config it goes into.
    */
-  function McpSection({ sectionStyle, sectionHeader, rowStyle, iconBox, onTokenCreated }) {
+  /* The cards Settings is made of. Shared so a section can also stand on its
+     own elsewhere (the home screen opens McpSection in place). */
+  const SET_SECTION = {
+    background: 'var(--bg-card)', borderRadius: 'var(--r-lg)',
+    border: '1px solid var(--border)', overflow: 'hidden',
+  };
+  const SET_SECTION_HEADER = {
+    padding: '16px 20px 14px', borderBottom: '1px solid var(--border)',
+    fontSize: 15, fontWeight: 700, letterSpacing: '-0.01em', color: 'var(--text)',
+  };
+  const SET_ROW = {
+    padding: '14px 20px', display: 'flex',
+    alignItems: 'center', justifyContent: 'space-between', gap: 16,
+  };
+  const SET_ICON_BOX = {
+    width: 34, height: 34, borderRadius: 9,
+    background: 'var(--bg-panel)', border: '1px solid var(--border)',
+    display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+  };
+
+  /**
+   * How to connect Claude, ChatGPT, Cursor or another MCP client. In Settings,
+   * and beside the home screen (`home`), where it is headed by the tip that
+   * building from a connected AI saves the organization's tokens, and the
+   * tokens it mentions are in Settings rather than "below".
+   */
+  function McpSection({ sectionStyle = SET_SECTION, sectionHeader = SET_SECTION_HEADER, rowStyle = SET_ROW, iconBox = SET_ICON_BOX, onTokenCreated, home }) {
     const url = `${window.location.origin}/mcp`;
     const [client, setClient] = useState('claude');
     const stepList = (items) => (
@@ -24867,8 +24904,14 @@ npm run migrate            # run it`}</Block>
 
     return (
       <div style={sectionStyle}>
-        <div style={sectionHeader}>{L('Connect an AI · MCP', 'חיבור AI · MCP')}</div>
+        <div style={sectionHeader}>{home ? L('Tip: save tokens', 'טיפ: לחסוך בטוקנים') : L('Connect an AI · MCP', 'חיבור AI · MCP')}</div>
 
+        {home ? (
+          <div style={{ padding: '12px 20px 14px', fontSize: 13, fontWeight: 500, lineHeight: 1.55, color: 'var(--text)' }}>
+            {L('Build from Claude, ChatGPT or Cursor instead. Connect them over MCP and they build and change your AI Chatbots, automations, apps and tables here, as you.',
+               'אפשר לבנות מתוך Claude, ChatGPT או Cursor. מחברים אותם ב־MCP, והם בונים ומשנים כאן AI Chatbots, אוטומציות, אפליקציות וטבלאות, בשמכם.')}
+          </div>
+        ) : (
         <div style={{ ...rowStyle, alignItems: 'flex-start' }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
             <div style={{ ...iconBox, color: 'var(--text-2)' }}>{Icons.sparkle}</div>
@@ -24881,6 +24924,7 @@ npm run migrate            # run it`}</Block>
             </div>
           </div>
         </div>
+        )}
 
         <div style={{ borderTop: '1px solid var(--border)', padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
@@ -24889,7 +24933,7 @@ npm run migrate            # run it`}</Block>
           </div>
 
           <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
-            <SegTabs value={client} onChange={setClient} items={[
+            <SegTabs value={client} onChange={setClient} style={{ whiteSpace: 'nowrap' }} items={[
               { id: 'claude', label: 'Claude' },
               { id: 'code', label: 'Claude Code' },
               { id: 'chatgpt', label: 'ChatGPT' },
@@ -24933,8 +24977,11 @@ npm run migrate            # run it`}</Block>
           )}
 
           <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.55 }}>
-            {L('Every connected AI is listed under Access tokens below — disconnect one there at any time. Changing your password disconnects them all.',
-               'כל AI מחובר מופיע תחת Access tokens למטה — אפשר לנתק אותו שם בכל רגע. החלפת סיסמה מנתקת את כולם.')}
+            {home
+              ? L('Every connected AI is listed in Settings, under Access tokens — disconnect one there at any time. Changing your password disconnects them all.',
+                  'כל AI מחובר מופיע בהגדרות, תחת Access tokens — אפשר לנתק אותו שם בכל רגע. החלפת סיסמה מנתקת את כולם.')
+              : L('Every connected AI is listed under Access tokens below — disconnect one there at any time. Changing your password disconnects them all.',
+                  'כל AI מחובר מופיע תחת Access tokens למטה — אפשר לנתק אותו שם בכל רגע. החלפת סיסמה מנתקת את כולם.')}
           </div>
         </div>
       </div>
@@ -25310,7 +25357,7 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  function SettingsPanel({ user, onLogout, settings, onSaveSettings, stacked, startAt, onStarted }) {
+  function SettingsPanel({ user, onLogout, settings, onSaveSettings, stacked }) {
     const [draft, setDraft] = useState(() => settings || accountApi());
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
@@ -25346,23 +25393,10 @@ npm run migrate            # run it`}</Block>
       }
     }
 
-    const sectionStyle = {
-      background: 'var(--bg-card)', borderRadius: 'var(--r-lg)',
-      border: '1px solid var(--border)', overflow: 'hidden',
-    };
-    const sectionHeader = {
-      padding: '16px 20px 14px', borderBottom: '1px solid var(--border)',
-      fontSize: 15, fontWeight: 700, letterSpacing: '-0.01em', color: 'var(--text)',
-    };
-    const rowStyle = {
-      padding: '14px 20px', display: 'flex',
-      alignItems: 'center', justifyContent: 'space-between', gap: 16,
-    };
-    const iconBox = {
-      width: 34, height: 34, borderRadius: 9,
-      background: 'var(--bg-panel)', border: '1px solid var(--border)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-    };
+    const sectionStyle = SET_SECTION;
+    const sectionHeader = SET_SECTION_HEADER;
+    const rowStyle = SET_ROW;
+    const iconBox = SET_ICON_BOX;
     /* Only what is yours: how the platform looks to you, the AIs and tools
        you connect, and your account. The organization's usage and limits
        are in Team. */
@@ -25377,12 +25411,6 @@ npm run migrate            # run it`}</Block>
       const el = document.getElementById(id);
       if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    /* Opened from a link to one section: go there once the page is drawn. */
-    useEffect(() => {
-      if (!startAt) return;
-      const t = setTimeout(() => { jump(startAt); if (onStarted) onStarted(); }, 80);
-      return () => clearTimeout(t);
-    }, [startAt]);
 
     /* On a phone the sections just stack — the top bar already says where you
        are, and there is no room for a rail beside them. */
@@ -26515,9 +26543,6 @@ npm run migrate            # run it`}</Block>
     const [recents, setRecents] = useState([]);
     const [restore, setRestore] = useState(null);
     const [homeSeed, setHomeSeed] = useState(null);
-    /* The Settings section to scroll to when Settings opens from a link
-       elsewhere (the home screen's MCP tip); cleared once it has. */
-    const [settingsStart, setSettingsStart] = useState(null);
     const [newChatNonce, setNewChatNonce] = useState(0);
     const [homeSessionId, setHomeSessionId] = useState(null);
 
@@ -27113,7 +27138,6 @@ npm run migrate            # run it`}</Block>
             restore={restore}
             seed={homeSeed}
             newChatNonce={newChatNonce}
-            onOpenMcp={() => { setSettingsStart('set-mcp'); handleNav('settings'); }}
           />
         ) : nav === 'psa' ? (
           /* A workspace of its own, like Home: the team, a conversation and a
@@ -27188,8 +27212,6 @@ npm run migrate            # run it`}</Block>
               onLogout={onLogout}
               settings={settings}
               onSaveSettings={handleSaveSettings}
-              startAt={settingsStart}
-              onStarted={() => setSettingsStart(null)}
             />
           ) : state.view === 'editor' && editingAgent ? (
             <AgentEditor
