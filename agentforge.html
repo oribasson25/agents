@@ -18797,8 +18797,8 @@ npm run migrate            # run it`}</Block>
       thinking: 'חושב…',
       noKey: 'הארגון עוד לא הגדיר מודלי AI (הגדרות › מודלי AI).',
       foot: '8Legs.ai בונה בפועל, ולא רק מסביר איך: AI Chatbots, אוטומציות, אפליקציות וטבלאות.',
-      tipLead: 'טיפ:',
-      tip: 'כדי לחסוך בטוקנים, אפשר לבנות מתוך Claude, ChatGPT או Cursor. מחברים אותם ב־MCP, והם בונים ומשנים כאן AI Chatbots, אוטומציות, אפליקציות וטבלאות, בשמכם.',
+      tipLead: 'טיפ: לחסוך בטוקנים',
+      tip: 'אפשר לבנות מתוך Claude, ChatGPT או Cursor. מחברים אותם ב־MCP, והם בונים ומשנים כאן AI Chatbots, אוטומציות, אפליקציות וטבלאות, בשמכם.',
       tipLink: 'איך מחברים',
       pick: 'או על משהו שכבר קיים: לחץ עליו ואז כתוב מה לשנות או לבדוק',
       about: 'על',
@@ -18845,8 +18845,8 @@ npm run migrate            # run it`}</Block>
       thinking: 'Thinking…',
       noKey: 'The organization has not set up AI models yet (Settings › AI models).',
       foot: '8Legs.ai builds it for real, not just explains how: AI Chatbots, automations, apps and tables.',
-      tipLead: 'Tip:',
-      tip: 'to save tokens, build from Claude, ChatGPT or Cursor. Connect them over MCP and they build and change your AI Chatbots, automations, apps and tables here, as you.',
+      tipLead: 'Tip: save tokens',
+      tip: 'Build from Claude, ChatGPT or Cursor instead. Connect them over MCP and they build and change your AI Chatbots, automations, apps and tables here, as you.',
       tipLink: 'How to connect',
       pick: 'Or about something you already have: pick it, then say what to change or check',
       about: 'About',
@@ -19240,6 +19240,25 @@ npm run migrate            # run it`}</Block>
           {/* Under everything else on the screen: its own stacking context
               lets z-index -1 sit above this box's background only. */}
           <DotsFade style={{ zIndex: -1 }} />
+          {/* Top right: building here spends the organization's model
+              tokens; an AI connected over MCP thinks on its own account. */}
+          {!stacked && onOpenMcp && (
+            <div dir={dir} style={{
+              position: 'absolute', top: 18, right: 22, width: 290, textAlign: 'start',
+              background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 14,
+              padding: '12px 14px', fontSize: 12.5, lineHeight: 1.55, color: 'var(--text-2)',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, fontWeight: 700, color: 'var(--text)' }}>
+                <span style={{ display: 'flex', color: 'var(--primary)' }}>{React.cloneElement(Icons.sparkle, { width: 14, height: 14, 'aria-hidden': true })}</span>
+                {copy.tipLead}
+              </div>
+              {copy.tip}{' '}
+              <button onClick={onOpenMcp}
+                style={{ background: 'none', padding: 0, cursor: 'pointer', font: 'inherit', fontWeight: 700, color: 'var(--text)', textDecoration: 'underline', textUnderlineOffset: 3 }}>
+                {copy.tipLink}
+              </button>
+            </div>
+          )}
           <HomeMascot size={stacked ? 150 : 200} />
           <div dir={dir} style={{
             fontSize: stacked ? 25 : 30, fontWeight: 800, letterSpacing: '-0.035em',
@@ -19280,18 +19299,6 @@ npm run migrate            # run it`}</Block>
             <div dir={dir} style={{ marginTop: 26, fontSize: 12, color: 'var(--text-muted)' }}>{copy.foot}</div>
           )}
 
-          {/* Building here spends the organization's model tokens; an AI
-              connected over MCP thinks on its own account instead. */}
-          {!stacked && onOpenMcp && (
-            <div dir={dir} style={{ marginTop: 10, maxWidth: 560, textAlign: 'center', fontSize: 12.5, lineHeight: 1.6, color: 'var(--text-2)' }}>
-              <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{copy.tipLead}</span>{' '}
-              {copy.tip}{' '}
-              <button onClick={onOpenMcp}
-                style={{ background: 'none', padding: 0, cursor: 'pointer', font: 'inherit', fontWeight: 700, color: 'var(--text)', textDecoration: 'underline', textUnderlineOffset: 3 }}>
-                {copy.tipLink}
-              </button>
-            </div>
-          )}
         </div>
       );
     }
