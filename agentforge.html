@@ -20246,31 +20246,15 @@ npm run migrate            # run it`}</Block>
             {/* margin:auto centres the content when it fits and lets it
                 scroll from the top when it doesn't. */}
             <div style={{ margin: 'auto 0', width: '100%', maxWidth: 1000, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              <svg viewBox="200 20 280 230" width="180" height="74" role="img" aria-label="8Legs.ai" xmlns="http://www.w3.org/2000/svg">
-                <ellipse cx="340" cy="108" rx="21" ry="29" fill="#EF9F27"/>
-                <ellipse cx="340" cy="72" rx="14" ry="14" fill="#EF9F27"/>
-                <circle cx="335" cy="70" r="3.5" fill="#854F0B"/>
-                <circle cx="345" cy="70" r="3.5" fill="#854F0B"/>
-                <path d="M345,136 C372,138 390,122 390,98 C390,72 374,56 379,38" fill="none" stroke="#EF9F27" strokeWidth="8" strokeLinecap="round"/>
-                <polygon points="375,40 382,24 389,40" fill="#D85A30"/>
-                <polyline points="319,95 293,80 278,72" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-                <polyline points="319,105 291,102 276,100" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-                <polyline points="319,115 291,119 276,124" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-                <polyline points="319,125 293,136 281,146" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-                <polyline points="361,95 387,80 402,72" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-                <polyline points="361,105 389,102 404,100" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-                <polyline points="361,115 389,119 404,124" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-                <polyline points="361,125 387,136 399,146" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M328,62 L313,48" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round"/>
-                <path d="M313,48 L304,40" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
-                <path d="M313,48 L309,57" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
-                <path d="M352,62 L367,48" fill="none" stroke="#EF9F27" strokeWidth="4.5" strokeLinecap="round"/>
-                <path d="M367,48 L376,40" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
-                <path d="M367,48 L371,57" fill="none" stroke="#EF9F27" strokeWidth="4" strokeLinecap="round"/>
-                <text x="340" y="210" textAnchor="middle" fontFamily="'Plus Jakarta Sans','Segoe UI',sans-serif" fontSize="52" fontWeight="700">
-                  <tspan fill={HERO_INK}>8Legs</tspan><tspan fill="#EF9F27">.ai</tspan>
-                </text>
-              </svg>
+              {/* The home screen's spider, coming down on its thread to the
+                  top of this panel. It takes the panel's ink, so its headset
+                  and what it holds are light here. */}
+              <div role="img" aria-label="8Legs.ai" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', color: HERO_INK }}>
+                <HomeMascot size={150} />
+                <div style={{ marginTop: 2, fontFamily: "'Plus Jakarta Sans','Segoe UI',sans-serif", fontSize: 18, fontWeight: 700, letterSpacing: '-0.01em' }}>
+                  <span style={{ color: HERO_INK }}>8Legs</span><span style={{ color: '#EF9F27' }}>.ai</span>
+                </div>
+              </div>
               <div dir={uiDir()} style={{ marginTop: 22, textAlign: 'center' }}>
                 <div style={{ fontSize: 26, fontWeight: 800, color: HERO_INK, letterSpacing: '-0.02em', lineHeight: 1.25, textWrap: 'balance' }}>
                   {L('Bring AI into your organization. Simply, and fast.', 'מכניסים AI לארגון. פשוט ומהר.')}
