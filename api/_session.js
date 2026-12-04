@@ -13,6 +13,7 @@ export async function sessionInfo(userId) {
     userId: me.userId,
     orgId: me.orgId,
     orgName: me.orgName,
+    accountKind: me.orgKind,
     orgRole: me.orgRole,
     orgAccess: me.orgAccess,
     mustChangePassword: me.mustChangePassword,

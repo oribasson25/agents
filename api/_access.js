@@ -42,7 +42,7 @@ export class ReadOnlyError extends Error {
 export async function personRow(userId) {
   const [row] = await sql`
     select u.id, u.username, u.is_admin, u.org_id, u.org_role, u.org_access,
-           u.must_change_password, o.name as org_name, u.token_version
+           u.must_change_password, o.name as org_name, o.kind as org_kind, u.token_version
     from users u left join organizations o on o.id = u.org_id
     where u.id = ${userId}
   `;
@@ -71,7 +71,7 @@ export async function member(user) {
      webhook, which GitHub has already authorised. It may touch any item. */
   if (user && user.system) {
     return { userId: user.userId || null, username: 'system', isPlatformAdmin: true, orgId: null,
-             orgName: '', orgRole: 'admin', orgAccess: 'edit', mustChangePassword: false };
+             orgName: '', orgKind: 'organization', orgRole: 'admin', orgAccess: 'edit', mustChangePassword: false };
   }
   if (!user || !user.userId) return null;
   const row = await personRow(user.userId);
@@ -84,6 +84,8 @@ export async function member(user) {
     isPlatformAdmin: !!row.is_admin,
     orgId: row.org_id,
     orgName: row.org_name || '',
+    /* A personal account is one person: an organization nobody can be added to. */
+    orgKind: row.org_kind === 'personal' ? 'personal' : 'organization',
     orgRole: row.org_role === 'admin' ? 'admin' : 'member',
     orgAccess: LEVELS.includes(row.org_access) ? row.org_access : 'none',
     mustChangePassword: !!row.must_change_password,

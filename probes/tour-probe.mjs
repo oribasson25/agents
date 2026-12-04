@@ -125,6 +125,8 @@ ok(/You can change this later in Settings/.test(gate) && /אפשר לשנות א
    twice. It hangs off a column on the account now. */
 ok(src.includes('settings.languageChosen === false'),
    'it is the first thing a new account sees, and the account is what decides that');
+ok(/const hint = takeLangHint\(\);\s*if \(!hint\) setAskLanguage\(true\);/.test(src),
+   'unless the landing page already asked: its language is the answer');
 ok(src.includes("assistantLanguage: lang, languageChosen: true }"),
    'answering it is what stops it being asked again');
 ok(src.includes('catch {\n          setAccountApi({ assistantLanguage: lang });'),

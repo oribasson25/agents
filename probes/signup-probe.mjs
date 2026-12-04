@@ -67,7 +67,8 @@ await check('anyone signs up with a username, password and phone, no invitation 
   assert.ok(r.payload.token, 'signed in at once');
   const org = seen.find((s) => /^insert into organizations/.test(s.q));
   assert.ok(org && org.params[1] === 'Dana Bakery', 'the organization is named as asked');
-  assert.ok(/signed_up\) values \(\?, \?, null, true\)/.test(org.q), 'and marked as signed up on its own');
+  assert.ok(/signed_up, kind\) values \(\?, \?, null, true, \?\)/.test(org.q), 'and marked as signed up on its own');
+  assert.equal(org.params[2], 'organization', 'a sign-up that does not say is an organization');
   const person = seen.find((s) => /^insert into users/.test(s.q));
   assert.ok(/'admin', 'edit'\)/.test(person.q), 'the person signing up is its admin');
   assert.equal(person.params[3], '050-1234567');
@@ -85,6 +86,29 @@ await check('a name with no organization name names the organization after the p
   const r = await call('auth/register.js', 'POST', { body: { username: 'yossi', password: 'long-enough-1', phone: '+972501234567' } });
   assert.equal(r.statusCode, 201);
   assert.equal(seen.find((s) => /^insert into organizations/.test(s.q)).params[1], 'yossi');
+});
+
+await check('a personal account is one person: its organization is personal and named after them', async () => {
+  seen.length = 0;
+  const r = await call('auth/register.js', 'POST', { body: { kind: 'personal', username: 'noa', password: 'long-enough-1', phone: '050-7654321', orgName: 'Ignored Ltd' } });
+  assert.equal(r.statusCode, 201, JSON.stringify(r.payload));
+  const org = seen.find((s) => /^insert into organizations/.test(s.q));
+  assert.equal(org.params[1], 'noa', 'named after the person, whatever else was sent');
+  assert.equal(org.params[2], 'personal');
+  assert.ok(/'admin', 'edit'\)/.test(seen.find((s) => /^insert into users/.test(s.q)).q), 'its person is its admin');
+  assert.ok(/values \(\?, null, false\)/.test(seen.find((s) => /^insert into org_billing/.test(s.q)).q), 'and it reaches no model until they choose');
+});
+
+await check('an organization asked for by name must have one; an unknown kind is refused', async () => {
+  seen.length = 0;
+  const noName = await call('auth/register.js', 'POST', { body: { kind: 'organization', username: 'orgless', password: 'long-enough-1', phone: '0501234567', orgName: '   ' } });
+  assert.equal(noName.statusCode, 400);
+  assert.equal((await call('auth/register.js', 'POST', { body: { kind: 'team', username: 'odd', password: 'long-enough-1', phone: '0501234567' } })).statusCode, 400);
+  assert.ok(!seen.some((s) => /^insert into organizations/.test(s.q)), 'nothing was made');
+  const named = await call('auth/register.js', 'POST', { body: { kind: 'organization', username: 'avi', password: 'long-enough-1', phone: '0501234567', orgName: 'Avi Clinic' } });
+  assert.equal(named.statusCode, 201);
+  const org = seen.find((s) => /^insert into organizations/.test(s.q));
+  assert.deepEqual([org.params[1], org.params[2]], ['Avi Clinic', 'organization']);
 });
 
 await check('sign-up refuses a taken name, a short password and something that is no phone number', async () => {

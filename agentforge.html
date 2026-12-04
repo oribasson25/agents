@@ -1049,6 +1049,17 @@
   function isPlatformAdminNow() { return !!session().isAdmin; }
   function isOrgAdminNow() { const s = session(); return !!s.isAdmin || s.orgRole === undefined || s.orgRole === 'admin'; }
   function canCreateNow() { return session().canCreate !== false; }
+  /* A personal account is one person: an organization nobody can be added to.
+     Its person is its admin, so everything an admin does is theirs, except
+     the people. Where Team would be, they get Usage & limits. */
+  function isPersonalNow() { return session().accountKind === 'personal'; }
+  function teamNavLabel() { return isPersonalNow() ? 'Usage & limits' : 'Team'; }
+  /* "Organization admin", "Member" or "Personal account", for the account's own row. */
+  function roleLabel(u) {
+    if (u && u.isAdmin) return 'Platform admin';
+    if (u && u.accountKind === 'personal') return L('Personal account', 'חשבון אישי');
+    return u && u.orgRole === 'member' ? L('Member', 'חבר/ה') : L('Organization admin', 'אדמין ארגון');
+  }
   const viewOnly = (item) => !!item && item._access === 'view';
   function ViewOnlyChip() {
     return <Chip tone="neutral" title={L('You can look at this but not change it. Your organization\'s admin decides.', 'אפשר לצפות בזה אבל לא לשנות. אדמין הארגון מחליט.')}>
@@ -1923,7 +1934,7 @@
       ['connections', 'Connections', Icons.connections], ['interactions', 'Interactions', Icons.interactions],
       ['dashboards', 'Dashboards', Icons.dashboards], ['issues', 'Issues', Icons.flag], ['tags', 'Tags', Icons.tag],
       ['assistant', L('All conversations', 'כל השיחות'), Icons.chat],
-      orgAdmin && ['team', 'Team', Icons.users], ['settings', 'Settings', Icons.settings],
+      orgAdmin && ['team', teamNavLabel(), Icons.users], ['settings', 'Settings', Icons.settings],
       isPlatformAdmin && ['admin', 'Admin', Icons.admin], ['docs', 'Documentation', Icons.docs],
     ].filter(Boolean).map(([id, label, icon]) => ({ key: `nav:${id}`, group: 'go', label, icon, hay: label, run: () => onNav(id) }));
     const things = [
@@ -19993,7 +20004,7 @@ npm run migrate            # run it`}</Block>
       dashboards:   { label: 'Dashboards',                      icon: Icons.dashboards },
       issues:       { label: 'Issues',                          icon: Icons.flag },
       tags:         { label: 'Tags',                            icon: Icons.tag },
-      team:         { label: 'Team',                            icon: Icons.users },
+      team:         { label: teamNavLabel(),                    icon: Icons.users },
       admin:        { label: 'Admin',                           icon: Icons.admin },
       docs:         { label: 'Documentation',                   icon: Icons.docs },
       settings:     { label: 'Settings',                        icon: Icons.settings },
@@ -20008,7 +20019,7 @@ npm run migrate            # run it`}</Block>
       { id: 'build', label: L('Build', 'בנייה'), items: ['agents', 'automations', 'apps', 'tables'] },
       { id: 'channels', label: L('Channels', 'ערוצים'), items: [...(orgAdmin ? ['jarvis'] : []), 'connections'] },
       { id: 'monitor', label: L('Monitor', 'בקרה'), items: ['interactions', 'dashboards', 'issues', 'tags'] },
-      { id: 'org', label: L('Organization', 'ארגון'), items: [...(orgAdmin ? ['team'] : []), ...(platformAdmin ? ['admin'] : [])] },
+      { id: 'org', label: isPersonalNow() ? L('Account', 'חשבון') : L('Organization', 'ארגון'), items: [...(orgAdmin ? ['team'] : []), ...(platformAdmin ? ['admin'] : [])] },
     ].filter(g => g.items.length);
     const en = (language || uiLang()) !== 'he';
 
@@ -20160,22 +20171,31 @@ npm run migrate            # run it`}</Block>
 
   /* ─────────────────── LOGIN GATE ─────────────────── */
   /**
-   * The front door: sign in, or sign up.
+   * The front door: sign in, or start building.
    *
-   * Anyone can sign up. A username, a password and a phone number make a new
-   * organization with the person signing up as its admin; they add the rest
-   * of its people from Team. The organization reaches no AI model until its
-   * admin chooses where models come from (Settings › Models), so the first
-   * thing a new admin sees is that choice.
+   * The landing page (/, landing/index.html) explains 8Legs; its "Start
+   * building" comes here with ?start and opens the choice between the two
+   * kinds of account:
+   *
+   *   personal      one person. Everything in the platform, but nobody can be
+   *                 added to it. Its owner can turn it into an organization.
+   *   organization  the person signing up is its admin and adds their team
+   *                 from Team.
+   *
+   * Either way the account reaches no AI model until its admin chooses where
+   * models come from (Settings › Models), so that is the first thing a new
+   * account sees.
    */
-  function LoginGate({ onLogin }) {
-    const [mode, setMode] = useState('login');   // 'login' | 'register'
+  function LoginGate({ onLogin, initialMode }) {
+    /* 'login' | 'choose' | 'personal' | 'organization' */
+    const [mode, setMode] = useState(initialMode === 'choose' ? 'choose' : 'login');
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [phone, setPhone] = useState('');
     const [orgName, setOrgName] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
+    const registering = mode === 'personal' || mode === 'organization';
 
     function goto(next) {
       setMode(next);
@@ -20210,6 +20230,7 @@ npm run migrate            # run it`}</Block>
 
     async function handleRegister() {
       if (!username || !password || !phone) return;
+      if (mode === 'organization' && !orgName.trim()) { setError(L('Give the organization a name.', 'צריך לתת לארגון שם.')); return; }
       if (password.length < 8) { setError(L('A password needs at least 8 characters.', 'סיסמה צריכה לפחות 8 תווים.')); return; }
       setLoading(true);
       setError('');
@@ -20217,12 +20238,15 @@ npm run migrate            # run it`}</Block>
         const resp = await fetch('/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: username.trim(), password, phone: phone.trim(), orgName: orgName.trim() }),
+          body: JSON.stringify({
+            kind: mode, username: username.trim(), password, phone: phone.trim(),
+            ...(mode === 'organization' ? { orgName: orgName.trim() } : {}),
+          }),
         });
         if (resp.ok) {
           const data = await resp.json();
           sessionStorage.setItem('agentforge_auth', JSON.stringify(data));
-          /* A new organization's first stop is where its models come from. */
+          /* A new account's first stop is where its models come from. */
           try { sessionStorage.setItem('8legs_open_models', '1'); } catch { /* fine without it */ }
           onLogin(data);
         } else {
@@ -20241,114 +20265,91 @@ npm run migrate            # run it`}</Block>
     const HERO_INK = '#14161c';
     const HERO_INK_DIM = 'rgba(20,22,28,0.62)';
 
-    /* Everything the platform does, for the welcome panel. Keep it to what the
-       app really does: these are claims to someone deciding to sign up. */
-    const loginFeatures = [
-      { key: 'assistant', icon: Icons.sparkle, title: L('Just say what you need', 'פשוט אומרים מה צריך'),
-        text: L('Describe it in your own words. The built-in assistant builds the chatbot, automation or app for you.',
-                'מתארים במילים שלכם. העוזר המובנה בונה בשבילכם את הצ\'אטבוט, האוטומציה או האפליקציה.') },
-      { key: 'chatbots', icon: Icons.agents, title: L('AI Chatbots', 'צ\'אטבוטים'),
-        text: L('Instructions, skills, tools and knowledge from your files and website. They answer on WhatsApp and on your website, around the clock.',
-                'הנחיות, כישורים, כלים וידע מהקבצים ומהאתר שלכם. עונים בוואטסאפ ובאתר, מסביב לשעון.') },
-      { key: 'automations', icon: Icons.automations, title: L('Automations', 'אוטומציות'),
-        text: L('A WhatsApp message, an email, a webhook, a set time or a new row starts them. Steps send messages, ask for approval, run code and let the AI decide.',
-                'הודעת וואטסאפ, מייל, webhook, שעה קבועה או שורה חדשה מפעילים אותן. השלבים שולחים הודעות, מבקשים אישור, מריצים קוד ונותנים ל-AI להחליט.') },
-      { key: 'apps', icon: Icons.apps, title: L('Apps', 'אפליקציות'),
-        text: L('Describe a screen, like a booking form, a dashboard or an order desk, and get a working web app with its own link.',
-                'מתארים מסך, טופס הזמנה, דשבורד או עמדת הזמנות, ומקבלים אפליקציית ווב עובדת עם קישור משלה.') },
-      { key: 'tables', icon: Icons.rows, title: L('Tables', 'טבלאות'),
-        text: L('Leads, orders, price lists. One place your chatbots, automations and apps all read and write.',
-                'לידים, הזמנות, מחירונים. מקום אחד שהצ\'אטבוטים, האוטומציות והאפליקציות קוראים וכותבים אליו.') },
-      { key: 'personal', icon: Icons.psa, title: L('Personal assistants', 'עוזרים אישיים'),
-        text: L('A private AI team for each person. It searches the web, works on a schedule, remembers, and sends email and WhatsApp once you approve.',
-                'צוות AI פרטי לכל אחד בארגון. מחפש ברשת, עובד לפי לוח זמנים, זוכר, ושולח מיילים והודעות וואטסאפ אחרי שאישרתם.') },
-      { key: 'channels', icon: Icons.connections, title: L('WhatsApp and email', 'וואטסאפ ומייל'),
-        text: L('Link a WhatsApp number, Gmail or Microsoft 365 in a few clicks. Every conversation, from every channel, is kept in one place.',
-                'מחברים מספר וואטסאפ, Gmail או Microsoft 365 בכמה קליקים. כל השיחות, מכל הערוצים, נשמרות במקום אחד.') },
-      { key: 'mcp', icon: Icons.terminal, title: L('Built-in MCP', 'MCP מובנה'),
-        text: L('Claude, ChatGPT, Cursor or Claude Code can build in 8Legs for you, working as you, with exactly your access.',
-                'Claude,‏ ChatGPT,‏ Cursor או Claude Code בונים ב-8Legs בשבילכם, בשמכם ועם ההרשאות שלכם בדיוק.') },
-      { key: 'models', icon: Icons.key, title: L('Your models, your team', 'המודלים והצוות שלכם'),
-        text: L('Claude, GPT and more, on your own key or on 8Legs tokens. Pick a model for each chatbot, app and step, and what each member can reach.',
-                'Claude,‏ GPT ועוד, עם מפתח משלכם או עם טוקנים של 8Legs. בוחרים מודל לכל צ\'אטבוט, אפליקציה ושלב, ומה כל משתמש יכול לראות.') },
-    ];
-
     const isMobile = useIsMobile();   // on a phone the form is the whole screen
     const submit = mode === 'login' ? handleLogin : handleRegister;
-    const canSubmit = mode === 'login' ? !!(username && password) : !!(username.trim() && password && phone.trim());
-    const heading = mode === 'login' ? L('Welcome back', 'ברוכים השבים') : L('Create your organization', 'יצירת ארגון');
-    const sub = mode === 'login' ? L('Sign in to access your AI Chatbots', 'התחברו כדי להגיע ל-AI Chatbots שלכם')
-      : L('You will be its admin, and can add your team afterwards.', 'אתם תהיו האדמין שלו, ותוכלו להוסיף את הצוות אחר כך.');
+    const canSubmit = mode === 'login' ? !!(username && password)
+      : !!(username.trim() && password && phone.trim() && (mode !== 'organization' || orgName.trim()));
+    const heading = {
+      login: L('Welcome back', 'ברוכים השבים'),
+      choose: L('Start building', 'מתחילים לבנות'),
+      personal: L('Personal account', 'חשבון אישי'),
+      organization: L('Create your organization', 'יצירת ארגון'),
+    }[mode];
+    const sub = {
+      login: L('Sign in to your account.', 'התחברו לחשבון שלכם.'),
+      choose: L('Who is it for? You can turn a personal account into an organization later.', 'בשביל מי החשבון? חשבון אישי אפשר להפוך לארגון גם אחר כך.'),
+      personal: L('Just for you. Everything in 8Legs, for one person.', 'רק בשבילך. כל מה שיש ב-8Legs, לאדם אחד.'),
+      organization: L('You will be its admin, and can add your team afterwards.', 'אתם תהיו האדמין שלו, ותוכלו להוסיף את הצוות אחר כך.'),
+    }[mode];
     const cta = loading
       ? (mode === 'login' ? L('Signing in…', 'מתחבר…') : L('Creating…', 'יוצר…'))
-      : (mode === 'login' ? L('Sign in', 'כניסה') : L('Create account', 'יצירת חשבון'));
+      : (mode === 'login' ? L('Sign in', 'כניסה') : mode === 'organization' ? L('Create organization', 'יצירת ארגון') : L('Create account', 'יצירת חשבון'));
 
     const backLink = {
-      display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600,
+      display: 'flex', width: 'fit-content', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600,
       color: 'var(--text-muted)', background: 'none', border: 'none', padding: 0,
       marginBottom: 16, cursor: 'pointer',
     };
+    const textLink = {
+      background: 'none', border: 'none', padding: 0, color: 'var(--text)', fontWeight: 700, cursor: 'pointer',
+      fontSize: 13, textDecoration: 'underline', textUnderlineOffset: 3,
+    };
+    /* The icon sits at the start of the field, whichever way the language runs.
+       The room for it is on that physical side, because the username,
+       password and phone fields are left-to-right in either language. */
+    const rtl = uiDir() === 'rtl';
+    const fieldIcon = { position: 'absolute', [rtl ? 'right' : 'left']: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', display: 'flex' };
+    const iconRoom = rtl ? { paddingRight: 38, textAlign: 'right' } : { paddingLeft: 38, textAlign: 'left' };
+    const backArrow = (
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
+        style={{ transform: uiDir() === 'rtl' ? 'scaleX(-1)' : undefined }}><path d="M19 12H5" /><path d="m12 19-7-7 7-7" /></svg>
+    );
+
+    /* The two kinds of account, side by side in words: who it is for and
+       what the one thing between them is (adding people). */
+    const kinds = [
+      { id: 'personal', icon: Icons.user, title: L('Personal account', 'חשבון אישי'),
+        text: L('Just me. Everything in the platform, for one person.', 'רק אני. כל מה שיש בפלטפורמה, לאדם אחד.') },
+      { id: 'organization', icon: Icons.users, title: L('Organization', 'ארגון'),
+        text: L('Me and my team. I am the admin and add the people.', 'אני והצוות שלי. אני האדמין ומוסיף/ה את האנשים.') },
+    ];
 
     return (
       <div style={{ display: 'flex', height: 'calc(100vh / var(--ui-zoom))', background: 'var(--bg-app)', overflow: 'hidden' }}>
-        {/* Left panel: what 8Legs is, all of it. The form sits on the right,
-            so this is the one place a visitor sees everything the platform
-            does before they sign up. It scrolls on a short screen. */}
-        <div style={{ flex: 1, minWidth: 0, display: isMobile ? 'none' : 'block', background: '#ffffff', borderRight: '1px solid var(--border)', position: 'relative', overflow: 'hidden' }}>
+        {/* Left panel: the spider and one line. What the platform does is the
+            landing page's to tell, with its videos; this screen is for getting in. */}
+        <div style={{ flex: 1, minWidth: 0, display: isMobile ? 'none' : 'block', background: '#ffffff', borderInlineEnd: '1px solid var(--border)', position: 'relative', overflow: 'hidden' }}>
           {/* Grey dots from the top edge, fading out by the middle */}
           <DotsFade ink="rgba(20,22,28,0.2)" />
           {/* Decorative glow */}
-          <div style={{ position: 'absolute', top: '22%', left: '50%', transform: 'translate(-50%,-50%)', width: 520, height: 520, borderRadius: '50%', background: 'radial-gradient(circle, rgba(239,159,39,0.08) 0%, transparent 70%)', pointerEvents: 'none' }} />
-          {/* Watermark logo */}
-          {/* Toned down further than on the app's own pages, so it stays a
-              faint shape in the corner rather than a second logo. */}
+          <div style={{ position: 'absolute', top: '38%', left: '50%', transform: 'translate(-50%,-50%)', width: 520, height: 520, borderRadius: '50%', background: 'radial-gradient(circle, rgba(239,159,39,0.08) 0%, transparent 70%)', pointerEvents: 'none' }} />
+          {/* Watermark logo, toned down so it stays a faint shape in the corner */}
           <BgLogo size={420} wrapStyle={{ bottom: '-60px', left: '-60px', opacity: 0.35 }} />
           <div data-login-showcase style={{ position: 'relative', zIndex: 1, height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '40px 56px 18px' }}>
-            {/* margin:auto centres the content when it fits and lets it
-                scroll from the top when it doesn't. */}
-            <div style={{ margin: 'auto 0', width: '100%', maxWidth: 1000, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              {/* The home screen's spider, coming down on its thread to the
-                  top of this panel. It takes the panel's ink, so its headset
-                  and what it holds are light here. */}
+            <div style={{ margin: 'auto 0', width: '100%', maxWidth: 640, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+              {/* The home screen's spider, coming down on its thread. */}
               <div role="img" aria-label="8Legs.ai" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', color: HERO_INK }}>
-                <HomeMascot size={150} />
+                <HomeMascot size={170} />
                 <div style={{ marginTop: 2, fontFamily: "'Plus Jakarta Sans','Segoe UI',sans-serif", fontSize: 18, fontWeight: 700, letterSpacing: '-0.01em' }}>
                   <span style={{ color: HERO_INK }}>8Legs</span><span style={{ color: '#EF9F27' }}>.ai</span>
                 </div>
               </div>
               <div dir={uiDir()} style={{ marginTop: 22, textAlign: 'center' }}>
-                <div style={{ fontSize: 26, fontWeight: 800, color: HERO_INK, letterSpacing: '-0.02em', lineHeight: 1.25, textWrap: 'balance' }}>
+                <div style={{ fontSize: 28, fontWeight: 800, color: HERO_INK, letterSpacing: '-0.02em', lineHeight: 1.25, textWrap: 'balance' }}>
                   {L('Bring AI into your organization. Simply, and fast.', 'מכניסים AI לארגון. פשוט ומהר.')}
                 </div>
-                <div style={{ fontSize: 14.5, color: HERO_INK_DIM, maxWidth: 600, lineHeight: 1.7, margin: '12px auto 0', textWrap: 'balance' }}>
-                  {L('One platform for AI chatbots, automations, apps and personal assistants, with WhatsApp and email connected in a few clicks. Say what you need and it gets built. No code.',
-                     'פלטפורמה אחת לצ\'אטבוטים, אוטומציות, אפליקציות ועוזרים אישיים מבוססי AI, עם וואטסאפ ומייל שמתחברים בכמה קליקים. אומרים מה צריך וזה נבנה. בלי קוד.')}
+                <div style={{ fontSize: 15, color: HERO_INK_DIM, maxWidth: 520, lineHeight: 1.7, margin: '12px auto 0', textWrap: 'balance' }}>
+                  {L('Chatbots, automations, apps and personal assistants, with WhatsApp and email. Say what you need and it gets built.',
+                     'צ\'אטבוטים, אוטומציות, אפליקציות ועוזרים אישיים, עם וואטסאפ ומייל. אומרים מה צריך וזה נבנה.')}
                 </div>
-              </div>
-
-              {/* Everything in the platform: plain text under a line icon, no
-                  cards around it. */}
-              <div dir={uiDir()} style={{ width: '100%', marginTop: 40, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', columnGap: 40, rowGap: 30 }}>
-                {loginFeatures.map(f => (
-                  <div key={f.key} data-login-feature={f.key} style={{ textAlign: 'start', borderTop: '1px solid rgba(20,22,28,0.10)', paddingTop: 16 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 9, color: HERO_INK, marginBottom: 7 }}>
-                      <span style={{ display: 'flex', opacity: 0.9 }}>{React.cloneElement(f.icon, { width: 17, height: 17, 'aria-hidden': true })}</span>
-                      <span style={{ fontSize: 14.5, fontWeight: 700, letterSpacing: '-0.01em' }}>{f.title}</span>
-                    </div>
-                    <div style={{ fontSize: 13, color: HERO_INK_DIM, lineHeight: 1.6 }}>{f.text}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div dir={uiDir()} style={{ marginTop: 34, fontSize: 12.5, color: 'rgba(20,22,28,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
-                {L('Works with WhatsApp, Gmail, Microsoft 365, a widget on your website, Claude, ChatGPT and Cursor.',
-                   'עובד עם וואטסאפ, Gmail,‏ Microsoft 365, וידג\'ט באתר שלכם, Claude,‏ ChatGPT ו-Cursor.')}
+                <a href={uiDir() === 'rtl' ? '/?lang=he' : '/'} data-see-how
+                  style={{ display: 'inline-block', marginTop: 18, fontSize: 14, fontWeight: 650, color: HERO_INK, textDecoration: 'underline', textUnderlineOffset: 4, textDecorationColor: 'rgba(20,22,28,0.3)' }}>
+                  {L('See how it works', 'איך זה עובד')}
+                </a>
               </div>
             </div>
-            {/* Footer */}
-            {/* Publicly reachable, and linked from the app's front door: Google's
-                OAuth review looks for exactly this before it will let the Gmail
-                connection out of testing. */}
+            {/* Footer. Publicly reachable, and linked from the app's front door:
+                Google's OAuth review looks for exactly this. */}
             <div style={{ marginTop: 32, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, fontSize: 11, color: 'rgba(20,22,28,0.45)', letterSpacing: '0.04em' }}>
               <span>by <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Ori Basson</span></span>
               <span style={{ opacity: 0.4 }}>·</span>
@@ -20357,14 +20358,14 @@ npm run migrate            # run it`}</Block>
             </div>
           </div>
         </div>
-        {/* Right panel - form */}
-        <div style={{ width: isMobile ? '100%' : 420, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: isMobile ? '32px 24px' : '40px 48px' }}>
-          <div style={{ width: '100%', maxWidth: 340 }}>
-            {mode !== 'login' && (
-              <button onClick={() => goto('login')} style={backLink}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5" /><path d="m12 19-7-7 7-7" /></svg>
-                {L('Back to sign in', 'חזרה לכניסה')}
-              </button>
+        {/* Right panel - the form */}
+        <div dir={uiDir()} style={{ width: isMobile ? '100%' : 440, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: isMobile ? '32px 24px' : '40px 48px', overflowY: 'auto' }}>
+          <div style={{ width: '100%', maxWidth: 344 }}>
+            {registering && (
+              <button onClick={() => goto('choose')} style={backLink}>{backArrow}{L('Back', 'חזרה')}</button>
+            )}
+            {mode === 'choose' && (
+              <button onClick={() => goto('login')} style={backLink}>{backArrow}{L('Back to sign in', 'חזרה לכניסה')}</button>
             )}
 
             <div style={{ marginBottom: 22 }}>
@@ -20372,31 +20373,62 @@ npm run migrate            # run it`}</Block>
               <div style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 500, lineHeight: 1.6 }}>{sub}</div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-auth-form={mode}>
-              {mode === 'register' && (
-                <input type="text" value={orgName} onChange={e => setOrgName(e.target.value)} dir="auto"
-                  onKeyDown={e => e.key === 'Enter' && submit()} maxLength={80}
-                  placeholder={L('Organization name (optional)', 'שם הארגון (לא חובה)')} autoFocus data-org-name />
-              )}
-              <div style={{ position: 'relative' }}>
-                <div style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', display: 'flex' }}>{Icons.user}</div>
-                <input type="text" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username"
-                  onKeyDown={e => e.key === 'Enter' && submit()}
-                  placeholder={L('Username', 'שם משתמש')} autoFocus={mode === 'login'} style={{ paddingLeft: 38 }} />
+            {mode === 'choose' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-account-kinds>
+                {kinds.map(k => (
+                  <button key={k.id} data-account-kind={k.id} onClick={() => goto(k.id)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 14, width: '100%', padding: '16px 16px', textAlign: 'start',
+                             background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', cursor: 'pointer',
+                             transition: 'border-color .16s, transform .16s' }}
+                    onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--text-muted)'; }}
+                    onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; }}>
+                    <span style={tileStyle(40, 12)}>{React.cloneElement(k.icon, { width: 18, height: 18 })}</span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ display: 'block', fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{k.title}</span>
+                      <span style={{ display: 'block', fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.5 }}>{k.text}</span>
+                    </span>
+                    <span style={{ display: 'flex', color: 'var(--text-muted)', transform: uiDir() === 'rtl' ? 'scaleX(-1)' : undefined }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6" /></svg>
+                    </span>
+                  </button>
+                ))}
               </div>
-              <div style={{ position: 'relative' }}>
-                <div style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', display: 'flex' }}>{Icons.lock}</div>
-                <input type="password" value={password} onChange={e => setPassword(e.target.value)}
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  onKeyDown={e => e.key === 'Enter' && submit()}
-                  placeholder={mode === 'login' ? L('Password', 'סיסמה') : L('Password (8 characters or more)', 'סיסמה (8 תווים לפחות)')} style={{ paddingLeft: 38 }} />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-auth-form={mode}>
+                {mode === 'organization' && (
+                  <div style={{ position: 'relative' }}>
+                    <div style={fieldIcon}>{React.cloneElement(Icons.users, { width: 16, height: 16 })}</div>
+                    <input type="text" value={orgName} onChange={e => setOrgName(e.target.value)} dir="auto"
+                      onKeyDown={e => e.key === 'Enter' && submit()} maxLength={80}
+                      placeholder={L('Organization name', 'שם הארגון')} autoFocus data-org-name style={iconRoom} />
+                  </div>
+                )}
+                <div style={{ position: 'relative' }}>
+                  <div style={fieldIcon}>{Icons.user}</div>
+                  <input type="text" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" dir="ltr"
+                    onKeyDown={e => e.key === 'Enter' && submit()}
+                    placeholder={L('Username', 'שם משתמש')} autoFocus={mode !== 'organization'}
+                    style={iconRoom} />
+                </div>
+                <div style={{ position: 'relative' }}>
+                  <div style={fieldIcon}>{Icons.lock}</div>
+                  <input type="password" value={password} onChange={e => setPassword(e.target.value)} dir="ltr"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    onKeyDown={e => e.key === 'Enter' && submit()}
+                    placeholder={mode === 'login' ? L('Password', 'סיסמה') : L('Password (8 characters or more)', 'סיסמה (8 תווים לפחות)')}
+                    style={iconRoom} />
+                </div>
+                {registering && (
+                  <div style={{ position: 'relative' }}>
+                    <div style={fieldIcon}>{Icons.phone}</div>
+                    <input type="tel" value={phone} onChange={e => setPhone(e.target.value)} dir="ltr" autoComplete="tel"
+                      onKeyDown={e => e.key === 'Enter' && submit()}
+                      placeholder={L('Phone number', 'מספר טלפון')} data-phone
+                      style={iconRoom} />
+                  </div>
+                )}
               </div>
-              {mode === 'register' && (
-                <input type="tel" value={phone} onChange={e => setPhone(e.target.value)} dir="ltr" autoComplete="tel"
-                  onKeyDown={e => e.key === 'Enter' && submit()}
-                  placeholder={L('Phone number', 'מספר טלפון')} data-phone />
-              )}
-            </div>
+            )}
 
             {error && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--danger)', fontSize: 13, marginTop: 12, padding: '10px 12px', background: 'rgba(239,68,68,0.08)', borderRadius: 'var(--r-sm)', border: '1px solid rgba(239,68,68,0.2)', lineHeight: 1.5 }}>
@@ -20405,24 +20437,33 @@ npm run migrate            # run it`}</Block>
               </div>
             )}
 
-            <button onClick={submit} disabled={loading || !canSubmit}
-              style={{ width: '100%', background: 'var(--primary)', color: '#0a0a0a', padding: '12px 16px', borderRadius: 'var(--r-md)', fontWeight: 700, fontSize: 14, marginTop: 16, boxShadow: '0 2px 12px var(--primary-glow)', transition: 'all 0.18s ease' }}
-              onMouseEnter={e => { if (!loading && canSubmit) { e.currentTarget.style.background = 'var(--primary-hover)'; e.currentTarget.style.transform = 'translateY(-1px)'; }}}
-              onMouseLeave={e => { e.currentTarget.style.background = 'var(--primary)'; e.currentTarget.style.transform = 'none'; }}
-            >
-              {cta}
-            </button>
+            {mode !== 'choose' && (
+              <button onClick={submit} disabled={loading || !canSubmit}
+                style={{ width: '100%', background: 'var(--primary)', color: '#0a0a0a', padding: '12px 16px', borderRadius: 'var(--r-md)', fontWeight: 700, fontSize: 14, marginTop: 16, boxShadow: '0 2px 12px var(--primary-glow)', transition: 'all 0.18s ease' }}
+                onMouseEnter={e => { if (!loading && canSubmit) { e.currentTarget.style.background = 'var(--primary-hover)'; e.currentTarget.style.transform = 'translateY(-1px)'; }}}
+                onMouseLeave={e => { e.currentTarget.style.background = 'var(--primary)'; e.currentTarget.style.transform = 'none'; }}
+              >
+                {cta}
+              </button>
+            )}
 
-            {mode === 'login' ? (
+            {mode === 'login' && (
               <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--border)', fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.7 }}>
                 {L('New here?', 'חדשים כאן?')}{' '}
-                <button data-goto-register onClick={() => goto('register')}
-                  style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text)', fontWeight: 700, cursor: 'pointer', fontSize: 13, textDecoration: 'underline', textUnderlineOffset: 3 }}>
-                  {L('Create an organization', 'צרו ארגון')}
+                <button data-goto-register onClick={() => goto('choose')} style={textLink}>
+                  {L('Start building', 'מתחילים לבנות')}
                 </button>
-                <div style={{ fontSize: 12, marginTop: 4 }}>{L('Joining a team? Its admin creates your user.', 'מצטרפים לצוות? האדמין שלו יוצר לכם משתמש.')}</div>
+                <div style={{ fontSize: 12, marginTop: 4 }}>{L('Joining an organization? Its admin creates your user.', 'מצטרפים לארגון? האדמין שלו יוצר לכם משתמש.')}</div>
               </div>
-            ) : (
+            )}
+            {mode === 'choose' && (
+              <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--border)', fontSize: 13, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.7 }}>
+                {L('Already have an account?', 'כבר יש לכם חשבון?')}{' '}
+                <button onClick={() => goto('login')} style={textLink}>{L('Sign in', 'כניסה')}</button>
+                <div style={{ fontSize: 12, marginTop: 4 }}>{L('Joining an organization? Its admin creates your user.', 'מצטרפים לארגון? האדמין שלו יוצר לכם משתמש.')}</div>
+              </div>
+            )}
+            {registering && (
               <div style={{ marginTop: 16, fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.6 }}>
                 {L('By creating an account you agree to the ', 'ביצירת חשבון אתם מסכימים ל')}
                 <a href="/terms" target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'underline' }}>{L('Terms', 'תנאי השימוש')}</a>
@@ -20600,6 +20641,41 @@ npm run migrate            # run it`}</Block>
   /* The tab Team opens on; a link to usage sets it to 'usage' before it navigates here. */
   let teamTabMemory = 'people';
 
+  /**
+   * A personal account becomes an organization: it takes a name, its person
+   * becomes the organization's admin, and everything in it stays where it is.
+   * There is no way back, which the form says before anything is sent.
+   */
+  function ConvertToOrgForm({ onCancel, onDone }) {
+    const [name, setName] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    async function submit() {
+      if (!name.trim() || busy) return;
+      setBusy(true); setError('');
+      try {
+        const d = await orgCall('/api/org/members', { method: 'PATCH', body: JSON.stringify({ kind: 'organization', name: name.trim() }) }, 'make the organization');
+        onDone(d.org || { name: name.trim() });
+      } catch (e) { setError(e.message); setBusy(false); }
+    }
+    return (
+      <div data-convert-org style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '16px 18px', marginBottom: 18, maxWidth: 560 }}>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Turn this account into an organization', 'הפיכת החשבון לארגון')}</div>
+        <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, marginBottom: 12 }}>
+          {L('You become its admin and can add people from Team. Everything you built stays as it is. An organization cannot go back to being a personal account.',
+             'את/ה הופך/ת לאדמין שלו ויכול/ה להוסיף אנשים ממסך הצוות. כל מה שבנית נשאר כמו שהוא. ארגון לא יכול לחזור להיות חשבון אישי.')}
+        </div>
+        <input type="text" value={name} onChange={e => setName(e.target.value)} dir="auto" maxLength={80} autoFocus
+          onKeyDown={e => e.key === 'Enter' && submit()} placeholder={L('Organization name', 'שם הארגון')} style={{ width: '100%' }} />
+        {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginTop: 8 }}>{error}</div>}
+        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+          <Btn variant="primary" disabled={!name.trim() || busy} onClick={submit}>{busy ? L('Saving…', 'שומר…') : L('Turn into an organization', 'הפיכה לארגון')}</Btn>
+          <Btn onClick={onCancel} disabled={busy}>{L('Cancel', 'ביטול')}</Btn>
+        </div>
+      </div>
+    );
+  }
+
   function TeamView({ orgId, onBack }) {
     const [data, setData] = useState(null);
     /* Usage is the signed-in admin's own organization's, so another
@@ -20612,12 +20688,43 @@ npm run migrate            # run it`}</Block>
     const [fresh, setFresh] = useState(null);          // { username, temporaryPassword }
     const [openId, setOpenId] = useState(null);
     const [removing, setRemoving] = useState(null);
+    const [converting, setConverting] = useState(false);
     const meId = session().userId;
     const phone = useIsMobile();
 
     const load = useCallback(() => apiOrgMembers(orgId).then(setData).catch(e => setError(e.message)), [orgId]);
     useEffect(() => { load(); }, [load]);
     useCrumb(orgId ? (data?.org?.name || null) : null);
+
+    /* A personal account has no people to manage: its own person sees what
+       their models cost, and the way to become an organization. The platform
+       admin opening one from Admin sees its one person, and no way to add. */
+    const personal = data?.org ? data.org.kind === 'personal' : (ownOrg && isPersonalNow());
+    if (personal && ownOrg) {
+      return (
+        <div>
+          <PageHeader
+            eyebrow={L('Your account', 'החשבון שלך')}
+            title={L('Usage & limits', 'שימוש ומגבלות')}
+            subtitle={L('What your models cost this month, and the limits on them. A personal account is for you alone; to work with other people, turn it into an organization.',
+                        'כמה המודלים עולים החודש, והמגבלות עליהם. חשבון אישי הוא רק בשבילך; כדי לעבוד עם אנשים נוספים, הופכים אותו לארגון.')}
+            actions={converting ? null : <Btn icon={Icons.users} onClick={() => setConverting(true)}>{L('Turn into an organization', 'הפיכה לארגון')}</Btn>}
+          />
+          {converting && (
+            <ConvertToOrgForm onCancel={() => setConverting(false)}
+              onDone={(org) => {
+                setConverting(false);
+                /* The session learns it at once, so Team, its people and the
+                   labels change without signing in again. */
+                window.dispatchEvent(new CustomEvent('8legs:me', { detail: { accountKind: 'organization', orgName: org.name } }));
+                setTab('people');
+                load();
+              }} />
+          )}
+          <OrgUsagePanel />
+        </div>
+      );
+    }
 
     if (openId) {
       const m = (data?.members || []).find(x => x.id === openId);
@@ -20636,12 +20743,15 @@ npm run migrate            # run it`}</Block>
         <PageHeader
           eyebrow={L('Your organization', 'הארגון שלך')}
           title={data?.org?.name || 'Team'}
-          subtitle={ownOrg
+          subtitle={personal
+            ? L('A personal account: one person. Nobody can be added to it until its owner turns it into an organization.',
+                'חשבון אישי: אדם אחד. אי אפשר להוסיף אליו אף אחד עד שהבעלים הופך אותו לארגון.')
+            : ownOrg
             ? L('Who is in the organization, what each of them may see and change, and what it all costs.',
                 'מי בארגון, מה כל אחד מהם רשאי לראות ולשנות, וכמה הכל עולה.')
             : L('Who is in the organization, and what each of them may see and change.',
                 'מי בארגון, ומה כל אחד מהם רשאי לראות ולשנות.')}
-          actions={tab === 'people' ? <Btn variant="primary" icon={Icons.plus} onClick={() => { setAdding(true); setFresh(null); }}>{L('Add a person', 'הוספת משתמש')}</Btn> : null}
+          actions={tab === 'people' && !personal ? <Btn variant="primary" icon={Icons.plus} onClick={() => { setAdding(true); setFresh(null); }}>{L('Add a person', 'הוספת משתמש')}</Btn> : null}
         />
         {ownOrg && (
           <PageTabs value={tab} onChange={setTab} items={[
@@ -22068,6 +22178,7 @@ npm run migrate            # run it`}</Block>
               <div key={o.id} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '14px 16px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <div dir="auto" style={{ fontWeight: 700, fontSize: 15, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.name}</div>
+                  {o.kind === 'personal' && <Chip tone="neutral">{L('Personal', 'אישי')}</Chip>}
                   {o.id === myOrg && <Chip tone="neutral">{L('Yours', 'שלך')}</Chip>}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-2)', margin: '8px 0 12px', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -22283,7 +22394,7 @@ npm run migrate            # run it`}</Block>
                   <td dir="auto" data-label="Organization" style={{ ...td, color: 'var(--text-2)' }}>{u.org_name || '—'}</td>
                   <td data-label="Role" style={td}>
                     <Chip tone={u.is_admin ? 'tools' : 'neutral'}>
-                      {u.is_admin ? 'Platform admin' : u.org_role === 'admin' ? 'Org admin' : 'Member'}
+                      {u.is_admin ? 'Platform admin' : u.org_kind === 'personal' ? 'Personal' : u.org_role === 'admin' ? 'Org admin' : 'Member'}
                     </Chip>
                   </td>
                   <td data-label="AI Chatbots" style={{ ...td, color: 'var(--text-2)', fontFamily: MONO }}>{u.agent_count}</td>
@@ -25488,8 +25599,8 @@ npm run migrate            # run it`}</Block>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{user?.email || user?.username || 'User'}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {user?.isAdmin ? 'Platform admin' : user?.orgRole === 'member' ? L('Member', 'חבר/ה') : L('Organization admin', 'אדמין ארגון')}
-                  {user?.orgName ? ` · ${user.orgName}` : ''}
+                  {roleLabel(user)}
+                  {user?.orgName && user?.accountKind !== 'personal' ? ` · ${user.orgName}` : ''}
                 </div>
               </div>
             </div>
@@ -25859,7 +25970,7 @@ npm run migrate            # run it`}</Block>
           <div style={tileStyle(44, '50%')}>{Icons.user}</div>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 800, fontSize: 16 }}>{user.username}</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{user.isAdmin ? 'Administrator' : user.orgRole === 'member' ? L('Member', 'חבר/ה') : L('Org admin', 'אדמין ארגון')} · {user.orgName || '8Legs.ai'}</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{user.isAdmin ? 'Administrator' : roleLabel(user)}{user.accountKind === 'personal' ? '' : ` · ${user.orgName || '8Legs.ai'}`}</div>
           </div>
         </div>
         <div style={{ marginBottom: 6 }}>
@@ -25874,7 +25985,9 @@ npm run migrate            # run it`}</Block>
         <Row icon={Icons.flag} label="Issues" mark={marks.issues} hint={L('What somebody has to fix', 'מה שמישהו צריך לתקן')} onClick={() => onOpen('issues')} />
         <Row icon={Icons.tag} label="Tags" mark={marks.tags} hint={L('Labels the model puts on conversations', 'תוויות שהמודל מצמיד לשיחות')} onClick={() => onOpen('tags')} />
         <Row icon={Icons.connections} label="Connections" mark={marks.connections} hint={L('Mailboxes and WhatsApp numbers your automations use', 'תיבות מייל ומספרי וואטסאפ שהאוטומציות משתמשות בהם')} onClick={() => onOpen('connections')} />
-        {isOrgAdminNow() && <Row icon={Icons.users} label="Team" mark={marks.team} hint={L('People, what each may do, and usage and limits', 'אנשים, מה כל אחד רשאי, ושימוש ומגבלות')} onClick={() => onOpen('team')} />}
+        {isOrgAdminNow() && <Row icon={Icons.users} label={teamNavLabel()} mark={marks.team}
+          hint={isPersonalNow() ? L('What your models cost, and the limits on them', 'כמה המודלים עולים, והמגבלות עליהם')
+            : L('People, what each may do, and usage and limits', 'אנשים, מה כל אחד רשאי, ושימוש ומגבלות')} onClick={() => onOpen('team')} />}
         {user.isAdmin && <Row icon={Icons.admin} label="Admin" hint={L('Organizations, users, usage and the platform setup', 'ארגונים, משתמשים, שימוש והגדרות הפלטפורמה')} onClick={() => onOpen('admin')} />}
         <Row icon={Icons.docs} label="Documentation" hint={L('How every part of this works', 'איך כל חלק במערכת עובד')} onClick={() => onOpen('docs')} />
         <div style={{ height: 6 }} />
@@ -26379,7 +26492,7 @@ npm run migrate            # run it`}</Block>
     } else if (nav === 'team' && isOrgAdminNow()) {
       screen = (
         <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-          <MobileTopBar title="Team" onBack={() => go('home')} />
+          <MobileTopBar title={teamNavLabel()} onBack={() => go('home')} />
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
             <TeamView />
           </div>
@@ -26669,7 +26782,13 @@ npm run migrate            # run it`}</Block>
     useEffect(() => {
       if (languageAsked.current || !settings) return;
       languageAsked.current = true;
-      if (settings.languageChosen === false) setAskLanguage(true);
+      if (settings.languageChosen === false) {
+        /* Chosen already, on the landing page: saved as the answer, not asked again. */
+        const hint = takeLangHint();
+        if (!hint) setAskLanguage(true);
+        else handleSaveSettings({ ...settings, assistantLanguage: hint, languageChosen: true })
+          .catch(() => setAccountApi({ assistantLanguage: hint }));
+      }
     }, [settings]);
 
     /* The tour, the first time anybody arrives.
@@ -27090,7 +27209,7 @@ npm run migrate            # run it`}</Block>
       docs: ['Workspace', 'Documentation'],
       settings: ['Workspace', 'Settings'],
       jarvis: ['Workspace', 'WhatsApp agent'],
-      team: ['Workspace', 'Team'],
+      team: ['Workspace', teamNavLabel()],
       admin: ['Workspace', 'Admin'],
     };
     const inEditor = nav === 'agents' && state.view === 'editor' && editingAgent;
@@ -27296,6 +27415,40 @@ npm run migrate            # run it`}</Block>
   }
 
   /* ─────────────────── ROOT ─────────────────── */
+  /* How someone arrived. The landing page (/) sends "Start building" here as
+     /app?start, "Sign in" as /app, and its language as &lang=he|en. Read
+     once, then taken out of the address so a reload does not repeat it. The
+     language is kept for the tab: the sign-in screen speaks it, and a new
+     account that has not chosen a language takes it instead of being asked. */
+  const ENTRY = (() => {
+    const out = { mode: null, lang: null };
+    try {
+      const q = new URLSearchParams(window.location.search);
+      if (q.has('start')) out.mode = 'choose';
+      const lang = q.get('lang');
+      if (lang === 'he' || lang === 'en') out.lang = lang;
+      if (q.has('start') || q.has('signin') || q.has('lang')) {
+        ['start', 'signin', 'lang'].forEach(k => q.delete(k));
+        const rest = q.toString();
+        window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
+      }
+    } catch (e) { /* an address it cannot read: the sign-in screen */ }
+    try {
+      if (out.lang) sessionStorage.setItem('8legs_lang_hint', out.lang);
+      else out.lang = sessionStorage.getItem('8legs_lang_hint');
+    } catch (e) { /* private mode */ }
+    if (out.lang === 'he' && !getAuth()) setAccountApi({ assistantLanguage: 'he' });
+    return out;
+  })();
+  /** The landing page's language, once: a new account takes it instead of the question. */
+  function takeLangHint() {
+    try {
+      const v = sessionStorage.getItem('8legs_lang_hint');
+      sessionStorage.removeItem('8legs_lang_hint');
+      return v === 'he' || v === 'en' ? v : null;
+    } catch (e) { return null; }
+  }
+
   function Root() {
     const [user, setUser] = useState(() => getAuth());
     setSession(user);
@@ -27342,17 +27495,26 @@ npm run migrate            # run it`}</Block>
         } catch (err) { /* private mode */ }
         merge({ token });
       };
+      /* Something about the account changed here (a personal account became
+         an organization): the stored session takes it at once. */
+      const changed = (e) => {
+        const d = e && e.detail;
+        if (!d) return;
+        merge({ ...(d.accountKind ? { accountKind: d.accountKind } : {}), ...(d.orgName ? { orgName: String(d.orgName) } : {}) });
+      };
       window.addEventListener('8legs:signed-out', signedOut);
       window.addEventListener('8legs:must-change-password', mustChange);
       window.addEventListener('8legs:session', renewed);
+      window.addEventListener('8legs:me', changed);
       return () => {
         window.removeEventListener('8legs:signed-out', signedOut);
         window.removeEventListener('8legs:must-change-password', mustChange);
         window.removeEventListener('8legs:session', renewed);
+        window.removeEventListener('8legs:me', changed);
       };
     }, [handleLogout, merge]);
 
-    if (!user) return <PhoneFrame><LoginGate onLogin={handleLogin} /></PhoneFrame>;
+    if (!user) return <PhoneFrame><LoginGate onLogin={handleLogin} initialMode={ENTRY.mode} /></PhoneFrame>;
     if (user.mustChangePassword) return <PhoneFrame><ChangePasswordGate user={user} onDone={merge} onLogout={handleLogout} /></PhoneFrame>;
     return <ErrorBoundary name="app"><App user={user} onLogout={handleLogout} /></ErrorBoundary>;
   }

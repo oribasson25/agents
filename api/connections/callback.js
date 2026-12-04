@@ -19,7 +19,7 @@ export default async function handler(req, res) {
 
 export async function finishConnection(req, res) {
   const appUrl = appBaseUrl(req);
-  const back = (params) => res.redirect(302, `${appUrl}/?${new URLSearchParams(params).toString()}`);
+  const back = (params) => res.redirect(302, `${appUrl}/app?${new URLSearchParams(params).toString()}`);
   try {
     const { code, state, error, error_description: detail } = req.query;
     const data = readState(state);

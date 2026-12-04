@@ -304,7 +304,7 @@ const def = (name, title, annotations, description, inputSchema, run) =>
 /* ── the account ── */
 
 def('get_account', 'Who am I', R,
-  'The person this connection acts as: username, organization, role and access, whether they can create things, the interface language, where the organization\'s models come from (its own Claude or OpenAI key, or 8Legs tokens), its default model and the models it may choose.',
+  'The person this connection acts as: username, whether the account is personal (one person, nobody can be added) or an organization, organization, role and access, whether they can create things, the interface language, where the organization\'s models come from (its own Claude or OpenAI key, or 8Legs tokens), its default model and the models it may choose.',
   input(),
   async (ctx) => {
     const [me, settings, models] = await Promise.all([
@@ -314,8 +314,11 @@ def('get_account', 'Who am I', R,
     ]);
     return json(drop({
       username: me.username,
-      organization: me.orgName,
-      role: me.orgRole === 'admin' ? 'organization admin' : 'member',
+      account: me.accountKind === 'personal'
+        ? 'personal: one person; nobody can be added unless its owner turns it into an organization (Settings › Usage & limits)'
+        : 'organization',
+      organization: me.accountKind === 'personal' ? undefined : me.orgName,
+      role: me.accountKind === 'personal' ? 'owner' : me.orgRole === 'admin' ? 'organization admin' : 'member',
       access_to_everything: me.orgRole === 'admin' ? 'edit' : me.orgAccess,
       can_create: !!me.canCreate,
       platform_admin: me.isAdmin || undefined,
@@ -338,6 +341,7 @@ def('get_organization', 'Organization: members and usage', R,
     try {
       const m = await ctx.call('GET', 'org/members');
       out.organization = m.org && m.org.name;
+      if (m.org && m.org.kind === 'personal') out.account = 'personal: one person, nobody can be added';
       out.members = (m.members || []).map(x => drop({ username: x.username, role: x.org_role, access: x.org_access,
         last_login: x.last_login_at || undefined, grants: x.grants && Object.keys(x.grants).length ? x.grants : undefined }));
     } catch (e) { out.members = `Not visible: ${e.message}`; }

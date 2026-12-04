@@ -36,7 +36,9 @@ check('edit allows view, view does not allow edit', allows('edit', 'view') && !a
 
 /* ── an in-memory platform ──────────────────────────────────────────────── */
 const db = {
-  orgs: [{ id: 'o0', name: 'Platform' }, { id: 'o1', name: 'Acme' }, { id: 'o2', name: 'Other' }],
+  orgs: [{ id: 'o0', name: 'Platform' }, { id: 'o1', name: 'Acme' }, { id: 'o2', name: 'Other' },
+         /* a personal account: one person, nobody can be added */
+         { id: 'o3', name: 'solo', kind: 'personal' }],
   users: [
     { id: 'p', username: 'admin', is_admin: true, org_id: 'o0', org_role: 'admin', org_access: 'edit' },
     /* a colleague the platform admin made admin of the platform's own organization */
@@ -46,6 +48,7 @@ const db = {
     { id: 'e', username: 'editor', org_id: 'o1', org_role: 'member', org_access: 'edit' },
     { id: 'n', username: 'narrow', org_id: 'o1', org_role: 'member', org_access: 'none' },
     { id: 'x', username: 'other-admin', org_id: 'o2', org_role: 'admin', org_access: 'edit' },
+    { id: 's', username: 'solo', org_id: 'o3', org_role: 'admin', org_access: 'edit' },
   ].map(u => ({ is_admin: false, must_change_password: false, password_hash: hashPassword('password-1'), ...u })),
   agents: [
     { id: 'a1', org_id: 'o1', user_id: 'e', data: { id: 'a1', name: 'Sales' } },
@@ -89,7 +92,8 @@ globalThis.__db = (text, p) => {
      (which the shared access stub does not know about). */
   if (text.replace(/\s+/g, ' ').trim().startsWith('select u.id, u.username, u.is_admin, u.org_id, u.org_role')) {
     const u = userById(p[0]);
-    return u ? [{ ...u, org_name: (db.orgs.find(o => o.id === u.org_id) || {}).name, token_version: u.token_version || 0 }] : [];
+    const o = db.orgs.find(x => x.id === u?.org_id) || {};
+    return u ? [{ ...u, org_name: o.name, org_kind: o.kind || 'organization', token_version: u.token_version || 0 }] : [];
   }
   const answered = access(text, p);
   if (answered !== undefined) return answered;
@@ -119,7 +123,12 @@ globalThis.__db = (text, p) => {
   if (t.startsWith('insert into data_tables')) { db.tables.push({ id: p[0], user_id: p[1], org_id: orgOfUser(p[1]), name: p[2] }); return []; }
 
   /* organizations and people */
-  if (t.startsWith('select id, name, created_at from organizations where id')) return db.orgs.filter(o => o.id === p[0]);
+  if (t.startsWith('select id, name, created_at, kind from organizations where id')) return db.orgs.filter(o => o.id === p[0]).map(o => ({ kind: 'organization', ...o }));
+  if (t.startsWith("update organizations set kind = 'organization', name = ? where id = ? and kind = 'personal'")) {
+    const o = db.orgs.find(x => x.id === p[1] && x.kind === 'personal');
+    if (o) { o.kind = 'organization'; o.name = p[0]; }
+    return [];
+  }
   if (t.startsWith('select 1 as x from users where username')) return db.users.some(u => u.username === p[0]) ? [{ x: 1 }] : [];
   if (t.startsWith('insert into users')) {
     db.users.push({ id: p[0], username: p[1], password_hash: p[2], is_admin: false, org_id: p[3], org_role: p[4],
@@ -202,6 +211,7 @@ globalThis.__db = (text, p) => {
   throw new Error('unrouted: ' + t.slice(0, 100));
 };
 
+const acmeKind = () => (db.orgs.find(o => o.id === 'o1').kind || 'organization');
 const jwt = (id) => `Bearer ${signJWT({ userId: id, username: (userById(id) || {}).username, isAdmin: !!(userById(id) || {}).is_admin })}`;
 async function call(path, method, { as, query = {}, body } = {}) {
   const { default: handler } = await import(`${ROOT}/api/${path}`);
@@ -354,6 +364,35 @@ const withFresh = async (path, method, opts = {}) => {
   return res;
 };
 check('the new one does', (await withFresh('agents.js', 'GET')).statusCode === 200);
+
+/* ── a personal account ─────────────────────────────────────────────────── */
+const soloMe = await call('me.js', 'GET', { as: 's' });
+check('the session says the account is personal', soloMe.payload.accountKind === 'personal' && acmeKind() === 'organization', JSON.stringify(soloMe.payload));
+const soloAdd = await call('org/members.js', 'POST', { as: 's', body: { username: 'friend' } });
+check('nobody can be added to a personal account by its owner',
+      soloAdd.statusCode === 409 && soloAdd.payload.code === 'PERSONAL_ACCOUNT' && !userById('friend') && !db.users.some(u => u.username === 'friend'),
+      JSON.stringify(soloAdd.payload));
+check('nor by the platform admin',
+      (await call('org/members.js', 'POST', { as: 'p', query: { org: 'o3' }, body: { username: 'friend' } })).statusCode === 409 &&
+      !db.users.some(u => u.username === 'friend'));
+check('its owner sees the account as personal', (await call('org/members.js', 'GET', { as: 's' })).payload.org.kind === 'personal');
+check('turning it into an organization needs a name',
+      (await call('org/members.js', 'PATCH', { as: 's', body: { kind: 'organization', name: '  ' } })).statusCode === 400 &&
+      db.orgs.find(o => o.id === 'o3').kind === 'personal');
+check('and nothing but an organization is asked for',
+      (await call('org/members.js', 'PATCH', { as: 's', body: { kind: 'personal', name: 'x' } })).statusCode === 400);
+check('another account cannot turn it',
+      (await call('org/members.js', 'PATCH', { as: 'x', query: { org: 'o3' }, body: { kind: 'organization', name: 'Theirs' } })).statusCode === 403 &&
+      db.orgs.find(o => o.id === 'o3').kind === 'personal');
+const turned = await call('org/members.js', 'PATCH', { as: 's', body: { kind: 'organization', name: 'Solo Studio' } });
+check('its owner turns it into an organization, under the name given',
+      turned.statusCode === 200 && turned.payload.org.kind === 'organization' && db.orgs.find(o => o.id === 'o3').name === 'Solo Studio',
+      JSON.stringify(turned.payload));
+check('which cannot be done twice',
+      (await call('org/members.js', 'PATCH', { as: 's', body: { kind: 'organization', name: 'Again' } })).statusCode === 409);
+const soloFriend = await call('org/members.js', 'POST', { as: 's', body: { username: 'friend' } });
+check('and now takes in people', soloFriend.statusCode === 201 && userById(soloFriend.payload.id)?.org_id === 'o3', JSON.stringify(soloFriend.payload));
+check('the session says so', (await call('me.js', 'GET', { as: 's' })).payload.accountKind === 'organization');
 
 /* ── the platform admin is out of an organization admin's reach ─────────── */
 const qReset = await call('org/members/[userId].js', 'POST', { as: 'q', query: { userId: 'p' }, body: { action: 'reset-password' } });

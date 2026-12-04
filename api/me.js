@@ -5,7 +5,7 @@ import { sessionInfo } from './_session.js';
 /**
  * The person signed in.
  *
- *   GET   → { username, isAdmin, orgId, orgName, orgRole, orgAccess, mustChangePassword, canCreate }
+ *   GET   → { username, isAdmin, orgId, orgName, accountKind, orgRole, orgAccess, mustChangePassword, canCreate }
  *   POST  → { currentPassword, newPassword } — changes their own password. A
  *           temporary one, set by an admin, has to be replaced before anything
  *           else; this is how. Every other endpoint refuses a session that still

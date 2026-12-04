@@ -5,6 +5,10 @@
  * organization's admin adds members, sets how far each one reaches
  * (org_access) and, item by item, overrides it (access_grants).
  *
+ * A personal account (organizations.kind = 'personal') is an organization of
+ * one: its person is its admin, and nobody can be added to it, by its admin or
+ * by the platform admin. Its admin can turn it into an organization, one way.
+ *
  * Accounts are made here with a temporary password that is shown once to
  * whoever made them and has to be replaced at first sign-in. Nothing here ever
  * returns a password except at that moment.
@@ -39,14 +43,29 @@ export function cleanUsername(value) {
 }
 
 export async function getOrg(orgId) {
-  const [row] = await sql`select id, name, created_at from organizations where id = ${orgId}`;
+  const [row] = await sql`select id, name, created_at, kind from organizations where id = ${orgId}`;
+  if (row) row.kind = row.kind === 'personal' ? 'personal' : 'organization';
   return row || null;
+}
+
+/**
+ * A personal account becomes an organization, under a name of its own. One
+ * way: an organization that has taken in people cannot be made personal again.
+ */
+export async function convertToOrganization({ orgId, name }) {
+  const orgName = String(name || '').trim().slice(0, 80);
+  if (!orgName) throw fail('An organization needs a name.', 'BAD_NAME');
+  const org = await getOrg(orgId);
+  if (!org) throw fail('No such organization.', 'NO_ORG', 404);
+  if (org.kind !== 'personal') throw fail('This account is already an organization.', 'ALREADY_ORG', 409);
+  await sql`update organizations set kind = 'organization', name = ${orgName} where id = ${orgId} and kind = 'personal'`;
+  return { ...org, name: orgName, kind: 'organization' };
 }
 
 /** Every organization, for the platform admin. */
 export async function listOrgs() {
   return sql`
-    select o.id, o.name, o.created_at, coalesce(o.signed_up, false) as signed_up,
+    select o.id, o.name, o.created_at, coalesce(o.signed_up, false) as signed_up, o.kind,
            (select b.model_source from org_billing b where b.org_id = o.id)                   as model_source,
            (select count(*)::int from users u where u.org_id = o.id)                          as members,
            (select count(*)::int from users u where u.org_id = o.id and u.org_role = 'admin') as admins,
@@ -67,7 +86,12 @@ export async function createMember({ orgId, username, orgRole = 'member', orgAcc
   const name = cleanUsername(username);
   const role = orgRole === 'admin' ? 'admin' : 'member';
   const access = role === 'admin' ? 'edit' : (LEVELS.includes(orgAccess) ? orgAccess : 'none');
-  if (!(await getOrg(orgId))) throw fail('No such organization.', 'NO_ORG', 404);
+  const org = await getOrg(orgId);
+  if (!org) throw fail('No such organization.', 'NO_ORG', 404);
+  /* The one thing a personal account cannot do, whoever asks. */
+  if (org.kind === 'personal') {
+    throw fail('A personal account is for one person. Turn it into an organization to add people.', 'PERSONAL_ACCOUNT', 409);
+  }
 
   const [taken] = await sql`select 1 as x from users where username = ${name}`;
   if (taken) throw fail(`The username "${name}" is taken.`, 'TAKEN', 409);

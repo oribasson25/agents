@@ -16,12 +16,12 @@ export default async function handler(req, res) {
         u.last_login_at,
         u.org_id,
         u.org_role,
-        o.name as org_name,
+        o.name as org_name, o.kind as org_kind,
         count(a.id)::int as agent_count
       from users u
       left join organizations o on o.id = u.org_id
       left join agents a on a.user_id = u.id
-      group by u.id, o.name
+      group by u.id, o.name, o.kind
       order by u.created_at desc
     `;
     return res.json(rows);

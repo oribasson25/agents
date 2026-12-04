@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<!--
+  The front page on a computer: what 8Legs does, shown with recordings of the
+  real app, and the way in ("Start building", "Sign in").
+
+  How people get here: vercel.json serves this file at /. The app itself is at
+  /app. A phone gets mobile/index.html at / instead, and this page sends a
+  phone it did not recognise there too. Someone already signed in, in this
+  tab, goes straight on to the app.
+
+  It is the phone page's sister and keeps its rules: always light, opens in
+  English with a button for Hebrew (?lang=he opens it in Hebrew), no bubbles
+  (no pills, chips or cards around text), buttons are plain text with an icon,
+  media in rounded frames. The pictures and videos are the phone page's own
+  files (/mobile/*), so both pages show the same app.
+
+  "Start building" goes to /app?start, which opens the choice between a
+  personal account and an organization; "Sign in" to /app. Both carry the
+  page's language (&lang=he), which the app keeps.
+-->
+<html lang="en" dir="ltr" data-lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>8Legs.ai</title>
+  <meta name="description" content="Bring AI into your organization, simply and fast: AI chatbots, automations, apps, dashboards and personal assistants, with WhatsApp and email. No code." />
+  <meta property="og:title" content="8Legs.ai" />
+  <meta property="og:description" content="Bring AI into your organization, simply and fast: AI chatbots, automations, apps, dashboards and personal assistants, with WhatsApp and email. No code." />
+  <meta name="theme-color" content="#f2f4f8" />
+  <meta name="color-scheme" content="only light" />
+  <script>
+    (function () {
+      /* A phone gets the phone page (vercel.json already does this for the
+         phones it recognises), with no way through to the app. */
+      try {
+        var phone = /iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|Opera Mini|BlackBerry/.test(navigator.userAgent || '') ||
+          (!!window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 500);
+        if (phone) { location.replace('/mobile/'); return; }
+      } catch (e) { /* no matchMedia: this page it is */ }
+      /* The app used to live at /. Anything that still comes back here for it
+         (a Gmail or Microsoft sign-in finishing, a link to an app, automation
+         or table) goes on to /app, and so does someone signed in in this tab. */
+      try {
+        var back = /[?&](gmail_connected|gmail_error|connection|connection_error)=/.test(location.search) ||
+          /^#(app|automation|table)\//.test(location.hash);
+        if (back || sessionStorage.getItem('agentforge_auth')) {
+          location.replace('/app' + location.search + location.hash);
+          return;
+        }
+      } catch (e) { /* storage blocked: not signed in, then */ }
+      /* English unless the address asks for Hebrew (the app's "See how it works"). */
+      if (/[?&]lang=he\b/.test(location.search)) {
+        var r = document.documentElement;
+        r.setAttribute('data-lang', 'he'); r.setAttribute('lang', 'he'); r.setAttribute('dir', 'rtl');
+      }
+      document.documentElement.className = 'js';
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='285 18 115 140'%3E%3Cellipse cx='340' cy='108' rx='21' ry='29' fill='%23EF9F27'/%3E%3Cellipse cx='340' cy='72' rx='14' ry='14' fill='%23EF9F27'/%3E%3Ccircle cx='335' cy='70' r='3.5' fill='%23854F0B'/%3E%3Ccircle cx='345' cy='70' r='3.5' fill='%23854F0B'/%3E%3Cpath d='M345,136 C372,138 390,122 390,98 C390,72 374,56 379,38' fill='none' stroke='%23EF9F27' stroke-width='8' stroke-linecap='round'/%3E%3Cpolygon points='375,40 382,24 389,40' fill='%23D85A30'/%3E%3C/svg%3E" />
+  <style>
+    /* The app's light palette (agentforge.html, :root), as on the phone page. */
+    :root {
+      color-scheme: only light;
+      --bg-app: #f2f4f8;
+      --bg-card: #ffffff;
+      --bg-panel: #f6f8fb;
+      --primary: #EF9F27;
+      --primary-dim: rgba(239,159,39,0.12);
+      --primary-text: #b86e06;
+      --text: #0d0f14;
+      --text-2: #445068;
+      --text-muted: #8a97b0;
+      --border: #d8dde8;
+      --grid-dot: rgba(138,151,176,0.35);
+      --frame-shadow: 0 1px 2px rgba(15,23,42,0.05), 0 18px 50px rgba(15,23,42,0.10);
+      --frame-bg: linear-gradient(180deg, #ffffff, #eef1f6);
+      --sans: 'Plus Jakarta Sans', 'Heebo', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      --gutter: 40px;
+    }
+
+    /* One language at a time. */
+    :root[data-lang="en"] .he, :root[data-lang="he"] .en { display: none !important; }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      background: var(--bg-app);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+      position: relative;
+    }
+    :root[data-lang="he"] body { font-family: 'Heebo', 'Plus Jakarta Sans', system-ui, sans-serif; }
+    a { color: inherit; }
+    button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+    svg { display: block; }
+    .nb { white-space: nowrap; }
+
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 0 var(--gutter); }
+
+    /* The automation canvas's dot grid and an amber glow across the top. */
+    body::before {
+      content: ''; position: absolute; z-index: -1; top: 0; left: 0; right: 0; height: 900px;
+      background:
+        radial-gradient(closest-side, rgba(239,159,39,0.16), transparent) 70% 38% / 900px 620px no-repeat,
+        radial-gradient(var(--grid-dot) 1px, transparent 1.4px) 50% 0 / 20px 20px;
+      -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent 95%);
+              mask-image: linear-gradient(180deg, #000 30%, transparent 95%);
+      pointer-events: none;
+    }
+
+    /* ── top bar ── */
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 22px 0 10px; }
+    .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
+    .brand svg { width: 34px; height: 34px; }
+    .wordmark { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 20px; font-weight: 800; letter-spacing: -0.03em; color: var(--text); direction: ltr; }
+    .wordmark b { color: var(--primary); font-weight: 800; }
+    .top nav { display: flex; align-items: center; gap: 30px; }
+    .top nav .lang { font-size: 14px; font-weight: 600; color: var(--text-2); }
+
+    /* ── buttons: plain text with an icon, nothing drawn around them ── */
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px; height: 44px;
+      font-size: 15px; font-weight: 600; letter-spacing: -0.005em;
+      text-decoration: none; white-space: nowrap; transition: opacity .15s ease, gap .2s ease;
+    }
+    .btn svg { width: 17px; height: 17px; flex-shrink: 0; }
+    .btn-primary { color: var(--text); font-weight: 700; }
+    .btn-ghost { color: var(--text-2); }
+    .btn:hover { opacity: 0.72; }
+    .btn-primary:hover { opacity: 1; gap: 12px; }
+    .btn-big { font-size: 18px; height: 52px; }
+    .btn-big svg { width: 20px; height: 20px; }
+    :root[dir="rtl"] .btn .fwd { transform: scaleX(-1); }
+    :focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 10px; }
+
+    /* ── the rounded frame every picture and video sits in ── */
+    .frame {
+      position: relative; padding: 7px; border-radius: 26px;
+      background: var(--frame-bg); border: 1px solid var(--border); box-shadow: var(--frame-shadow);
+    }
+    .frame > img, .frame > video { display: block; width: 100%; height: auto; border-radius: 19px; background: var(--bg-panel); }
+    .frame > video { aspect-ratio: 1280 / 804; object-fit: cover; }
+
+    /* ── hero ── */
+    .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 60px; align-items: center; padding: 72px 0 24px; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-family: var(--mono); font-size: 12px; font-weight: 600;
+      letter-spacing: 0.12em; text-transform: uppercase; color: var(--primary-text);
+    }
+    :root[data-lang="he"] .eyebrow { font-family: inherit; font-size: 14px; letter-spacing: 0.02em; font-weight: 700; }
+    .eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 4px var(--primary-dim); }
+    h1 { margin-top: 20px; font-size: clamp(36px, 3.5vw, 50px); line-height: 1.06; font-weight: 800; letter-spacing: -0.035em; text-wrap: balance; }
+    :root[data-lang="he"] h1 { letter-spacing: -0.01em; line-height: 1.12; }
+    h1 em { display: block; font-style: normal; color: var(--primary); }
+    .lead { margin-top: 20px; font-size: 18px; line-height: 1.65; color: var(--text-2); text-wrap: pretty; max-width: 520px; }
+    .inside { margin-top: 18px; font-size: 15px; font-weight: 700; line-height: 1.7; color: var(--text); max-width: 520px; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 34px; margin-top: 28px; }
+
+    /* ── sections ── */
+    section { padding-top: 120px; }
+    .label {
+      font-family: var(--mono); font-size: 12px; font-weight: 600;
+      letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted);
+      display: flex; align-items: center; gap: 14px;
+    }
+    :root[data-lang="he"] .label { font-family: inherit; font-size: 14px; letter-spacing: 0.02em; font-weight: 700; }
+    .label::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+    .tag { font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--primary-text); }
+    :root[data-lang="he"] .tag { font-family: inherit; font-size: 14px; letter-spacing: 0.02em; font-weight: 700; }
+    h2 { margin-top: 12px; font-size: 36px; line-height: 1.12; font-weight: 800; letter-spacing: -0.03em; text-wrap: balance; }
+    :root[data-lang="he"] h2 { letter-spacing: -0.005em; line-height: 1.2; }
+    .copy p { margin-top: 14px; font-size: 17px; line-height: 1.7; color: var(--text-2); text-wrap: pretty; }
+
+    /* A feature: words on one side, the recording on the other, swapping
+       sides down the page. */
+    .row { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 64px; align-items: center; padding-top: 56px; }
+    .row + .row { padding-top: 96px; }
+    .row.flip { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); }
+    .row.flip .copy { order: 2; }
+    .ask { margin-top: 16px; font-size: 22px; font-weight: 700; line-height: 1.45; color: var(--text); letter-spacing: -0.015em; }
+
+    .minis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; margin-top: 110px; }
+    .mini { border-top: 1px solid var(--border); padding-top: 20px; }
+    .mini h3 { font-size: 19px; font-weight: 800; letter-spacing: -0.015em; line-height: 1.3; }
+    :root[data-lang="he"] .mini h3 { letter-spacing: 0; }
+    .mini p { margin-top: 8px; font-size: 15.5px; line-height: 1.65; color: var(--text-2); }
+
+    /* ── how it works ── */
+    .steps { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px; margin-top: 40px; }
+    .steps li { border-top: 1px solid var(--border); padding-top: 20px; }
+    .num { display: block; font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--primary-text); }
+    .steps strong { display: block; margin-top: 10px; font-size: 18px; font-weight: 700; line-height: 1.35; }
+    .steps p { margin-top: 6px; font-size: 15px; line-height: 1.6; color: var(--text-2); }
+    .with { margin-top: 36px; font-size: 15.5px; line-height: 1.65; color: var(--text-2); }
+
+    /* ── two ways to start ── */
+    .kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 56px; margin-top: 40px; }
+    .kind { border-top: 1px solid var(--border); padding-top: 22px; }
+    .kind h3 { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+    :root[data-lang="he"] .kind h3 { letter-spacing: 0; }
+    .kind p { margin-top: 8px; font-size: 16px; line-height: 1.7; color: var(--text-2); max-width: 470px; }
+
+    /* ── the close ── */
+    .cta { margin-top: 130px; padding-top: 64px; border-top: 1px solid var(--border); text-align: center; }
+    .cta h2 { margin-top: 0; font-size: 42px; }
+    .cta p { margin-top: 12px; font-size: 18px; color: var(--text-2); }
+    .cta .actions { justify-content: center; margin-top: 26px; }
+
+    footer { padding: 70px 0 44px; text-align: center; font-size: 13px; color: var(--text-muted); }
+    .legal { display: flex; justify-content: center; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .legal a { text-decoration: none; border-bottom: 1px solid var(--border); padding-bottom: 1px; }
+    .legal .by b { color: var(--primary-text); font-weight: 600; }
+
+    /* Sections drift up into place once, as they come on screen. */
+    .js .reveal { opacity: 0; transform: translateY(22px); transition: opacity .7s ease, transform .7s cubic-bezier(.2,.7,.2,1); }
+    .js .reveal.in { opacity: 1; transform: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .js .reveal { opacity: 1; transform: none; transition: none; }
+      .btn { transition: none; }
+    }
+
+    /* A narrow window (a tablet, half a screen): one column. */
+    @media (max-width: 920px) {
+      :root { --gutter: 24px; }
+      .hero, .row, .row.flip { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+      .row.flip .copy { order: 0; }
+      .minis, .kinds { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+      .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .top nav { gap: 18px; }
+      .top nav .hide-narrow { display: none; }
+      section { padding-top: 88px; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <!-- The 8Legs mark, as the phone page draws it. -->
+      <symbol id="spider" viewBox="270 20 140 140">
+        <g fill="none" stroke="#EF9F27" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M345,136 C372,138 390,122 390,98 C390,72 374,56 379,38" stroke-width="8"/>
+          <g stroke-width="4.5">
+            <polyline points="319,95 293,80 278,72"/><polyline points="319,105 291,102 276,100"/>
+            <polyline points="319,115 291,119 276,124"/><polyline points="319,125 293,136 281,146"/>
+            <polyline points="361,95 387,80 402,72"/><polyline points="361,105 389,102 404,100"/>
+            <polyline points="361,115 389,119 404,124"/><polyline points="361,125 387,136 399,146"/>
+            <path d="M328,62 L313,48"/><path d="M352,62 L367,48"/>
+          </g>
+          <g stroke-width="4">
+            <path d="M313,48 L304,40"/><path d="M313,48 L309,57"/>
+            <path d="M367,48 L376,40"/><path d="M367,48 L371,57"/>
+          </g>
+        </g>
+        <ellipse cx="340" cy="108" rx="21" ry="29" fill="#EF9F27"/>
+        <ellipse cx="340" cy="72" rx="14" ry="14" fill="#EF9F27"/>
+        <circle cx="335" cy="70" r="3.5" fill="#854F0B"/>
+        <circle cx="345" cy="70" r="3.5" fill="#854F0B"/>
+        <polygon points="375,40 382,24 389,40" fill="#D85A30"/>
+      </symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></g></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></g></symbol>
+    </defs>
+  </svg>
+
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="/" aria-label="8Legs.ai">
+        <svg aria-hidden="true"><use href="#spider"/></svg>
+        <span class="wordmark">8Legs<b>.ai</b></span>
+      </a>
+      <nav>
+        <button class="lang" type="button" data-action="lang">
+          <span class="en" lang="he">עברית</span><span class="he" lang="en">English</span>
+        </button>
+        <a class="btn btn-ghost" href="/app" data-go="signin">
+          <svg aria-hidden="true"><use href="#i-user"/></svg>
+          <span class="en">Sign in</span><span class="he">כניסה</span>
+        </a>
+        <a class="btn btn-primary hide-narrow" href="/app?start" data-go="start">
+          <span class="en">Start building</span><span class="he">להתחיל לבנות</span>
+          <svg class="fwd" aria-hidden="true"><use href="#i-arrow"/></svg>
+        </a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="hero">
+        <div>
+          <div class="eyebrow"><i></i>
+            <span class="en">AI for organizations</span>
+            <span class="he">AI לארגונים</span>
+          </div>
+          <h1>
+            <span class="en">Bring AI into your organization. <em>Simply, and fast.</em></span>
+            <span class="he">מכניסים AI לארגון. <em>פשוט ומהר.</em></span>
+          </h1>
+          <p class="lead">
+            <span class="en">8Legs is one platform for AI chatbots, automations, apps and personal assistants, with WhatsApp and email connected in a few clicks, and dashboards that show what happens in every conversation. Say what you need and it gets built. No code.</span>
+            <span class="he">8Legs היא פלטפורמה אחת לצ'אטבוטים, אוטומציות, אפליקציות ועוזרים אישיים מבוססי AI, עם חיבור לוואטסאפ ולמייל בכמה קליקים, ודשבורדים שמראים מה קורה בכל שיחה. אומרים מה צריך וזה נבנה. בלי קוד.</span>
+          </p>
+          <p class="inside">
+            <span class="en">AI chatbots · Automations · Apps · Dashboards · Personal assistants · WhatsApp · Email</span>
+            <span class="he">צ'אטבוטים · אוטומציות · אפליקציות · דשבורדים · עוזרים אישיים · וואטסאפ · מייל</span>
+          </p>
+          <div class="actions">
+            <a class="btn btn-primary btn-big" href="/app?start" data-go="start">
+              <span class="en">Start building</span><span class="he">להתחיל לבנות</span>
+              <svg class="fwd" aria-hidden="true"><use href="#i-arrow"/></svg>
+            </a>
+            <a class="btn btn-ghost" href="/app" data-go="signin">
+              <span class="en">I already have an account</span><span class="he">כבר יש לי חשבון</span>
+            </a>
+          </div>
+        </div>
+        <!-- Home: where you say what you need. -->
+        <figure class="frame">
+          <img src="/mobile/home.jpg" width="1600" height="1004" fetchpriority="high"
+            alt="The 8Legs Home screen: a box to describe what to build"
+            data-label-en="The 8Legs Home screen: a box to describe what to build"
+            data-label-he="מסך הבית של 8Legs: תיבה לתאר בה מה לבנות" />
+        </figure>
+      </div>
+
+      <!-- MCP first: the reason nobody needs to know how to build. -->
+      <section>
+        <div class="label reveal"><span class="en">Your AI builds it</span><span class="he"><span class="nb">ה-AI</span> שלכם בונה</span></div>
+        <div class="row reveal">
+          <div class="copy">
+            <div class="tag"><span class="en">Built in MCP</span><span class="he">MCP מובנה</span></div>
+            <h2><span class="en">No need to know how to build</span><span class="he">לא צריך לדעת לבנות</span></h2>
+            <p>
+              <span class="en">8Legs has its own MCP server, so Claude, ChatGPT or Cursor can do the building for you. Connect the AI you already use and just ask:</span>
+              <span class="he"><span class="nb">ל-8Legs</span> יש שרת MCP משלה, אז Claude,&#8207; ChatGPT או Cursor בונים בשבילכם. מחברים את <span class="nb">ה-AI</span> שאתם כבר עובדים איתו ופשוט מבקשים:</span>
+            </p>
+            <div class="ask">
+              <span class="en">“Build me a support chatbot for my clinic.”</span>
+              <span class="he">"תבנה לי צ'אטבוט שירות למרפאה שלי."</span>
+            </div>
+            <p>
+              <span class="en">It sets up the chatbot, its tables and automations, and tests them. It can also tag conversations, open issues and build dashboards. It works as you, with exactly your access.</span>
+              <span class="he">הוא מקים את הצ'אטבוט, הטבלאות והאוטומציות, ובודק אותם. הוא גם מתייג שיחות, פותח בעיות ובונה דשבורדים. הוא עובד בשמכם, עם ההרשאות שלכם בדיוק.</span>
+            </p>
+          </div>
+          <!-- Settings › Connect an AI (MCP). -->
+          <figure class="frame">
+            <img src="/mobile/connect.jpg" width="1169" height="733" loading="lazy"
+              alt="Connecting Claude, Claude Code, ChatGPT or Cursor to 8Legs"
+              data-label-en="Connecting Claude, Claude Code, ChatGPT or Cursor to 8Legs"
+              data-label-he="חיבור Claude,&#8207; Claude Code,&#8207; ChatGPT או Cursor ל-8Legs" />
+          </figure>
+        </div>
+      </section>
+
+      <section>
+        <div class="label reveal"><span class="en">Everything in one platform</span><span class="he">הכול בפלטפורמה אחת</span></div>
+
+        <div class="row flip reveal">
+          <div class="copy">
+            <div class="tag"><span class="en">AI Chatbots</span><span class="he">צ'אטבוטים</span></div>
+            <h2><span class="en">A chatbot that knows your business</span><span class="he">צ'אטבוט שמכיר את העסק שלכם</span></h2>
+            <p>
+              <span class="en">Give it your website, files and price lists. It answers on WhatsApp and on your website around the clock, and uses your tables and tools to look things up and get things done.</span>
+              <span class="he">נותנים לו את האתר, הקבצים והמחירונים. הוא עונה בוואטסאפ ובאתר מסביב לשעון, ומשתמש בטבלאות ובכלים שלכם כדי לבדוק נתונים ולבצע פעולות.</span>
+            </p>
+          </div>
+          <figure class="frame">
+            <video data-src="/mobile/chatbots.mp4" poster="/mobile/chatbots.jpg" loop muted playsinline preload="none"
+              aria-label="Video: a customer-service chatbot's instructions, skills and tools in 8Legs"
+              data-label-en="Video: a customer-service chatbot's instructions, skills and tools in 8Legs"
+              data-label-he="סרטון: ההנחיות, הכישורים והכלים של צ'אטבוט שירות לקוחות ב-8Legs"></video>
+          </figure>
+        </div>
+
+        <div class="row reveal">
+          <div class="copy">
+            <div class="tag"><span class="en">Automations</span><span class="he">אוטומציות</span></div>
+            <h2><span class="en">Work that runs by itself</span><span class="he">עבודה שקורית לבד</span></h2>
+            <p>
+              <span class="en">A WhatsApp message, an email, a new row or a set time starts it. Its steps send messages, ask for approval, write to your tables and let the AI decide.</span>
+              <span class="he">הודעת וואטסאפ, מייל, שורה חדשה בטבלה או שעה קבועה מפעילים אותה. השלבים שולחים הודעות, מבקשים אישור, כותבים לטבלאות ונותנים <span class="nb">ל-AI</span> להחליט.</span>
+            </p>
+          </div>
+          <figure class="frame">
+            <video data-src="/mobile/automations.mp4" poster="/mobile/automations.jpg" loop muted playsinline preload="none"
+              aria-label="Video: building an automation from steps on a canvas"
+              data-label-en="Video: building an automation from steps on a canvas"
+              data-label-he="סרטון: בניית אוטומציה משלבים על קנבס"></video>
+          </figure>
+        </div>
+
+        <div class="row flip reveal">
+          <div class="copy">
+            <div class="tag"><span class="en">Apps</span><span class="he">אפליקציות</span></div>
+            <h2><span class="en">An app for your team, in minutes</span><span class="he">אפליקציה לצוות, בתוך דקות</span></h2>
+            <p>
+              <span class="en">Describe the screen you need, like a booking form, a dashboard or an order desk, and get a working web app with its own link.</span>
+              <span class="he">מתארים את המסך שצריך, טופס הזמנה, דשבורד או עמדת הזמנות, ומקבלים אפליקציית ווב עובדת עם קישור משלה.</span>
+            </p>
+          </div>
+          <figure class="frame">
+            <video data-src="/mobile/apps.mp4" poster="/mobile/apps.jpg" loop muted playsinline preload="none"
+              aria-label="Video: a live service-desk app built on 8Legs, opened in its own tab"
+              data-label-en="Video: a live service-desk app built on 8Legs, opened in its own tab"
+              data-label-he="סרטון: אפליקציית מוקד שירות חיה שנבנתה ב-8Legs, נפתחת בלשונית משלה"></video>
+          </figure>
+        </div>
+
+        <div class="row reveal">
+          <div class="copy">
+            <div class="tag"><span class="en">Monitor</span><span class="he">בקרה</span></div>
+            <h2><span class="en">Know what happens in every conversation</span><span class="he">יודעים מה קורה בכל שיחה</span></h2>
+            <p>
+              <span class="en">Describe a tag in plain words, like “a customer who asked for a price”, and the AI tags every conversation and automation run by itself. Mark any message that needs fixing as an issue, and follow it all on dashboards.</span>
+              <span class="he">מתארים תגית במילים פשוטות, למשל "לקוח שביקש מחיר", <span class="nb">וה-AI</span> מתייג בעצמו כל שיחה וכל ריצה של אוטומציה. כל הודעה שצריך לתקן מסמנים כבעיה, ועוקבים אחרי הכול בדשבורדים.</span>
+            </p>
+          </div>
+          <figure class="frame">
+            <video data-src="/mobile/monitor.mp4" poster="/mobile/monitor.jpg" loop muted playsinline preload="none"
+              aria-label="Video: conversations the AI tagged, an issue opened on a message, and dashboards in 8Legs"
+              data-label-en="Video: conversations the AI tagged, an issue opened on a message, and dashboards in 8Legs"
+              data-label-he="סרטון: שיחות שה-AI תייג, בעיה שנפתחה על הודעה, ודשבורדים ב-8Legs"></video>
+          </figure>
+        </div>
+
+        <!-- The rest, without a picture of their own. -->
+        <div class="minis reveal">
+          <article class="mini">
+            <h3><span class="en">Personal assistants</span><span class="he">עוזרים אישיים</span></h3>
+            <p>
+              <span class="en">A private AI team for each person. It searches the web, works on a schedule, remembers, and sends email and WhatsApp for you once you approve.</span>
+              <span class="he">צוות AI פרטי לכל אחד. הוא מחפש ברשת, עובד לפי לוח זמנים, זוכר, ושולח מיילים והודעות וואטסאפ בשמכם אחרי שאישרתם.</span>
+            </p>
+          </article>
+          <article class="mini">
+            <h3><span class="en">WhatsApp and email, connected</span><span class="he">וואטסאפ ומייל, מחוברים</span></h3>
+            <p>
+              <span class="en">Link a WhatsApp number, Gmail or Microsoft 365 in a few clicks. Your chatbots answer there, and your automations send and read.</span>
+              <span class="he">מחברים מספר וואטסאפ, Gmail או Microsoft 365 בכמה קליקים. הצ'אטבוטים עונים שם, והאוטומציות שולחות וקוראות.</span>
+            </p>
+          </article>
+          <article class="mini">
+            <h3><span class="en">Tables</span><span class="he">טבלאות</span></h3>
+            <p>
+              <span class="en">Leads, orders, price lists. One place that your chatbots, automations and apps all read and write.</span>
+              <span class="he">לידים, הזמנות, מחירונים. מקום אחד שכל הצ'אטבוטים, האוטומציות והאפליקציות קוראים וכותבים אליו.</span>
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section>
+        <div class="label reveal"><span class="en">How it works</span><span class="he">איך זה עובד</span></div>
+        <ol class="steps reveal">
+          <li><span class="num">01</span>
+            <strong><span class="en">Describe it</span><span class="he">מתארים</span></strong>
+            <p><span class="en">Tell the assistant what you need in your own words, or ask Claude or ChatGPT through MCP.</span><span class="he">מספרים לעוזר מה צריך במילים שלכם, או מבקשים <span class="nb">מ-Claude</span> או <span class="nb">מ-ChatGPT</span> דרך MCP.</span></p>
+          </li>
+          <li><span class="num">02</span>
+            <strong><span class="en">The AI builds it</span><span class="he"><span class="nb">ה-AI</span> בונה</span></strong>
+            <p><span class="en">Instructions, knowledge, tools, tables and automations, set up for you.</span><span class="he">הנחיות, ידע, כלים, טבלאות ואוטומציות, מוכנים בשבילכם.</span></p>
+          </li>
+          <li><span class="num">03</span>
+            <strong><span class="en">Go live</span><span class="he">עולים לאוויר</span></strong>
+            <p><span class="en">Test it, then publish to WhatsApp, your website or a link.</span><span class="he">בודקים, ומפרסמים בוואטסאפ, באתר או בקישור.</span></p>
+          </li>
+          <li><span class="num">04</span>
+            <strong><span class="en">Watch and improve</span><span class="he">עוקבים ומשפרים</span></strong>
+            <p><span class="en">Tags, issues and dashboards show what works and what to fix.</span><span class="he">תגיות, בעיות ודשבורדים מראים מה עובד ומה צריך לתקן.</span></p>
+          </li>
+        </ol>
+        <p class="with reveal">
+          <span class="en">Works with WhatsApp, Gmail, Microsoft 365, a widget on your website, Claude, ChatGPT and Cursor.</span>
+          <span class="he">עובד עם וואטסאפ, Gmail,&#8207; Microsoft 365, וידג'ט באתר שלכם, Claude,&#8207; ChatGPT ו-Cursor.</span>
+        </p>
+      </section>
+
+      <!-- The two kinds of account, in words. The choice itself is made in the app. -->
+      <section>
+        <div class="label reveal"><span class="en">For one person or a whole team</span><span class="he">לאדם אחד או לצוות שלם</span></div>
+        <div class="kinds reveal">
+          <article class="kind">
+            <h3><span class="en">Personal account</span><span class="he">חשבון אישי</span></h3>
+            <p>
+              <span class="en">Just you. Everything in 8Legs, for one person. When others join you, turn it into an organization and keep everything you built.</span>
+              <span class="he">רק אתם. כל מה שיש ב-8Legs, לאדם אחד. כשמצטרפים אליכם אנשים, הופכים אותו לארגון ושומרים את כל מה שבניתם.</span>
+            </p>
+          </article>
+          <article class="kind">
+            <h3><span class="en">Organization</span><span class="he">ארגון</span></h3>
+            <p>
+              <span class="en">You are its admin. Add your team, and decide what each person can see and change, down to a single chatbot, table or app.</span>
+              <span class="he">אתם האדמין. מוסיפים את הצוות, ומחליטים מה כל אחד יכול לראות ולשנות, עד רמת צ'אטבוט, טבלה או אפליקציה אחת.</span>
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <div class="cta reveal">
+        <h2><span class="en">Ready to bring AI into your organization?</span><span class="he">מוכנים להכניס AI לארגון?</span></h2>
+        <p><span class="en">Open an account in a minute and build your first chatbot today.</span><span class="he">פותחים חשבון בדקה ובונים את הצ'אטבוט הראשון עוד היום.</span></p>
+        <div class="actions">
+          <a class="btn btn-primary btn-big" href="/app?start" data-go="start">
+            <span class="en">Start building</span><span class="he">להתחיל לבנות</span>
+            <svg class="fwd" aria-hidden="true"><use href="#i-arrow"/></svg>
+          </a>
+          <a class="btn btn-ghost" href="/app" data-go="signin">
+            <span class="en">Sign in</span><span class="he">כניסה</span>
+          </a>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div class="legal">
+        <span class="by">by <b>Ori Basson</b></span>
+        <span aria-hidden="true">·</span>
+        <a href="/privacy"><span class="en">Privacy</span><span class="he">פרטיות</span></a>
+        <a href="/terms"><span class="en">Terms</span><span class="he">תנאי שימוש</span></a>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var he = function () { return root.getAttribute('data-lang') === 'he'; };
+
+      /* The way in carries the page's language, which the app keeps. */
+      function setLinks() {
+        document.querySelectorAll('[data-go]').forEach(function (a) {
+          var start = a.getAttribute('data-go') === 'start';
+          a.setAttribute('href', '/app' + (start ? '?start' : '') + (he() ? (start ? '&' : '?') + 'lang=he' : ''));
+        });
+      }
+
+      /* What a screen reader says for a picture or video, in the page's language. */
+      function labelMedia() {
+        var lang = he() ? 'he' : 'en';
+        document.querySelectorAll('[data-label-en]').forEach(function (el) {
+          el.setAttribute(el.tagName === 'IMG' ? 'alt' : 'aria-label', el.getAttribute('data-label-' + lang));
+        });
+      }
+
+      function setLang(lang) {
+        root.setAttribute('data-lang', lang);
+        root.setAttribute('lang', lang);
+        root.setAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
+        labelMedia();
+        setLinks();
+      }
+      labelMedia();
+      setLinks();
+
+      document.addEventListener('click', function (e) {
+        var el = e.target.closest('[data-action]');
+        if (el && el.getAttribute('data-action') === 'lang') setLang(he() ? 'en' : 'he');
+      });
+
+      /* Videos load and play only while on screen. With reduced motion they
+         don't play on their own; they get controls instead. */
+      var still = !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var videos = Array.prototype.slice.call(document.querySelectorAll('.frame video'));
+      videos.forEach(function (v) {
+        v.muted = true;
+        if (still) v.setAttribute('controls', '');
+      });
+      function load(v) {
+        if (v.getAttribute('data-src') && !v.getAttribute('src')) { v.src = v.getAttribute('data-src'); v.load(); }
+      }
+      if ('IntersectionObserver' in window) {
+        var seen = new IntersectionObserver(function (entries) {
+          entries.forEach(function (en) {
+            var v = en.target;
+            if (en.isIntersecting) {
+              load(v);
+              if (!still) { var p = v.play(); if (p && p.catch) p.catch(function () { /* the poster stays */ }); }
+            } else {
+              v.pause();
+            }
+          });
+        }, { threshold: 0.35 });
+        videos.forEach(function (v) { seen.observe(v); });
+
+        var reveal = new IntersectionObserver(function (entries) {
+          entries.forEach(function (en) {
+            if (en.isIntersecting) { en.target.classList.add('in'); reveal.unobserve(en.target); }
+          });
+        }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+        document.querySelectorAll('.reveal').forEach(function (el) { reveal.observe(el); });
+      } else {
+        videos.forEach(load);
+        document.querySelectorAll('.reveal').forEach(function (el) { el.classList.add('in'); });
+      }
+    })();
+  </script>
+</body>
+</html>

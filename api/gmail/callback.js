@@ -17,7 +17,7 @@ export default async function handler(req, res) {
   } catch (err) {
     await logError({ source: 'gmail', message: err.message, context: { step: 'oauth_callback' } });
     const back = appBaseUrl(req);
-    return res.redirect(302, `${back}/?gmail_error=${encodeURIComponent(err.message.slice(0, 200))}`);
+    return res.redirect(302, `${back}/app?gmail_error=${encodeURIComponent(err.message.slice(0, 200))}`);
   }
 }
 
@@ -26,7 +26,7 @@ async function connect(req, res) {
   const appUrl = appBaseUrl(req);
 
   if (error) {
-    return res.redirect(302, `${appUrl}/?gmail_error=${encodeURIComponent(error)}`);
+    return res.redirect(302, `${appUrl}/app?gmail_error=${encodeURIComponent(error)}`);
   }
 
   /* Signed here for this flow, under ten minutes old, started in this
@@ -36,18 +36,18 @@ async function connect(req, res) {
   const stateData = readState(state, 'gmail-agent');
   if (stateData) res.setHeader('Set-Cookie', clearNonce(stateData));
   if (!stateData) {
-    return res.redirect(302, `${appUrl}/?gmail_error=invalid_state`);
+    return res.redirect(302, `${appUrl}/app?gmail_error=invalid_state`);
   }
   if (!nonceMatches(req, stateData)) {
-    return res.redirect(302, `${appUrl}/?gmail_error=${encodeURIComponent('The sign-in did not start in this browser. Start it again from the chatbot.')}`);
+    return res.redirect(302, `${appUrl}/app?gmail_error=${encodeURIComponent('The sign-in did not start in this browser. Start it again from the chatbot.')}`);
   }
 
   const { agentId } = stateData;
   if (!agentId) {
-    return res.redirect(302, `${appUrl}/?gmail_error=missing_agent`);
+    return res.redirect(302, `${appUrl}/app?gmail_error=missing_agent`);
   }
   if (!(await userOwnsAgent(agentId, { userId: stateData.userId }, 'edit'))) {
-    return res.redirect(302, `${appUrl}/?gmail_error=${encodeURIComponent('You can no longer change this chatbot.')}`);
+    return res.redirect(302, `${appUrl}/app?gmail_error=${encodeURIComponent('You can no longer change this chatbot.')}`);
   }
   const redirectUri = `${appUrl}/api/gmail/callback`;
 
@@ -67,7 +67,7 @@ async function connect(req, res) {
 
   const tokens = await tokenRes.json();
   if (!tokenRes.ok) {
-    return res.redirect(302, `${appUrl}/?gmail_error=${encodeURIComponent(tokens.error_description || 'token_exchange_failed')}`);
+    return res.redirect(302, `${appUrl}/app?gmail_error=${encodeURIComponent(tokens.error_description || 'token_exchange_failed')}`);
   }
 
   // Get Gmail address
@@ -92,5 +92,5 @@ async function connect(req, res) {
   `;
 
   // Send the user back to the agent whose mailbox they just connected.
-  res.redirect(302, `${appUrl}/?gmail_connected=1&agent=${encodeURIComponent(agentId)}`);
+  res.redirect(302, `${appUrl}/app?gmail_connected=1&agent=${encodeURIComponent(agentId)}`);
 }

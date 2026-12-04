@@ -8,9 +8,17 @@ import crypto from 'crypto';
 import { sessionInfo } from '../_session.js';
 
 /**
- * Sign-up, open to anyone: a username, a password and a phone number make a
- * new organization, and the person signing up is its admin. They add the rest
- * of its people themselves (Team).
+ * Sign-up, open to anyone, as one of two kinds of account:
+ *
+ *   kind 'personal'      one person: a username, a password and a phone. It is
+ *                        an organization of one underneath, named after them,
+ *                        and nobody can be added to it.
+ *   kind 'organization'  the same, plus the organization's name (required).
+ *                        The person signing up is its admin and adds the rest
+ *                        of its people themselves (Team).
+ *
+ * A request without a kind is an organization, named after the person when it
+ * has no name: what sign-up did before there were two kinds.
  *
  * The organization starts with no model source (org_billing.model_source
  * null), so nothing in it can reach a model until its admin chooses one in
@@ -23,7 +31,11 @@ const PHONE = /^\+?[0-9][0-9\s\-().]{6,22}$/;
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
 
-  const { username, password, phone, orgName } = req.body || {};
+  const { username, password, phone, orgName, kind: askedKind } = req.body || {};
+  if (askedKind !== undefined && askedKind !== 'personal' && askedKind !== 'organization') {
+    return res.status(400).json({ error: 'An account is personal or an organization.' });
+  }
+  const kind = askedKind === 'personal' ? 'personal' : 'organization';
   if (!username || !password || !phone) {
     return res.status(400).json({ error: 'username, password and phone required' });
   }
@@ -38,7 +50,12 @@ export default async function handler(req, res) {
   if (!PHONE.test(tel)) {
     return res.status(400).json({ error: 'Enter a phone number, like 050-1234567 or +972501234567.' });
   }
-  const org = String(orgName || '').trim().slice(0, 80) || name;
+  const asked = String(orgName || '').trim().slice(0, 80);
+  if (askedKind === 'organization' && !asked) {
+    return res.status(400).json({ error: 'Give the organization a name.' });
+  }
+  /* A personal account is named after its person, whatever else was sent. */
+  const org = kind === 'personal' ? name : (asked || name);
 
   /* A username-taken answer is a small enumeration oracle. It is useful enough
      to a real user to keep, so instead of hiding it we cap how fast one
@@ -63,7 +80,7 @@ export default async function handler(req, res) {
   const id = crypto.randomUUID();
   const orgId = `org-${id}`;
   try {
-    await sql`insert into organizations (id, name, created_by, signed_up) values (${orgId}, ${org}, null, true)`;
+    await sql`insert into organizations (id, name, created_by, signed_up, kind) values (${orgId}, ${org}, null, true, ${kind})`;
     /* No model source and the platform's tokens off: nothing runs until its admin chooses. */
     await sql`insert into org_billing (org_id, model_source, platform_enabled) values (${orgId}, null, false)`;
     await sql`

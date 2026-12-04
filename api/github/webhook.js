@@ -141,7 +141,7 @@ async function applyAppPush({ res, link, owner, repo, sha, branch }) {
 
   const user = { userId: link.user_id, system: true };
   const base = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
-  const targetUrl = base ? `${base}/#app/${link.app_id}` : undefined;
+  const targetUrl = base ? `${base}/app#app/${link.app_id}` : undefined;
   const fail = async (description) => {
     await setStatus({ owner, repo, sha, state: 'failure', description, targetUrl });
     return res.status(200).json({ applied: false, reason: description });
@@ -190,7 +190,7 @@ async function applyAutomationPush({ res, link, owner, repo, sha, branch }) {
 
   const user = { userId: link.user_id, system: true };
   const base = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
-  const targetUrl = base ? `${base}/#automation/${link.automation_id}` : undefined;
+  const targetUrl = base ? `${base}/app#automation/${link.automation_id}` : undefined;
   const fail = async (description) => {
     await setStatus({ owner, repo, sha, state: 'failure', description: String(description).slice(0, 140), targetUrl });
     return res.status(200).json({ applied: false, reason: description });
