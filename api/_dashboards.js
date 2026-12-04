@@ -401,6 +401,8 @@ async function namesFor(me) {
   const words = {
     status: { open: 'Open', in_progress: 'In progress', resolved: 'Resolved', closed: 'Closed', done: 'Done', failed: 'Failed', stopped: 'Stopped', running: 'Running', waiting: 'Waiting', queued: 'Queued' },
     severity: { high: 'High', medium: 'Medium', low: 'Low' },
+    channel: { widget: 'Widget', whatsapp: 'WhatsApp', app: 'App' },
+    trigger: { manual: 'Manual', webhook: 'Webhook', schedule: 'Schedule', whatsapp: 'WhatsApp', email: 'Email', table: 'Table row', call: 'Another automation' },
   };
   return {
     label(field, key) {

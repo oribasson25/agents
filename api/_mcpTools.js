@@ -1119,7 +1119,7 @@ def('list_conversations', 'List conversations', R,
     const rows = (d.sessions || []).map(s => drop({
       conversation_id: s.id, chatbot: s.agent_name, channel: s.source, started: s.started_at,
       duration_seconds: s.duration_seconds, messages: s.message_count, first_user_message: s.first_user_message || undefined,
-      tags: s.tags && s.tags.length ? s.tags.map(t => t.name) : undefined, open_issues: s.issues || undefined,
+      tags: s.tags && s.tags.length ? s.tags.map(t => t.name) : undefined, open_issues: s.open_issues || undefined,
     }));
     const channels = (d.sources || []).map(x => `${x.source} (${x.count})`).join(', ');
     return `${d.total} conversation(s) match; showing ${rows.length}.${channels ? ` Channels: ${channels}.` : ''}\n`

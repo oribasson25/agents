@@ -32,8 +32,8 @@ async function readableAgentIds(user) {
  *   GET ?id=<id>                 → { session } — one conversation, whole, with its tags,
  *                                  its summary and the issues opened about it
  *
- * Every conversation listed carries its `tags` and `issues` (how many are not
- * yet resolved); `tagId` keeps only the conversations with that tag.
+ * Every conversation listed carries its `tags` and `open_issues` (how many are
+ * not yet resolved); `tagId` keeps only the conversations with that tag.
  */
 export default async function handler(req, res) {
   const user = await requireSession(req, res);
@@ -169,7 +169,7 @@ export default async function handler(req, res) {
       where session_id = any(${ids}::text[]) and status in ('open', 'in_progress') group by session_id` : [],
   ]);
   const openIssues = new Map(issues.map((r) => [r.session_id, r.n]));
-  const sessions = rows.map((r) => ({ ...r, tags: tags.get(r.id) || [], issues: openIssues.get(r.id) || 0 }));
+  const sessions = rows.map((r) => ({ ...r, tags: tags.get(r.id) || [], open_issues: openIssues.get(r.id) || 0 }));
   return res.json({ sessions, total: countRow.total, sources, limit, offset });
 }
 

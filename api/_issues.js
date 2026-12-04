@@ -160,7 +160,7 @@ async function checkAssignee(orgId, ref) {
 /** One issue of an organization, by id or by number, with the names it refers to. */
 async function issueRow(orgId, { id = null, number = null }) {
   const [row] = await sql`
-    select i.*, a.data->>'name' as agent_name, au.data->>'name' as automation_name,
+    select i.*, a.data->>'name' as agent_name, a.data->>'avatar' as agent_avatar, au.data->>'name' as automation_name,
            asg.username as assignee_name, cr.username as created_by_name, t.name as tag_name
     from issues i
     left join agents a on a.id = i.agent_id
@@ -191,6 +191,7 @@ export function shapeIssue(r) {
     runId: r.run_id || null,
     agentId: r.agent_id || null,
     agentName: r.agent_name || null,
+    agentAvatar: r.agent_avatar || null,
     automationId: r.automation_id || null,
     automationName: r.automation_name || null,
     messageIndex: r.message_index,
@@ -324,7 +325,7 @@ export async function listIssues(user, q = {}) {
   /* The same filters twice, written out: one statement lists, the other counts per status for the tabs. */
   const [rows, counts] = await Promise.all([
     sql`
-      select i.*, a.data->>'name' as agent_name, au.data->>'name' as automation_name,
+      select i.*, a.data->>'name' as agent_name, a.data->>'avatar' as agent_avatar, au.data->>'name' as automation_name,
              asg.username as assignee_name, cr.username as created_by_name, t.name as tag_name,
              count(*) over () as total
       from issues i
@@ -374,10 +375,15 @@ export async function listIssues(user, q = {}) {
   ]);
   const byStatus = Object.fromEntries(STATUSES.map((s) => [s, 0]));
   for (const c of counts) byStatus[c.status] = c.n;
+  /* Who an issue can be given to: everyone in the organization, by name. */
+  const people = q.people === '1' || q.people === true
+    ? await sql`select id, username from users where org_id = ${me.orgId} order by lower(username)`
+    : undefined;
   return {
     issues: rows.map(shapeIssue),
     total: rows.length ? Number(rows[0].total) : 0,
     counts: byStatus,
+    ...(people ? { people } : {}),
   };
 }
 

@@ -4,6 +4,7 @@
  *   npm run migrate                  # apply everything still pending
  *   npm run migrate -- --dry         # just say what would run
  *   npm run migrate -- --upto 032    # stop after the files whose names start up to "032"
+ *   npm run migrate -- --skip 045    # leave the files whose names start with "045" pending
  *
  * DATABASE_URL comes from the environment or from a local .env file. Applied
  * files are recorded in schema_migrations, so re-running is a no-op. Every
@@ -23,6 +24,10 @@ const DRY = process.argv.includes('--dry');
    migration must wait until its code is live (033 deletes what the code
    before 032 still reads). */
 const UPTO = (() => { const i = process.argv.indexOf('--upto'); return i > -1 ? String(process.argv[i + 1] || '') : ''; })();
+/* `--skip 045` leaves one migration pending while later ones run: one that
+   waits on a decision (045 drops data once the code before it is retired)
+   need not hold back an unrelated release behind it. Repeatable. */
+const SKIP = process.argv.flatMap((a, i) => (a === '--skip' && process.argv[i + 1] ? [String(process.argv[i + 1])] : []));
 
 function loadEnvFile() {
   const envPath = path.join(HERE, '..', '.env');
@@ -120,7 +125,7 @@ async function main() {
   `;
   const applied = new Set((await sql`select filename from schema_migrations`).map(r => r.filename));
 
-  const pending = files.filter(f => !applied.has(f) && (!UPTO || f.slice(0, UPTO.length) <= UPTO));
+  const pending = files.filter(f => !applied.has(f) && (!UPTO || f.slice(0, UPTO.length) <= UPTO) && !SKIP.some(p => f.startsWith(p)));
   if (pending.length === 0) {
     console.log(`Nothing to do — all ${files.length} migrations are already recorded as applied.`);
     return;

@@ -713,6 +713,11 @@ npm run migrate            # apply it
 pending — for a release whose later migration must wait until its code is live (033 deletes the
 model keys the code before 032 still reads; 045 drops the balances and invitation codes the code
 before 044 still reads, so that release runs `--upto 044`, then the rest once it is live).
+`--skip 045` leaves files starting with `045` pending while the ones after them run, so a release
+need not wait on a migration held back for a decision (repeatable).
+
+`046` must be applied **before** the code that ships with it: the conversations list, a run, the
+tagging cron and the Tags, Issues and Dashboards screens all read its tables and columns.
 
 `DATABASE_URL` is read from the environment or from a local `.env`. Each file is written to be
 idempotent, so a first run against a database whose early migrations were applied by hand
@@ -927,11 +932,89 @@ feature gets no dot.
 successful and refused writes, and the endpoint; `mcp-probe` checks an MCP write marks its section
 and a read or a refused write does not.
 
+## Tags, issues and dashboards
+
+What conversations and automation runs turned out to be about, what somebody has to fix, and
+the numbers built on both (migration `046`; **Monitor** in the sidebar: Interactions,
+Dashboards, Issues, Tags).
+
+```
+api/_tags.js          tag definitions, a tag on one item, and the tagging cron
+api/_issues.js        issues: numbers, fields, who may see one, the conversation around it
+api/_dashboards.js    a dashboard's spec, checked; every widget's numbers, worked out here
+api/tags.js, api/tags/[id].js, api/issues.js, api/issues/[id].js,
+api/dashboards.js, api/dashboards/[id].js, api/cron/tagging.js
+```
+
+**Tags.** An organization's admin (or someone who may edit everything) defines a tag: a name, a
+description, `kind` `ai` or `manual`, what it covers (conversations, runs or both; every chatbot
+and automation, or a list), and whether putting it on opens an issue. The rows are
+`conversation_tags` and `run_tags`, with a foreign key to the conversation or run, so a pruned
+run or a deleted conversation takes its tags with it. A person's change is a row with
+`source = 'user'` and `state` `on` or `off`; the model only ever inserts and never touches a row
+that exists, which is how a tag someone took off stays off.
+
+**When the model reads** (`runTaggingTick`, every minute). A conversation has no end, so it is
+read once `updated_at` is `QUIET_MINUTES` (30) old, and again after it changes:
+`tagged_through` holds the `updated_at` that was read, so a message arriving while the model
+reads moves `updated_at` past it and the conversation is read once more. A run is read once it
+finished, live runs only. Each item is claimed in the statement that picks it
+(`tag_claimed_until`, `for update skip locked`). The tags due on an item are computed by
+`dueTags`: enabled AI tags that cover it, that it has no row for, whose `window_from` it is
+inside, and where it has news — new messages, or the tag was armed (`armed_at`) after it was
+last read. One call judges every due tag and writes a one-line `summary`, recorded in
+`llm_usage` with `source = 'tagging'` and no item, so Usage & limits lists it on its own line. A
+failed call hands the item back for 30 minutes; a stop (no model source, a cap) for six hours.
+
+A new tag judges activity from its creation. Changing its scope or kind, or switching it back on,
+moves `window_from` to now; "apply to past" (`backfillTag`) first answers what it would read and
+an estimate from this month's average tagging call, and only with `dryRun: false` moves
+`window_from` back and re-arms the tag.
+
+**Issues.** `issue_counters` hands out a number per organization in one statement. An issue
+points at a message (`session_id` + `message_index`), a run step (`run_id` + `step_id`), or a
+chatbot or automation, and copies the words into `quote`. `agent_id` and `automation_id` are
+plain ids on purpose: who may read an issue is who may view that chatbot or automation
+(`readableIds` in `_access.js`), and one about a deleted chatbot falls to the organization's
+admin rather than becoming everyone's. A tag opens at most one issue per conversation or run (a
+partial unique index). A new issue marks Issues in the sidebar of everyone else who may read it.
+
+**Dashboards.** A spec is `{ range, widgets }`; `cleanSpec` checks every field against closed
+lists (`FIELDS`) and refuses anything else, so a widget never names SQL. `computeSpec` reads the
+rows of each source once for the widest range asked for — at most `MAX_ROWS`, scoped to what the
+viewer may see — and `computeWidget` counts, groups, splits and averages in memory, with days,
+weeks (from Sunday) and months on Israel's calendar. The Overview is a spec in code, not a row.
+`POST /api/dashboards/preview` computes an unsaved widget for the editor.
+
+**MCP.** Sixteen tools (`list_tags` … `delete_dashboard`), each calling the endpoints above as
+the person; `apply_tag_to_past` answers with the count and estimate until it is called with
+`confirm: true`. `list_conversations` and `get_automation_runs` filter by tag, and
+`get_conversation` numbers each message (the `message_index` `create_issue` takes) and adds the
+tags with the model's reasons, the summary and the issues. The `monitoring` guide documents
+every widget field.
+
+`npm run probe:monitor` covers what a tag may say, which tags are due, the prompt and how the
+answer is read, a whole tick against a model played by fetch (an issue opened, teammates marked,
+a failed call handed back), issue numbers and fields, every widget's arithmetic and the calendar,
+the sidebar's dots, and the MCP tools.
+
+### One chat look
+
+Every chat in the platform — the test chat and its history, Manual tests, Interactions, Home,
+the platform assistant, the tool and skill assistants, the Personal Service Agents Group, and
+Admin's chat history — draws its messages with `ChatLine` (the `cb-` rules in the stylesheet):
+the person at the keyboard on the far side in the inverse surface, the other side a card with a
+hairline beside its mark, no tails, the time inside the bubble, steps as a quiet line between
+them, and actions (copy, open an issue) on hover. `TranscriptThread` draws a stored conversation
+with its issues. The widget preview in the chatbot editor is the one exception: it previews the
+customer's site, in the widget's own colours.
+
 ## Scheduled work
 
 `vercel.json` registers two daily crons that re-crawl the configured sites (oldest first, each
 site once per run; refused without `CRON_SECRET`), the every-minute crons for automations,
-WhatsApp and the Personal Service Agents Group's schedules (`/api/cron/psa`), and raises
+WhatsApp, the Personal Service Agents Group's schedules (`/api/cron/psa`) and tagging
+(`/api/cron/tagging`), and raises
 `maxDuration` for the crawler, the browser scraper and the WhatsApp webhook.
 
 ## Security notes

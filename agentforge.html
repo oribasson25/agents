@@ -351,6 +351,64 @@
     }
     @keyframes sheetUp { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
 
+    /* ── Every chat in the platform, one look: calm bubbles. The person's own
+       words are the inverse surface (ink in light mode, near-white in dark),
+       the other side a card with a hairline; no tails, the time inside the
+       bubble, steps (a table read, a tool run) as a quiet line between them,
+       and the actions on a message (copy, open an issue) on hover. ── */
+    .cb-thread { display: flex; flex-direction: column; gap: 3px; }
+    .cb-row { display: flex; flex-direction: column; position: relative; }
+    .cb-line { display: flex; align-items: flex-end; gap: 8px; width: 100%; }
+    .cb-row.me .cb-line { flex-direction: row-reverse; }
+    .cb-row.me { align-items: flex-end; }
+    .cb-row.bot .cb-note, .cb-row.bot .cb-under { padding-inline-start: 38px; }
+    .cb-row.lead { margin-top: 12px; }
+    .cb-row:first-child { margin-top: 0; }
+    .cb-av { width: 26px; flex-shrink: 0; display: flex; justify-content: center; }
+    .cb-col { position: relative; display: flex; flex-direction: column; min-width: 0; max-width: min(76%, 680px); }
+    .cb-row.me .cb-col { align-items: flex-end; }
+    .cb-row.me .cb-note, .cb-row.me .cb-under { justify-content: flex-end; }
+    .cb-row.wide .cb-col { max-width: min(92%, 760px); }
+    .cb-bubble {
+      position: relative; padding: 9px 13px 7px; font-size: 14px; line-height: 1.6;
+      border-radius: 18px; word-break: break-word; overflow-wrap: anywhere; min-width: 0;
+    }
+    .cb-bubble.pre { white-space: pre-wrap; }
+    .cb-row.bot .cb-bubble { background: var(--bg-card); border: 1px solid var(--border); color: var(--text); }
+    .cb-row.me .cb-bubble { background: var(--sel); color: var(--sel-ink); }
+    .cb-row.err .cb-bubble { background: rgba(220,38,38,0.08); border: 1px solid rgba(220,38,38,0.3); color: var(--danger); }
+    .cb-row.flagged .cb-bubble { border: 1.5px solid var(--danger); }
+    .cb-time {
+      float: inline-end; margin-inline-start: 10px; margin-top: 7px; line-height: 1.2;
+      font-size: 10.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .cb-time.block { float: none; display: block; text-align: end; margin: 4px 0 0; }
+    .cb-row.me .cb-time { color: var(--sel-ink); opacity: 0.55; }
+    .cb-badge {
+      position: absolute; top: -8px; inset-inline-end: -8px; width: 20px; height: 20px; border-radius: 50%;
+      background: var(--danger); color: #fff; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--bg-panel);
+    }
+    .cb-note { font-size: 11.5px; color: var(--danger); margin-top: 4px; padding: 0 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .cb-note button { background: transparent; padding: 0; color: inherit; text-decoration: underline; text-underline-offset: 2px; font-size: inherit; }
+    .cb-under { font-size: 11px; color: var(--text-muted); margin-top: 4px; padding: 0 4px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .cb-sys {
+      align-self: center; display: flex; align-items: center; gap: 6px; max-width: 92%;
+      font-size: 11.5px; color: var(--text-muted); margin: 5px 0; text-align: center;
+    }
+    .cb-sys code { font-family: 'JetBrains Mono', monospace; font-size: 11px; }
+    .cb-tools {
+      position: absolute; top: -15px; inset-inline-end: 10px; z-index: 2; display: none; gap: 1px; padding: 3px;
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow);
+    }
+    .cb-row:hover .cb-tools, .cb-row:focus-within .cb-tools { display: flex; }
+    .cb-tools button {
+      height: 24px; min-width: 26px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      border-radius: 7px; background: transparent; color: var(--text-2); font-size: 11.5px; font-weight: 600;
+    }
+    .cb-tools button:hover { background: var(--bg-hover); color: var(--text); }
+    .cb-typing { display: inline-flex; gap: 5px; align-items: center; padding: 4px 2px; }
+    @media (hover: none) { .cb-tools { display: flex; position: static; box-shadow: none; border: 0; background: transparent; padding: 4px 0 0; } }
+
     .typing-dot {
       display: inline-block;
       width: 8px; height: 8px;
@@ -637,6 +695,9 @@
     automations: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="7" height="6" rx="1.5"/><rect x="15" y="4" width="7" height="6" rx="1.5"/><rect x="8.5" y="15" width="7" height="6" rx="1.5"/><path d="M9 7h6"/><path d="M18.5 10v2.5a2 2 0 0 1-2 2H12"/></svg>,
     apps: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>,
     psa: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1"/><path d="M18 3l.9 1.9L21 6l-2.1.9L18 9l-.9-2.1L15 6l2.1-1.1z"/></svg>,
+    tag: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.4"/></svg>,
+    flag: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 21V4"/><path d="M5 4h12l-2.5 4.5L17 13H5"/></svg>,
+    dashboards: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M8 16v-4"/><path d="M12 16V8"/><path d="M16 16v-6"/></svg>,
   };
 
   /* The mono face the redesign leans on: branch names, model ids, eyebrow
@@ -1661,6 +1722,7 @@
       ['home', 'Home', Icons.home], ['psa', PSA_NAME, Icons.psa], ['agents', 'AI Chatbots', Icons.agents], orgAdmin && ['jarvis', 'WhatsApp agent', Icons.jarvis],
       ['apps', 'Apps', Icons.apps], ['automations', 'Automations', Icons.automations], ['tables', 'Tables', Icons.rows],
       ['connections', 'Connections', Icons.connections], ['interactions', 'Interactions', Icons.interactions],
+      ['dashboards', 'Dashboards', Icons.dashboards], ['issues', 'Issues', Icons.flag], ['tags', 'Tags', Icons.tag],
       ['assistant', L('All conversations', 'כל השיחות'), Icons.chat],
       orgAdmin && ['team', 'Team', Icons.users], ['settings', 'Settings', Icons.settings],
       isPlatformAdmin && ['admin', 'Admin', Icons.admin], ['docs', 'Documentation', Icons.docs],
@@ -3570,7 +3632,7 @@ function markSvgString(color, size = 30) {
         )}
 
         {/* Conversation */}
-        <div ref={listRef} style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12, background: 'var(--bg-app)' }}>
+        <div ref={listRef} className="cb-thread" style={{ flex: 1, overflowY: 'auto', padding: '16px 14px', background: 'var(--bg-panel)' }}>
           {messages.length === 0 && (
             <div style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.6 }}>
               {profile.empty}
@@ -3579,32 +3641,23 @@ function markSvgString(color, size = 30) {
 
           {messages.map(msg => {
             if (msg.role === 'user') {
-              return (
-                <div key={msg.id} style={{ alignSelf: 'flex-end', maxWidth: '88%', background: 'var(--primary)', color: '#0a0a0a', padding: '8px 12px', borderRadius: '14px 14px 4px 14px', fontSize: 13, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }} dir="auto">
-                  {contentText(msg.content)}
-                </div>
-              );
+              return <ChatLine key={msg.id} mine lead>{contentText(msg.content)}</ChatLine>;
             }
             if (msg.role === 'error') {
-              return (
-                <div key={msg.id} style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--danger)', padding: '8px 12px', borderRadius: 'var(--r-md)', fontSize: 12, wordBreak: 'break-word' }}>
-                  {contentText(msg.content)}
-                </div>
-              );
+              return <ChatLine key={msg.id} error lead avatar={assistantAvatar()}>{contentText(msg.content)}</ChatLine>;
             }
+            const parts = splitReply(msg.content);
             return (
-              <div key={msg.id} style={{ alignSelf: 'stretch', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {splitReply(msg.content).map((part, i) => part.type === 'text' ? (
-                  <div key={i} dir="auto" style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '9px 12px', borderRadius: '14px 14px 14px 4px', fontSize: 13, lineHeight: 1.55, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                    {part.content.trim()}
-                  </div>
+              <div key={msg.id} className="cb-thread" style={{ marginTop: 12 }}>
+                {parts.map((part, i) => part.type === 'text' ? (
+                  <ChatLine key={i} wide avatar={i === 0 ? assistantAvatar() : null}>{part.content.trim()}</ChatLine>
                 ) : (
-                  <pre key={i} style={{ margin: 0, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: 10, fontSize: 12, lineHeight: 1.5, overflowX: 'auto', fontFamily: "'JetBrains Mono','Fira Code',monospace", color: 'var(--text-2)', maxHeight: 260 }}>
+                  <pre key={i} style={{ margin: '4px 0 4px 34px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: 10, fontSize: 12, lineHeight: 1.5, overflowX: 'auto', fontFamily: "'JetBrains Mono','Fira Code',monospace", color: 'var(--text-2)', maxHeight: 260 }}>
                     {part.content}
                   </pre>
                 ))}
                 {msg.applied && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--success)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--success)', paddingInlineStart: 34, marginTop: 4 }}>
                     <span>✓ written to the editor ({msg.applied.fields.join(' + ')})</span>
                     <button onClick={() => undo(msg.id, msg.applied.before)}
                       style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--r-sm)', background: 'var(--bg-hover)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>
@@ -3612,12 +3665,12 @@ function markSvgString(color, size = 30) {
                     </button>
                   </div>
                 )}
-                {msg.undone && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>↩ reverted</div>}
+                {msg.undone && <div style={{ fontSize: 11, color: 'var(--text-muted)', paddingInlineStart: 34, marginTop: 4 }}>↩ reverted</div>}
               </div>
             );
           })}
 
-          {pending && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Thinking…</div>}
+          {pending && <ChatTyping avatar={assistantAvatar()} />}
         </div>
 
         {/* Quick prompts */}
@@ -4017,6 +4070,76 @@ function markSvgString(color, size = 30) {
         )}
       </div>
     );
+  }
+
+  /* ─────────────────── ONE CHAT LOOK ─────────────────── */
+  const iconAt = (icon, n) => React.cloneElement(icon, { width: n, height: n });
+
+  /** Hours and minutes, the way every bubble shows its time. */
+  function chatTime(at) {
+    if (!at) return '';
+    const d = new Date(at);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  /** The platform's own voice (the assistants) wears the amber mark. */
+  const assistantAvatar = () => <AvatarDisplay value="#EF9F27" size={22} />;
+
+  /**
+   * One message, the way every chat in the platform draws it (the cb- rules
+   * in the stylesheet). `mine` is whoever is at the keyboard — you in a test
+   * or with an assistant, the customer in a transcript — on the far side; the
+   * other side wears `avatar`. `lead` opens a new turn with a little more
+   * room. `actions` show over the bubble on hover, `note` under it in red (an
+   * issue), `under` under it in grey.
+   */
+  function ChatLine({ mine, avatar, time, children, pre = true, wide, lead, flagged, error, actions, note, under, timeBlock, dir = 'auto', style }) {
+    const cls = ['cb-row', mine ? 'me' : 'bot', lead && 'lead', wide && 'wide', flagged && 'flagged', error && 'err'].filter(Boolean).join(' ');
+    return (
+      <div className={cls} style={style}>
+        <div className="cb-line">
+          {!mine && <div className="cb-av">{avatar}</div>}
+          <div className="cb-col">
+            <div className={`cb-bubble${pre ? ' pre' : ''}`} dir={dir}>
+              {flagged && <span className="cb-badge" title={L('An issue is open about this message', 'נפתחה בעיה על ההודעה הזאת')}>{iconAt(Icons.flag, 11)}</span>}
+              {children}
+              {time && <span className={`cb-time${timeBlock ? ' block' : ''}`}><bdi dir="ltr">{time}</bdi></span>}
+            </div>
+            {actions && actions.length > 0 && (
+              <div className="cb-tools">
+                {actions.map(a => (
+                  <button key={a.key} type="button" title={a.title} aria-label={a.title} onClick={a.onClick}>{a.icon}{a.label}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        {note && <div className="cb-note">{note}</div>}
+        {under && <div className="cb-under">{under}</div>}
+      </div>
+    );
+  }
+
+  /** A step between messages: a table read, a tool run, a skill switched to. */
+  function ChatNote({ icon, children }) {
+    return <div className="cb-sys">{icon && iconAt(icon, 12)}<span dir="auto">{children}</span></div>;
+  }
+
+  /** The other side is writing. */
+  function ChatTyping({ avatar }) {
+    return (
+      <ChatLine avatar={avatar} lead pre={false}>
+        <span className="cb-typing"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></span>
+      </ChatLine>
+    );
+  }
+
+  /** Copying a message, as a hover action. */
+  function copyAction(text, done) {
+    return {
+      key: 'copy', title: L('Copy', 'העתק'), icon: iconAt(Icons.copy, 13),
+      onClick: () => { try { navigator.clipboard.writeText(String(text || '')); if (done) done(); } catch (e) { /* no clipboard */ } },
+    };
   }
 
   function ChatBubble({ msg, accent }) {
@@ -5319,23 +5442,20 @@ function markSvgString(color, size = 30) {
                         </span></>
                   }
                 </div>
-                <div style={{ flex: 1, overflowY: 'auto', padding: viewingSession ? '12px 16px' : 8, display: 'flex', flexDirection: 'column', gap: viewingSession ? 10 : 4 }}>
+                <div className={viewingSession ? 'cb-thread' : undefined} style={{ flex: 1, overflowY: 'auto', padding: viewingSession ? '14px 14px' : 8, display: 'flex', flexDirection: 'column', gap: viewingSession ? 3 : 4, background: viewingSession ? 'var(--bg-panel)' : undefined }}>
                   {viewingSession
-                    ? viewingSession.messages.map(msg => {
-                        if (msg.role === 'tool') return <div key={msg.id}><InvocationChip msg={msg} /></div>;
-                        if (msg.role === 'skill') return <div key={msg.id}><SkillBanner msg={msg} /></div>;
-                        if (msg.role === 'error') return <div key={msg.id} style={{ fontSize: 12, color: 'var(--danger)', background: 'rgba(239,68,68,0.08)', padding: '6px 10px', borderRadius: 8 }}>⚠ {contentText(msg.content)}</div>;
+                    ? viewingSession.messages.map((msg, i, all) => {
+                        if (msg.role === 'tool') return <div key={msg.id} className="cb-sys"><InvocationChip msg={msg} /></div>;
+                        if (msg.role === 'skill') return <div key={msg.id} className="cb-sys"><SkillBanner msg={msg} /></div>;
+                        const prev = all[i - 1];
+                        const lead = !prev || prev.role !== msg.role;
+                        if (msg.role === 'error') return <ChatLine key={msg.id} error lead avatar={<AvatarDisplay value={agent.avatar} size={22} />}>{contentText(msg.content)}</ChatLine>;
                         const isUser = msg.role === 'user';
-                        const dir = isHebrew(msg.content) ? 'rtl' : 'ltr';
                         return (
-                          <div key={msg.id} style={{ display: 'flex', justifyContent: isUser ? 'flex-end' : 'flex-start' }}>
-                            <div dir={dir} style={{ maxWidth: '85%', background: isUser ? 'var(--primary)' : 'var(--bg-panel)', color: 'var(--text)', padding: '8px 12px', borderRadius: isUser ? '14px 14px 4px 14px' : '14px 14px 14px 4px', fontSize: 13, lineHeight: 1.5 }}>
-                              {contentText(msg.content)}
-                              <div style={{ fontSize: 11, color: isUser ? 'rgba(255,255,255,0.6)' : 'var(--text-muted)', marginTop: 3, textAlign: isUser ? 'right' : 'left' }}>
-                                {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                              </div>
-                            </div>
-                          </div>
+                          <ChatLine key={msg.id} mine={isUser} lead={lead} time={chatTime(msg.timestamp)}
+                            avatar={lead ? <AvatarDisplay value={agent.avatar} size={22} /> : null}>
+                            {contentText(msg.content)}
+                          </ChatLine>
                         );
                       })
                     : sessions.length === 0
@@ -5365,49 +5485,35 @@ function markSvgString(color, size = 30) {
           })()}
 
           {/* Messages */}
-          <div ref={listRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: fullScreen ? '12px 14px' : '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {messages.map(msg => {
-              if (msg.role === 'typing') return (
-                <div key={msg.id} style={{ display: 'flex', gap: 6 }}>
-                  <div style={{ background: 'var(--bg-panel)', padding: '12px 16px', borderRadius: '18px 18px 18px 4px', display: 'flex', gap: 5, alignItems: 'center' }}>
-                    <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
-                  </div>
-                </div>
-              );
-              if (msg.role === 'tool') return (
-                <div key={msg.id} style={{ display: 'flex', alignItems: 'flex-start' }}>
-                  <InvocationChip msg={msg} />
-                </div>
-              );
-              if (msg.role === 'skill') return (
-                <div key={msg.id}>
-                  <SkillBanner msg={msg} />
-                </div>
-              );
+          <div ref={listRef} className="cb-thread" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: fullScreen ? '14px 12px' : '18px 18px', background: 'var(--bg-panel)' }}>
+            {messages.map((msg, i) => {
+              const avatar = <AvatarDisplay value={agent.avatar} size={22} />;
+              if (msg.role === 'typing') return <ChatTyping key={msg.id} avatar={avatar} />;
+              if (msg.role === 'tool') return <div key={msg.id} className="cb-sys"><InvocationChip msg={msg} /></div>;
+              if (msg.role === 'skill') return <div key={msg.id} className="cb-sys"><SkillBanner msg={msg} /></div>;
+              const prev = messages[i - 1];
+              const lead = !prev || prev.role !== msg.role;
               if (msg.role === 'user') {
-                const dir = isHebrew(msg.content) ? 'rtl' : 'ltr';
                 return (
-                  <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                    <div style={{ maxWidth: '78%', background: 'var(--primary)', color: '#fff', padding: '10px 14px', borderRadius: '18px 18px 4px 18px', fontSize: 14, lineHeight: 1.5 }} dir={dir}>{contentText(msg.content)}</div>
-                    {msg.dlpMasked && <div style={{ fontSize: 11, color: 'var(--warning)', display: 'flex', alignItems: 'center', gap: 4 }}>{React.cloneElement(Icons.lock, { width: 11, height: 11 })} {L('Please do not share sensitive details', 'נא לא לחשוף מידע רגיש')}</div>}
-                  </div>
+                  <ChatLine key={msg.id} mine lead={lead} time={chatTime(msg.timestamp)}
+                    under={msg.dlpMasked && <span style={{ color: 'var(--warning)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>{iconAt(Icons.lock, 11)} {L('Please do not share sensitive details', 'נא לא לחשוף מידע רגיש')}</span>}>
+                    {contentText(msg.content)}
+                  </ChatLine>
                 );
               }
               if (msg.role === 'error') return (
-                <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  <div style={{ maxWidth: '80%', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--danger)', padding: '10px 14px', borderRadius: '18px 18px 18px 4px', fontSize: 13 }}>⚠ {contentText(msg.content)}</div>
-                  <div style={{ fontSize: 11, color: 'var(--danger)', paddingLeft: 4 }}>⚠ Failed after {fmtDuration(msg.durationMs)} &nbsp;•&nbsp; {fmtTime(msg.timestamp)}</div>
-                </div>
+                <ChatLine key={msg.id} error lead avatar={avatar}
+                  under={<span style={{ color: 'var(--danger)' }}>{L(`Failed after ${fmtDuration(msg.durationMs)}`, `נכשל אחרי ${fmtDuration(msg.durationMs)}`)} · {fmtTime(msg.timestamp)}</span>}>
+                  {contentText(msg.content)}
+                </ChatLine>
               );
               // agent
-              const dir = isHebrew(msg.content) ? 'rtl' : 'ltr';
               return (
-                <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  <div style={{ maxWidth: '80%', background: 'var(--bg-panel)', color: 'var(--text)', padding: '10px 14px', borderRadius: '18px 18px 18px 4px', fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap' }} dir={dir}>{contentText(msg.content)}</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', paddingLeft: 4 }}>
-                    {msg.isOpening ? fmtTime(msg.timestamp) : `${fmtDuration(msg.durationMs)}   •   ${fmtTime(msg.timestamp)}`}
-                  </div>
-                </div>
+                <ChatLine key={msg.id} lead={lead} avatar={lead ? avatar : null}
+                  time={msg.isOpening ? fmtTime(msg.timestamp) : `${fmtDuration(msg.durationMs)} · ${fmtTime(msg.timestamp)}`}
+                  actions={[copyAction(contentText(msg.content))]}>
+                  {contentText(msg.content)}
+                </ChatLine>
               );
             })}
           </div>
@@ -5506,6 +5612,9 @@ function markSvgString(color, size = 30) {
    * trying things. Same store, source 'test'.
    */
   function ManualTestsTab({ agent, onTest }) {
+    const [issueFor, setIssueFor] = useState(null);
+    const [openIssues, setOpenIssues] = useState([]);
+    const [issuesTick, setIssuesTick] = useState(0);
     const [sessions, setSessions] = useState(null);
     const [error, setError] = useState(null);
     const [query, setQuery] = useState('');
@@ -5522,6 +5631,15 @@ function markSvgString(color, size = 30) {
       }, 250);
       return () => { live = false; clearTimeout(t); };
     }, [agent.id, query, tick]);
+
+    /* The issues opened about the test conversation on screen, for the red outlines. */
+    const openId = open && open.id;
+    useEffect(() => {
+      let live = true;
+      setOpenIssues([]);
+      if (openId) apiIssues({ conversationId: openId, limit: 50 }).then(d => { if (live) setOpenIssues(d.issues || []); }).catch(() => {});
+      return () => { live = false; };
+    }, [openId, issuesTick]);
 
     async function remove(id) {
       if (!window.confirm(L('Delete this test conversation?', 'למחוק את שיחת הבדיקה הזאת?'))) return;
@@ -5543,30 +5661,12 @@ function markSvgString(color, size = 30) {
             <button onClick={() => remove(open.id)}
               style={{ marginLeft: 'auto', background: 'var(--bg-hover)', color: 'var(--text-muted)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13, border: '1px solid var(--border)' }}>🗑 Delete</button>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {msgs.map((m, i) => {
-              const isUser = m.role === 'user';
-              return (
-                <div key={i} style={{ display: 'flex', justifyContent: isUser ? 'flex-end' : 'flex-start' }}>
-                  <div dir="auto" style={{
-                    maxWidth: '82%', padding: '9px 13px', fontSize: 14, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                    background: isUser ? 'var(--primary)' : 'var(--bg-card)', color: isUser ? '#0a0a0a' : 'var(--text)',
-                    border: isUser ? 'none' : '1px solid var(--border)',
-                    borderRadius: isUser ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
-                  }}>
-                    {contentText(m.content)}
-                    {/* dir=ltr, or bidi drags the # and the wrench to the wrong end */}
-                    {m.skill && <div dir="ltr" style={{ fontSize: 11, marginTop: 5, opacity: 0.75, textAlign: 'start' }}>#{m.skill}</div>}
-                    {(m.tools || []).map((t, j) => (
-                      <div key={j} dir="ltr" style={{ fontSize: 11, fontFamily: "'JetBrains Mono','Fira Code',monospace", marginTop: 5, opacity: 0.8, textAlign: 'start' }}>
-                        {inlineIcon(Icons.tool, 11)}{t.name}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
+            <TranscriptThread messages={msgs} avatar={<AvatarDisplay value={agent.avatar} size={22} />} issues={openIssues}
+              onFlag={(i, text) => setIssueFor({ conversationId: open.id, messageIndex: i, quote: text })}
+              onOpenIssue={(x) => goToIssue(x.id)} />
           </div>
+          {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => setIssuesTick(t => t + 1)} />}
         </div>
       );
     }
@@ -6425,6 +6525,9 @@ function markSvgString(color, size = 30) {
       { id: 'cli',          label: '⌨ Editing from an IDE (CLI)' },
       { id: 'widget',       label: 'Embedding on a site' },
       { id: 'interactions', label: 'Interactions' },
+      { id: 'tags',         label: 'Tags' },
+      { id: 'issues',       label: 'Issues' },
+      { id: 'dashboards',   label: 'Dashboards' },
       { id: 'admin',        label: 'Admin' },
       { id: 'ops',          label: 'Infrastructure & upkeep' },
       { id: 'security',     label: 'Security & privacy' },
@@ -7031,7 +7134,10 @@ def run(**kwargs):
                 ['Tables', 'list, create, change columns, delete; read, add, change and delete rows'],
                 ['Automations', 'list, read, save a draft, run it for real, publish, switch on and off, read runs, set secrets, roll back, delete'],
                 ['Apps', 'list, read files, create, write files (live at once, versioned), set who may open it, roll back, delete'],
-                ['Activity', 'conversations by chatbot, channel, text and date; test conversations; recent errors'],
+                ['Activity', 'conversations by chatbot, channel, tag, text and date; test conversations; recent errors'],
+                ['Tags', 'list, create, change, delete; put one on a conversation or run or take it off; apply one to past conversations (it asks you first: that costs model calls)'],
+                ['Issues', 'list and filter, read one with the conversation around it, open, change status, severity and assignee, delete'],
+                ['Dashboards', 'list, read with every widget\u2019s numbers worked out, create, add, change and remove widgets, delete'],
                 ['Account', 'who you are, models and prices, connections, and — for an organization admin — members and usage'],
               ].map(([what, how]) => (
                 <tr key={what} style={{ borderBottom: '1px solid var(--border)' }}>
@@ -7437,6 +7543,71 @@ const reply = await legs.ai({ messages: [{ role: 'user', content: 'hi' }], maxTo
           <H3>Filtering and search</H3>
           <P>Under each heading there is a filter: chatbot, channel, date range, minimum and maximum seconds, and minimum messages. The search box in the Conversation column searches <strong>the whole content of every message</strong>, not just the preview. Started, Duration and Messages sort on click, and Clear filters resets everything.</P>
           <P>An administrator gets an extra button that widens the list to every user and adds an Owner column.</P>
+
+          <H3>Tags and issues on a conversation</H3>
+          <P>Each row shows the conversation&rsquo;s tags, and a red flag with a number when issues are open about it; the tag filter keeps only the conversations with one tag. Opening a conversation shows the transcript in the platform&rsquo;s chat look, and beside it a panel: its tags (who put each on, and the model&rsquo;s reason), the issues about it, a one-line summary the model wrote when it tagged it, and the plain facts.</P>
+          <UL>
+            <li><strong>Hover a message</strong> to copy it or open an issue about exactly that message. A message an issue is open about wears a red outline and the issue&rsquo;s number under it.</li>
+            <li><strong>+ beside Tags</strong> puts a tag on by hand; the ✕ beside one takes it off. Your choice wins: the model never puts back a tag you took off.</li>
+          </UL>
+        </div>
+      ),
+
+      /* ─────────────── TAGS ─────────────── */
+      tags: (
+        <div dir="ltr">
+          <H2>Tags</H2>
+          <P>Labels for conversations and automation runs — &ldquo;Lead&rdquo;, &ldquo;Unhappy customer&rdquo;, &ldquo;Wrong answer&rdquo; — defined once for the organization, by its admin or someone who may edit everything. They filter Interactions and the runs of an automation, and they are what Dashboards count.</P>
+          <H3>Two kinds</H3>
+          <UL>
+            <li><strong>Put on by the model</strong> (an AI tag). Its description is the rule: the model reads each conversation and puts the tag on when the description matches. Write it as a rule and say what does not count: &ldquo;The customer asked for a price or a quote. A question about opening hours does not count.&rdquo;</li>
+            <li><strong>Put on by people</strong>. Only by hand, from the panel beside a conversation or a run (or through MCP).</li>
+          </UL>
+          <H3>When the model reads</H3>
+          <P>A WhatsApp or widget conversation has no end — the customer just stops writing — so it is read <strong>half an hour after it goes quiet</strong>, and read again if the customer comes back and it goes quiet again. An automation run is read once it finishes. One short model call judges every tag due on it at once and writes a one-line summary; it is charged to your organization and appears as &ldquo;Tagging&rdquo; in Team › Usage &amp; limits.</P>
+          <P>A new tag judges conversations from the moment it is made. <strong>Apply to past</strong> goes back 7, 30 or 90 days: it first says how many conversations and runs it would read and roughly what that costs, and only then does it.</P>
+          <Tip>A person&rsquo;s choice wins. A tag someone takes off is never put back by the model; a tag someone puts on stays.</Tip>
+          <H3>Scope, and opening issues</H3>
+          <P>A tag applies to conversations, to automation runs, or both, of every chatbot (automation) or only of the ones you choose. Tick <strong>Open an issue whenever it is put on</strong> and it opens an issue, with the severity you pick, the first time it lands on a conversation or a run — a tag &ldquo;Wrong price quoted&rdquo; that opens a high issue is a fixing queue that fills itself.</P>
+          <P>Changing what a tag covers, or turning it back on, starts its window again from now, so a change never quietly sends months of conversations to the model.</P>
+        </div>
+      ),
+
+      /* ─────────────── ISSUES ─────────────── */
+      issues: (
+        <div dir="ltr">
+          <H2>Issues</H2>
+          <P>Something somebody has to fix, noticed in a conversation or an automation run. Each issue has a number (<Code>ISS-0012</Code>), a title, a description, a <strong>severity</strong> (high, medium, low), a <strong>status</strong> (open, in progress, resolved, closed) and an assignee, and points at where it showed: a message, a run step, or a whole chatbot or automation.</P>
+          <H3>Opening one</H3>
+          <UL>
+            <li>Hover a message in Interactions or in Manual tests and choose <strong>Issue</strong>.</li>
+            <li>In an automation&rsquo;s Runs, open a step and choose <strong>Open an issue about this step</strong>.</li>
+            <li><strong>New issue</strong> on the Issues page, for something not tied to one message.</li>
+            <li>A tag set to open issues opens one by itself.</li>
+            <li>An AI connected over MCP: &ldquo;open a high issue about message 3 of that conversation&rdquo;.</li>
+          </UL>
+          <H3>The Issues page</H3>
+          <P>Tabs by status with their counts, filters by severity, chatbot and assignee, a search over titles, descriptions, quoted messages and numbers, and CSV export. Opening an issue shows the conversation around the message it is about; everything on it is changed in place. Closing keeps the record; deleting erases it (whoever opened it, or the organization&rsquo;s admin).</P>
+          <P>Whoever may see a chatbot or an automation may read, open and update its issues. A new issue puts a dot on Issues in the sidebar of everyone else who may see it.</P>
+          <Tip>One issue per cause. When the same mistake happens in many conversations, say so in one issue rather than opening one each time.</Tip>
+        </div>
+      ),
+
+      /* ─────────────── DASHBOARDS ─────────────── */
+      dashboards: (
+        <div dir="ltr">
+          <H2>Dashboards</H2>
+          <P>Numbers over your conversations, automation runs and issues. Every organization has the built-in <strong>Overview</strong>; anyone can make more, for everyone in the organization or only for themselves. Each person sees only the numbers of the chatbots and automations they may see.</P>
+          <H3>A widget</H3>
+          <UL>
+            <li><strong>Show as</strong> — a number, bars, a line over time, a pie, or a table of the newest rows.</li>
+            <li><strong>Of</strong> — conversations, automation runs (live ones) or issues.</li>
+            <li><strong>Count</strong> — how many; the percent of them that match a part (&ldquo;Lead rate&rdquo;: conversations tagged Lead out of all); or an average (messages, length, days an issue stayed open).</li>
+            <li><strong>Grouped by</strong> and <strong>Split by</strong> — tag, chatbot, channel, automation, status, severity, assignee, or day, week, month. A conversation with two tags counts under each.</li>
+            <li><strong>Only these</strong> — filters, all of which must hold: a tag is or is not, a chatbot, a channel, more or less than so many messages or seconds…</li>
+          </UL>
+          <P>The range is the dashboard&rsquo;s (today, 7, 30 or 90 days, this month, a year), changed at the top; a widget can keep its own. Days are Israel time. Edit adds, changes, moves and removes widgets, with a live preview; Duplicate makes any dashboard, the Overview included, your own to change.</P>
+          <Tip>Ask an AI connected over MCP: &ldquo;make me a dashboard of leads per day by channel and the lead rate per chatbot&rdquo; — it builds it, and get_dashboard lets it read the numbers back to you.</Tip>
         </div>
       ),
 
@@ -9933,8 +10104,9 @@ npm run migrate            # run it`}</Block>
     return marks;
   }
 
-  function AutoRunDetail({ run, onPickStep }) {
+  function AutoRunDetail({ run, onPickStep, onFlagStep }) {
     const [open, setOpen] = useState(null);
+    const flaggedSteps = new Set((run.issues || []).filter(i => i.status === 'open' || i.status === 'in_progress').map(i => i.stepId).filter(Boolean));
     const records = autoRecords(run);
     const meta = autoStepMeta();
     return (
@@ -9966,6 +10138,7 @@ npm run migrate            # run it`}</Block>
                 {r.iteration !== null && r.iteration !== undefined && <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>#{r.iteration + 1}</span>}
                 {r.port && r.port !== 'out' && <span style={{ fontSize: 11, color: 'var(--text-2)' }}>→ {autoPortLabel(r.port)}</span>}
                 <span style={{ marginInlineStart: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
+                  {flaggedSteps.has(r.id) && <span title={L('An issue is open about this step', 'פתוחה בעיה על הצעד הזה')} style={{ display: 'flex', color: 'var(--danger)' }}>{iconAt(Icons.flag, 13)}</span>}
                   <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>{r.ms} ms</span>
                   <AutoStatusChip status={r.status} />
                 </span>
@@ -9976,7 +10149,10 @@ npm run migrate            # run it`}</Block>
                   {r.printed ? <AutoField label={L('Printed', 'הודפס')}><AutoJson value={r.printed} maxHeight={120} /></AutoField> : null}
                   <AutoField label={L('Returned', 'הוחזר')}><AutoJson value={r.output} /></AutoField>
                   <AutoField label={L('What it was given', 'מה הוא קיבל')}><AutoJson value={r.input} maxHeight={200} /></AutoField>
-                  {onPickStep && <div><Btn size="sm" onClick={() => onPickStep(r.id)}>{L('Show on the canvas', 'הצג בקנבס')}</Btn></div>}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {onPickStep && <Btn size="sm" onClick={() => onPickStep(r.id)}>{L('Show on the canvas', 'הצג בקנבס')}</Btn>}
+                    {onFlagStep && <Btn size="sm" icon={iconAt(Icons.flag, 13)} onClick={() => onFlagStep(r)}>{L('Open an issue about this step', 'פתיחת בעיה על הצעד')}</Btn>}
+                  </div>
                 </div>
               )}
             </div>
@@ -9994,22 +10170,28 @@ npm run migrate            # run it`}</Block>
   function AutoRunsTab({ auto, onPickStep, onShowRun }) {
     const [runs, setRuns] = useState(null);
     const [mode, setMode] = useState('');
+    const [tagId, setTagId] = useState('');
     const [openId, setOpenId] = useState(null);
     const [run, setRun] = useState(null);
     const [error, setError] = useState('');
+    const [issueFor, setIssueFor] = useState(null);
+    const [runTick, setRunTick] = useState(0);
+    const { tags: orgTags } = useOrgTags();
+    const runTags = orgTags.filter(t => t.appliesTo !== 'conversations');
     const load = useCallback(() => {
-      apiAutomationAction(auto.id, `runs${mode ? `?mode=${mode}` : ''}`, undefined, 'GET')
+      const q = new URLSearchParams(Object.entries({ mode, tagId }).filter(([, v]) => v));
+      apiAutomationAction(auto.id, `runs${q.toString() ? `?${q}` : ''}`, undefined, 'GET')
         .then(d => { setRuns(d.runs); setError(''); }).catch(err => { setRuns([]); setError(err.message); });
-    }, [auto.id, mode]);
+    }, [auto.id, mode, tagId]);
     useEffect(() => { load(); }, [load]);
     useEffect(() => {
       if (!openId) { setRun(null); return; }
       apiGetAutomationRun(openId).then(setRun).catch(err => setError(err.message));
-    }, [openId]);
+    }, [openId, runTick]);
 
     if (openId) {
       return (
-        <div style={{ maxWidth: 900 }}>
+        <div style={{ maxWidth: 1220 }}>
           <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
             <Btn size="sm" onClick={() => setOpenId(null)}>{L('← All runs', 'כל הריצות →')}</Btn>
             {run && <Btn size="sm" onClick={() => onShowRun(run)}>{L('Show on the canvas', 'הצג בקנבס')}</Btn>}
@@ -10020,7 +10202,19 @@ npm run migrate            # run it`}</Block>
             )}
           </div>
           {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{error}</div>}
-          {run ? <AutoRunDetail run={run} onPickStep={id => { onShowRun(run); onPickStep(id); }} /> : <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>}
+          {run ? (
+            <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 420px', minWidth: 0 }}>
+                <AutoRunDetail run={run} onPickStep={id => { onShowRun(run); onPickStep(id); }}
+                  onFlagStep={r => setIssueFor({ runId: run.id, stepId: r.id, quote: r.error || (r.output === undefined ? '' : JSON.stringify(r.output)) })} />
+              </div>
+              {run.mode === 'live' && (
+                <MonitorPanel itemType="run" itemId={run.id} tags={run.tags || []} issues={run.issues || []}
+                  onChanged={() => setRunTick(t => t + 1)} onNewIssue={() => setIssueFor({ runId: run.id })} />
+              )}
+            </div>
+          ) : <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>}
+          {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => setRunTick(t => t + 1)} />}
         </div>
       );
     }
@@ -10028,6 +10222,10 @@ npm run migrate            # run it`}</Block>
       <div style={{ maxWidth: 900 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
           <AutoSeg value={mode} onChange={setMode} options={[{ id: '', label: L('All', 'הכול') }, { id: 'live', label: L('Live', 'חי') }, { id: 'test', label: L('Tests', 'בדיקות') }]} />
+          {runTags.length > 0 && (
+            <SelectPill value={tagId} onChange={setTagId} icon={iconAt(Icons.tag, 15)} placeholder={L('Any tag', 'כל תגית')} width={160}
+              options={runTags.map(t => ({ value: t.id, label: t.name }))} />
+          )}
           <Btn size="sm" onClick={load}>{L('Refresh', 'רענן')}</Btn>
         </div>
         {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{error}</div>}
@@ -10043,6 +10241,7 @@ npm run migrate            # run it`}</Block>
                   <span style={{ flex: '0 0 70px', color: 'var(--text-muted)', fontFamily: MONO, fontSize: 12 }}>{autoDuration(r)}</span>
                   <span style={{ flex: '0 0 120px', color: 'var(--text-2)' }}>{r.mode === 'test' ? L('Test', 'בדיקה') : L('Live', 'חי')} · {({ manual: L('manual', 'ידני'), schedule: L('schedule', 'תזמון'), call: L('called', 'נקראה') })[r.source] || r.source}</span>
                   <span dir="auto" style={{ flex: 1, minWidth: 0, color: 'var(--danger)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.error || ''}</span>
+                  {(r.tags || []).length > 0 && <span style={{ flexShrink: 0 }}><TagChips tags={r.tags} max={2} /></span>}
                 </div>
               ))}
             </div>
@@ -14130,21 +14329,15 @@ npm run migrate            # run it`}</Block>
     return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: bg, color: fg, whiteSpace: 'nowrap' }}>{children}</span>;
   }
 
-  function PsaMessage({ msg, onOpenAgent }) {
+  function PsaMessage({ msg, agent }) {
     const m = msg.meta || {};
     const [copied, setCopied] = useState(false);
     if (msg.role === 'user' && !m.from && !m.task) {
-      return (
-        <div dir="auto" style={{
-          alignSelf: 'flex-end', maxWidth: '85%', background: 'var(--primary)', color: '#0a0a0a',
-          padding: '10px 14px', borderRadius: '16px 16px 4px 16px', fontSize: 14, lineHeight: 1.6,
-          whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-        }}>{msg.content}</div>
-      );
+      return <ChatLine mine lead time={chatTime(msg.createdAt)}>{msg.content}</ChatLine>;
     }
     if (msg.role === 'user') {
       return (
-        <div style={{ alignSelf: 'stretch', padding: '10px 13px', background: 'var(--bg-panel)', border: '1px dashed var(--border)', borderRadius: 'var(--r-md)' }}>
+        <div style={{ alignSelf: 'stretch', margin: '12px 0 0', padding: '10px 13px', background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-md)' }}>
           <div style={{ marginBottom: 6 }}>
             {m.task
               ? <PsaTag tone="violet"><PsaGlyph name="clock" size={11} />{L('Scheduled', 'מתוזמן')} · {m.task.title}</PsaTag>
@@ -14154,28 +14347,20 @@ npm run migrate            # run it`}</Block>
         </div>
       );
     }
-    const copy = () => {
-      try { navigator.clipboard.writeText(msg.content); setCopied(true); setTimeout(() => setCopied(false), 1400); } catch (e) { /* no clipboard */ }
-    };
+    const copy = copyAction(msg.content, () => { setCopied(true); setTimeout(() => setCopied(false), 1400); });
     return (
-      <div style={{ alignSelf: 'stretch', display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '12px 15px', borderRadius: '16px 16px 16px 4px', fontSize: 14, lineHeight: 1.7, wordBreak: 'break-word' }}>
-          {(m.task || m.for) && (
-            <div style={{ marginBottom: 8 }}>
-              {m.task && <PsaTag tone="violet"><PsaGlyph name="clock" size={11} />{m.task.title}</PsaTag>}
-              {m.for && <PsaTag tone="teal"><PsaGlyph name="team" size={11} />{L(`Answer to ${m.for.name}`, `תשובה ${psaHe('ל', m.for.name)}`)}</PsaTag>}
-            </div>
-          )}
-          <PsaMarkdown text={msg.content} />
-          <PsaSources sources={m.sources} />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingInlineStart: 4, fontSize: 11, color: 'var(--text-muted)' }}>
-          <span>{fmtTime(msg.createdAt)}</span>
-          <button onClick={copy} style={{ background: 'transparent', padding: 0, color: copied ? 'var(--success)' : 'var(--text-muted)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            {copied ? Icons.check : Icons.copy}{copied ? L('Copied', 'הועתק') : L('Copy', 'העתק')}
-          </button>
-        </div>
-      </div>
+      <ChatLine lead wide pre={false} timeBlock avatar={agent ? <PsaAvatar agent={agent} size={24} /> : null}
+        time={chatTime(msg.createdAt)}
+        actions={[{ ...copy, icon: copied ? iconAt(Icons.check, 13) : copy.icon, title: copied ? L('Copied', 'הועתק') : copy.title }]}>
+        {(m.task || m.for) && (
+          <div style={{ marginBottom: 8 }}>
+            {m.task && <PsaTag tone="violet"><PsaGlyph name="clock" size={11} />{m.task.title}</PsaTag>}
+            {m.for && <PsaTag tone="teal"><PsaGlyph name="team" size={11} />{L(`Answer to ${m.for.name}`, `תשובה ${psaHe('ל', m.for.name)}`)}</PsaTag>}
+          </div>
+        )}
+        <PsaMarkdown text={msg.content} />
+        <PsaSources sources={m.sources} />
+      </ChatLine>
     );
   }
 
@@ -14343,7 +14528,7 @@ npm run migrate            # run it`}</Block>
 
         <div ref={listRef} onScroll={e => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
           style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: stacked ? '12px 14px 8px' : '18px 28px 10px' }}>
-          <div style={{ width: 'min(760px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="cb-thread" style={{ width: 'min(760px, 100%)', margin: '0 auto' }}>
             {messages === null ? (
               <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}><PsaSpinner size={22} /></div>
             ) : list.length === 0 && !outboxShown ? (
@@ -14366,10 +14551,10 @@ npm run migrate            # run it`}</Block>
                 </div>
               </div>
             ) : items.map(it => it.approval
-              ? <PsaApproval key={it.id} msg={it.approval} agentId={agent.id} onDecided={m => { merge([], [m]); if (onChanged) onChanged(); }} />
+              ? <div key={it.id} style={{ marginTop: 12, paddingInlineStart: 34 }}><PsaApproval msg={it.approval} agentId={agent.id} onDecided={m => { merge([], [m]); if (onChanged) onChanged(); }} /></div>
               : it.steps
-                ? <PsaSteps key={it.id} steps={it.steps} onOpenAgent={onOpenAgent} />
-                : <PsaMessage key={it.id} msg={it.msg} onOpenAgent={onOpenAgent} />
+                ? <div key={it.id} style={{ marginTop: 10, paddingInlineStart: 34 }}><PsaSteps steps={it.steps} onOpenAgent={onOpenAgent} /></div>
+                : <PsaMessage key={it.id} msg={it.msg} agent={agent} />
             )}
             {outboxShown && <PsaMessage msg={{ id: 'outbox', role: 'user', content: outbox.content, meta: {} }} />}
             {thinking && messages !== null && (
@@ -15222,8 +15407,1642 @@ npm run migrate            # run it`}</Block>
 
   const EMPTY_FILTERS = {
     q: '', agentId: '', source: '', from: '', to: '',
-    minSeconds: '', maxSeconds: '', minMessages: '',
+    minSeconds: '', maxSeconds: '', minMessages: '', tagId: '',
   };
+
+  /* ═══════════════════ TAGS, ISSUES, DASHBOARDS ═══════════════════
+     What conversations and automation runs turned out to be about (tags: put
+     on by the model from each tag's description, or by people), what
+     somebody has to fix (issues, ISS-0001), and the numbers built on both
+     (dashboards). The rules live on the server: api/_tags.js,
+     api/_issues.js, api/_dashboards.js. */
+
+  const apiTags = (days) => apiJson(`/api/tags${days ? `?days=${days}` : ''}`);
+  const apiCreateTag = (body) => apiJson('/api/tags', { method: 'POST', body: JSON.stringify(body) });
+  const apiUpdateTag = (id, body) => apiJson(`/api/tags/${seg(id)}`, { method: 'PUT', body: JSON.stringify(body) });
+  const apiDeleteTag = (id) => apiJson(`/api/tags/${seg(id)}`, { method: 'DELETE' });
+  const apiTagItem = (id, itemType, itemId, on) =>
+    apiJson(`/api/tags/${seg(id)}`, { method: 'POST', body: JSON.stringify({ action: on ? 'apply' : 'remove', itemType, itemId }) });
+  const apiBackfillTag = (id, days, dryRun) =>
+    apiJson(`/api/tags/${seg(id)}`, { method: 'POST', body: JSON.stringify({ action: 'backfill', days, dryRun }) });
+  const apiIssues = (q = {}) =>
+    apiJson(`/api/issues?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '' && v !== null && v !== undefined))}`);
+  const apiIssue = (id) => apiJson(`/api/issues/${seg(id)}?context=1`);
+  const apiCreateIssue = (body) => apiJson('/api/issues', { method: 'POST', body: JSON.stringify(body) });
+  const apiUpdateIssue = (id, body) => apiJson(`/api/issues/${seg(id)}`, { method: 'PUT', body: JSON.stringify(body) });
+  const apiDeleteIssue = (id) => apiJson(`/api/issues/${seg(id)}`, { method: 'DELETE' });
+  const apiDashboards = () => apiJson('/api/dashboards');
+  const apiDashboardData = (id, range) => apiJson(`/api/dashboards/${seg(id)}?data=1${range ? `&range=${encodeURIComponent(range)}` : ''}`);
+  const apiCreateDashboard = (body) => apiJson('/api/dashboards', { method: 'POST', body: JSON.stringify(body) });
+  const apiUpdateDashboard = (id, body) => apiJson(`/api/dashboards/${seg(id)}`, { method: 'PUT', body: JSON.stringify(body) });
+  const apiDeleteDashboard = (id) => apiJson(`/api/dashboards/${seg(id)}`, { method: 'DELETE' });
+  const apiPreviewWidget = (widget, range) =>
+    apiJson('/api/dashboards/preview', { method: 'POST', body: JSON.stringify({ spec: { range, widgets: [widget] }, range }) });
+
+  /* Colour says state only: a severity, a status. Everything else is ink. */
+  const SEVERITIES = ['high', 'medium', 'low'];
+  const SEVERITY_WORD = { high: () => L('High', 'גבוהה'), medium: () => L('Medium', 'בינונית'), low: () => L('Low', 'נמוכה') };
+  const SEVERITY_COLOR = { high: 'var(--danger)', medium: 'var(--warning)', low: 'var(--text-muted)' };
+  const ISSUE_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
+  const STATUS_WORD = { open: () => L('Open', 'פתוחה'), in_progress: () => L('In progress', 'בטיפול'), resolved: () => L('Resolved', 'נפתרה'), closed: () => L('Closed', 'סגורה') };
+  const STATUS_TONE = { open: 'neutral', in_progress: 'draft', resolved: 'live', closed: 'neutral' };
+  const severityWord = (s) => (SEVERITY_WORD[s] || (() => s))();
+  const statusWord = (s) => (STATUS_WORD[s] || (() => s))();
+
+  function SeverityLabel({ value, size = 12.5 }) {
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: SEVERITY_COLOR[value] || 'var(--text-2)', fontWeight: 600, fontSize: size, whiteSpace: 'nowrap' }}>
+        <span style={{ width: 7, height: 7, borderRadius: 2, background: 'currentColor', flexShrink: 0 }} />{severityWord(value)}
+      </span>
+    );
+  }
+
+  /* Somewhere else on the platform asks for a conversation or an issue to be opened: it is held here until that screen mounts. */
+  const monitorPending = { conversation: null, issue: null };
+  function goToConversation(id) { monitorPending.conversation = id; window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: 'interactions' } })); }
+  function goToIssue(id) { monitorPending.issue = id; window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: 'issues' } })); }
+
+  /* The organization's tags, read once a minute at most and shared by every screen that shows them. */
+  let tagStore = { tags: null, canManage: false, at: 0 };
+  const tagListeners = new Set();
+  function refreshOrgTags() {
+    return apiTags().then((d) => {
+      tagStore = { tags: d.tags || [], canManage: !!d.canManage, at: Date.now() };
+      tagListeners.forEach((f) => f(tagStore));
+      return tagStore;
+    }).catch(() => tagStore);
+  }
+  function useOrgTags() {
+    const [store, setStore] = useState(tagStore);
+    useEffect(() => {
+      tagListeners.add(setStore);
+      if (!tagStore.tags || Date.now() - tagStore.at > 60000) refreshOrgTags();
+      return () => { tagListeners.delete(setStore); };
+    }, []);
+    return { tags: store.tags || [], canManage: store.canManage, loaded: !!store.tags };
+  }
+
+  /** A tag, as a hairline label. */
+  function TagChip({ name, title, onRemove }) {
+    return (
+      <span title={title} style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px', borderRadius: 999, maxWidth: 200,
+        border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-2)', fontSize: 11.5, fontWeight: 600, lineHeight: 1.6,
+      }}>
+        <span dir="auto" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+        {onRemove && (
+          <button type="button" onClick={onRemove} title={L('Take this tag off', 'הסרת התגית')}
+            style={{ background: 'transparent', padding: 0, color: 'var(--text-muted)', display: 'flex', fontSize: 11 }}>✕</button>
+        )}
+      </span>
+    );
+  }
+  function TagChips({ tags, max = 3 }) {
+    const list = tags || [];
+    if (!list.length) return null;
+    return (
+      <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+        {list.slice(0, max).map((t) => <TagChip key={t.id} name={t.name} title={t.reason || undefined} />)}
+        {list.length > max && <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>+{list.length - max}</span>}
+      </span>
+    );
+  }
+
+  /** A dialog in the platform's shape; on a phone a sheet from the bottom. */
+  function MonDialog({ title, subtitle, onClose, children, footer, width = 520 }) {
+    useEffect(() => {
+      const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+      document.addEventListener('keydown', onKey);
+      return () => document.removeEventListener('keydown', onKey);
+    }, [onClose]);
+    return (
+      <div className="m-scrim" onClick={onClose} style={{
+        position: 'fixed', inset: 0, background: 'var(--scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 400, padding: 20,
+      }}>
+        <div className="m-dialog" role="dialog" aria-label={typeof title === 'string' ? title : undefined} onClick={(e) => e.stopPropagation()} style={{
+          width: `min(${width}px, 100%)`, maxHeight: 'calc(100% - 40px)', overflowY: 'auto', background: 'var(--bg-card)',
+          border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', boxShadow: 'var(--shadow-lg)', padding: 22,
+        }}>
+          <div dir="auto" style={{ fontWeight: 800, fontSize: 16, lineHeight: 1.4 }}>{title}</div>
+          {subtitle && <div dir="auto" style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 6, lineHeight: 1.6 }}>{subtitle}</div>}
+          <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>{children}</div>
+          {footer && <div style={{ display: 'flex', gap: 10, marginTop: 22, justifyContent: 'flex-end', flexWrap: 'wrap' }}>{footer}</div>}
+        </div>
+      </div>
+    );
+  }
+  function MonField({ label, hint, children }) {
+    return (
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{label}</span>
+        {children}
+        {hint && <span style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>{hint}</span>}
+      </label>
+    );
+  }
+  const monInput = { width: '100%', height: 38, borderRadius: 'var(--r-sm)', padding: '0 11px', fontSize: 13.5, border: '1px solid var(--border)' };
+  const monArea = { width: '100%', borderRadius: 'var(--r-sm)', padding: '9px 11px', fontSize: 13.5, lineHeight: 1.55, border: '1px solid var(--border)', resize: 'vertical', fontFamily: 'inherit' };
+  function MonError({ children }) {
+    if (!children) return null;
+    return <div style={{ background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.28)', color: 'var(--danger)', padding: '9px 12px', borderRadius: 'var(--r-md)', fontSize: 13 }}>{children}</div>;
+  }
+
+  /** Three buttons, one per severity. */
+  function SeverityPicker({ value, onChange }) {
+    return (
+      <div style={{ display: 'flex', gap: 6 }}>
+        {SEVERITIES.map((s) => {
+          const on = value === s;
+          return (
+            <button key={s} type="button" onClick={() => onChange(s)} style={{
+              flex: 1, height: 36, borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600,
+              background: on ? 'var(--bg-hover)' : 'var(--bg-card)', border: `1px solid ${on ? SEVERITY_COLOR[s] : 'var(--border)'}`,
+              color: on ? SEVERITY_COLOR[s] : 'var(--text-2)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+            }}>
+              <span style={{ width: 7, height: 7, borderRadius: 2, background: SEVERITY_COLOR[s] }} />{severityWord(s)}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  /* Who an issue can be given to: everyone in the organization. Read once. */
+  let peopleStore = null;
+  function useOrgPeople() {
+    const [people, setPeople] = useState(peopleStore);
+    useEffect(() => {
+      if (peopleStore) return;
+      apiIssues({ limit: 1, people: '1' }).then((d) => { peopleStore = d.people || []; setPeople(peopleStore); }).catch(() => setPeople([]));
+    }, []);
+    return people || [];
+  }
+
+  /**
+   * Opening an issue. `about` says where it showed: { conversationId,
+   * messageIndex, quote } for a message, { runId, stepId, quote } for a run
+   * step, or { agentId } / { automationId } for a whole chatbot or automation.
+   */
+  function IssueDialog({ about = {}, onClose, onSaved }) {
+    const people = useOrgPeople();
+    const [title, setTitle] = useState('');
+    const [description, setDescription] = useState('');
+    const [severity, setSeverity] = useState('medium');
+    const [assignee, setAssignee] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    async function save() {
+      if (!title.trim()) { setError(L('Give it a title: what went wrong, in a few words.', 'צריך כותרת: מה השתבש, בכמה מילים.')); return; }
+      setBusy(true); setError('');
+      try {
+        const issue = await apiCreateIssue({
+          title, description, severity, assigneeId: assignee || undefined,
+          conversationId: about.conversationId, messageIndex: about.messageIndex,
+          runId: about.runId, stepId: about.stepId, agentId: about.agentId, automationId: about.automationId,
+        });
+        if (onSaved) onSaved(issue);
+        onClose();
+      } catch (e) {
+        setError(e.message);
+        setBusy(false);
+      }
+    }
+    return (
+      <MonDialog title={L('Open an issue', 'פתיחת בעיה')} onClose={onClose}
+        subtitle={about.quote ? null : L('Something somebody has to fix. It gets a number, and you can follow it in Issues.', 'משהו שמישהו צריך לתקן. היא מקבלת מספר, ואפשר לעקוב אחריה ב-Issues.')}
+        footer={<>
+          <Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn>
+          <Btn variant="primary" icon={iconAt(Icons.flag, 14)} onClick={save} disabled={busy}>{busy ? '…' : L('Open issue', 'פתיחת בעיה')}</Btn>
+        </>}>
+        {about.quote && (
+          <div dir="auto" style={{ borderInlineStart: '2px solid var(--danger)', padding: '6px 12px', background: 'var(--bg-panel)', borderRadius: 6, fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, maxHeight: 140, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
+            {about.quote}
+          </div>
+        )}
+        <MonField label={L('Title', 'כותרת')}>
+          <input autoFocus dir="auto" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160}
+            placeholder={L('e.g. Quoted the wrong price for an installation', 'למשל: נתנה מחיר שגוי להתקנה')} style={monInput} />
+        </MonField>
+        <MonField label={L('Description', 'תיאור')} hint={L('What happened, and what should have happened.', 'מה קרה, ומה היה צריך לקרות.')}>
+          <textarea dir="auto" rows={4} value={description} onChange={(e) => setDescription(e.target.value)} style={monArea} />
+        </MonField>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', gap: 12 }}>
+          <MonField label={L('Severity', 'חומרה')}><SeverityPicker value={severity} onChange={setSeverity} /></MonField>
+          <MonField label={L('Assignee', 'אחראי')}>
+            <select value={assignee} onChange={(e) => setAssignee(e.target.value)} style={monInput}>
+              <option value="">{L('Nobody yet', 'עוד אף אחד')}</option>
+              {people.map((p) => <option key={p.id} value={p.id}>{p.username}</option>)}
+            </select>
+          </MonField>
+        </div>
+        <MonError>{error}</MonError>
+      </MonDialog>
+    );
+  }
+
+  /**
+   * A stored conversation, in the platform's chat look: the customer on the
+   * far side, the chatbot beside its mark, its tools and skills as quiet
+   * lines. A message an issue is open about wears a red outline and its
+   * issue's number underneath; hovering any message offers to open one.
+   */
+  function TranscriptThread({ messages, avatar, issues = [], onFlag, onOpenIssue, highlight }) {
+    const byIndex = new Map();
+    for (const i of issues) {
+      if (i.messageIndex === null || i.messageIndex === undefined) continue;
+      if (!byIndex.has(i.messageIndex)) byIndex.set(i.messageIndex, []);
+      byIndex.get(i.messageIndex).push(i);
+    }
+    const rows = [];
+    let prev = null;
+    (messages || []).forEach((m, i) => {
+      if (!m || (m.role !== 'user' && m.role !== 'assistant')) return;
+      if (m.role === 'assistant' && m.skill) rows.push(<ChatNote key={`s${i}`} icon={Icons.target}>{m.skill}</ChatNote>);
+      if (m.role === 'assistant' && Array.isArray(m.tools)) {
+        m.tools.forEach((t, j) => rows.push(<ChatNote key={`t${i}-${j}`} icon={Icons.tool}><code>{t && t.name}</code></ChatNote>));
+      }
+      const mine = m.role === 'user';
+      const lead = prev !== m.role;
+      prev = m.role;
+      const text = contentText(m.content);
+      const about = byIndex.get(i) || [];
+      const open = about.filter((x) => x.status === 'open' || x.status === 'in_progress');
+      const done = about.filter((x) => x.status === 'resolved' || x.status === 'closed');
+      const actions = [copyAction(text)];
+      if (onFlag) actions.push({ key: 'flag', title: L('Open an issue about this message', 'פתיחת בעיה על ההודעה הזאת'), icon: iconAt(Icons.flag, 13), label: L('Issue', 'בעיה'), onClick: () => onFlag(i, text) });
+      rows.push(
+        <ChatLine key={i} mine={mine} lead={lead} avatar={lead ? avatar : null}
+          time={chatTime(m.at || m.timestamp || m.created_at)} flagged={open.length > 0 || highlight === i}
+          actions={actions}
+          note={open.length > 0 && open.map((x) => (
+            <button key={x.id} type="button" onClick={() => onOpenIssue && onOpenIssue(x)}>
+              <span style={{ fontFamily: MONO }}>{x.key}</span> · {severityWord(x.severity)} · {x.title}
+            </button>
+          ))}
+          under={done.length > 0 && done.map((x) => <span key={x.id}><span style={{ fontFamily: MONO }}>{x.key}</span> · {statusWord(x.status)}</span>)}>
+          {text}
+        </ChatLine>
+      );
+    });
+    return <div className="cb-thread">{rows}</div>;
+  }
+
+  function PanelSection({ title, action, children }) {
+    return (
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, gap: 8 }}>
+          <Eyebrow style={{ flex: 1 }}>{title}</Eyebrow>
+          {action}
+        </div>
+        {children}
+      </div>
+    );
+  }
+  const panelPlus = (onClick, title) => (
+    <button type="button" onClick={onClick} title={title} aria-label={title}
+      style={{ width: 24, height: 24, borderRadius: 7, background: 'transparent', color: 'var(--text-2)', display: 'grid', placeItems: 'center' }}>{iconAt(Icons.plus, 14)}</button>
+  );
+
+  /**
+   * Beside a conversation (or a run): its tags — each with who put it on and
+   * why — the issues about it, the model's one-line summary, and the plain
+   * facts. `itemType` is 'conversation' or 'run'.
+   */
+  function MonitorPanel({ itemType = 'conversation', itemId, tags = [], issues = [], summary, facts = [], onChanged, onNewIssue, stacked }) {
+    const { tags: all, canManage, loaded } = useOrgTags();
+    const [picking, setPicking] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const free = all.filter((t) => !tags.some((x) => x.id === t.id)
+      && (itemType === 'run' ? t.appliesTo !== 'conversations' : t.appliesTo !== 'runs'));
+    async function setTag(tagId, on) {
+      setBusy(true); setError('');
+      try { await apiTagItem(tagId, itemType, itemId, on); setPicking(false); onChanged && onChanged(); }
+      catch (e) { setError(e.message); }
+      setBusy(false);
+    }
+    return (
+      <div style={{
+        background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '16px 16px 4px',
+        width: stacked ? '100%' : 280, flexShrink: 0, alignSelf: 'flex-start',
+      }}>
+        <PanelSection title={L('Tags', 'תגיות')} action={panelPlus(() => setPicking((v) => !v), L('Add a tag', 'הוספת תגית'))}>
+          {picking && (
+            loaded && free.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 8, lineHeight: 1.5 }}>
+                {all.length === 0
+                  ? (canManage ? L('No tags yet. Make them in Tags.', 'עוד אין תגיות. יוצרים אותן ב-Tags.') : L('Your organization has no tags yet.', 'בארגון עוד אין תגיות.'))
+                  : L('Every tag is already on.', 'כל התגיות כבר מסומנות.')}
+              </div>
+            ) : (
+              <select autoFocus disabled={busy} defaultValue="" onChange={(e) => e.target.value && setTag(e.target.value, true)} style={{ ...monInput, height: 34, marginBottom: 8 }}>
+                <option value="">{L('Choose a tag…', 'בחירת תגית…')}</option>
+                {free.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            )
+          )}
+          {tags.length === 0 && !picking && (
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>{L('None yet.', 'עוד אין.')}</div>
+          )}
+          {tags.map((t) => (
+            <div key={t.id} className="mon-tagrow" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '4px 0' }}>
+              <span style={{ width: 6, height: 6, borderRadius: 2, background: 'var(--text)', marginTop: 7, flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span dir="auto" style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
+                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)', marginInlineStart: 'auto', whiteSpace: 'nowrap' }}>{t.source === 'ai' ? 'AI' : L('by hand', 'ידני')}</span>
+                  <button type="button" disabled={busy} onClick={() => setTag(t.id, false)} title={L('Take it off', 'הסרה')}
+                    style={{ background: 'transparent', padding: 0, color: 'var(--text-muted)', fontSize: 11, display: 'flex' }}>✕</button>
+                </div>
+                {t.reason && <div dir="auto" style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45, marginTop: 1 }}>{t.reason}</div>}
+              </div>
+            </div>
+          ))}
+          <MonError>{error}</MonError>
+        </PanelSection>
+
+        <PanelSection title={L('Issues', 'בעיות')} action={onNewIssue && panelPlus(onNewIssue, L('Open an issue', 'פתיחת בעיה'))}>
+          {issues.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('None.', 'אין.')}</div>}
+          {issues.map((i) => (
+            <button key={i.id} type="button" onClick={() => goToIssue(i.id)}
+              style={{ display: 'block', width: '100%', textAlign: 'start', background: 'transparent', padding: '5px 0', color: 'var(--text)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600, color: i.status === 'open' || i.status === 'in_progress' ? SEVERITY_COLOR[i.severity] : 'var(--text-muted)' }}>{i.key}</span>
+                <SeverityLabel value={i.severity} size={11.5} />
+              </div>
+              <div dir="auto" style={{ fontSize: 12.5, color: 'var(--text-2)', marginTop: 2, lineHeight: 1.45 }}>{i.title}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{statusWord(i.status)}{i.assignee ? ` · ${i.assignee.name}` : ''}</div>
+            </button>
+          ))}
+        </PanelSection>
+
+        {itemType === 'conversation' && (
+          <PanelSection title={L('Summary', 'סיכום')}>
+            <div dir="auto" style={{ fontSize: 12.5, color: summary ? 'var(--text-2)' : 'var(--text-muted)', lineHeight: 1.55 }}>
+              {summary || L('Written when the conversation is tagged, half an hour after it goes quiet.', 'נכתב כשהשיחה מתויגת, חצי שעה אחרי שהיא נרגעת.')}
+            </div>
+          </PanelSection>
+        )}
+
+        {facts.length > 0 && (
+          <PanelSection title={L('Details', 'פרטים')}>
+            {facts.filter(Boolean).map(([k, v]) => (
+              <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12.5, padding: '3px 0' }}>
+                <span style={{ color: 'var(--text-muted)' }}>{k}</span>
+                <span dir="auto" style={{ color: 'var(--text-2)', textAlign: 'end', fontVariantNumeric: 'tabular-nums' }}>{v}</span>
+              </div>
+            ))}
+          </PanelSection>
+        )}
+      </div>
+    );
+  }
+
+  /**
+   * One conversation from Interactions: the transcript, and beside it what it
+   * was tagged, the issues about it and its summary. Hovering a message
+   * offers to open an issue about exactly that message.
+   */
+  function ConversationView({ session, onBack, onOpenAgent, onReload, stacked }) {
+    const [issueFor, setIssueFor] = useState(null);
+    const loading = session.messages === null;
+    const msgs = session.messages || [];
+    const issues = Array.isArray(session.issues) ? session.issues : [];
+    const shown = msgs.filter((m) => m.role === 'user' || m.role === 'assistant').length;
+    useCrumb(session.agent_name ? `${session.agent_name} · ${new Date(session.started_at).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : null);
+    const avatar = <AvatarDisplay value={session.agent_avatar} size={22} />;
+    const facts = [
+      [L('Channel', 'ערוץ'), SOURCE_LABELS[session.source] || session.source],
+      [L('Started', 'התחילה'), new Date(session.started_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })],
+      [L('Length', 'משך'), fmtSessionDuration(session.duration_seconds)],
+      [L('Messages', 'הודעות'), loading ? (session.message_count ?? '…') : shown],
+    ];
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
+          <Btn size="sm" icon={Icons.back} onClick={onBack}>{L('Back', 'חזרה')}</Btn>
+          <AvatarDisplay value={session.agent_avatar} size={30} />
+          <div style={{ minWidth: 0 }}>
+            <div dir="auto" style={{ fontWeight: 700, fontSize: 17 }}>{session.agent_name}</div>
+            <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>
+              {SOURCE_LABELS[session.source] || session.source} · {new Date(session.started_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+            </div>
+          </div>
+          {(session.tags || []).length > 0 && <div style={{ marginInlineStart: 6 }}><TagChips tags={session.tags} max={4} /></div>}
+          <div style={{ marginInlineStart: 'auto', display: 'flex', gap: 8 }}>
+            <Btn size="sm" icon={iconAt(Icons.flag, 13)} onClick={() => setIssueFor({ conversationId: session.id })}>{L('Open issue', 'פתיחת בעיה')}</Btn>
+            {onOpenAgent && <Btn size="sm" onClick={() => onOpenAgent(session.agent_id)}>{L('Open AI Chatbot', 'פתיחת ה-AI Chatbot')}</Btn>}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexDirection: stacked ? 'column' : 'row' }}>
+          <div style={{ flex: 1, minWidth: 0, width: '100%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
+            {loading && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading the conversation…', 'טוען את השיחה…')}</div>}
+            {session.loadError && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{session.loadError}</div>}
+            <TranscriptThread messages={msgs} avatar={avatar} issues={issues}
+              onFlag={(i, text) => setIssueFor({ conversationId: session.id, messageIndex: i, quote: text })}
+              onOpenIssue={(x) => goToIssue(x.id)} />
+          </div>
+          <MonitorPanel itemType="conversation" itemId={session.id} tags={session.tags || []} issues={issues}
+            summary={session.summary} facts={facts} onChanged={onReload} stacked={stacked}
+            onNewIssue={() => setIssueFor({ conversationId: session.id })} />
+        </div>
+        {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => onReload && onReload()} />}
+      </div>
+    );
+  }
+
+  /* ─────────────────── ISSUES ─────────────────── */
+
+  function fmtWhen(at) {
+    if (!at) return '';
+    const d = new Date(at);
+    return d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' · ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function openedBy(i) {
+    if (i.createdVia === 'tag') return L(`the tag "${i.tag ? i.tag.name : ''}"`, `התגית "${i.tag ? i.tag.name : ''}"`);
+    const via = i.createdVia === 'mcp' ? L(' through an AI', ' דרך AI') : i.createdVia === 'cli' ? L(' from the CLI', ' מה-CLI') : '';
+    return `${i.createdBy || L('someone', 'מישהו')}${via}`;
+  }
+
+  /**
+   * Issues: what somebody has to fix. Tabs by status with their counts, the
+   * usual filters, and a row per issue; a row opens it.
+   */
+  function IssuesView({ agents, stacked }) {
+    const people = useOrgPeople();
+    const [status, setStatus] = useState('open');
+    const [severity, setSeverity] = useState('');
+    const [agentId, setAgentId] = useState('');
+    const [assignee, setAssignee] = useState('');
+    const [q, setQ] = useState('');
+    const [data, setData] = useState(null);
+    const [error, setError] = useState(null);
+    const [tick, setTick] = useState(0);
+    const [openId, setOpenId] = useState(() => { const id = monitorPending.issue; monitorPending.issue = null; return id; });
+    const [creating, setCreating] = useState(false);
+
+    useEffect(() => {
+      let live = true;
+      const t = setTimeout(() => {
+        apiIssues({ status, severity, agentId, assignee, q, limit: 200 })
+          .then((d) => { if (live) { setData(d); setError(null); } })
+          .catch((e) => { if (live) setError(e.message); });
+      }, q ? 250 : 0);
+      return () => { live = false; clearTimeout(t); };
+    }, [status, severity, agentId, assignee, q, tick]);
+
+    /* Somewhere else asked for an issue while this screen was already open. */
+    useEffect(() => {
+      const on = () => { if (monitorPending.issue) { setOpenId(monitorPending.issue); monitorPending.issue = null; } };
+      window.addEventListener('platform:nav', on);
+      return () => window.removeEventListener('platform:nav', on);
+    }, []);
+
+    if (openId) return <IssueDetail id={openId} people={people} stacked={stacked} onBack={() => { setOpenId(null); setTick((t) => t + 1); }} />;
+
+    const issues = (data && data.issues) || [];
+    const counts = (data && data.counts) || {};
+    const all = ISSUE_STATUSES.reduce((n, s) => n + (counts[s] || 0), 0);
+    const filtered = !!(severity || agentId || assignee || q);
+
+    function exportCsv() {
+      const cell = (v) => {
+        let t = String(v == null ? '' : v);
+        if (typeof v === 'string' && /^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+        return `"${t.replace(/"/g, '""')}"`;
+      };
+      const rows = [['Issue', 'Title', 'Severity', 'Status', 'Assignee', 'AI Chatbot', 'Automation', 'Opened', 'Opened by', 'Description']];
+      issues.forEach((i) => rows.push([i.key, i.title, i.severity, i.status, i.assignee ? i.assignee.name : '', i.agentName || '', i.automationName || '',
+        new Date(i.createdAt).toISOString(), openedBy(i), i.description]));
+      const blob = new Blob(['﻿' + rows.map((r) => r.map(cell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `issues-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    const th = { padding: '13px 14px 11px', textAlign: 'start', whiteSpace: 'nowrap' };
+    const td = { padding: '12px 14px', fontSize: 13, verticalAlign: 'middle' };
+    return (
+      <div>
+        <PageHeader title="Issues"
+          subtitle={L('What somebody has to fix, found in conversations and automation runs. Open one from any message (hover it) or step; a tag can open them by itself.',
+            'מה שמישהו צריך לתקן, ממה שעלה בשיחות ובריצות של אוטומציות. פותחים בעיה מכל הודעה (מעבירים עליה את העכבר) או צעד; תגית יכולה לפתוח בעיות בעצמה.')}
+          actions={<>
+            <Btn icon={Icons.export} onClick={exportCsv} disabled={!issues.length}>{L('Export CSV', 'ייצוא CSV')}</Btn>
+            <Btn variant="primary" icon={iconAt(Icons.flag, 14)} onClick={() => setCreating(true)}>{L('New issue', 'בעיה חדשה')}</Btn>
+          </>} />
+        <PageTabs value={status} onChange={setStatus} items={[
+          { id: 'open', label: statusWord('open'), count: counts.open || 0 },
+          { id: 'in_progress', label: statusWord('in_progress'), count: counts.in_progress || 0 },
+          { id: 'resolved', label: statusWord('resolved'), count: counts.resolved || 0 },
+          { id: 'closed', label: statusWord('closed'), count: counts.closed || 0 },
+          { id: '', label: L('All', 'הכול'), count: all },
+        ]} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+          <SearchField value={q} onChange={setQ} placeholder={L('Search title, description, message or ISS-…', 'חיפוש בכותרת, בתיאור, בהודעה או ב-ISS-…')} style={{ maxWidth: 340 }} />
+          <SelectPill value={severity} onChange={setSeverity} placeholder={L('Any severity', 'כל חומרה')} width={150}
+            options={SEVERITIES.map((s) => ({ value: s, label: severityWord(s) }))} />
+          <SelectPill value={agentId} onChange={setAgentId} placeholder={L('All AI Chatbots', 'כל ה-AI Chatbots')} width={170}
+            options={(agents || []).map((a) => ({ value: a.id, label: a.name }))} />
+          <SelectPill value={assignee} onChange={setAssignee} icon={Icons.user} placeholder={L('Anyone', 'כל אחד')} width={160}
+            options={[{ value: 'me', label: L('Mine', 'שלי') }, { value: 'none', label: L('Nobody', 'אף אחד') }, ...people.map((p) => ({ value: p.id, label: p.username }))]} />
+          <div style={{ marginInlineStart: 'auto' }}><CountLabel n={data ? data.total : 0} nouns={[L('issue', 'בעיה'), L('issues', 'בעיות')]} /></div>
+        </div>
+
+        <MonError>{error}</MonError>
+        {data && issues.length === 0 ? (
+          <div style={{ background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)' }}>
+            <EmptyState icon={Icons.flag}
+              title={filtered ? L('No issue matches these filters', 'אין בעיה שמתאימה לסינון') : status === 'open' ? L('Nothing open', 'אין בעיות פתוחות') : L('No issues here', 'אין כאן בעיות')}
+              subtitle={filtered ? null : L('Hover a message in Interactions and choose Issue, or let a tag open them.', 'מעבירים את העכבר על הודעה ב-Interactions ובוחרים "בעיה", או נותנים לתגית לפתוח אותן.')} />
+          </div>
+        ) : stacked ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {issues.map((i) => (
+              <button key={i.id} onClick={() => setOpenId(i.id)} style={{ textAlign: 'start', padding: '12px 14px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 14, color: 'var(--text)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600 }}>{i.key}</span>
+                  <SeverityLabel value={i.severity} size={11.5} />
+                  <Chip tone={STATUS_TONE[i.status]} style={{ marginInlineStart: 'auto', padding: '1px 9px', fontSize: 11 }}>{statusWord(i.status)}</Chip>
+                </div>
+                <div dir="auto" style={{ fontSize: 14, fontWeight: 600, marginTop: 6 }}>{i.title}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>{i.agentName || i.automationName || ''}{i.assignee ? ` · ${i.assignee.name}` : ''} · {fmtWhen(i.createdAt)}</div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div style={{ background: 'var(--bg-card)', borderRadius: 'var(--r-lg)', border: '1px solid var(--border)', overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 860 }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--border)' }}>
+                  {[L('Issue', 'בעיה'), L('Title', 'כותרת'), L('Severity', 'חומרה'), L('Status', 'סטטוס'), L('Assignee', 'אחראי'), L('About', 'על'), L('Opened', 'נפתחה')].map((h) => (
+                    <th key={h} style={th}><Eyebrow>{h}</Eyebrow></th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {!data && <tr><td colSpan={7} style={{ ...td, color: 'var(--text-muted)', textAlign: 'center', padding: 28 }}>{L('Loading…', 'טוען…')}</td></tr>}
+                {issues.map((i) => (
+                  <tr key={i.id} onClick={() => setOpenId(i.id)} style={{ borderTop: '1px solid var(--border)', cursor: 'pointer' }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-hover)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}>
+                    <td style={{ ...td, fontFamily: MONO, fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>{i.key}</td>
+                    <td style={{ ...td, maxWidth: 380 }}>
+                      <div dir="auto" style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.title}</div>
+                      {i.quote && <div dir="auto" style={{ fontSize: 12, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 2 }}>“{i.quote}”</div>}
+                    </td>
+                    <td style={td}><SeverityLabel value={i.severity} /></td>
+                    <td style={td}><Chip tone={STATUS_TONE[i.status]}>{statusWord(i.status)}</Chip></td>
+                    <td style={{ ...td, color: i.assignee ? 'var(--text-2)' : 'var(--text-muted)' }}>{i.assignee ? i.assignee.name : '—'}</td>
+                    <td style={{ ...td, color: 'var(--text-2)' }}>
+                      {i.agentName || i.automationName ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          {iconAt(i.agentName ? Icons.agents : Icons.automations, 13)}
+                          <span dir="auto">{i.agentName || i.automationName}</span>
+                        </span>
+                      ) : '—'}
+                    </td>
+                    <td style={{ ...td, color: 'var(--text-muted)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }} title={L(`Opened by ${openedBy(i)}`, `נפתחה על ידי ${openedBy(i)}`)}>
+                      {fmtWhen(i.createdAt)}
+                      {i.createdVia === 'tag' && <span style={{ marginInlineStart: 6 }}>{iconAt(Icons.tag, 12)}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {creating && <IssueDialog onClose={() => setCreating(false)} onSaved={(i) => { setTick((t) => t + 1); setOpenId(i.id); }} />}
+      </div>
+    );
+  }
+
+  /** One issue: everything about it editable in place, and the conversation around the message it is about. */
+  function IssueDetail({ id, people, onBack, stacked }) {
+    const [issue, setIssue] = useState(null);
+    const [error, setError] = useState('');
+    const [title, setTitle] = useState('');
+    const [description, setDescription] = useState('');
+    const [confirm, setConfirm] = useState(false);
+    const [busy, setBusy] = useState(false);
+    useCrumb(issue ? issue.key : null);
+
+    useEffect(() => {
+      let live = true;
+      apiIssue(id).then((i) => { if (live) { setIssue(i); setTitle(i.title); setDescription(i.description); } })
+        .catch((e) => { if (live) setError(e.message); });
+      return () => { live = false; };
+    }, [id]);
+
+    async function save(patch) {
+      setError('');
+      try {
+        const i = await apiUpdateIssue(issue.id, patch);
+        setIssue((old) => ({ ...i, conversation: old.conversation, run: old.run }));
+      } catch (e) { setError(e.message); }
+    }
+    async function remove() {
+      setBusy(true);
+      try { await apiDeleteIssue(issue.id); onBack(); }
+      catch (e) { setError(e.message); setBusy(false); setConfirm(false); }
+    }
+
+    if (!issue) {
+      return (
+        <div>
+          <Btn size="sm" icon={Icons.back} onClick={onBack}>{L('Issues', 'בעיות')}</Btn>
+          <div style={{ marginTop: 20 }}>{error ? <MonError>{error}</MonError> : <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</span>}</div>
+        </div>
+      );
+    }
+    const side = (
+      <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: 16, width: stacked ? '100%' : 280, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <MonField label={L('Status', 'סטטוס')}>
+          <select value={issue.status} onChange={(e) => save({ status: e.target.value })} style={monInput}>
+            {ISSUE_STATUSES.map((s) => <option key={s} value={s}>{statusWord(s)}</option>)}
+          </select>
+        </MonField>
+        <MonField label={L('Severity', 'חומרה')}><SeverityPicker value={issue.severity} onChange={(s) => save({ severity: s })} /></MonField>
+        <MonField label={L('Assignee', 'אחראי')}>
+          <select value={issue.assignee ? issue.assignee.id : ''} onChange={(e) => save({ assigneeId: e.target.value })} style={monInput}>
+            <option value="">{L('Nobody', 'אף אחד')}</option>
+            {people.map((p) => <option key={p.id} value={p.id}>{p.username}</option>)}
+          </select>
+        </MonField>
+        <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.7 }}>
+          {issue.agentName && <div>{L('AI Chatbot', 'AI Chatbot')}: <span dir="auto" style={{ color: 'var(--text-2)' }}>{issue.agentName}</span></div>}
+          {issue.automationName && <div>{L('Automation', 'אוטומציה')}: <span dir="auto" style={{ color: 'var(--text-2)' }}>{issue.automationName}</span>{issue.stepId ? <span> · <code>{issue.stepId}</code></span> : null}</div>}
+          <div>{L('Opened by', 'נפתחה על ידי')} <span dir="auto" style={{ color: 'var(--text-2)' }}>{openedBy(issue)}</span></div>
+          <div>{fmtWhen(issue.createdAt)}</div>
+          {issue.resolvedAt && <div>{L('Resolved', 'נפתרה')} {fmtWhen(issue.resolvedAt)}</div>}
+        </div>
+        {issue.conversationId && <Btn icon={Icons.interactions} onClick={() => goToConversation(issue.conversationId)}>{L('Open the conversation', 'פתיחת השיחה')}</Btn>}
+        <Btn danger icon={Icons.trash} onClick={() => setConfirm(true)}>{L('Delete', 'מחיקה')}</Btn>
+      </div>
+    );
+    const conv = issue.conversation;
+    return (
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
+          <Btn size="sm" icon={Icons.back} onClick={onBack}>{L('Issues', 'בעיות')}</Btn>
+          <span style={{ fontFamily: MONO, fontSize: 14, fontWeight: 700 }}>{issue.key}</span>
+          <SeverityLabel value={issue.severity} />
+          <Chip tone={STATUS_TONE[issue.status]}>{statusWord(issue.status)}</Chip>
+        </div>
+        <MonError>{error}</MonError>
+        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexDirection: stacked ? 'column' : 'row' }}>
+          <div style={{ flex: 1, minWidth: 0, width: '100%', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <input dir="auto" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== issue.title && save({ title })}
+              aria-label={L('Title', 'כותרת')}
+              style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em', background: 'transparent', border: '1px solid transparent', borderRadius: 'var(--r-sm)', padding: '4px 6px', marginInlineStart: -7 }}
+              onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--border)'; }} />
+            <textarea dir="auto" rows={Math.max(3, Math.min(12, (description.match(/\n/g) || []).length + 2))} value={description}
+              placeholder={L('What happened, and what should have happened.', 'מה קרה, ומה היה צריך לקרות.')}
+              onChange={(e) => setDescription(e.target.value)} onBlur={() => description !== issue.description && save({ description })}
+              style={{ ...monArea, background: 'var(--bg-card)' }} />
+            {conv && (
+              <div>
+                <Eyebrow style={{ marginBottom: 8 }}>{L('Where it showed', 'איפה זה קרה')}</Eyebrow>
+                <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '18px 16px' }}>
+                  <div className="cb-thread">
+                    {conv.excerpt.map((m, n, all) => (
+                      <ChatLine key={m.index} mine={m.role === 'user'} lead={!all[n - 1] || all[n - 1].role !== m.role}
+                        avatar={(!all[n - 1] || all[n - 1].role !== m.role) ? <AvatarDisplay value={issue.agentAvatar} size={22} /> : null}
+                        flagged={m.index === issue.messageIndex}>
+                        {m.content}
+                      </ChatLine>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+            {!conv && issue.quote && (
+              <div>
+                <Eyebrow style={{ marginBottom: 8 }}>{issue.runId ? L('What the step returned', 'מה הצעד החזיר') : L('The message', 'ההודעה')}</Eyebrow>
+                <pre dir="auto" style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 12.5, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: 12, color: 'var(--text-2)', fontFamily: issue.runId ? MONO : 'inherit' }}>{issue.quote}</pre>
+              </div>
+            )}
+          </div>
+          {side}
+        </div>
+        {confirm && (
+          <ConfirmDialog title={L(`Delete ${issue.key}?`, `למחוק את ${issue.key}?`)}
+            body={L('It is gone for good. Closing it keeps the record.', 'היא תימחק לתמיד. סגירה שומרת את הרשומה.')}
+            busy={busy} onConfirm={remove} onCancel={() => setConfirm(false)} />
+        )}
+      </div>
+    );
+  }
+
+  /* ─────────────────── TAGS ─────────────────── */
+
+  /* Starting points for a first tag; each is only filled into the form. */
+  const TAG_IDEAS = [
+    { name: () => L('Lead', 'ליד'), description: 'The customer showed interest in buying or booking: asked for a price, a quote, availability, or left their details. A general question about opening hours does not count.' },
+    { name: () => L('Unhappy customer', 'לקוח לא מרוצה'), description: 'The customer was angry, frustrated or complained, about the service, a delay or the chatbot itself. Neutral questions and small corrections do not count.' },
+    { name: () => L('Wanted a person', 'ביקש נציג'), description: 'The customer asked to talk to a human, a representative or a manager, in any words.' },
+    { name: () => L('Wrong answer', 'תשובה שגויה'), description: 'The chatbot said something that is wrong or contradicts what the customer or the business said: a wrong price, date, policy or fact. Include it only when the mistake is visible in the conversation.' },
+    { name: () => L('Resolved', 'נפתר'), description: 'What the customer came for was done or answered by the end, and they did not leave with an open question.' },
+  ];
+
+  /** Making or changing a tag. */
+  function TagDialog({ tag, agents, onClose, onSaved }) {
+    const editing = !!tag;
+    const [name, setName] = useState(tag ? tag.name : '');
+    const [kind, setKind] = useState(tag ? tag.kind : 'ai');
+    const [description, setDescription] = useState(tag ? tag.description : '');
+    const [conv, setConv] = useState(tag ? tag.appliesTo !== 'runs' : true);
+    const [runs, setRuns] = useState(tag ? tag.appliesTo !== 'conversations' : false);
+    const [agentIds, setAgentIds] = useState(tag && tag.agentIds ? tag.agentIds : null);
+    const [automationIds, setAutomationIds] = useState(tag && tag.automationIds ? tag.automationIds : null);
+    const [opensIssue, setOpensIssue] = useState(tag ? tag.opensIssue : false);
+    const [issueSeverity, setIssueSeverity] = useState(tag ? tag.issueSeverity : 'medium');
+    const [enabled, setEnabled] = useState(tag ? tag.enabled : true);
+    const [automations, setAutomations] = useState([]);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    useEffect(() => { apiListAutomations().then((d) => setAutomations(Array.isArray(d) ? d : (d && d.automations) || [])).catch(() => {}); }, []);
+
+    async function save() {
+      if (!conv && !runs) { setError(L('Choose what it applies to: conversations, automation runs or both.', 'צריך לבחור על מה התגית חלה: שיחות, ריצות של אוטומציות או שתיהן.')); return; }
+      setBusy(true); setError('');
+      const body = {
+        name, kind, description, enabled, opensIssue, issueSeverity,
+        appliesTo: conv && runs ? 'both' : runs ? 'runs' : 'conversations',
+        agentIds: conv ? agentIds : null, automationIds: runs ? automationIds : null,
+      };
+      try {
+        const saved = editing ? await apiUpdateTag(tag.id, body) : await apiCreateTag(body);
+        refreshOrgTags();
+        onSaved && onSaved(saved);
+        onClose();
+      } catch (e) { setError(e.message); setBusy(false); }
+    }
+
+    const scopePicker = (list, chosen, setChosen, allLabel, someLabel) => (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingInlineStart: 24 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+          <input type="radio" style={{ width: "auto", margin: 0, flex: "none" }} checked={chosen === null} onChange={() => setChosen(null)} />{allLabel}
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+          <input type="radio" style={{ width: "auto", margin: 0, flex: "none" }} checked={chosen !== null} onChange={() => setChosen(chosen || [])} />{someLabel}
+        </label>
+        {chosen !== null && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingInlineStart: 22 }}>
+            {list.map((x) => {
+              const on = chosen.includes(x.id);
+              return (
+                <button key={x.id} type="button" onClick={() => setChosen(on ? chosen.filter((i) => i !== x.id) : [...chosen, x.id])}
+                  style={{ padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 600, border: `1px solid ${on ? 'var(--sel)' : 'var(--border)'}`, background: on ? 'var(--sel)' : 'var(--bg-card)', color: on ? 'var(--sel-ink)' : 'var(--text-2)' }}>
+                  <span dir="auto">{x.name}</span>
+                </button>
+              );
+            })}
+            {list.length === 0 && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('None yet.', 'עוד אין.')}</span>}
+          </div>
+        )}
+      </div>
+    );
+
+    return (
+      <MonDialog width={600} onClose={onClose} title={editing ? L(`Edit "${tag.name}"`, `עריכת "${tag.name}"`) : L('New tag', 'תגית חדשה')}
+        subtitle={!editing && L('A label for conversations and automation runs. An AI tag is put on by the model, from its description, about half an hour after a conversation goes quiet (or once a run finishes) — from now on.',
+          'תווית לשיחות ולריצות של אוטומציות. תגית AI מוצמדת על ידי המודל, לפי התיאור שלה, כחצי שעה אחרי ששיחה נרגעת (או כשריצה מסתיימת) — מעכשיו והלאה.')}
+        footer={<>
+          <Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn>
+          <Btn variant="primary" onClick={save} disabled={busy}>{busy ? '…' : editing ? L('Save', 'שמירה') : L('Create tag', 'יצירת תגית')}</Btn>
+        </>}>
+        {!editing && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {TAG_IDEAS.map((idea) => (
+              <button key={idea.description} type="button" onClick={() => { setName(idea.name()); setDescription(idea.description); setKind('ai'); }}
+                style={{ padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 600, border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text-2)' }}>
+                {idea.name()}
+              </button>
+            ))}
+          </div>
+        )}
+        <MonField label={L('Name', 'שם')}>
+          <input autoFocus dir="auto" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} style={monInput} />
+        </MonField>
+        <MonField label={L('Who puts it on', 'מי מצמיד אותה')}>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {[['ai', L('The model, by the description', 'המודל, לפי התיאור')], ['manual', L('Only people', 'רק אנשים')]].map(([k, label]) => (
+              <button key={k} type="button" onClick={() => setKind(k)} style={{
+                flex: 1, height: 36, borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600,
+                background: kind === k ? 'var(--sel)' : 'var(--bg-card)', color: kind === k ? 'var(--sel-ink)' : 'var(--text-2)', border: `1px solid ${kind === k ? 'var(--sel)' : 'var(--border)'}`,
+              }}>{label}</button>
+            ))}
+          </div>
+        </MonField>
+        <MonField label={kind === 'ai' ? L('Description — the rule the model applies it by', 'תיאור — הכלל שלפיו המודל מצמיד אותה') : L('Description', 'תיאור')}
+          hint={kind === 'ai' && L('Say what counts and what does not. Specific rules tag better than vague ones. Written in any language.', 'כתבו מה נחשב ומה לא. כלל ספציפי מתייג טוב יותר מכלל מעורפל. בכל שפה.')}>
+          <textarea dir="auto" rows={4} value={description} onChange={(e) => setDescription(e.target.value)} style={monArea}
+            placeholder={kind === 'ai' ? L('e.g. The customer asked for a price or a quote. A question about opening hours does not count.', 'למשל: הלקוח ביקש מחיר או הצעת מחיר. שאלה על שעות פתיחה לא נחשבת.') : ''} />
+        </MonField>
+        <MonField label={L('Applies to', 'חלה על')}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+              <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={conv} onChange={(e) => setConv(e.target.checked)} />{L('Conversations', 'שיחות')}
+            </label>
+            {conv && scopePicker((agents || []).map((a) => ({ id: a.id, name: a.name })), agentIds, setAgentIds, L('Of every AI Chatbot', 'של כל ה-AI Chatbots'), L('Of these AI Chatbots', 'של ה-AI Chatbots האלה'))}
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+              <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={runs} onChange={(e) => setRuns(e.target.checked)} />{L('Automation runs', 'ריצות של אוטומציות')}
+            </label>
+            {runs && scopePicker(automations.map((a) => ({ id: a.id, name: a.name })), automationIds, setAutomationIds, L('Of every automation', 'של כל האוטומציות'), L('Of these automations', 'של האוטומציות האלה'))}
+          </div>
+        </MonField>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+            <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={opensIssue} onChange={(e) => setOpensIssue(e.target.checked)} />{L('Open an issue whenever it is put on', 'לפתוח בעיה בכל פעם שהיא מוצמדת')}
+          </label>
+          {opensIssue && <div style={{ flex: '1 1 240px' }}><SeverityPicker value={issueSeverity} onChange={setIssueSeverity} /></div>}
+        </div>
+        {editing && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+            <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{L('On — the model keeps applying it', 'פעילה — המודל ממשיך להצמיד אותה')}
+          </label>
+        )}
+        <MonError>{error}</MonError>
+      </MonDialog>
+    );
+  }
+
+  /** "Apply to past conversations": first what it would read and cost, then, if wanted, it. */
+  function BackfillDialog({ tag, onClose }) {
+    const [days, setDays] = useState(30);
+    const [quote, setQuote] = useState(null);
+    const [done, setDone] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    useEffect(() => {
+      let live = true;
+      setQuote(null); setError('');
+      apiBackfillTag(tag.id, days, true).then((q) => { if (live) setQuote(q); }).catch((e) => { if (live) setError(e.message); });
+      return () => { live = false; };
+    }, [tag.id, days]);
+    async function go() {
+      setBusy(true); setError('');
+      try { setDone(await apiBackfillTag(tag.id, days, false)); } catch (e) { setError(e.message); }
+      setBusy(false);
+    }
+    const n = quote ? quote.conversations + quote.runs : 0;
+    return (
+      <MonDialog title={L(`Apply "${tag.name}" to the past`, `הפעלת "${tag.name}" על העבר`)} onClose={onClose}
+        subtitle={L('The model reads earlier conversations and runs that do not have the tag yet. Each one is a short model call, charged to your organization.',
+          'המודל קורא שיחות וריצות קודמות שעוד אין להן את התגית. כל אחת היא קריאה קצרה למודל, בחיוב הארגון.')}
+        footer={done ? <Btn variant="primary" onClick={onClose}>{L('Done', 'סיום')}</Btn> : <>
+          <Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn>
+          <Btn variant="primary" onClick={go} disabled={busy || !quote || n === 0}>{busy ? '…' : L(`Tag ${n}`, `תיוג ${n}`)}</Btn>
+        </>}>
+        <MonField label={L('How far back', 'כמה אחורה')}>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {[7, 30, 90].map((d) => (
+              <button key={d} type="button" disabled={!!done} onClick={() => setDays(d)} style={{
+                flex: 1, height: 36, borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600,
+                background: days === d ? 'var(--sel)' : 'var(--bg-card)', color: days === d ? 'var(--sel-ink)' : 'var(--text-2)', border: `1px solid ${days === d ? 'var(--sel)' : 'var(--border)'}`,
+              }}>{L(`${d} days`, `${d} ימים`)}</button>
+            ))}
+          </div>
+        </MonField>
+        <div style={{ fontSize: 13.5, color: 'var(--text-2)', lineHeight: 1.7, minHeight: 46 }}>
+          {done ? L(`Started. The ${n} will be tagged over the next few minutes.`, `התחיל. ה-${n} יתויגו בדקות הקרובות.`)
+            : !quote ? L('Counting…', 'סופר…')
+            : n === 0 ? L('Nothing to read: every conversation and run of that time already has it, or there are none.', 'אין מה לקרוא: לכל השיחות והריצות של התקופה כבר יש אותה, או שאין כאלה.')
+            : <>
+              {L(`${quote.conversations} conversation(s) and ${quote.runs} run(s).`, `${quote.conversations} שיחות ו-${quote.runs} ריצות.`)}{' '}
+              {quote.estimateUsd !== null
+                ? L(`About $${quote.estimateUsd}, from what tagging cost this month.`, `בערך $${quote.estimateUsd}, לפי עלות התיוג החודש.`)
+                : L('Each is one short model call.', 'כל אחת היא קריאה קצרה אחת למודל.')}
+            </>}
+        </div>
+        <MonError>{error}</MonError>
+      </MonDialog>
+    );
+  }
+
+  /** Tags: the organization's labels, how often each was put on lately, and making them. */
+  function TagsView({ agents, stacked }) {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState(null);
+    const [tick, setTick] = useState(0);
+    const [editing, setEditing] = useState(null);     // a tag, or 'new'
+    const [backfill, setBackfill] = useState(null);
+    const [removing, setRemoving] = useState(null);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+      let live = true;
+      apiTags(30).then((d) => { if (live) { setData(d); setError(null); } }).catch((e) => { if (live) setError(e.message); });
+      return () => { live = false; };
+    }, [tick]);
+    const reload = () => { setTick((t) => t + 1); refreshOrgTags(); };
+    const tags = (data && data.tags) || [];
+    const canManage = !!(data && data.canManage);
+    const nameOf = (list, id) => ((list || []).find((x) => x.id === id) || {}).name || L('(deleted)', '(נמחק)');
+    const covers = (t) => [
+      t.appliesTo !== 'runs' && (t.agentIds ? t.agentIds.map((id) => nameOf(agents, id)).join(', ') : L('Every AI Chatbot', 'כל ה-AI Chatbots')),
+      t.appliesTo !== 'conversations' && (t.automationIds ? L(`${t.automationIds.length} automation(s)`, `${t.automationIds.length} אוטומציות`) : L('Every automation', 'כל האוטומציות')),
+    ].filter(Boolean).join(' · ');
+    async function remove() {
+      setBusy(true);
+      try { await apiDeleteTag(removing.id); setRemoving(null); reload(); }
+      catch (e) { setError(e.message); setRemoving(null); }
+      setBusy(false);
+    }
+    async function toggle(t) {
+      try { await apiUpdateTag(t.id, { enabled: !t.enabled }); reload(); } catch (e) { setError(e.message); }
+    }
+
+    return (
+      <div>
+        <PageHeader title="Tags"
+          subtitle={L('Labels for conversations and automation runs. The model puts an AI tag on by its description, half an hour after a conversation goes quiet; people can add and take off any tag, and the model never overrides them. Tags filter Interactions and fill Dashboards.',
+            'תוויות לשיחות ולריצות של אוטומציות. המודל מצמיד תגית AI לפי התיאור שלה, חצי שעה אחרי ששיחה נרגעת; אנשים יכולים להוסיף ולהסיר כל תגית, והמודל לא דורס אותם. התגיות מסננות את Interactions וממלאות את הדשבורדים.')}
+          actions={canManage && <Btn variant="primary" icon={iconAt(Icons.tag, 14)} onClick={() => setEditing('new')}>{L('New tag', 'תגית חדשה')}</Btn>} />
+        <MonError>{error}</MonError>
+        {data && tags.length === 0 ? (
+          <div style={{ background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)' }}>
+            <EmptyState icon={Icons.tag} title={L('No tags yet', 'עוד אין תגיות')}
+              subtitle={canManage ? L('Make one — "Lead", "Unhappy customer", "Wrong answer" — and every new conversation is judged against it.', 'צרו אחת — "ליד", "לקוח לא מרוצה", "תשובה שגויה" — וכל שיחה חדשה תיבדק מולה.')
+                : L('Your organization\'s admin makes them.', 'האדמין של הארגון יוצר אותן.')} />
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
+            {tags.map((t) => (
+              <div key={t.id} style={{ background: 'var(--bg-card)', border: `1px ${t.enabled ? 'solid' : 'dashed'} var(--border)`, borderRadius: 'var(--r-lg)', padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={tileStyle(30, 9)}>{iconAt(Icons.tag, 15)}</span>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div dir="auto" style={{ fontWeight: 700, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {t.kind === 'ai' ? L('Put on by the model', 'מוצמדת על ידי המודל') : L('Put on by people', 'מוצמדת על ידי אנשים')}
+                      {!t.enabled && ` · ${L('off', 'כבויה')}`}
+                    </div>
+                  </div>
+                  {t.opensIssue && <span title={L('Opens an issue', 'פותחת בעיה')} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{iconAt(Icons.flag, 13)}<SeverityLabel value={t.issueSeverity} size={11.5} /></span>}
+                </div>
+                {t.description && <div dir="auto" style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.55, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{t.description}</div>}
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }} dir="auto">{covers(t)}</div>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, marginTop: 'auto' }}>
+                  {t.appliesTo !== 'runs' && <span><span style={{ fontSize: 20, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{t.conversations}</span> <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('conversations, 30 days', 'שיחות, 30 יום')}</span></span>}
+                  {t.appliesTo !== 'conversations' && <span><span style={{ fontSize: 20, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{t.runs}</span> <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('runs', 'ריצות')}</span></span>}
+                </div>
+                {canManage && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                    <Btn size="sm" icon={Icons.edit} onClick={() => setEditing(t)}>{L('Edit', 'עריכה')}</Btn>
+                    {t.kind === 'ai' && <Btn size="sm" icon={Icons.clock} onClick={() => setBackfill(t)}>{L('Apply to past', 'הפעלה על העבר')}</Btn>}
+                    <Btn size="sm" onClick={() => toggle(t)}>{t.enabled ? L('Turn off', 'כיבוי') : L('Turn on', 'הפעלה')}</Btn>
+                    <Btn size="sm" danger icon={Icons.trash} onClick={() => setRemoving(t)} style={{ marginInlineStart: 'auto' }} />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {editing && <TagDialog tag={editing === 'new' ? null : editing} agents={agents} onClose={() => setEditing(null)} onSaved={reload} />}
+        {backfill && <BackfillDialog tag={backfill} onClose={() => setBackfill(null)} />}
+        {removing && (
+          <ConfirmDialog title={L(`Delete "${removing.name}"?`, `למחוק את "${removing.name}"?`)}
+            body={L('It comes off every conversation and run. Issues it opened stay.', 'היא תוסר מכל השיחות והריצות. בעיות שהיא פתחה יישארו.')}
+            busy={busy} onConfirm={remove} onCancel={() => setRemoving(null)} />
+        )}
+      </div>
+    );
+  }
+
+  /* ─────────────────── DASHBOARDS ─────────────────── */
+
+  /* What each source can be grouped, filtered and averaged by — the same
+     closed lists as FIELDS in api/_dashboards.js, which refuses anything else. */
+  const DASH = {
+    sources: {
+      conversations: {
+        label: () => L('Conversations', 'שיחות'),
+        group: ['tag', 'chatbot', 'channel', 'day', 'week', 'month'],
+        filter: ['tag', 'chatbot', 'channel', 'messages', 'duration'],
+        avg: ['messages', 'duration'],
+      },
+      runs: {
+        label: () => L('Automation runs', 'ריצות אוטומציה'),
+        group: ['tag', 'automation', 'status', 'trigger', 'day', 'week', 'month'],
+        filter: ['tag', 'automation', 'status', 'trigger', 'duration'],
+        avg: ['duration'],
+      },
+      issues: {
+        label: () => L('Issues', 'בעיות'),
+        group: ['severity', 'status', 'chatbot', 'automation', 'assignee', 'tag', 'day', 'week', 'month'],
+        filter: ['severity', 'status', 'chatbot', 'automation', 'assignee', 'tag'],
+        avg: ['days_open'],
+      },
+    },
+    field: {
+      tag: () => L('Tag', 'תגית'), chatbot: () => L('AI Chatbot', 'AI Chatbot'), channel: () => L('Channel', 'ערוץ'),
+      automation: () => L('Automation', 'אוטומציה'), status: () => L('Status', 'סטטוס'), trigger: () => L('Trigger', 'טריגר'),
+      severity: () => L('Severity', 'חומרה'), assignee: () => L('Assignee', 'אחראי'),
+      day: () => L('Day', 'יום'), week: () => L('Week', 'שבוע'), month: () => L('Month', 'חודש'),
+      messages: () => L('Messages', 'הודעות'), duration: () => L('Length (seconds)', 'משך (שניות)'), days_open: () => L('Days open', 'ימים פתוחה'),
+    },
+    types: [['number', () => L('Number', 'מספר')], ['bar', () => L('Bars', 'עמודות')], ['line', () => L('Line', 'קו')], ['pie', () => L('Pie', 'עוגה')], ['table', () => L('Table', 'טבלה')]],
+    ranges: [['today', () => L('Today', 'היום')], ['7d', () => L('Last 7 days', '7 ימים אחרונים')], ['30d', () => L('Last 30 days', '30 ימים אחרונים')],
+      ['90d', () => L('Last 90 days', '90 ימים אחרונים')], ['month', () => L('This month', 'החודש')], ['365d', () => L('Last year', 'השנה האחרונה')]],
+  };
+  const DATE_GROUPS = ['day', 'week', 'month'];
+  const fieldWord = (f) => (DASH.field[f] ? DASH.field[f]() : f);
+
+  /* A series' colour, in a fixed order; a single series is the brand's amber. */
+  const SERIES = ['#EF9F27', '#0d9488', '#6d5ce0', '#2563eb', '#db2777', '#16a34a', '#64748b', '#b45309'];
+  const fmtNum = (v, unit) => (v === null || v === undefined ? '—'
+    : `${Number(v).toLocaleString([], { maximumFractionDigits: 1 })}${unit === '%' ? '%' : ''}`);
+  const bucketLabel = (b) => (/^\d{4}-\d{2}$/.test(b)
+    ? new Date(`${b}-01T12:00:00`).toLocaleDateString([], { month: 'short', year: '2-digit' })
+    : new Date(`${b}T12:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' }));
+
+  function ChartLegend({ items }) {
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', marginTop: 8 }}>
+        {items.map((it, i) => (
+          <span key={it.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--text-2)' }}>
+            <span style={{ width: 8, height: 8, borderRadius: 2, background: SERIES[i % SERIES.length] }} /><span dir="auto">{it.label}</span>
+          </span>
+        ))}
+      </div>
+    );
+  }
+
+  /** Bars across, one per group, with the value at the end; a split stacks inside each bar. */
+  function BarsChart({ data }) {
+    const groups = data.groups || [];
+    if (!groups.length) return <ChartEmpty />;
+    const parts = [...new Set(groups.flatMap((g) => (g.parts || []).map((p) => p.key)))];
+    const partLabel = new Map(groups.flatMap((g) => (g.parts || []).map((p) => [p.key, p.label])));
+    const max = Math.max(...groups.map((g) => g.value), 0) || 1;
+    return (
+      <div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+          {groups.map((g) => (
+            <div key={g.key} style={{ display: 'grid', gridTemplateColumns: 'minmax(70px, 34%) 1fr auto', alignItems: 'center', gap: 10 }}>
+              <span dir="auto" title={g.label} style={{ fontSize: 12.5, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.label}</span>
+              <div style={{ height: 14, background: 'var(--bg-hover)', borderRadius: 4, overflow: 'hidden', display: 'flex' }}>
+                {g.parts && data.unit !== '%' ? g.parts.map((p) => (
+                  <span key={p.key} title={`${p.label}: ${fmtNum(p.value, data.unit)}`}
+                    style={{ width: `${(p.value / max) * 100}%`, background: SERIES[parts.indexOf(p.key) % SERIES.length] }} />
+                )) : <span style={{ width: `${(g.value / (data.unit === '%' ? 100 : max)) * 100}%`, background: SERIES[0], borderRadius: 4 }} />}
+              </div>
+              <span style={{ fontSize: 12.5, fontWeight: 650, fontVariantNumeric: 'tabular-nums', minWidth: 28, textAlign: 'end' }}>{fmtNum(g.value, data.unit)}</span>
+            </div>
+          ))}
+        </div>
+        {parts.length > 1 && data.unit !== '%' && <ChartLegend items={parts.map((k) => ({ key: k, label: partLabel.get(k) }))} />}
+      </div>
+    );
+  }
+
+  /** Columns over time, for a bar grouped by day, week or month. */
+  function ColumnsChart({ data }) {
+    const groups = data.groups || [];
+    const max = Math.max(...groups.map((g) => g.value), 0) || 1;
+    const every = Math.ceil(groups.length / 6);
+    return (
+      <div>
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 140 }}>
+          {groups.map((g) => (
+            <div key={g.key} title={`${bucketLabel(g.key)}: ${fmtNum(g.value, data.unit)}`} style={{ flex: 1, height: '100%', display: 'flex', alignItems: 'flex-end' }}>
+              <div style={{ width: '100%', height: `${Math.max(g.value ? 2 : 0, (g.value / max) * 100)}%`, background: SERIES[0], borderRadius: '3px 3px 0 0' }} />
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 2, marginTop: 5 }}>
+          {groups.map((g, i) => (
+            <span key={g.key} style={{ flex: 1, fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'visible' }}>
+              {i % every === 0 ? bucketLabel(g.key) : ''}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  /** A line per series over days, weeks or months, with the top value marked. */
+  function LineChart({ data }) {
+    const buckets = data.buckets || [];
+    const series = data.series || [];
+    const W = 600, H = 150, P = 6;
+    const max = Math.max(...series.flatMap((s) => s.values), 0) || 1;
+    const x = (i) => (buckets.length < 2 ? W / 2 : P + (i * (W - 2 * P)) / (buckets.length - 1));
+    const y = (v) => H - P - (v / max) * (H - 2 * P);
+    const every = Math.ceil(buckets.length / 6);
+    return (
+      <div>
+        <div style={{ position: 'relative' }}>
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ width: '100%', height: 150, display: 'block', overflow: 'visible' }}>
+            {[0.25, 0.5, 0.75, 1].map((f) => <line key={f} x1="0" x2={W} y1={y(max * f)} y2={y(max * f)} stroke="var(--border)" strokeWidth="1" vectorEffect="non-scaling-stroke" />)}
+            {series.map((s, si) => (
+              <polyline key={s.key} fill="none" stroke={SERIES[si % SERIES.length]} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"
+                points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')} />
+            ))}
+          </svg>
+          <span style={{ position: 'absolute', top: -2, insetInlineStart: 0, fontSize: 10.5, color: 'var(--text-muted)', background: 'var(--bg-card)', paddingInlineEnd: 4 }}>{fmtNum(max, data.unit)}</span>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5 }}>
+          {buckets.map((b, i) => (i % every === 0 || i === buckets.length - 1) && (
+            <span key={b} style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{bucketLabel(b)}</span>
+          ))}
+        </div>
+        {series.length > 1 && <ChartLegend items={series} />}
+      </div>
+    );
+  }
+
+  /** A ring of shares, with the parts listed beside it. */
+  function PieChart({ data }) {
+    const groups = (data.groups || []).filter((g) => g.value > 0);
+    if (!groups.length) return <ChartEmpty />;
+    const total = groups.reduce((n, g) => n + g.value, 0);
+    let at = 0;
+    const R = 42, C = 2 * Math.PI * R;
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
+        <svg width="120" height="120" viewBox="0 0 120 120" style={{ flexShrink: 0, transform: 'rotate(-90deg)' }}>
+          {groups.map((g, i) => {
+            const len = (g.value / total) * C;
+            const el = <circle key={g.key} cx="60" cy="60" r={R} fill="none" stroke={SERIES[i % SERIES.length]} strokeWidth="18" strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-at} />;
+            at += len;
+            return el;
+          })}
+        </svg>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, minWidth: 140 }}>
+          {groups.map((g, i) => (
+            <div key={g.key} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5 }}>
+              <span style={{ width: 8, height: 8, borderRadius: 2, background: SERIES[i % SERIES.length], flexShrink: 0 }} />
+              <span dir="auto" style={{ flex: 1, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.label}</span>
+              <span style={{ fontWeight: 650, fontVariantNumeric: 'tabular-nums' }}>{fmtNum(g.value, data.unit)}</span>
+              <span style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', minWidth: 34, textAlign: 'end' }}>{Math.round((g.value / total) * 100)}%</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const TABLE_COLUMN = {
+    started: () => L('Started', 'התחילה'), created: () => L('Opened', 'נפתחה'), chatbot: () => L('AI Chatbot', 'AI Chatbot'), channel: () => L('Channel', 'ערוץ'),
+    tags: () => L('Tags', 'תגיות'), messages: () => L('Messages', 'הודעות'), duration: () => L('Length', 'משך'), summary: () => L('Summary', 'סיכום'),
+    automation: () => L('Automation', 'אוטומציה'), status: () => L('Status', 'סטטוס'), trigger: () => L('Trigger', 'טריגר'),
+    key: () => L('Issue', 'בעיה'), title: () => L('Title', 'כותרת'), severity: () => L('Severity', 'חומרה'), assignee: () => L('Assignee', 'אחראי'),
+  };
+  /** The newest rows; a row opens its conversation or issue. */
+  function RowsTable({ data, widget }) {
+    const rows = data.rows || [];
+    if (!rows.length) return <ChartEmpty />;
+    const cols = widget.columns || Object.keys(rows[0]).filter((k) => k !== 'id');
+    const open = (r) => (widget.source === 'issues' ? goToIssue(r.id) : widget.source === 'conversations' ? goToConversation(r.id) : null);
+    const cell = (c, v) => {
+      if (v === null || v === undefined || v === '') return '—';
+      if (c === 'started' || c === 'created') return fmtWhen(v);
+      if (c === 'tags') return <TagChips tags={v.map((n) => ({ id: n, name: n }))} max={2} />;
+      if (c === 'duration') return fmtSessionDuration(v);
+      if (c === 'severity') return <SeverityLabel value={v} />;
+      if (c === 'status' && widget.source === 'issues') return statusWord(v);
+      if (c === 'key') return <span style={{ fontFamily: MONO, fontWeight: 600 }}>{v}</span>;
+      return <span dir="auto">{String(v)}</span>;
+    };
+    return (
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+          <thead><tr>{cols.map((c) => <th key={c} style={{ textAlign: 'start', padding: '0 10px 7px 0', whiteSpace: 'nowrap' }}><Eyebrow>{(TABLE_COLUMN[c] || (() => c))()}</Eyebrow></th>)}</tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} onClick={() => open(r)} style={{ borderTop: '1px solid var(--border)', cursor: widget.source === 'runs' ? 'default' : 'pointer' }}>
+                {cols.map((c) => (
+                  <td key={c} style={{ padding: '8px 10px 8px 0', color: 'var(--text-2)', maxWidth: c === 'summary' || c === 'title' ? 320 : 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cell(c, r[c])}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  function ChartEmpty() {
+    return <div style={{ fontSize: 12.5, color: 'var(--text-muted)', padding: '24px 0', textAlign: 'center' }}>{L('Nothing in this range yet.', 'עוד אין כלום בטווח הזה.')}</div>;
+  }
+
+  /** One widget's numbers, drawn the way its type says. */
+  function WidgetBody({ widget, data }) {
+    if (!data) return <div style={{ height: 60, display: 'grid', placeItems: 'center', color: 'var(--text-muted)', fontSize: 12 }}>…</div>;
+    if (data.error) return <MonError>{data.error}</MonError>;
+    if (widget.type === 'number') {
+      return (
+        <div>
+          <div style={{ fontSize: 34, fontWeight: 750, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums', lineHeight: 1.1 }}>{fmtNum(data.value, data.unit)}</div>
+          {widget.measure !== 'count' && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>{L(`of ${data.of}`, `מתוך ${data.of}`)}</div>}
+        </div>
+      );
+    }
+    if (widget.type === 'line') return <LineChart data={data} />;
+    if (widget.type === 'pie') return <PieChart data={data} />;
+    if (widget.type === 'table') return <RowsTable data={data} widget={widget} />;
+    return DATE_GROUPS.includes(widget.groupBy) && !widget.splitBy ? <ColumnsChart data={data} /> : <BarsChart data={data} />;
+  }
+
+  /** A widget's own words for what it shows, when it has no title. */
+  function widgetCaption(w) {
+    const src = DASH.sources[w.source] ? DASH.sources[w.source].label() : w.source;
+    const what = w.measure === 'percent' ? L(`Share of ${src.toLowerCase()}`, `אחוז מה${src}`) : w.measure === 'avg' ? L(`Average ${fieldWord(w.field).toLowerCase()}`, `ממוצע ${fieldWord(w.field)}`) : src;
+    return w.groupBy ? `${what} ${L('by', 'לפי')} ${fieldWord(w.groupBy).toLowerCase()}` : what;
+  }
+
+  function WidgetCard({ widget, data, editing, onEdit, onRemove, onMove, first, last, stacked }) {
+    return (
+      <div style={{
+        gridColumn: stacked ? 'auto' : `span ${widget.size || 1}`, background: 'var(--bg-card)', border: '1px solid var(--border)',
+        borderRadius: 'var(--r-lg)', padding: 16, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div dir="auto" style={{ fontSize: 13, fontWeight: 650, color: 'var(--text-2)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {widget.title || widgetCaption(widget)}
+          </div>
+          {data && data.capped && <span title={L('Counted over the newest 50,000', 'נספר על 50,000 האחרונים')} style={{ fontSize: 11, color: 'var(--warning)' }}>50k+</span>}
+          {editing && (
+            <span style={{ display: 'inline-flex', gap: 2 }}>
+              {!first && <IconBtn title={L('Move earlier', 'הזזה אחורה')} onClick={() => onMove(-1)}>‹</IconBtn>}
+              {!last && <IconBtn title={L('Move later', 'הזזה קדימה')} onClick={() => onMove(1)}>›</IconBtn>}
+              <IconBtn title={L('Edit', 'עריכה')} onClick={onEdit}>{iconAt(Icons.edit, 13)}</IconBtn>
+              <IconBtn title={L('Remove', 'הסרה')} onClick={onRemove}>{iconAt(Icons.trash, 13)}</IconBtn>
+            </span>
+          )}
+        </div>
+        <WidgetBody widget={widget} data={data} />
+      </div>
+    );
+  }
+
+  /** One filter row: field, is / is not (or more / less than), and a value from what exists. */
+  function FilterRow({ source, filter, options, onChange, onRemove }) {
+    const fields = DASH.sources[source].filter;
+    const numeric = ['messages', 'duration', 'days_open'].includes(filter.field);
+    const choices = options[filter.field] || [];
+    const value = Array.isArray(filter.value) ? filter.value[0] : filter.value;
+    return (
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.8fr 1.3fr auto', gap: 6, alignItems: 'center' }}>
+        <select value={filter.field} onChange={(e) => {
+          const f = e.target.value; const num = ['messages', 'duration', 'days_open'].includes(f);
+          onChange({ field: f, op: num ? 'gt' : 'is', value: num ? 0 : '' });
+        }} style={{ ...monInput, height: 34 }}>
+          {fields.map((f) => <option key={f} value={f}>{fieldWord(f)}</option>)}
+        </select>
+        <select value={filter.op} onChange={(e) => onChange({ ...filter, op: e.target.value })} style={{ ...monInput, height: 34 }}>
+          {numeric ? <><option value="gt">{L('more than', 'יותר מ-')}</option><option value="lt">{L('less than', 'פחות מ-')}</option></>
+            : <><option value="is">{L('is', 'הוא')}</option><option value="is_not">{L('is not', 'אינו')}</option></>}
+        </select>
+        {numeric ? (
+          <input type="number" min="0" value={value ?? ''} onChange={(e) => onChange({ ...filter, value: e.target.value === '' ? '' : Number(e.target.value) })} style={{ ...monInput, height: 34 }} />
+        ) : choices.length ? (
+          <select value={value || ''} onChange={(e) => onChange({ ...filter, value: e.target.value })} style={{ ...monInput, height: 34 }}>
+            <option value="">{L('Choose…', 'בחירה…')}</option>
+            {choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
+        ) : (
+          <input dir="auto" value={value || ''} onChange={(e) => onChange({ ...filter, value: e.target.value })} style={{ ...monInput, height: 34 }} />
+        )}
+        <IconBtn title={L('Remove', 'הסרה')} onClick={onRemove}>✕</IconBtn>
+      </div>
+    );
+  }
+
+  /** The values a filter can pick from, by field. */
+  function useFilterOptions(agents) {
+    const { tags } = useOrgTags();
+    const people = useOrgPeople();
+    const [automations, setAutomations] = useState([]);
+    useEffect(() => { apiListAutomations().then((d) => setAutomations(Array.isArray(d) ? d : (d && d.automations) || [])).catch(() => {}); }, []);
+    return {
+      tag: tags.map((t) => ({ value: t.id, label: t.name })),
+      chatbot: (agents || []).map((a) => ({ value: a.id, label: a.name })),
+      automation: automations.map((a) => ({ value: a.id, label: a.name })),
+      channel: [['widget', 'Widget'], ['whatsapp', 'WhatsApp'], ['app', 'App']].map(([v, l]) => ({ value: v, label: l })),
+      severity: SEVERITIES.map((s) => ({ value: s, label: severityWord(s) })),
+      status: [...ISSUE_STATUSES.map((s) => ({ value: s, label: statusWord(s) })),
+        ...['done', 'failed', 'stopped', 'waiting', 'running'].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))],
+      trigger: ['manual', 'webhook', 'schedule', 'whatsapp', 'email', 'table', 'call'].map((s) => ({ value: s, label: s })),
+      assignee: people.map((p) => ({ value: p.id, label: p.username })),
+    };
+  }
+
+  /** Making or changing one widget, with its numbers drawn live beside the form. */
+  function WidgetDialog({ widget, range, agents, onClose, onSave }) {
+    const [w, setW] = useState(() => widget || { type: 'number', source: 'conversations', measure: 'count', filters: [], size: 1 });
+    const [preview, setPreview] = useState(null);
+    const [error, setError] = useState('');
+    const options = useFilterOptions(agents);
+    const src = DASH.sources[w.source];
+    const groups = w.type === 'line' ? src.group.filter((g) => DATE_GROUPS.includes(g)) : src.group;
+    const set = (patch) => setW((old) => {
+      const next = { ...old, ...patch };
+      const s = DASH.sources[next.source];
+      if (next.type === 'number' || next.type === 'table') { delete next.groupBy; delete next.splitBy; }
+      else if (!next.groupBy || !s.group.includes(next.groupBy) || (next.type === 'line' && !DATE_GROUPS.includes(next.groupBy))) next.groupBy = next.type === 'line' ? 'day' : s.group[0];
+      if (next.splitBy && (!s.group.includes(next.splitBy) || DATE_GROUPS.includes(next.splitBy) || next.splitBy === next.groupBy || !['bar', 'line'].includes(next.type))) delete next.splitBy;
+      if (next.measure === 'avg' && !s.avg.includes(next.field)) next.field = s.avg[0];
+      if (next.measure !== 'avg') delete next.field;
+      if (next.measure !== 'percent') delete next.match;
+      next.filters = (next.filters || []).filter((f) => s.filter.includes(f.field));
+      if (next.match) next.match = next.match.filter((f) => s.filter.includes(f.field));
+      if (patch.type && !patch.size) next.size = next.type === 'number' ? 1 : next.type === 'table' ? 3 : 2;
+      return next;
+    });
+    const complete = (list) => (list || []).filter((f) => f.value !== '' && f.value !== null && f.value !== undefined);
+    const sendable = { ...w, filters: complete(w.filters), ...(w.match ? { match: complete(w.match) } : {}) };
+    const key = JSON.stringify(sendable);
+    useEffect(() => {
+      let live = true;
+      if (sendable.measure === 'percent' && !(sendable.match || []).length) { setPreview({ error: L('Say which part to count: add a filter under "Counted as the part".', 'צריך לומר איזה חלק לספור: מוסיפים סינון תחת "נספר כחלק".') }); return undefined; }
+      const t = setTimeout(() => {
+        apiPreviewWidget(sendable, range).then((d) => { if (live) setPreview(Object.values(d.data || {})[0] || null); })
+          .catch((e) => { if (live) setPreview({ error: e.message }); });
+      }, 350);
+      return () => { live = false; clearTimeout(t); };
+    }, [key, range]);
+
+    const filterList = (field, label) => (
+      <MonField label={label}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {(w[field] || []).map((f, i) => (
+            <FilterRow key={i} source={w.source} filter={f} options={options}
+              onChange={(nf) => set({ [field]: w[field].map((x, j) => (j === i ? nf : x)) })}
+              onRemove={() => set({ [field]: w[field].filter((_, j) => j !== i) })} />
+          ))}
+          <div><Btn size="sm" icon={Icons.plus} onClick={() => set({ [field]: [...(w[field] || []), { field: src.filter[0], op: ['messages', 'duration', 'days_open'].includes(src.filter[0]) ? 'gt' : 'is', value: '' }] })}>{L('Add a filter', 'הוספת סינון')}</Btn></div>
+        </div>
+      </MonField>
+    );
+
+    async function save() {
+      if (sendable.measure === 'percent' && !(sendable.match || []).length) { setError(L('A percent needs the part it counts.', 'אחוז צריך את החלק שהוא סופר.')); return; }
+      onSave(sendable);
+    }
+
+    return (
+      <MonDialog width={980} onClose={onClose} title={widget ? L('Edit widget', 'עריכת ווידג׳ט') : L('Add a widget', 'הוספת ווידג׳ט')}
+        footer={<><Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn><Btn variant="primary" onClick={save}>{widget ? L('Save', 'שמירה') : L('Add', 'הוספה')}</Btn></>}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.1fr) minmax(0, 1fr)', gap: 20 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <MonField label={L('Title', 'כותרת')}>
+              <input dir="auto" value={w.title || ''} placeholder={widgetCaption(w)} onChange={(e) => set({ title: e.target.value })} style={monInput} />
+            </MonField>
+            <MonField label={L('Show as', 'תצוגה')}>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {DASH.types.map(([t, label]) => (
+                  <button key={t} type="button" onClick={() => set({ type: t })} style={{
+                    flex: '1 1 70px', height: 34, borderRadius: 'var(--r-sm)', fontSize: 12.5, fontWeight: 600,
+                    background: w.type === t ? 'var(--sel)' : 'var(--bg-card)', color: w.type === t ? 'var(--sel-ink)' : 'var(--text-2)', border: `1px solid ${w.type === t ? 'var(--sel)' : 'var(--border)'}`,
+                  }}>{label()}</button>
+                ))}
+              </div>
+            </MonField>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <MonField label={L('Of', 'של')}>
+                <select value={w.source} onChange={(e) => set({ source: e.target.value })} style={monInput}>
+                  {Object.entries(DASH.sources).map(([k, v]) => <option key={k} value={k}>{v.label()}</option>)}
+                </select>
+              </MonField>
+              {w.type !== 'table' && (
+                <MonField label={L('Count', 'ספירה')}>
+                  <select value={w.measure} onChange={(e) => set({ measure: e.target.value })} style={monInput}>
+                    <option value="count">{L('How many', 'כמה')}</option>
+                    <option value="percent">{L('Percent of them', 'אחוז מהם')}</option>
+                    <option value="avg">{L('Average', 'ממוצע')}</option>
+                  </select>
+                </MonField>
+              )}
+            </div>
+            {w.measure === 'avg' && (
+              <MonField label={L('Average of', 'ממוצע של')}>
+                <select value={w.field} onChange={(e) => set({ field: e.target.value })} style={monInput}>
+                  {src.avg.map((f) => <option key={f} value={f}>{fieldWord(f)}</option>)}
+                </select>
+              </MonField>
+            )}
+            {w.type !== 'number' && w.type !== 'table' && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <MonField label={L('Grouped by', 'מקובץ לפי')}>
+                  <select value={w.groupBy} onChange={(e) => set({ groupBy: e.target.value })} style={monInput}>
+                    {groups.map((g) => <option key={g} value={g}>{fieldWord(g)}</option>)}
+                  </select>
+                </MonField>
+                {(w.type === 'bar' || w.type === 'line') && (
+                  <MonField label={L('Split by', 'מפוצל לפי')}>
+                    <select value={w.splitBy || ''} onChange={(e) => set({ splitBy: e.target.value || undefined })} style={monInput}>
+                      <option value="">{L('Nothing', 'כלום')}</option>
+                      {src.group.filter((g) => !DATE_GROUPS.includes(g) && g !== w.groupBy).map((g) => <option key={g} value={g}>{fieldWord(g)}</option>)}
+                    </select>
+                  </MonField>
+                )}
+              </div>
+            )}
+            {w.measure === 'percent' && filterList('match', L('Counted as the part', 'נספר כחלק'))}
+            {filterList('filters', L('Only these', 'רק אלה'))}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <MonField label={L('Width', 'רוחב')}>
+                <select value={w.size || 1} onChange={(e) => set({ size: Number(e.target.value) })} style={monInput}>
+                  <option value={1}>{L('A third', 'שליש')}</option><option value={2}>{L('Two thirds', 'שני שלישים')}</option><option value={3}>{L('Full width', 'רוחב מלא')}</option>
+                </select>
+              </MonField>
+              <MonField label={L('Range', 'טווח')}>
+                <select value={w.range || ''} onChange={(e) => set({ range: e.target.value || undefined })} style={monInput}>
+                  <option value="">{L('The dashboard\'s', 'של הדשבורד')}</option>
+                  {DASH.ranges.map(([k, label]) => <option key={k} value={k}>{label()}</option>)}
+                </select>
+              </MonField>
+            </div>
+            <MonError>{error}</MonError>
+          </div>
+          <div>
+            <Eyebrow style={{ marginBottom: 8 }}>{L('Preview', 'תצוגה מקדימה')}</Eyebrow>
+            <WidgetCard widget={{ ...sendable, size: 1 }} data={preview} stacked />
+          </div>
+        </div>
+      </MonDialog>
+    );
+  }
+
+  /** A dashboard's name, description and who sees it. */
+  function DashboardDialog({ board, onClose, onSave, duplicate }) {
+    const [name, setName] = useState(board ? (duplicate ? L(`${board.name} (copy)`, `${board.name} (עותק)`) : board.name) : '');
+    const [description, setDescription] = useState(board ? board.description || '' : '');
+    const [visibility, setVisibility] = useState(board && !duplicate ? board.visibility : 'org');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    async function save() {
+      setBusy(true); setError('');
+      try { await onSave({ name, description, visibility }); onClose(); } catch (e) { setError(e.message); setBusy(false); }
+    }
+    return (
+      <MonDialog onClose={onClose} title={duplicate ? L('Duplicate dashboard', 'שכפול דשבורד') : board ? L('Dashboard settings', 'הגדרות הדשבורד') : L('New dashboard', 'דשבורד חדש')}
+        footer={<><Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn><Btn variant="primary" onClick={save} disabled={busy}>{busy ? '…' : L('Save', 'שמירה')}</Btn></>}>
+        <MonField label={L('Name', 'שם')}><input autoFocus dir="auto" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} style={monInput} /></MonField>
+        <MonField label={L('What it is for', 'למה הוא משמש')}><input dir="auto" value={description} maxLength={400} onChange={(e) => setDescription(e.target.value)} style={monInput} /></MonField>
+        <MonField label={L('Who sees it', 'מי רואה אותו')} hint={L('Everyone sees only the numbers of the chatbots and automations they may see.', 'כל אחד רואה רק את המספרים של הבוטים והאוטומציות שמותר לו לראות.')}>
+          <select value={visibility} onChange={(e) => setVisibility(e.target.value)} style={monInput}>
+            <option value="org">{L('Everyone in the organization', 'כל הארגון')}</option>
+            <option value="private">{L('Only me', 'רק אני')}</option>
+          </select>
+        </MonField>
+        <MonError>{error}</MonError>
+      </MonDialog>
+    );
+  }
+
+  /**
+   * Dashboards: the built-in Overview and the organization's own, each a
+   * grid of widgets over conversations, runs and issues. Edit adds, changes,
+   * moves and removes widgets; Duplicate makes the Overview (or anyone's)
+   * your own to change.
+   */
+  function DashboardsView({ agents, stacked }) {
+    const [list, setList] = useState(null);
+    const [current, setCurrent] = useState('overview');
+    const [board, setBoard] = useState(null);
+    const [range, setRange] = useState('');
+    const [error, setError] = useState('');
+    const [editing, setEditing] = useState(false);
+    const [widgetEdit, setWidgetEdit] = useState(null);   // { index } or { index: -1 } for a new one
+    const [meta, setMeta] = useState(null);               // 'new' | 'edit' | 'duplicate'
+    const [removing, setRemoving] = useState(false);
+    const [tick, setTick] = useState(0);
+
+    useEffect(() => { apiDashboards().then((d) => setList(d.dashboards || [])).catch((e) => setError(e.message)); }, [tick]);
+    useEffect(() => {
+      let live = true;
+      setBoard((b) => (b && b.id === current ? { ...b, computed: null } : null));
+      apiDashboardData(current, range).then((d) => { if (live) { setBoard(d); setError(''); } }).catch((e) => { if (live) setError(e.message); });
+      return () => { live = false; };
+    }, [current, range, tick]);
+
+    async function saveSpec(widgets) {
+      try {
+        const saved = await apiUpdateDashboard(board.id, { spec: { range: board.spec.range, widgets } });
+        setBoard((b) => ({ ...saved, computed: b.computed }));
+        setTick((t) => t + 1);
+      } catch (e) { setError(e.message); }
+    }
+    const widgets = (board && board.spec && board.spec.widgets) || [];
+    const data = (board && board.computed && board.computed.data) || {};
+    const shownRange = range || (board && board.spec && board.spec.range) || '30d';
+
+    const picker = (
+      <div style={{ display: 'flex', flexDirection: stacked ? 'row' : 'column', gap: 2, overflowX: stacked ? 'auto' : 'visible', width: stacked ? '100%' : 220, flexShrink: 0 }}>
+        {(list || []).map((d) => {
+          const on = d.id === current;
+          return (
+            <button key={d.id} type="button" onClick={() => { setCurrent(d.id); setEditing(false); setRange(''); }}
+              style={{
+                textAlign: 'start', padding: '9px 12px', borderRadius: 10, flexShrink: 0, background: on ? 'var(--bg-card)' : 'transparent',
+                border: `1px solid ${on ? 'var(--border)' : 'transparent'}`, color: on ? 'var(--text)' : 'var(--text-2)', fontWeight: on ? 650 : 500, fontSize: 13.5,
+                display: 'flex', alignItems: 'center', gap: 8,
+              }}>
+              <span style={{ display: 'flex', color: on ? 'var(--primary)' : 'var(--text-muted)' }}>{iconAt(Icons.dashboards, 15)}</span>
+              <span dir="auto" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
+              {d.visibility === 'private' && <span title={L('Only you', 'רק את/ה')} style={{ display: 'flex', color: 'var(--text-muted)' }}>{iconAt(Icons.lock, 11)}</span>}
+            </button>
+          );
+        })}
+        <button type="button" onClick={() => setMeta('new')} style={{ textAlign: 'start', padding: '9px 12px', borderRadius: 10, background: 'transparent', color: 'var(--text-muted)', fontSize: 13.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          {iconAt(Icons.plus, 15)}{L('New dashboard', 'דשבורד חדש')}
+        </button>
+      </div>
+    );
+
+    return (
+      <div>
+        <PageHeader title="Dashboards"
+          subtitle={L('Numbers over your conversations, automation runs and issues — by tag, chatbot, channel, status or day. Each person sees only what they may see.',
+            'מספרים על השיחות, הריצות והבעיות — לפי תגית, בוט, ערוץ, סטטוס או יום. כל אחד רואה רק את מה שמותר לו.')} />
+        <MonError>{error}</MonError>
+        <div style={{ display: 'flex', gap: 22, alignItems: 'flex-start', flexDirection: stacked ? 'column' : 'row' }}>
+          {picker}
+          <div style={{ flex: 1, minWidth: 0, width: '100%' }}>
+            {board && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
+                <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+                  <div dir="auto" style={{ fontSize: 19, fontWeight: 700, letterSpacing: '-0.02em' }}>{board.name}</div>
+                  {board.description && <div dir="auto" style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>{board.description}</div>}
+                </div>
+                <SelectPill value={range} onChange={setRange} icon={Icons.calendar} width={175}
+                  placeholder={(DASH.ranges.find(([k]) => k === ((board.spec && board.spec.range) || '30d')) || [null, () => '30d'])[1]()}
+                  options={DASH.ranges.map(([k, label]) => ({ value: k, label: label() }))} />
+                {board.canEdit && !editing && <Btn icon={Icons.edit} onClick={() => setEditing(true)}>{L('Edit', 'עריכה')}</Btn>}
+                {editing && <>
+                  <Btn icon={Icons.plus} onClick={() => setWidgetEdit({ index: -1 })}>{L('Add widget', 'הוספת ווידג׳ט')}</Btn>
+                  <Btn onClick={() => setMeta('edit')}>{L('Settings', 'הגדרות')}</Btn>
+                  <Btn danger icon={Icons.trash} onClick={() => setRemoving(true)} />
+                  <Btn variant="primary" onClick={() => setEditing(false)}>{L('Done', 'סיום')}</Btn>
+                </>}
+                {!editing && <Btn icon={Icons.copy} onClick={() => setMeta('duplicate')}>{L('Duplicate', 'שכפול')}</Btn>}
+              </div>
+            )}
+            {!board && !error && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>}
+            {board && widgets.length === 0 && (
+              <div style={{ background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)' }}>
+                <EmptyState icon={Icons.dashboards} title={L('No widgets yet', 'עוד אין ווידג׳טים')}
+                  subtitle={board.canEdit ? L('Edit, then Add widget: a number, bars, a line, a pie or a table.', 'עריכה ואז "הוספת ווידג׳ט": מספר, עמודות, קו, עוגה או טבלה.') : null} />
+              </div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'repeat(3, minmax(0, 1fr))', gap: 14 }}>
+              {widgets.map((w, i) => (
+                <WidgetCard key={w.id || i} widget={w} data={board && board.computed ? data[w.id] : null} editing={editing} stacked={stacked}
+                  first={i === 0} last={i === widgets.length - 1}
+                  onEdit={() => setWidgetEdit({ index: i })}
+                  onRemove={() => saveSpec(widgets.filter((_, j) => j !== i))}
+                  onMove={(d) => { const next = [...widgets]; const [x] = next.splice(i, 1); next.splice(i + d, 0, x); saveSpec(next); }} />
+              ))}
+            </div>
+            {board && board.computed && (
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 12 }}>
+                {L('From', 'מ-')} {new Date(board.computed.from).toLocaleDateString()} {L('to', 'עד')} {new Date(board.computed.to).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {widgetEdit && (
+          <WidgetDialog widget={widgetEdit.index >= 0 ? widgets[widgetEdit.index] : null} range={shownRange} agents={agents}
+            onClose={() => setWidgetEdit(null)}
+            onSave={(w) => {
+              const next = widgetEdit.index >= 0 ? widgets.map((x, j) => (j === widgetEdit.index ? { ...w, id: x.id } : x)) : [...widgets, { ...w, id: `w${Date.now().toString(36)}` }];
+              setWidgetEdit(null);
+              saveSpec(next);
+            }} />
+        )}
+        {meta && (
+          <DashboardDialog board={meta === 'new' ? null : board} duplicate={meta === 'duplicate'} onClose={() => setMeta(null)}
+            onSave={async (m) => {
+              if (meta === 'edit') {
+                const saved = await apiUpdateDashboard(board.id, m);
+                setBoard((b) => ({ ...saved, computed: b.computed }));
+                setTick((t) => t + 1);
+                return;
+              }
+              const made = await apiCreateDashboard({ ...m, spec: meta === 'duplicate' ? board.spec : { range: '30d', widgets: [] } });
+              setTick((t) => t + 1);
+              setCurrent(made.id);
+              setEditing(meta === 'new');
+            }} />
+        )}
+        {removing && (
+          <ConfirmDialog title={L(`Delete "${board.name}"?`, `למחוק את "${board.name}"?`)}
+            body={L('The dashboard goes for everyone who sees it. The conversations, runs and issues stay.', 'הדשבורד יימחק לכל מי שרואה אותו. השיחות, הריצות והבעיות נשארות.')}
+            onConfirm={async () => {
+              try { await apiDeleteDashboard(board.id); setRemoving(false); setEditing(false); setCurrent('overview'); setTick((t) => t + 1); }
+              catch (e) { setError(e.message); setRemoving(false); }
+            }} onCancel={() => setRemoving(false)} />
+        )}
+      </div>
+    );
+  }
 
   function InteractionsView({ agents, user, onOpenAgent, stacked }) {
     const PAGE_SIZE = 25;
@@ -15246,6 +17065,23 @@ npm run migrate            # run it`}</Block>
         .then(full => { if (mine === openSeq.current && full) setOpenSessionRow({ ...row, ...full }); })
         .catch(err => { if (mine === openSeq.current) setOpenSessionRow({ ...row, messages: [], loadError: err.message }); });
     }, [scopeAll]);
+    /* A conversation another screen asked for (an issue's "Open the conversation"). */
+    useEffect(() => {
+      const take = () => {
+        const id = monitorPending.conversation;
+        if (!id) return;
+        monitorPending.conversation = null;
+        setOpenSession({ id, agent_name: '', started_at: new Date().toISOString(), source: '' });
+      };
+      take();
+      window.addEventListener('platform:nav', take);
+      return () => window.removeEventListener('platform:nav', take);
+    }, [setOpenSession]);
+    const reloadOpen = useCallback(() => {
+      if (!openSession) return;
+      apiGetChatSession(openSession.id, { scopeAll }).then(full => { if (full) setOpenSessionRow(row => (row && row.id === full.id ? { ...row, ...full } : row)); }).catch(() => {});
+    }, [openSession && openSession.id, scopeAll]);
+    const { tags: orgTags } = useOrgTags();
     const [filtersOpen, setFiltersOpen] = useState(false);   // the phone's filter sheet
     const [moreOpen, setMoreOpen] = useState(false);         // the exact filters, on desktop
 
@@ -15271,51 +17107,7 @@ npm run migrate            # run it`}</Block>
 
     /* ---- one conversation ---- */
     if (openSession) {
-      const loadingTranscript = openSession.messages === null;
-      const msgs = (openSession.messages || []).filter(m => m.role === 'user' || m.role === 'assistant');
-      return (
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
-            <button onClick={() => setOpenSession(null)} style={{ background: 'var(--bg-hover)', color: 'var(--text-2)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13, border: '1px solid var(--border)' }}>← Back</button>
-            <div style={{ width: 1, height: 20, background: 'var(--border)' }} />
-            <AvatarDisplay value={openSession.agent_avatar} size={28} />
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 18 }}>{openSession.agent_name}</div>
-              <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>
-                {SOURCE_LABELS[openSession.source] || openSession.source}
-                &nbsp;·&nbsp;{new Date(openSession.started_at).toLocaleString()}
-                &nbsp;·&nbsp;{fmtSessionDuration(openSession.duration_seconds)}
-                &nbsp;·&nbsp;{loadingTranscript ? (openSession.message_count ?? '…') : msgs.length} messages
-              </div>
-            </div>
-            {onOpenAgent && (
-              <button onClick={() => onOpenAgent(openSession.agent_id)}
-                style={{ marginLeft: 'auto', background: 'var(--bg-hover)', color: 'var(--text-2)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13, border: '1px solid var(--border)' }}>
-                Open AI Chatbot
-              </button>
-            )}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%' }}>
-            {loadingTranscript && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading the conversation…', 'טוען את השיחה…')}</div>}
-            {openSession.loadError && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{openSession.loadError}</div>}
-            {msgs.map((m, i) => (
-              <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: m.role === 'user' ? 'flex-end' : 'flex-start' }}>
-                <div style={{
-                  maxWidth: '72%', padding: '10px 14px', fontSize: 14, lineHeight: 1.5,
-                  whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                  borderRadius: m.role === 'user' ? '18px 18px 4px 18px' : '18px 18px 18px 4px',
-                  background: m.role === 'user' ? 'var(--primary)' : 'var(--bg-card)',
-                  color: m.role === 'user' ? '#0a0a0a' : 'var(--text)',
-                  border: m.role === 'assistant' ? '1px solid var(--border)' : 'none',
-                }}>{typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}</div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, padding: '0 4px' }}>
-                  {m.role === 'user' ? 'User' : openSession.agent_name}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      );
+      return <ConversationView session={openSession} onBack={() => setOpenSession(null)} onOpenAgent={onOpenAgent} onReload={reloadOpen} stacked={stacked} />;
     }
 
     /* ---- list ---- */
@@ -15396,7 +17188,9 @@ npm run migrate            # run it`}</Block>
                       <div dir="auto" style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{preview}</div>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>
                         {new Date(sx.started_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })} · {fmtSessionDuration(sx.duration_seconds)} · {sx.message_count} messages
+                        {sx.open_issues > 0 && <span style={{ color: 'var(--danger)', fontWeight: 650 }}> · {sx.open_issues} {L('open issue(s)', 'בעיות פתוחות')}</span>}
                       </div>
+                      {(sx.tags || []).length > 0 && <div style={{ marginTop: 6 }}><TagChips tags={sx.tags} max={3} /></div>}
                     </div>
                   </button>
                 );
@@ -15423,6 +17217,11 @@ npm run migrate            # run it`}</Block>
                 <select value={filters.agentId} onChange={e => set('agentId', e.target.value)} style={selStyle}>
                   <option value="">All AI Chatbots</option>
                   {agentOptions.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+                </select>)}
+              {orgTags.length > 0 && sheetField(L('Tag', 'תגית'),
+                <select value={filters.tagId} onChange={e => set('tagId', e.target.value)} style={selStyle}>
+                  <option value="">{L('Any tag', 'כל תגית')}</option>
+                  {orgTags.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>)}
               {sheetField('Channel',
                 <select value={filters.source} onChange={e => set('source', e.target.value)} style={selStyle}>
@@ -15488,12 +17287,12 @@ npm run migrate            # run it`}</Block>
         if (typeof v === 'string' && /^[=+\-@\t\r]/.test(t)) t = `'${t}`;
         return `"${t.replace(/"/g, '""')}"`;
       };
-      const rows = [['Agent', 'Channel', 'Started', 'Duration', 'Messages', 'Opening message']];
+      const rows = [['Agent', 'Channel', 'Started', 'Duration', 'Messages', 'Opening message', 'Tags', 'Open issues']];
       sessions.forEach(sx => {
         rows.push([
           sx.agent_name || '', SOURCE_LABELS[sx.source] || sx.source,
           new Date(sx.started_at).toISOString(), fmtSessionDuration(sx.duration_seconds),
-          sx.message_count, firstUserText(sx),
+          sx.message_count, firstUserText(sx), (sx.tags || []).map(t => t.name).join('; '), sx.open_issues || 0,
         ]);
       });
       const blob = new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
@@ -15546,6 +17345,10 @@ npm run migrate            # run it`}</Block>
             options={agentOptions.map(o => ({ value: o.id, label: o.name }))} />
           <SelectPill value={filters.source} onChange={v => set('source', v)} icon={Icons.filter} placeholder="All channels" width={168}
             options={sourceOptions.map(sx => ({ value: sx, label: SOURCE_LABELS[sx] || sx }))} />
+          {orgTags.length > 0 && (
+            <SelectPill value={filters.tagId} onChange={v => set('tagId', v)} icon={iconAt(Icons.tag, 15)} placeholder={L('Any tag', 'כל תגית')} width={160}
+              options={orgTags.map(t => ({ value: t.id, label: t.name }))} />
+          )}
           <SelectPill value={datePreset} onChange={v => applyPreset(DATE_PRESETS, v)} icon={Icons.calendar} placeholder="Any date" width={160}
             options={Object.entries(DATE_PRESETS).map(([k, v]) => ({ value: k, label: v.label }))} />
           <SelectPill value={lengthPreset} onChange={v => applyPreset(LENGTH_PRESETS, v)} icon={Icons.clock} placeholder="Any length" width={165}
@@ -15588,15 +17391,16 @@ npm run migrate            # run it`}</Block>
                     {colHead('duration', 'Duration')}
                     {colHead('messages', 'Messages')}
                     <th style={{ ...th, paddingTop: 15 }}><Eyebrow>Opening message</Eyebrow></th>
+                    <th style={{ ...th, paddingTop: 15 }}><Eyebrow>{L('Tags', 'תגיות')}</Eyebrow></th>
                     <th style={{ ...th, paddingTop: 15, width: 34 }} />
                   </tr>
                 </thead>
                 <tbody>
                   {loading && (
-                    <tr><td colSpan={scopeAll ? 8 : 7} style={{ ...td, color: 'var(--text-muted)', padding: 28, textAlign: 'center' }}>Loading…</td></tr>
+                    <tr><td colSpan={scopeAll ? 9 : 8} style={{ ...td, color: 'var(--text-muted)', padding: 28, textAlign: 'center' }}>Loading…</td></tr>
                   )}
                   {!loading && sessions.length === 0 && (
-                    <tr><td colSpan={scopeAll ? 8 : 7} style={{ ...td, color: 'var(--text-muted)', padding: 40, textAlign: 'center' }}>
+                    <tr><td colSpan={scopeAll ? 9 : 8} style={{ ...td, color: 'var(--text-muted)', padding: 40, textAlign: 'center' }}>
                       {activeFilters ? 'No conversations match these filters.' : 'No conversations yet.'}
                     </td></tr>
                   )}
@@ -15629,7 +17433,11 @@ npm run migrate            # run it`}</Block>
                         <td style={{ ...td, maxWidth: 320 }}>
                           <div dir="auto" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-2)' }}>{preview}</div>
                         </td>
-                        <td style={{ ...td, color: 'var(--text-muted)', textAlign: 'end' }}>›</td>
+                        <td style={{ ...td, maxWidth: 260 }}><TagChips tags={sx.tags} max={2} /></td>
+                        <td style={{ ...td, color: sx.open_issues ? 'var(--danger)' : 'var(--text-muted)', textAlign: 'end', whiteSpace: 'nowrap' }}>
+                          {sx.open_issues > 0 && <span title={L(`${sx.open_issues} open issue(s)`, `${sx.open_issues} בעיות פתוחות`)} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginInlineEnd: 8, fontSize: 12, fontWeight: 650 }}>{iconAt(Icons.flag, 13)}{sx.open_issues}</span>}
+                          <span style={{ color: 'var(--text-muted)' }}>›</span>
+                        </td>
                       </tr>
                     );
                   })}
@@ -16678,49 +18486,42 @@ npm run migrate            # run it`}</Block>
           </div>
         )}
 
-        <div ref={listRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 2px' }}>
-          <div dir={dir} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '14px 16px', fontSize: 13, lineHeight: 1.75, whiteSpace: 'pre-wrap', color: 'var(--text-2)' }}>
-            {opening}
-          </div>
+        <div ref={listRef} className="cb-thread" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 14px', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)' }}>
+          <ChatLine wide avatar={assistantAvatar()} dir={dir}>{opening}</ChatLine>
 
-          {messages.map(msg => {
+          {messages.map((msg, i) => {
+            const prev = messages[i - 1];
+            const lead = !prev || prev.role !== msg.role || msg.role === 'tool';
             if (msg.role === 'user') {
-              return (
-                <div key={msg.id} dir="auto" style={{ alignSelf: 'flex-end', maxWidth: '85%', background: 'var(--primary)', color: '#0a0a0a', padding: '9px 13px', borderRadius: '16px 16px 4px 16px', fontSize: 14, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                  {contentText(msg.content)}
-                </div>
-              );
+              return <ChatLine key={msg.id} mine lead={lead}>{contentText(msg.content)}</ChatLine>;
             }
             if (msg.role === 'tool') {
               const args = Object.entries(msg.input || {})
                 .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
                 .join(', ');
               return (
-                <div key={msg.id} dir="ltr" style={{ alignSelf: 'stretch', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: '8px 12px', fontSize: 12, fontFamily: "'JetBrains Mono','Fira Code',monospace", color: 'var(--text-muted)' }}>
-                  <div style={{ color: 'var(--teal)' }}>{inlineIcon(Icons.tool, 11)}{msg.name}({args.length > 160 ? args.slice(0, 160) + '…' : args})</div>
-                  {msg.result !== undefined && (
-                    <div style={{ marginTop: 4, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 160, overflowY: 'auto' }}>
-                      {msg.result.length > 1200 ? msg.result.slice(0, 1200) + '…' : msg.result}
-                    </div>
-                  )}
-                </div>
+                <details key={msg.id} className="cb-sys" style={{ display: 'block', alignSelf: 'center', maxWidth: '92%' }}>
+                  <summary dir="ltr" style={{ cursor: 'pointer', listStyle: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    {iconAt(Icons.tool, 12)}<code>{msg.name}</code>
+                  </summary>
+                  <div dir="ltr" style={{ marginTop: 6, textAlign: 'start', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 180, overflowY: 'auto', fontFamily: "'JetBrains Mono','Fira Code',monospace", fontSize: 11.5, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', padding: '7px 10px' }}>
+                    {msg.name}({args.length > 160 ? args.slice(0, 160) + '…' : args})
+                    {msg.result !== undefined && `\n→ ${msg.result.length > 1200 ? msg.result.slice(0, 1200) + '…' : msg.result}`}
+                  </div>
+                </details>
               );
             }
             if (msg.role === 'error') {
-              return (
-                <div key={msg.id} style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--danger)', padding: '9px 13px', borderRadius: 'var(--r-md)', fontSize: 13, wordBreak: 'break-word' }}>
-                  {contentText(msg.content)}
-                </div>
-              );
+              return <ChatLine key={msg.id} error lead avatar={assistantAvatar()}>{contentText(msg.content)}</ChatLine>;
             }
             return (
-              <div key={msg.id} dir="auto" style={{ alignSelf: 'stretch', background: 'var(--bg-card)', border: '1px solid var(--border)', padding: '11px 14px', borderRadius: '16px 16px 16px 4px', fontSize: 14, lineHeight: 1.7, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+              <ChatLine key={msg.id} wide lead={lead} avatar={lead ? assistantAvatar() : null} actions={[copyAction(contentText(msg.content))]}>
                 {contentText(msg.content)}
-              </div>
+              </ChatLine>
             );
           })}
 
-          {pending && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Working…', 'עובד…')}</div>}
+          {pending && <ChatTyping avatar={assistantAvatar()} />}
         </div>
 
         <div style={{ display: 'flex', gap: 8, marginTop: 12, flexShrink: 0 }}>
@@ -17308,74 +19109,47 @@ npm run migrate            # run it`}</Block>
           flex: 1, minHeight: 0, overflowY: 'auto',
           padding: stacked ? '4px 16px 8px' : '6px 30px 10px',
         }}>
-          <div style={{ width: 'min(720px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="cb-thread" style={{ width: 'min(720px, 100%)', margin: '0 auto' }}>
             {messages.map((msg, i) => {
+              const prev = messages[i - 1];
+              const lead = !prev || prev.role !== msg.role || msg.role === 'tool';
               if (msg.role === 'user') {
-                return (
-                  <div key={msg.id} dir="auto" style={{
-                    alignSelf: 'flex-end', maxWidth: '85%', background: 'var(--primary)', color: '#0a0a0a',
-                    padding: '10px 14px', borderRadius: '16px 16px 4px 16px', fontSize: 14,
-                    lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                  }}>{contentText(msg.content)}</div>
-                );
+                return <ChatLine key={msg.id} mine lead={lead}>{contentText(msg.content)}</ChatLine>;
               }
               if (msg.role === 'tool') {
                 const args = Object.entries(msg.input || {})
                   .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
                   .join(', ');
                 return (
-                  <div key={msg.id} dir="ltr" style={{
-                    alignSelf: 'stretch', background: 'var(--bg-panel)', border: '1px solid var(--border)',
-                    borderRadius: 'var(--r-md)', padding: '8px 12px', fontSize: 12,
-                    fontFamily: MONO, color: 'var(--text-muted)',
-                  }}>
-                    <div style={{ color: 'var(--teal)' }}>{inlineIcon(Icons.tool, 11)}{msg.name}({args.length > 120 ? args.slice(0, 120) + '…' : args})</div>
-                  </div>
+                  <ChatNote key={msg.id} icon={Icons.tool}>
+                    <code title={args}>{msg.name}</code>
+                  </ChatNote>
                 );
               }
               if (msg.role === 'error') {
-                return (
-                  <div key={msg.id} dir="auto" style={{
-                    background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)',
-                    color: 'var(--danger)', padding: '9px 13px', borderRadius: 'var(--r-md)',
-                    fontSize: 13, wordBreak: 'break-word',
-                  }}>{contentText(msg.content)}</div>
-                );
+                return <ChatLine key={msg.id} error lead avatar={assistantAvatar()}>{contentText(msg.content)}</ChatLine>;
               }
               /* Only the last answer's options are still worth tapping. */
               const { body, options } = splitOptions(msg.content);
               const live = i === messages.length - 1 && !pending;
               return (
-                <div key={msg.id} dir="auto" style={{
-                  alignSelf: 'stretch', background: 'var(--bg-card)', border: '1px solid var(--border)',
-                  padding: '12px 15px', borderRadius: '16px 16px 16px 4px', fontSize: 14,
-                  lineHeight: 1.75, wordBreak: 'break-word',
-                }}>
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{body}</div>
-                  {live && options.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, marginTop: 10 }}>
-                      {options.map(opt => (
-                        <button key={opt} onClick={() => send(opt)}
-                          style={{
-                            background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 999,
-                            padding: '6px 13px', fontSize: 12, fontWeight: 600, color: 'var(--text-2)',
-                          }}
-                          onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)'; e.currentTarget.style.color = 'var(--text)'; }}
-                          onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text-2)'; }}
-                        >{opt}</button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <ChatLine key={msg.id} wide lead={lead} avatar={lead ? assistantAvatar() : null} actions={[copyAction(body)]}
+                  under={live && options.length > 0 && options.map(opt => (
+                    <button key={opt} onClick={() => send(opt)}
+                      style={{
+                        background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 999,
+                        padding: '6px 13px', fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)', marginTop: 4,
+                      }}
+                      onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)'; e.currentTarget.style.color = 'var(--text)'; }}
+                      onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.color = 'var(--text-2)'; }}
+                    >{opt}</button>
+                  ))}>
+                  {body}
+                </ChatLine>
               );
             })}
 
-            {pending && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '2px 2px 6px' }}>
-                <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{copy.thinking}</span>
-              </div>
-            )}
+            {pending && <ChatTyping avatar={assistantAvatar()} />}
 
             {/* On a phone the card rides along with the conversation. */}
             {stacked && (built || firstRun) && (
@@ -17664,32 +19438,28 @@ npm run migrate            # run it`}</Block>
             )}
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%' }}>
+          <div className="cb-thread" style={{ width: '100%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
             {msgs.map((m, i) => {
               if (m.role === 'tool') {
                 const args = Object.entries(m.input || {}).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : String(v)}`).join(', ');
                 return (
-                  <div key={i} dir="ltr" style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: '8px 12px', fontSize: 12, fontFamily: "'JetBrains Mono','Fira Code',monospace", color: 'var(--text-muted)' }}>
-                    <div style={{ color: 'var(--teal)' }}>{inlineIcon(Icons.tool, 11)}{m.name}({args.length > 200 ? args.slice(0, 200) + '…' : args})</div>
-                    {m.result && <div style={{ marginTop: 4, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 200, overflowY: 'auto' }}>{m.result}</div>}
-                  </div>
+                  <details key={i} className="cb-sys" style={{ display: 'block', alignSelf: 'center', maxWidth: '92%' }}>
+                    <summary dir="ltr" style={{ cursor: 'pointer', listStyle: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>{iconAt(Icons.tool, 12)}<code>{m.name}</code></summary>
+                    <div dir="ltr" style={{ marginTop: 6, textAlign: 'start', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 200, overflowY: 'auto', fontFamily: "'JetBrains Mono','Fira Code',monospace", fontSize: 11.5, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', padding: '7px 10px' }}>
+                      {m.name}({args.length > 200 ? args.slice(0, 200) + '…' : args}){m.result ? `\n→ ${m.result}` : ''}
+                    </div>
+                  </details>
                 );
               }
               const isUser = m.role === 'user';
+              const prev = msgs[i - 1];
+              const lead = !prev || prev.role !== m.role || prev.role === 'tool';
               return (
-                <div key={i} dir="auto" style={{
-                  alignSelf: isUser ? 'flex-end' : 'stretch', maxWidth: isUser ? '85%' : '100%',
-                  background: isUser ? 'var(--primary)' : 'var(--bg-card)',
-                  color: isUser ? '#0a0a0a' : 'var(--text)',
-                  border: isUser ? 'none' : '1px solid var(--border)',
-                  padding: '10px 13px', borderRadius: isUser ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
-                  fontSize: 14, lineHeight: 1.7, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                }}>
+                <ChatLine key={i} mine={isUser} wide={!isUser} lead={lead} avatar={lead ? assistantAvatar() : null}
+                  actions={isUser ? undefined : [copyAction(contentText(m.content))]}
+                  under={m.applied && m.applied.length > 0 && <span style={{ color: 'var(--success)' }}>✓ {L('written to the editor', 'נכתב לעורך')} ({m.applied.join(' + ')})</span>}>
                   {contentText(m.content)}
-                  {m.applied && m.applied.length > 0 && (
-                    <div style={{ fontSize: 11, color: 'var(--success)', marginTop: 6 }}>✓ {L('written to the editor', 'נכתב לעורך')} ({m.applied.join(' + ')})</div>
-                  )}
-                </div>
+                </ChatLine>
               );
             })}
           </div>
@@ -17987,19 +19757,24 @@ npm run migrate            # run it`}</Block>
       tables:       { label: 'Tables',                          icon: Icons.rows },
       connections:  { label: 'Connections',                     icon: Icons.connections },
       interactions: { label: 'Interactions',                    icon: Icons.interactions },
+      dashboards:   { label: 'Dashboards',                      icon: Icons.dashboards },
+      issues:       { label: 'Issues',                          icon: Icons.flag },
+      tags:         { label: 'Tags',                            icon: Icons.tag },
       team:         { label: 'Team',                            icon: Icons.users },
       admin:        { label: 'Admin',                           icon: Icons.admin },
       docs:         { label: 'Documentation',                   icon: Icons.docs },
       settings:     { label: 'Settings',                        icon: Icons.settings },
     };
-    /* Home and your own AI team on top, then three short groups: what you
-       build, where it meets people (channels, and the conversations they
-       bring), and who runs the organization. Settings and the docs are
-       reached for least, so they sit at the foot. */
+    /* Home and your own AI team on top, then four short groups: what you
+       build, where it meets people, what came of it (the conversations,
+       their numbers, what has to be fixed and the tags that sort them), and
+       who runs the organization. Settings and the docs are reached for
+       least, so they sit at the foot. */
     const groups = [
       { id: 'top', items: ['home', 'psa'] },
       { id: 'build', label: L('Build', 'בנייה'), items: ['agents', 'automations', 'apps', 'tables'] },
-      { id: 'channels', label: L('Channels', 'ערוצים'), items: [...(orgAdmin ? ['jarvis'] : []), 'connections', 'interactions'] },
+      { id: 'channels', label: L('Channels', 'ערוצים'), items: [...(orgAdmin ? ['jarvis'] : []), 'connections'] },
+      { id: 'monitor', label: L('Monitor', 'בקרה'), items: ['interactions', 'dashboards', 'issues', 'tags'] },
       { id: 'org', label: L('Organization', 'ארגון'), items: [...(orgAdmin ? ['team'] : []), ...(platformAdmin ? ['admin'] : [])] },
     ].filter(g => g.items.length);
     const en = (language || uiLang()) !== 'he';
@@ -18472,21 +20247,8 @@ npm run migrate            # run it`}</Block>
               </div>
             </div>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%' }}>
-            {msgs.filter(m => m.role === 'user' || m.role === 'assistant').map((m, i) => (
-              <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: m.role === 'user' ? 'flex-end' : 'flex-start' }}>
-                <div style={{
-                  maxWidth: '80%', padding: '10px 14px', fontSize: 14, lineHeight: 1.5,
-                  whiteSpace: 'pre-wrap', wordBreak: 'break-word', borderRadius: m.role === 'user' ? '18px 18px 4px 18px' : '18px 18px 18px 4px',
-                  background: m.role === 'user' ? 'var(--primary)' : 'var(--bg-card)',
-                  color: m.role === 'user' ? '#fff' : 'var(--text)',
-                  border: m.role === 'assistant' ? '1px solid var(--border)' : 'none',
-                }}>{contentText(m.content)}</div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, padding: '0 4px' }}>
-                  {m.role === 'user' ? 'User' : openSession.agent_name}
-                </div>
-              </div>
-            ))}
+          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
+            <TranscriptThread messages={msgs} avatar={<AvatarDisplay value={openSession.agent_avatar} size={22} />} />
           </div>
         </div>
       );
@@ -23864,6 +25626,9 @@ npm run migrate            # run it`}</Block>
         <Row icon={Icons.apps} label="Apps" mark={marks.apps} hint={L('Your own interfaces, hosted here', 'ממשקים משלך, מתארחים כאן')} onClick={() => onOpen('apps')} />
         <Row icon={Icons.rows} label="Tables" mark={marks.tables} hint={L('Shared rows your AI Chatbots read and write', 'שורות משותפות שה-AI Chatbots קוראים וכותבים')} onClick={() => onOpen('tables')} />
         {isOrgAdminNow() && <Row icon={Icons.jarvis} label="WhatsApp agent" hint={L('WhatsApp numbers and private assistants', 'מספרי וואטסאפ ועוזרים אישיים')} onClick={() => onOpen('jarvis')} />}
+        <Row icon={Icons.dashboards} label="Dashboards" mark={marks.dashboards} hint={L('Numbers over conversations, runs and issues', 'מספרים על שיחות, ריצות ובעיות')} onClick={() => onOpen('dashboards')} />
+        <Row icon={Icons.flag} label="Issues" mark={marks.issues} hint={L('What somebody has to fix', 'מה שמישהו צריך לתקן')} onClick={() => onOpen('issues')} />
+        <Row icon={Icons.tag} label="Tags" mark={marks.tags} hint={L('Labels the model puts on conversations', 'תוויות שהמודל מצמיד לשיחות')} onClick={() => onOpen('tags')} />
         <Row icon={Icons.connections} label="Connections" mark={marks.connections} hint={L('Mailboxes and WhatsApp numbers your automations use', 'תיבות מייל ומספרי וואטסאפ שהאוטומציות משתמשות בהם')} onClick={() => onOpen('connections')} />
         {isOrgAdminNow() && <Row icon={Icons.users} label="Team" mark={marks.team} hint={L('People, what each may do, and usage and limits', 'אנשים, מה כל אחד רשאי, ושימוש ומגבלות')} onClick={() => onOpen('team')} />}
         {user.isAdmin && <Row icon={Icons.admin} label="Admin" hint={L('Organizations, users, usage and the platform setup', 'ארגונים, משתמשים, שימוש והגדרות הפלטפורמה')} onClick={() => onOpen('admin')} />}
@@ -24337,6 +26102,18 @@ npm run migrate            # run it`}</Block>
           </div>
         </div>
       );
+    } else if (nav === 'dashboards' || nav === 'issues' || nav === 'tags') {
+      const title = { dashboards: 'Dashboards', issues: 'Issues', tags: 'Tags' }[nav];
+      screen = (
+        <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+          <MobileTopBar title={page ? page.title : title} onBack={page ? page.onBack : () => go('home')} />
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
+            {nav === 'dashboards' ? <DashboardsView agents={state.agents} stacked />
+              : nav === 'issues' ? <IssuesView agents={state.agents} stacked />
+              : <TagsView agents={state.agents} stacked />}
+          </div>
+        </div>
+      );
     } else if (nav === 'connections') {
       screen = (
         <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -24508,6 +26285,13 @@ npm run migrate            # run it`}</Block>
     const [editorTab, setEditorTab] = useState(null);
     const [settings, setSettings] = useState(null);
     const isMobile = useIsMobile();
+
+    /* Another screen asks to go somewhere: an issue to its conversation, a conversation or a dashboard row to an issue. */
+    useEffect(() => {
+      const go = (e) => { const to = e.detail && e.detail.nav; if (to) { setNav(to); setAdminSelectedUser(null); } };
+      window.addEventListener('platform:nav', go);
+      return () => window.removeEventListener('platform:nav', go);
+    }, []);
 
     /* The home screen is one conversation; the sidebar lists the ones before
        it. Both handoffs — reopen this one, start a fresh one — travel as a
@@ -25056,6 +26840,9 @@ npm run migrate            # run it`}</Block>
       connections: ['Workspace', 'Connections'],
       assistant: ['Workspace', 'Assistant'],
       interactions: ['Workspace', 'Interactions'],
+      dashboards: ['Workspace', 'Dashboards'],
+      issues: ['Workspace', 'Issues'],
+      tags: ['Workspace', 'Tags'],
       docs: ['Workspace', 'Documentation'],
       settings: ['Workspace', 'Settings'],
       jarvis: ['Workspace', 'WhatsApp agent'],
@@ -25142,6 +26929,12 @@ npm run migrate            # run it`}</Block>
               user={user}
               onOpenAgent={openAgent}
             />
+          ) : nav === 'dashboards' ? (
+            <DashboardsView agents={state.agents} />
+          ) : nav === 'issues' ? (
+            <IssuesView agents={state.agents} />
+          ) : nav === 'tags' ? (
+            <TagsView agents={state.agents} />
           ) : nav === 'tables' ? (
             <TablesView agents={state.agents} onChanged={hydrate} />
           ) : nav === 'apps' ? (
