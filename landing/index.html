@@ -149,8 +149,15 @@
     .frame > img, .frame > video { display: block; width: 100%; height: auto; border-radius: 19px; background: var(--bg-panel); }
     .frame > video { aspect-ratio: 1280 / 804; object-fit: cover; }
 
-    /* ── hero ── */
-    .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 60px; align-items: center; padding: 72px 0 24px; }
+    /* ── hero ──
+       It fills the first screen under the top bar (76px), so the next section
+       starts below the fold and the scroll cue sits at the window's bottom. */
+    .hero {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: 1fr auto;
+      column-gap: 60px; align-items: center;
+      min-height: calc(100vh - 76px); min-height: calc(100svh - 76px);
+      padding: clamp(16px, 4vh, 48px) 0 0;
+    }
     .eyebrow {
       display: inline-flex; align-items: center; gap: 8px;
       font-family: var(--mono); font-size: 12px; font-weight: 600;
@@ -164,6 +171,30 @@
     .lead { margin-top: 20px; font-size: 18px; line-height: 1.65; color: var(--text-2); text-wrap: pretty; max-width: 520px; }
     .inside { margin-top: 18px; font-size: 15px; font-weight: 700; line-height: 1.7; color: var(--text); max-width: 520px; }
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 34px; margin-top: 28px; }
+
+    /* "There is more below": plain words and an arrow that bobs, at the
+       bottom of the first screen. It takes you to the first section. */
+    .scroll-cue {
+      grid-column: 1 / -1; justify-self: center;
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      padding: 10px 16px 18px; text-decoration: none;
+      font-family: var(--mono); font-size: 12px; font-weight: 600;
+      letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2);
+      transition: color .15s ease;
+      animation: cue-in .8s ease 1.2s both;
+    }
+    :root[data-lang="he"] .scroll-cue { font-family: inherit; font-size: 14px; letter-spacing: 0.02em; font-weight: 700; }
+    .scroll-cue svg { width: 22px; height: 22px; color: var(--primary); animation: cue-bob 1.8s ease-in-out 2s infinite; }
+    .scroll-cue:hover { color: var(--text); }
+    /* A short laptop window: a little less air in the hero, so the cue
+       still fits on the first screen. */
+    @media (max-height: 740px) and (min-width: 921px) {
+      .lead { margin-top: 14px; }
+      .inside { margin-top: 12px; }
+      .actions { margin-top: 16px; }
+    }
+    @keyframes cue-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+    @keyframes cue-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(7px); } }
 
     /* ── sections ── */
     section { padding-top: 120px; }
@@ -226,12 +257,17 @@
     @media (prefers-reduced-motion: reduce) {
       .js .reveal { opacity: 1; transform: none; transition: none; }
       .btn { transition: none; }
+      .scroll-cue, .scroll-cue svg { animation: none; }
     }
 
     /* A narrow window (a tablet, half a screen): one column. */
     @media (max-width: 920px) {
       :root { --gutter: 24px; }
       .hero, .row, .row.flip { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+      /* The hero is taller than the window here, so the cut-off picture
+         already says there is more. */
+      .hero { grid-template-rows: none; min-height: 0; padding: 72px 0 24px; }
+      .scroll-cue { display: none; }
       .row.flip .copy { order: 0; }
       .minis, .kinds { grid-template-columns: minmax(0, 1fr); gap: 28px; }
       .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -267,6 +303,7 @@
         <polygon points="375,40 382,24 389,40" fill="#D85A30"/>
       </symbol>
       <symbol id="i-arrow" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></g></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></g></symbol>
       <symbol id="i-user" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></g></symbol>
     </defs>
   </svg>
@@ -328,10 +365,14 @@
             data-label-en="The 8Legs Home screen: a box to describe what to build"
             data-label-he="מסך הבית של 8Legs: תיבה לתאר בה מה לבנות" />
         </figure>
+        <a class="scroll-cue" href="#more" data-action="more">
+          <span class="en">Scroll to see more</span><span class="he">גללו לראות עוד</span>
+          <svg aria-hidden="true"><use href="#i-down"/></svg>
+        </a>
       </div>
 
       <!-- MCP first: the reason nobody needs to know how to build. -->
-      <section>
+      <section id="more">
         <div class="label reveal"><span class="en">Your AI builds it</span><span class="he"><span class="nb">ה-AI</span> שלכם בונה</span></div>
         <div class="row reveal">
           <div class="copy">
@@ -562,7 +603,16 @@
 
       document.addEventListener('click', function (e) {
         var el = e.target.closest('[data-action]');
-        if (el && el.getAttribute('data-action') === 'lang') setLang(he() ? 'en' : 'he');
+        if (!el) return;
+        var action = el.getAttribute('data-action');
+        if (action === 'lang') setLang(he() ? 'en' : 'he');
+        /* The scroll cue glides down to the first section, leaving the
+           address as it was. */
+        if (action === 'more') {
+          e.preventDefault();
+          var smooth = !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+          document.getElementById('more').scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+        }
       });
 
       /* Videos load and play only while on screen. With reduced motion they
