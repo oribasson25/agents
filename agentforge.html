@@ -18797,6 +18797,9 @@ npm run migrate            # run it`}</Block>
       thinking: 'חושב…',
       noKey: 'הארגון עוד לא הגדיר מודלי AI (הגדרות › מודלי AI).',
       foot: '8Legs.ai בונה בפועל, ולא רק מסביר איך: AI Chatbots, אוטומציות, אפליקציות וטבלאות.',
+      tipLead: 'טיפ:',
+      tip: 'כדי לחסוך בטוקנים, אפשר לבנות מתוך Claude, ChatGPT או Cursor. מחברים אותם ב־MCP, והם בונים ומשנים כאן AI Chatbots, אוטומציות, אפליקציות וטבלאות, בשמכם.',
+      tipLink: 'איך מחברים',
       pick: 'או על משהו שכבר קיים: לחץ עליו ואז כתוב מה לשנות או לבדוק',
       about: 'על',
       aboutPlaceholder: name => `מה לשנות או לבדוק ב"${name}"?`,
@@ -18842,6 +18845,9 @@ npm run migrate            # run it`}</Block>
       thinking: 'Thinking…',
       noKey: 'The organization has not set up AI models yet (Settings › AI models).',
       foot: '8Legs.ai builds it for real, not just explains how: AI Chatbots, automations, apps and tables.',
+      tipLead: 'Tip:',
+      tip: 'to save tokens, build from Claude, ChatGPT or Cursor. Connect them over MCP and they build and change your AI Chatbots, automations, apps and tables here, as you.',
+      tipLink: 'How to connect',
       pick: 'Or about something you already have: pick it, then say what to change or check',
       about: 'About',
       aboutPlaceholder: name => `What should change, or be checked, in "${name}"?`,
@@ -19067,7 +19073,7 @@ npm run migrate            # run it`}</Block>
 
   function HomeChatView({
     agents, user, onAgentsChanged, language, onOpenAgent, onTestAgent,
-    onSaved, onSessionChange, onHandoffUsed, restore, newChatNonce, seed, stacked,
+    onSaved, onSessionChange, onHandoffUsed, restore, newChatNonce, seed, stacked, onOpenMcp,
   }) {
     const copy = HOME_COPY[language === 'en' ? 'en' : 'he'];
     const dir = language === 'en' ? 'ltr' : 'rtl';
@@ -19272,6 +19278,19 @@ npm run migrate            # run it`}</Block>
 
           {!stacked && (
             <div dir={dir} style={{ marginTop: 26, fontSize: 12, color: 'var(--text-muted)' }}>{copy.foot}</div>
+          )}
+
+          {/* Building here spends the organization's model tokens; an AI
+              connected over MCP thinks on its own account instead. */}
+          {!stacked && onOpenMcp && (
+            <div dir={dir} style={{ marginTop: 10, maxWidth: 560, textAlign: 'center', fontSize: 12.5, lineHeight: 1.6, color: 'var(--text-2)' }}>
+              <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{copy.tipLead}</span>{' '}
+              {copy.tip}{' '}
+              <button onClick={onOpenMcp}
+                style={{ background: 'none', padding: 0, cursor: 'pointer', font: 'inherit', fontWeight: 700, color: 'var(--text)', textDecoration: 'underline', textUnderlineOffset: 3 }}>
+                {copy.tipLink}
+              </button>
+            </div>
           )}
         </div>
       );
@@ -25285,7 +25304,7 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  function SettingsPanel({ user, onLogout, settings, onSaveSettings, stacked }) {
+  function SettingsPanel({ user, onLogout, settings, onSaveSettings, stacked, startAt, onStarted }) {
     const [draft, setDraft] = useState(() => settings || accountApi());
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
@@ -25352,6 +25371,12 @@ npm run migrate            # run it`}</Block>
       const el = document.getElementById(id);
       if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+    /* Opened from a link to one section: go there once the page is drawn. */
+    useEffect(() => {
+      if (!startAt) return;
+      const t = setTimeout(() => { jump(startAt); if (onStarted) onStarted(); }, 80);
+      return () => clearTimeout(t);
+    }, [startAt]);
 
     /* On a phone the sections just stack — the top bar already says where you
        are, and there is no room for a rail beside them. */
@@ -26484,6 +26509,9 @@ npm run migrate            # run it`}</Block>
     const [recents, setRecents] = useState([]);
     const [restore, setRestore] = useState(null);
     const [homeSeed, setHomeSeed] = useState(null);
+    /* The Settings section to scroll to when Settings opens from a link
+       elsewhere (the home screen's MCP tip); cleared once it has. */
+    const [settingsStart, setSettingsStart] = useState(null);
     const [newChatNonce, setNewChatNonce] = useState(0);
     const [homeSessionId, setHomeSessionId] = useState(null);
 
@@ -27079,6 +27107,7 @@ npm run migrate            # run it`}</Block>
             restore={restore}
             seed={homeSeed}
             newChatNonce={newChatNonce}
+            onOpenMcp={() => { setSettingsStart('set-mcp'); handleNav('settings'); }}
           />
         ) : nav === 'psa' ? (
           /* A workspace of its own, like Home: the team, a conversation and a
@@ -27153,6 +27182,8 @@ npm run migrate            # run it`}</Block>
               onLogout={onLogout}
               settings={settings}
               onSaveSettings={handleSaveSettings}
+              startAt={settingsStart}
+              onStarted={() => setSettingsStart(null)}
             />
           ) : state.view === 'editor' && editingAgent ? (
             <AgentEditor
