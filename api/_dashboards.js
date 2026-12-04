@@ -13,6 +13,8 @@
  *
  * Rows are read once per source for the widest range any widget asks for, at
  * most MAX_ROWS of them, newest first; each widget then counts its own share.
+ * Issues are the ones opened in the range and every one still open, whenever
+ * it was opened: "open issues" means open now.
  * Days, weeks and months are the platform's (Asia/Jerusalem), like every
  * other date a person reads here.
  */
@@ -272,7 +274,9 @@ const labelOf = (names, field, key) => (names && names.label ? names.label(field
  * a table. `names` turns ids into names and back.
  */
 export function computeWidget(w, allRows, { from, to, names } = {}) {
+  /* An issue still open belongs to every range: "open issues" means the ones open now. */
   const inRange = allRows.filter((r) => {
+    if (r.still_open) return true;
     const t = new Date(r.at).getTime();
     return (!from || t >= new Date(from).getTime()) && (!to || t <= new Date(to).getTime());
   });
@@ -371,9 +375,10 @@ async function readRows(source, me, seen, from) {
     select i.id, i.number, i.title, i.severity, i.status, i.agent_id, i.automation_id, i.assignee_id,
            i.created_at as at,
            extract(epoch from (coalesce(i.resolved_at, now()) - i.created_at)) / 86400.0 as days_open,
-           case when i.tag_id is null then '{}'::text[] else array[i.tag_id] end as tags
+           case when i.tag_id is null then '{}'::text[] else array[i.tag_id] end as tags,
+           i.status in ('open', 'in_progress') as still_open
     from issues i
-    where i.org_id = ${me.orgId} and i.created_at >= ${from}
+    where i.org_id = ${me.orgId} and (i.created_at >= ${from} or i.status in ('open', 'in_progress'))
       and (${seen.all}::boolean
            or (i.agent_id is not null and i.agent_id = any(${agents}::text[]))
            or (i.agent_id is null and i.automation_id is not null and i.automation_id = any(${automations}::text[]))

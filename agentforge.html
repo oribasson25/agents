@@ -16167,6 +16167,10 @@ npm run migrate            # run it`}</Block>
 
     async function save() {
       if (!conv && !runs) { setError(L('Choose what it applies to: conversations, automation runs or both.', 'צריך לבחור על מה התגית חלה: שיחות, ריצות של אוטומציות או שתיהן.')); return; }
+      if ((conv && agentIds && !agentIds.length) || (runs && automationIds && !automationIds.length)) {
+        setError(L('Tick at least one in the list, or choose the first option (every one).', 'צריך לסמן לפחות אחד ברשימה, או לבחור באפשרות הראשונה (כולם).'));
+        return;
+      }
       setBusy(true); setError('');
       const body = {
         name, kind, description, enabled, opensIssue, issueSeverity,

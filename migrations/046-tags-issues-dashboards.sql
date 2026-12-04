@@ -7,6 +7,10 @@
 -- wins: a tag they removed is kept as state 'off', so the model never puts it
 -- back.
 --
+-- A model's "does not apply" is kept too (state 'no'), so it is not paid
+-- for twice: a run is never asked again, a conversation only once it has
+-- new messages.
+--
 -- An issue is something somebody has to fix: a number per organization
 -- (ISS-0001), a title, a description, a severity and a status, tied to the
 -- message or the run step where it showed. A tag can open one by itself.
@@ -32,10 +36,12 @@ create table if not exists tags (
   issue_severity  text        not null default 'medium'
                   check (issue_severity in ('high', 'medium', 'low')),
   enabled         boolean     not null default true,
-  -- Conversations active (runs finished) since this are judged against the
-  -- tag. Moved back by "apply to past conversations".
+  -- Conversations with new messages since this are judged against the tag.
   window_from     timestamptz not null default now(),
-  -- Something judged before this is judged again for this tag.
+  -- What the tag has not judged yet, active (finished) since armed_from and
+  -- last read before armed_at, is judged too. Both are now when it is made;
+  -- "apply to past" moves armed_from back and armed_at to then.
+  armed_from      timestamptz not null default now(),
   armed_at        timestamptz not null default now(),
   created_by      text        references users(id) on delete set null,
   created_at      timestamptz not null default now(),
@@ -43,12 +49,13 @@ create table if not exists tags (
 );
 create unique index if not exists tags_org_name_idx on tags (org_id, lower(name));
 
--- A tag on a conversation, or a tag a person took off one ('off').
+-- A tag on a conversation ('on'), a tag a person took off one ('off'), or
+-- the model's judgement that it does not apply ('no').
 create table if not exists conversation_tags (
   tag_id      text        not null references tags(id) on delete cascade,
   session_id  text        not null references chat_sessions(id) on delete cascade,
   org_id      text        not null,
-  state       text        not null default 'on' check (state in ('on', 'off')),
+  state       text        not null default 'on' check (state in ('on', 'off', 'no')),
   source      text        not null default 'ai' check (source in ('ai', 'user')),
   -- How a person's change arrived: null in the browser, else 'mcp', 'cli', 'psa'.
   via         text,
@@ -64,7 +71,7 @@ create table if not exists run_tags (
   tag_id      text        not null references tags(id) on delete cascade,
   run_id      text        not null references automation_runs(id) on delete cascade,
   org_id      text        not null,
-  state       text        not null default 'on' check (state in ('on', 'off')),
+  state       text        not null default 'on' check (state in ('on', 'off', 'no')),
   source      text        not null default 'ai' check (source in ('ai', 'user')),
   via         text,
   reason      text        not null default '',
@@ -81,11 +88,14 @@ create index if not exists run_tags_org_idx on run_tags (org_id, created_at desc
 alter table chat_sessions add column if not exists tagged_at         timestamptz;
 alter table chat_sessions add column if not exists tagged_through    timestamptz;
 alter table chat_sessions add column if not exists tag_claimed_until timestamptz;
+-- Failed reads in a row; after three it is left until it has new messages.
+alter table chat_sessions add column if not exists tag_attempts      int not null default 0;
 -- One line on what the conversation was about, written by the same call.
 alter table chat_sessions add column if not exists summary           text;
 
 alter table automation_runs add column if not exists tagged_at         timestamptz;
 alter table automation_runs add column if not exists tag_claimed_until timestamptz;
+alter table automation_runs add column if not exists tag_attempts      int not null default 0;
 
 create table if not exists issues (
   id            text        primary key,

@@ -951,25 +951,39 @@ description, `kind` `ai` or `manual`, what it covers (conversations, runs or bot
 and automation, or a list), and whether putting it on opens an issue. The rows are
 `conversation_tags` and `run_tags`, with a foreign key to the conversation or run, so a pruned
 run or a deleted conversation takes its tags with it. A person's change is a row with
-`source = 'user'` and `state` `on` or `off`; the model only ever inserts and never touches a row
-that exists, which is how a tag someone took off stays off.
+`source = 'user'` and `state` `on` or `off`, which the model never touches — that is how a tag
+someone took off stays off. The model writes `on`, or `no` for a tag it judged does not apply, so
+it is not paid for twice: a run's `no` is final, a conversation's is judged again only once it has
+new messages.
 
 **When the model reads** (`runTaggingTick`, every minute). A conversation has no end, so it is
 read once `updated_at` is `QUIET_MINUTES` (30) old, and again after it changes:
 `tagged_through` holds the `updated_at` that was read, so a message arriving while the model
-reads moves `updated_at` past it and the conversation is read once more. A run is read once it
-finished, live runs only. Each item is claimed in the statement that picks it
-(`tag_claimed_until`, `for update skip locked`). The tags due on an item are computed by
-`dueTags`: enabled AI tags that cover it, that it has no row for, whose `window_from` it is
-inside, and where it has news — new messages, or the tag was armed (`armed_at`) after it was
-last read. One call judges every due tag and writes a one-line `summary`, recorded in
-`llm_usage` with `source = 'tagging'` and no item, so Usage & limits lists it on its own line. A
-failed call hands the item back for 30 minutes; a stop (no model source, a cap) for six hours.
+reads moves `updated_at` past it and the conversation is read once more. Whether it changed is
+decided in SQL and `tagged_through` is written back from `updated_at::text`: the driver hands
+JavaScript milliseconds while Postgres keeps microseconds, and comparing the two copies once made
+the same twelve conversations look unread every minute. A run is read once it finished, live
+runs only. Each item is claimed in the statement that picks it (`tag_claimed_until`,
+`for update skip locked`). `dueTags` decides which tags are due: enabled AI tags that cover it,
+that have not decided it, and where it has news — new messages inside `window_from`, or the tag
+was armed (`armed_at`) after it was last read and it is inside `armed_from`. One call judges up
+to `TAGS_PER_CALL` (20) tags, with room in the answer for each, and writes a one-line `summary`;
+it is recorded in `llm_usage` with `source = 'tagging'` and no item, so Usage & limits lists it on
+its own line. A run's input, output and steps go to the model with its automation's secrets
+blanked out.
+
+A failed read hands the item back for 30 minutes; a stop (no model source, a cap) for six hours,
+and the rest of that organization's items in the tick are handed back without a call. After
+`MAX_ATTEMPTS` (3) failures in a row the item is set aside as read — until it has new messages, or
+a tag is applied to the past — so one broken conversation or a stopped organization can neither
+be paid for nor hold the queue forever.
 
 A new tag judges activity from its creation. Changing its scope or kind, or switching it back on,
-moves `window_from` to now; "apply to past" (`backfillTag`) first answers what it would read and
-an estimate from this month's average tagging call, and only with `dryRun: false` moves
-`window_from` back and re-arms the tag.
+moves `window_from` and `armed_from` to now; "apply to past" (`backfillTag`) first answers what it
+would read — the days asked for, less what the tag already decided — and an estimate from this
+month's average tagging call, and only with `dryRun: false` sets `armed_from` to the start of
+those days and re-arms the tag. An empty list of chatbots or automations is refused rather than
+read as "every one".
 
 **Issues.** `issue_counters` hands out a number per organization in one statement. An issue
 points at a message (`session_id` + `message_index`), a run step (`run_id` + `step_id`), or a
@@ -983,7 +997,8 @@ partial unique index). A new issue marks Issues in the sidebar of everyone else 
 lists (`FIELDS`) and refuses anything else, so a widget never names SQL. `computeSpec` reads the
 rows of each source once for the widest range asked for — at most `MAX_ROWS`, scoped to what the
 viewer may see — and `computeWidget` counts, groups, splits and averages in memory, with days,
-weeks (from Sunday) and months on Israel's calendar. The Overview is a spec in code, not a row.
+weeks (from Sunday) and months on Israel's calendar. Issues are the ones opened in the range and
+every one still open, so "open issues" means open now. The Overview is a spec in code, not a row.
 `POST /api/dashboards/preview` computes an unsaved widget for the editor.
 
 **MCP.** Sixteen tools (`list_tags` … `delete_dashboard`), each calling the endpoints above as
@@ -993,10 +1008,11 @@ the person; `apply_tag_to_past` answers with the count and estimate until it is 
 tags with the model's reasons, the summary and the issues. The `monitoring` guide documents
 every widget field.
 
-`npm run probe:monitor` covers what a tag may say, which tags are due, the prompt and how the
-answer is read, a whole tick against a model played by fetch (an issue opened, teammates marked,
-a failed call handed back), issue numbers and fields, every widget's arithmetic and the calendar,
-the sidebar's dots, and the MCP tools.
+`npm run probe:monitor` covers what a tag may say, which tags are due (news, "no", apply to past),
+the prompt and how the answer is read, whole ticks against a model played by fetch (an issue
+opened, teammates marked, "no" kept, tags asked in turns, a failed call handed back, a stopped
+organization not asked again, a run's secrets blanked), issue numbers and fields, every widget's
+arithmetic and the calendar, the sidebar's dots, and the MCP tools.
 
 ### One chat look
 

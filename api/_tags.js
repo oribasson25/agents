@@ -17,13 +17,20 @@
  * other call (Team › Usage & limits lists it as "Tagging").
  *
  * Which tags are due for an item: an enabled 'ai' tag whose scope covers it,
- * that it has no row for yet (applied, or taken off by a person), and where
- * the item has news for it — messages since it was last read, or the tag was
- * armed after that ("apply to past conversations"). A tag judges activity from
- * `window_from` on: from when it was made, unless it was applied to the past.
- * Changing a tag's scope, kind or switching it back on starts its window
- * again, so a change never quietly sends a year of conversations to a model;
- * applying it to the past is a separate, priced step.
+ * that has not decided it yet, and where the item has news for it. A row
+ * decides: 'on' (applied), 'off' (a person took it off) and, for a run, 'no'
+ * (the model judged it does not apply) are final; a conversation's 'no' is
+ * judged again only once it has new messages. News is messages since it was
+ * last read and inside the tag's window (`window_from`, when it was made), or
+ * the tag was armed after the item was last read and the item is inside
+ * `armed_from` ("apply to past", which moves that back by the days asked).
+ * Changing a tag's scope, kind or switching it back on starts both from now,
+ * so a change never quietly sends a year of conversations to a model.
+ *
+ * "News" is decided in SQL, not here: a timestamp read into JavaScript keeps
+ * milliseconds and Postgres keeps microseconds, so comparing the two copies
+ * would call a conversation read when it is not, or the other way round.
+ * `tagged_through` is written back as the text Postgres gave, exactly.
  */
 import { randomUUID } from 'node:crypto';
 import { sql } from './_db.js';
@@ -31,6 +38,7 @@ import { member, accessTo, allows, canCreate, readableIds } from './_access.js';
 import { llmFetch, replyText, isStopped } from './_llm.js';
 import { getUserSettings, resolveApiConfig } from './_settings.js';
 import { logError } from './_errorLog.js';
+import { maskSecrets } from './_automationEngine.js';
 import { openIssueFromTag } from './_issues.js';
 
 export const TAG_LIMITS = {
@@ -90,15 +98,19 @@ export function cleanTagInput(input = {}, { partial = false } = {}) {
     if (!APPLIES.includes(a)) throw fail('appliesTo is "conversations", "runs" (automation runs) or "both".', 'BAD_TAG');
     out.applies_to = a;
   }
+  /* null is "every one"; an empty list is a choice of none, which a tag
+     cannot mean — and must not quietly become "every one" either. */
   if (has('agentIds')) {
     const ids = idList(i.agentIds);
     if (ids === undefined) throw fail('agentIds is a list of chatbot ids, or null for every chatbot.', 'BAD_TAG');
-    out.agent_ids = ids && ids.length ? ids : null;
+    if (ids && !ids.length) throw fail('Choose at least one AI Chatbot, or every AI Chatbot.', 'BAD_TAG');
+    out.agent_ids = ids;
   }
   if (has('automationIds')) {
     const ids = idList(i.automationIds);
     if (ids === undefined) throw fail('automationIds is a list of automation ids, or null for every automation.', 'BAD_TAG');
-    out.automation_ids = ids && ids.length ? ids : null;
+    if (ids && !ids.length) throw fail('Choose at least one automation, or every automation.', 'BAD_TAG');
+    out.automation_ids = ids;
   }
   if (has('opensIssue')) out.opens_issue = i.opensIssue === true;
   if (has('issueSeverity')) {
@@ -257,6 +269,7 @@ export async function updateTag(user, idOrName, patch) {
         applies_to = ${next.applies_to}, agent_ids = ${next.agent_ids}, automation_ids = ${next.automation_ids},
         opens_issue = ${next.opens_issue}, issue_severity = ${next.issue_severity}, enabled = ${next.enabled},
         window_from = case when ${restart}::boolean then greatest(window_from, now()) else window_from end,
+        armed_from = case when ${restart}::boolean then greatest(armed_from, now()) else armed_from end,
         updated_at = now()
       where id = ${row.id}
       returning *
@@ -320,10 +333,9 @@ export async function backfillTag(user, idOrName, { days = 30, dryRun = true } =
     started: false,
   };
   if (dryRun || items === 0) return result;
-  await sql`
-    update tags set window_from = least(window_from, ${since}::timestamptz), armed_at = now(), updated_at = now()
-    where id = ${row.id}
-  `;
+  /* Only the days asked for, and of them only what the tag has no row for:
+     what it judged not to apply is kept as 'no' and not paid for again. */
+  await sql`update tags set armed_from = ${since}::timestamptz, armed_at = now(), updated_at = now() where id = ${row.id}`;
   return { ...result, started: true };
 }
 
@@ -532,24 +544,26 @@ export function parseTagAnswer(raw, candidateIds) {
 
 /**
  * The tags due for one item, of an organization's tags: see the top of the
- * file. `item` is `{ at, taggedAt, taggedThrough, agentId | automationId }`
- * (`at`: when it last changed — a conversation's updated_at, a run's
- * finished_at); `existing` holds the ids of tags it has a row for.
+ * file. `item` is `{ at, taggedAt, news, agentId | automationId }` — `at` is
+ * when it last changed (a conversation's updated_at, a run's finished_at),
+ * `news` whether it changed since it was last read (decided in SQL). `rows`
+ * maps a tag id to the state of the row the item has for it.
  */
-export function dueTags(itemType, item, tags, existing) {
+export function dueTags(itemType, item, tags, rows) {
   const at = new Date(item.at).getTime();
   const taggedAt = item.taggedAt ? new Date(item.taggedAt).getTime() : null;
-  const through = item.taggedThrough ? new Date(item.taggedThrough).getTime() : null;
-  const news = itemType === 'conversation' ? (through === null || through < at) : taggedAt === null;
   return tags.filter((t) => {
     if (t.kind !== 'ai' || !t.enabled) return false;
     if (itemType === 'conversation' && t.applies_to === 'runs') return false;
     if (itemType === 'run' && t.applies_to === 'conversations') return false;
     if (itemType === 'conversation' && t.agent_ids && !t.agent_ids.includes(item.agentId)) return false;
     if (itemType === 'run' && t.automation_ids && !t.automation_ids.includes(item.automationId)) return false;
-    if (at < new Date(t.window_from).getTime()) return false;
-    if (existing.has(t.id)) return false;
-    return news || taggedAt === null || taggedAt < new Date(t.armed_at).getTime();
+    const state = rows.get(t.id);
+    if (state === 'on' || state === 'off') return false;
+    const armed = at >= new Date(t.armed_from).getTime() && (taggedAt === null || taggedAt < new Date(t.armed_at).getTime());
+    if (itemType === 'run') return !state && armed;
+    const fresh = !!item.news && at >= new Date(t.window_from).getTime();
+    return state === 'no' ? fresh : (fresh || armed);
   });
 }
 
@@ -567,13 +581,17 @@ async function configFor(ownerUserId) {
   return resolveApiConfig(settings, {});
 }
 
-async function askModel({ cfg, orgId, prompt, fetchImpl }) {
+/* One call judges at most this many tags; an organization with more asks in turns. */
+export const TAGS_PER_CALL = 20;
+
+async function askModel({ cfg, orgId, prompt, tagCount, fetchImpl }) {
   const { ok, data } = await llmFetch({
     cfg,
     fetchImpl,
     meta: { orgId, source: 'tagging', itemType: null, itemId: null },
     body: {
-      max_tokens: 1500,
+      /* Room for the summary and a line per tag (its id alone is ~15 tokens). */
+      max_tokens: Math.min(4000, 400 + 90 * tagCount),
       messages: [{ role: 'system', content: prompt.system }, { role: 'user', content: prompt.user }],
     },
   });
@@ -581,24 +599,32 @@ async function askModel({ cfg, orgId, prompt, fetchImpl }) {
   return replyText(data);
 }
 
-/** Writes what the model decided: the tags it found, and the issues they open. */
+/**
+ * Writes what the model decided: 'on' for a tag that applies (and the issue
+ * it opens), 'no' for one that does not, so it is not asked again. A row a
+ * person wrote meanwhile is left as it is; a conversation's old 'no' is
+ * replaced by the new judgement.
+ */
 async function applyDecisions({ itemType, itemId, orgId, agentId = null, automationId = null, tags, decisions }) {
   const byId = new Map(tags.map((t) => [t.id, t]));
   const applied = [];
   for (const d of decisions) {
-    if (!d.applies) continue;
     const t = byId.get(d.id);
+    const state = d.applies ? 'on' : 'no';
+    const reason = d.applies ? d.reason : '';
     const written = itemType === 'run'
       ? await sql`
           insert into run_tags (tag_id, run_id, org_id, state, source, reason)
-          values (${t.id}, ${itemId}, ${orgId}, 'on', 'ai', ${d.reason})
+          values (${t.id}, ${itemId}, ${orgId}, ${state}, 'ai', ${reason})
           on conflict (tag_id, run_id) do nothing returning tag_id`
       : await sql`
           insert into conversation_tags (tag_id, session_id, org_id, state, source, reason)
-          values (${t.id}, ${itemId}, ${orgId}, 'on', 'ai', ${d.reason})
-          on conflict (tag_id, session_id) do nothing returning tag_id`;
+          values (${t.id}, ${itemId}, ${orgId}, ${state}, 'ai', ${reason})
+          on conflict (tag_id, session_id) do update set state = excluded.state, reason = excluded.reason, created_at = now()
+            where conversation_tags.state = 'no' and conversation_tags.source = 'ai'
+          returning tag_id`;
     /* A person tagged or untagged it while the model was reading: theirs stands. */
-    if (!written.length) continue;
+    if (!written.length || !d.applies) continue;
     applied.push(t.name);
     if (t.opens_issue) {
       await openIssueFromTag({ tag: t, itemType, itemId, agentId, automationId, reason: d.reason }).catch((err) => {
@@ -609,19 +635,38 @@ async function applyDecisions({ itemType, itemId, orgId, agentId = null, automat
   return applied;
 }
 
-/** Hands back items whose call could not be made, to be tried again later. */
-async function release(itemType, id, minutes) {
+/* After this many failed reads in a row an item is left: until it has new
+   messages (a conversation), or a tag is applied to the past again. */
+export const MAX_ATTEMPTS = 3;
+
+/**
+ * A read that failed: tried again in `minutes`, or — the third time — set
+ * aside as read, so one broken conversation or a stopped organization cannot
+ * be paid for, or hold the queue, forever.
+ */
+async function release(itemType, row, minutes) {
   if (itemType === 'run') {
-    await sql`update automation_runs set tag_claimed_until = now() + ${`${minutes} minutes`}::interval where id = ${id}`;
+    await sql`
+      update automation_runs set
+        tag_attempts = case when tag_attempts + 1 >= ${MAX_ATTEMPTS} then 0 else tag_attempts + 1 end,
+        tag_claimed_until = case when tag_attempts + 1 >= ${MAX_ATTEMPTS} then null else now() + ${`${minutes} minutes`}::interval end,
+        tagged_at = case when tag_attempts + 1 >= ${MAX_ATTEMPTS} then now() else tagged_at end
+      where id = ${row.id}`;
   } else {
-    await sql`update chat_sessions set tag_claimed_until = now() + ${`${minutes} minutes`}::interval where id = ${id}`;
+    await sql`
+      update chat_sessions set
+        tag_attempts = case when tag_attempts + 1 >= ${MAX_ATTEMPTS} then 0 else tag_attempts + 1 end,
+        tag_claimed_until = case when tag_attempts + 1 >= ${MAX_ATTEMPTS} then null else now() + ${`${minutes} minutes`}::interval end,
+        tagged_at = case when tag_attempts + 1 >= ${MAX_ATTEMPTS} then now() else tagged_at end,
+        tagged_through = case when tag_attempts + 1 >= ${MAX_ATTEMPTS} then ${row.updated_at_exact}::timestamptz else tagged_through end
+      where id = ${row.id}`;
   }
 }
 
 /** One tick of tagging: the conversations gone quiet and the runs finished that have tags due. */
 export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.perTick, concurrency = 4 } = {}) {
   const [floor] = await sql`
-    select min(window_from) as since,
+    select least(min(window_from), min(armed_from)) as since,
            bool_or(applies_to <> 'runs') as conversations,
            bool_or(applies_to <> 'conversations') as runs
     from tags where kind = 'ai' and enabled
@@ -630,7 +675,9 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
   if (!floor || !floor.since) return report;
 
   const quiet = `${QUIET_MINUTES} minutes`;
-  /* Claimed in the statement that picks them, so two ticks never read the same conversation. */
+  /* Claimed in the statement that picks them, so two ticks never read the
+     same conversation. `news` and the exact updated_at are Postgres's own
+     (see the top of the file). */
   const convs = floor.conversations ? await sql`
     with picked as (
       select cs.id from chat_sessions cs join agents a on a.id = cs.agent_id
@@ -642,8 +689,8 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
           select 1 from tags t
           where t.org_id = a.org_id and t.kind = 'ai' and t.enabled and t.applies_to <> 'runs'
             and (t.agent_ids is null or cs.agent_id = any(t.agent_ids))
-            and cs.updated_at >= t.window_from
-            and (cs.tagged_through is null or cs.tagged_through < cs.updated_at or cs.tagged_at < t.armed_at))
+            and ((cs.updated_at >= t.window_from and (cs.tagged_through is null or cs.tagged_through < cs.updated_at))
+              or (cs.updated_at >= t.armed_from and (cs.tagged_at is null or cs.tagged_at < t.armed_at))))
       order by cs.updated_at
       limit ${limit}
       for update of cs skip locked
@@ -651,7 +698,9 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
     update chat_sessions c set tag_claimed_until = now() + interval '10 minutes'
     from picked, agents a
     where c.id = picked.id and a.id = c.agent_id
-    returning c.id, c.agent_id, c.messages, c.updated_at, c.tagged_at, c.tagged_through, a.org_id, a.user_id as owner_id
+    returning c.id, c.agent_id, c.messages, c.updated_at, c.updated_at::text as updated_at_exact, c.tagged_at,
+              (c.tagged_through is null or c.tagged_through < c.updated_at) as news,
+              a.org_id, a.user_id as owner_id
   ` : [];
   const runs = floor.runs ? await sql`
     with picked as (
@@ -663,7 +712,7 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
           select 1 from tags t
           where t.org_id = a.org_id and t.kind = 'ai' and t.enabled and t.applies_to <> 'conversations'
             and (t.automation_ids is null or r.automation_id = any(t.automation_ids))
-            and r.finished_at >= t.window_from
+            and r.finished_at >= t.armed_from
             and (r.tagged_at is null or r.tagged_at < t.armed_at))
       order by r.finished_at
       limit ${limit}
@@ -673,7 +722,7 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
     from picked, automations a
     where x.id = picked.id and a.id = x.automation_id
     returning x.id, x.automation_id, x.source, x.status, x.error, x.input, x.output, x.finished_at, x.tagged_at,
-              a.org_id, a.user_id as owner_id, a.data->>'name' as automation_name
+              a.org_id, a.user_id as owner_id, a.data->>'name' as automation_name, a.secrets
   ` : [];
   report.conversations = convs.length;
   report.runs = runs.length;
@@ -687,15 +736,24 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
     ...convs.map((row) => ({ itemType: 'conversation', row })),
     ...runs.map((row) => ({ itemType: 'run', row })),
   ];
+  /* An organization the model refused (no model set up, a cap reached) is
+     not asked again this tick: its other items are handed back untouched. */
+  const stopped = new Set();
   await eachLimited(work, concurrency, async ({ itemType, row }) => {
+    if (stopped.has(row.org_id)) {
+      await release(itemType, row, 360).catch(() => {});
+      return;
+    }
     try {
       const done = await tagOne({ itemType, row, tags: tagsOf(row.org_id), fetchImpl });
       if (done) report.tagged++;
     } catch (err) {
       report.failed++;
-      /* A stop (no model set up, a cap reached) lasts: try again in hours, not each minute. */
-      await release(itemType, row.id, isStopped(err) || err.status === 402 ? 360 : 30).catch(() => {});
-      if (!isStopped(err)) {
+      const stop = isStopped(err) || err.status === 402;
+      if (stop) stopped.add(row.org_id);
+      /* A stop lasts: try again in hours, not each minute. */
+      await release(itemType, row, stop ? 360 : 30).catch(() => {});
+      if (!stop) {
         await logError({ agentId: row.agent_id || null, source: 'tagging', message: err.message,
           context: { itemType, itemId: row.id, automationId: row.automation_id || undefined } });
       }
@@ -706,42 +764,50 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
 
 /** Reads one conversation or run and writes its tags. Returns whether a model was asked. */
 async function tagOne({ itemType, row, tags, fetchImpl }) {
-  const existing = new Set((itemType === 'run'
-    ? await sql`select tag_id from run_tags where run_id = ${row.id}`
-    : await sql`select tag_id from conversation_tags where session_id = ${row.id}`).map((r) => r.tag_id));
+  const rows = new Map((itemType === 'run'
+    ? await sql`select tag_id, state from run_tags where run_id = ${row.id}`
+    : await sql`select tag_id, state from conversation_tags where session_id = ${row.id}`).map((r) => [r.tag_id, r.state]));
   const item = itemType === 'run'
     ? { at: row.finished_at, taggedAt: row.tagged_at, automationId: row.automation_id }
-    : { at: row.updated_at, taggedAt: row.tagged_at, taggedThrough: row.tagged_through, agentId: row.agent_id };
-  const due = dueTags(itemType, item, tags, existing);
+    : { at: row.updated_at, taggedAt: row.tagged_at, news: row.news, agentId: row.agent_id };
+  const due = dueTags(itemType, item, tags, rows);
 
   let summary = '';
   if (due.length) {
     let body;
     if (itemType === 'run') {
-      const steps = await sql`
+      /* What a step was given and returned can hold the automation's secrets
+         (a step that echoes its input): never to a model, nor into a reason. */
+      const secrets = row.secrets || {};
+      const steps = (await sql`
         select step_id, step_type, step_name, status, port, output, error
-        from automation_run_steps where run_id = ${row.id} order by id limit 200`;
-      body = runText({ name: row.automation_name, run: row, steps });
+        from automation_run_steps where run_id = ${row.id} order by id limit 200`)
+        .map((st) => ({ ...st, output: maskSecrets(st.output, secrets), error: maskSecrets(st.error, secrets) }));
+      body = runText({ name: row.automation_name, run: { ...row, input: maskSecrets(row.input, secrets), output: maskSecrets(row.output, secrets), error: maskSecrets(row.error, secrets) }, steps });
     } else {
       body = transcriptText(row.messages);
     }
     const cfg = await configFor(row.owner_id);
-    const answer = await askModel({ cfg, orgId: row.org_id, prompt: tagPrompt({ itemType, tags: due, body }), fetchImpl });
-    const parsed = parseTagAnswer(answer, due.map((t) => t.id));
-    if (!parsed) throw fail('The model\'s answer about tags was not the JSON it was asked for.', 'BAD_ANSWER', 502);
-    summary = parsed.summary;
-    await applyDecisions({ itemType, itemId: row.id, orgId: row.org_id, agentId: row.agent_id || null,
-      automationId: row.automation_id || null, tags: due, decisions: parsed.decisions });
+    for (let i = 0; i < due.length; i += TAGS_PER_CALL) {
+      const batch = due.slice(i, i + TAGS_PER_CALL);
+      const answer = await askModel({ cfg, orgId: row.org_id, prompt: tagPrompt({ itemType, tags: batch, body }), tagCount: batch.length, fetchImpl });
+      const parsed = parseTagAnswer(answer, batch.map((t) => t.id));
+      if (!parsed) throw fail('The model\'s answer about tags was not the JSON it was asked for.', 'BAD_ANSWER', 502);
+      if (!summary) summary = parsed.summary;
+      await applyDecisions({ itemType, itemId: row.id, orgId: row.org_id, agentId: row.agent_id || null,
+        automationId: row.automation_id || null, tags: batch, decisions: parsed.decisions });
+    }
   }
 
   if (itemType === 'run') {
-    await sql`update automation_runs set tagged_at = now(), tag_claimed_until = null where id = ${row.id}`;
+    await sql`update automation_runs set tagged_at = now(), tag_claimed_until = null, tag_attempts = 0 where id = ${row.id}`;
   } else {
-    /* tagged_through is the updated_at that was read: a message that came in
-       meanwhile moves updated_at past it, and the conversation is read again. */
+    /* tagged_through is the updated_at that was read, exactly as Postgres
+       wrote it: a message that came in meanwhile moves updated_at past it,
+       and the conversation is read again. */
     await sql`
-      update chat_sessions set tagged_at = now(), tagged_through = ${row.updated_at}, tag_claimed_until = null,
-        summary = case when ${summary} <> '' then ${summary} else summary end
+      update chat_sessions set tagged_at = now(), tagged_through = ${row.updated_at_exact}::timestamptz, tag_claimed_until = null,
+        tag_attempts = 0, summary = case when ${summary} <> '' then ${summary} else summary end
       where id = ${row.id}
     `;
   }

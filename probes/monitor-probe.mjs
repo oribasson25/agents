@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { seal } from '../api/_connections.js';
 import {
-  cleanTagInput, transcriptText, runText, tagPrompt, parseTagAnswer, dueTags, runTaggingTick, TAG_LIMITS,
+  cleanTagInput, transcriptText, runText, tagPrompt, parseTagAnswer, dueTags, runTaggingTick, TAG_LIMITS, TAGS_PER_CALL, MAX_ATTEMPTS,
 } from '../api/_tags.js';
 import { parseIssueRef, cleanIssueInput, issueKey } from '../api/_issues.js';
 import {
@@ -45,9 +45,11 @@ await check('a tag needs a name, and an AI tag a description to judge by', () =>
   assert.equal(ai.opens_issue, true);
 });
 
-await check('an update carries only what was sent', () => {
+await check('an update carries only what was sent; "none of them" is refused, not read as "all"', () => {
   assert.deepEqual(cleanTagInput({ enabled: false }, { partial: true }), { enabled: false });
-  assert.deepEqual(cleanTagInput({ agentIds: [] }, { partial: true }), { agent_ids: null });
+  assert.deepEqual(cleanTagInput({ agentIds: null }, { partial: true }), { agent_ids: null });
+  throwsCode(() => cleanTagInput({ agentIds: [] }, { partial: true }), 'BAD_TAG');
+  throwsCode(() => cleanTagInput({ name: 'x', description: 'd', automationIds: [''] }), 'BAD_TAG');
 });
 
 /* ── what the model reads ── */
@@ -95,25 +97,36 @@ await check('the answer is read only for the tags asked about', () => {
 
 /* ── which tags are due ── */
 const T = (id, extra = {}) => ({ id, name: id, kind: 'ai', enabled: true, applies_to: 'conversations', agent_ids: null, automation_ids: null,
-  window_from: new Date('2026-12-01T00:00:00Z'), armed_at: new Date('2026-12-01T00:00:00Z'), ...extra });
-await check('a tag is due on news it has not judged, inside its window and scope', () => {
-  const conv = { at: '2026-12-03T10:00:00Z', taggedAt: null, taggedThrough: null, agentId: 'a1' };
-  const ids = (list) => list.map((t) => t.id);
+  window_from: new Date('2026-12-01T00:00:00Z'), armed_from: new Date('2026-12-01T00:00:00Z'), armed_at: new Date('2026-12-01T00:00:00Z'), ...extra });
+const none = new Map();
+const ids = (list) => list.map((t) => t.id);
+await check('a tag is due on news it has not decided, inside its window and scope', () => {
+  const conv = { at: '2026-12-03T10:00:00Z', taggedAt: null, news: true, agentId: 'a1' };
   assert.deepEqual(ids(dueTags('conversation', conv, [T('t1'), T('off', { enabled: false }), T('man', { kind: 'manual' }), T('runs', { applies_to: 'runs' }),
-    T('other', { agent_ids: ['a2'] }), T('mine', { agent_ids: ['a1'] }), T('later', { window_from: new Date('2026-12-04T00:00:00Z') })], new Set())),
+    T('other', { agent_ids: ['a2'] }), T('mine', { agent_ids: ['a1'] }), T('later', { window_from: new Date('2026-12-04T00:00:00Z'), armed_from: new Date('2026-12-04T00:00:00Z') })], none)),
   ['t1', 'mine'], 'disabled, manual, run-only, another chatbot\'s and not-yet-made tags are not due');
-  assert.deepEqual(ids(dueTags('conversation', conv, [T('t1')], new Set(['t1']))), [], 'a tag it has a row for (on, or taken off by a person) is never asked again');
-  const read = { ...conv, taggedAt: '2026-12-03T11:00:00Z', taggedThrough: '2026-12-03T10:00:00Z' };
-  assert.deepEqual(ids(dueTags('conversation', read, [T('t1')], new Set())), [], 'nothing new since it was read');
-  assert.deepEqual(ids(dueTags('conversation', { ...read, at: '2026-12-04T09:00:00Z' }, [T('t1')], new Set())), ['t1'], 'the customer came back');
-  assert.deepEqual(ids(dueTags('conversation', read, [T('t1', { armed_at: new Date('2026-12-03T12:00:00Z') })], new Set())), ['t1'], 'applied to the past since');
+  assert.deepEqual(ids(dueTags('conversation', conv, [T('on'), T('off')], new Map([['on', 'on'], ['off', 'off']]))), [], 'a tag applied, or taken off by a person, is never asked again');
+  const read = { ...conv, taggedAt: '2026-12-03T11:00:00Z', news: false };
+  assert.deepEqual(ids(dueTags('conversation', read, [T('t1')], none)), [], 'nothing new since it was read');
+  assert.deepEqual(ids(dueTags('conversation', { ...read, news: true }, [T('t1')], none)), ['t1'], 'the customer came back');
+  assert.deepEqual(ids(dueTags('conversation', read, [T('t1')], new Map([['t1', 'no']]))), [], 'judged "does not apply", and nothing new: not paid for again');
+  assert.deepEqual(ids(dueTags('conversation', { ...read, news: true }, [T('t1')], new Map([['t1', 'no']]))), ['t1'], 'but new messages are judged again');
+});
+
+await check('"apply to past" reaches back only as far as asked, and never re-judges a "no"', () => {
+  const old = { at: '2026-11-20T10:00:00Z', taggedAt: '2026-11-20T11:00:00Z', news: false, agentId: 'a1' };
+  const armed = T('t1', { window_from: new Date('2026-10-01T00:00:00Z'), armed_from: new Date('2026-11-15T00:00:00Z'), armed_at: new Date('2026-12-04T00:00:00Z') });
+  assert.deepEqual(ids(dueTags('conversation', old, [armed], none)), ['t1'], 'inside the days asked, and never judged by it');
+  assert.deepEqual(ids(dueTags('conversation', { ...old, at: '2026-11-01T10:00:00Z' }, [armed], none)), [], 'older than the days asked: not read, whatever the window');
+  assert.deepEqual(ids(dueTags('conversation', old, [armed], new Map([['t1', 'no']]))), [], 'already judged not to apply');
   const run = { at: '2026-12-03T10:00:00Z', taggedAt: null, automationId: 'au1' };
-  assert.deepEqual(ids(dueTags('run', run, [T('c'), T('r', { applies_to: 'runs' }), T('b', { applies_to: 'both', automation_ids: ['au2'] })], new Set())), ['r']);
+  assert.deepEqual(ids(dueTags('run', run, [T('c'), T('r', { applies_to: 'runs' }), T('b', { applies_to: 'both', automation_ids: ['au2'] })], none)), ['r']);
+  assert.deepEqual(ids(dueTags('run', run, [T('r', { applies_to: 'runs' })], new Map([['r', 'no']]))), [], 'a run\'s "no" is final');
 });
 
 /* ── a whole tick, against a database in memory and a model played by fetch ── */
 const db = { written: [], issues: [], changes: [], usage: [], updates: [], released: [], unknown: [] };
-const tick = { conversations: [], tags: [], existing: [] };
+const tick = { conversations: [], runs: [], steps: [], tags: [], existing: [] };
 globalThis.__db = (raw, params) => {
   const t = raw.replace(/\s+/g, ' ').trim();
   if (/select \* from platform_billing/.test(t)) return [{ openrouter_key: seal('sk-or-v1-TEST'), default_model: 'anthropic/claude-sonnet-5.5', monthly_ceiling_usd: '100' }];
@@ -123,11 +136,17 @@ globalThis.__db = (raw, params) => {
   if (/llm_month_spend|insert into error_log|delete from error_log/.test(t)) return [];
   if (/from users u left join user_settings/.test(t)) return [{ assistant_language: 'en', language_chosen: true, org_id: 'org-1', source: 'platform', platform_enabled: true,
     platform_model: 'anthropic/claude-sonnet-5.5', platform_ready: true, key_provider: null, key_model: '' }];
-  if (/^select min\(window_from\) as since/.test(t)) return tick.tags.length ? [{ since: new Date(0), conversations: true, runs: false }] : [{ since: null }];
+  if (/^select least\(min\(window_from\), min\(armed_from\)\) as since/.test(t)) return tick.tags.length ? [{ since: new Date(0), conversations: true, runs: tick.tags.some((x) => x.applies_to !== 'conversations') }] : [{ since: null }];
   if (/^with picked as \( select cs\.id from chat_sessions/.test(t)) return tick.conversations.splice(0);
   if (/^select \* from tags where org_id = any/.test(t)) return tick.tags;
-  if (/^select tag_id from conversation_tags where session_id/.test(t)) return tick.existing.map((tag_id) => ({ tag_id }));
-  if (/^insert into conversation_tags/.test(t)) { db.written.push({ tag: params[0], session: params[1], reason: params[3] }); return [{ tag_id: params[0] }]; }
+  if (/^select tag_id, state from conversation_tags where session_id/.test(t)) return tick.existing.map(([tag_id, state]) => ({ tag_id, state }));
+  if (/^select tag_id, state from run_tags where run_id/.test(t)) return [];
+  if (/^insert into conversation_tags/.test(t)) { db.written.push({ tag: params[0], session: params[1], state: params[3], reason: params[4] }); return [{ tag_id: params[0] }]; }
+  if (/^insert into run_tags/.test(t)) { db.written.push({ tag: params[0], run: params[1], state: params[3], reason: params[4] }); return [{ tag_id: params[0] }]; }
+  if (/^with picked as \( select r\.id from automation_runs/.test(t)) return tick.runs.splice(0);
+  if (/^select step_id, step_type, step_name, status, port, output, error from automation_run_steps/.test(t)) return tick.steps;
+  if (/^update automation_runs set tagged_at = now\(\)/.test(t)) { db.updates.push(params); return []; }
+  if (/^update automation_runs set tag_attempts/.test(t)) { db.released.push(params); return []; }
   if (/^select number from issues where tag_id/.test(t)) return [];
   if (/^insert into issue_counters/.test(t)) return [{ last: 7 }];
   if (/^insert into issues/.test(t)) { db.issues.push(params); return [{ number: params[2] }]; }
@@ -135,7 +154,7 @@ globalThis.__db = (raw, params) => {
   if (/^select user_id, level from access_grants/.test(t)) return [];
   if (/^insert into unseen_changes/.test(t)) { db.changes.push(params); return []; }
   if (/^update chat_sessions set tagged_at = now\(\)/.test(t)) { db.updates.push(params); return []; }
-  if (/^update chat_sessions set tag_claimed_until/.test(t)) { db.released.push(params); return []; }
+  if (/^update chat_sessions set tag_attempts/.test(t)) { db.released.push(params); return []; }
   db.unknown.push(t.slice(0, 120));
   return [];
 };
@@ -149,28 +168,31 @@ const fakeFetch = async (url, opts = {}) => {
   const data = { id: 'gen', model: body.model, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: answer } }], usage: { prompt_tokens: 300, completion_tokens: 40, cost: 0.0004 } };
   return { ok: true, status: 200, text: async () => JSON.stringify(data), json: async () => data };
 };
-const CONV = () => ({ id: 'wa_1', agent_id: 'a1', org_id: 'org-1', owner_id: 'u-admin', updated_at: new Date('2026-12-03T10:00:00Z'), tagged_at: null, tagged_through: null,
+const CONV = (id = 'wa_1', org = 'org-1') => ({ id, agent_id: 'a1', org_id: org, owner_id: 'u-admin', updated_at: new Date('2026-12-03T10:00:00.123Z'),
+  updated_at_exact: '2026-12-03 10:00:00.123456+00', tagged_at: null, news: true,
   messages: [{ role: 'user', content: 'How much is an installation?' }, { role: 'assistant', content: '450 ₪' }] });
 
 await check('a quiet conversation is read once, its tags written, and the issue a tag opens is marked for teammates', async () => {
   tick.tags = [T('lead', { org_id: 'org-1', name: 'Lead', description: 'Asked for a price' }),
     T('wrong', { org_id: 'org-1', name: 'Wrong price', description: 'The bot quoted a price that is not in the list', opens_issue: true, issue_severity: 'high' }),
-    T('angry', { org_id: 'org-1', name: 'Angry', description: 'The customer was angry' })];
+    T('angry', { org_id: 'org-1', name: 'Angry', description: 'The customer was angry' }),
+    T('vip', { org_id: 'org-1', name: 'VIP', description: 'A returning customer' })];
   tick.conversations = [CONV()];
-  tick.existing = ['angry'];
-  answer = '{"summary":"Asked the price of an installation.","tags":[{"id":"lead","applies":true,"reason":"asked how much"},{"id":"wrong","applies":true,"reason":"quoted 450"}]}';
+  tick.existing = [['angry', 'off']];
+  answer = '{"summary":"Asked the price of an installation.","tags":[{"id":"lead","applies":true,"reason":"asked how much"},{"id":"wrong","applies":true,"reason":"quoted 450"},{"id":"vip","applies":false}]}';
   const report = await runTaggingTick({ fetchImpl: fakeFetch });
   assert.deepEqual(report, { conversations: 1, runs: 0, tagged: 1, failed: 0 });
   assert.equal(asked.length, 1, 'one call for every tag due');
   assert.match(asked[0].messages[1].content, /id: lead/);
   assert.doesNotMatch(asked[0].messages[1].content, /id: angry/, 'a tag a person already decided is not asked about');
-  assert.deepEqual(db.written.map((w) => [w.tag, w.reason]), [['lead', 'asked how much'], ['wrong', 'quoted 450']]);
+  assert.deepEqual(db.written.map((w) => [w.tag, w.state, w.reason]), [['lead', 'on', 'asked how much'], ['wrong', 'on', 'quoted 450'], ['vip', 'no', '']],
+    'what does not apply is kept as "no", so it is not paid for again');
   assert.equal(db.issues.length, 1, 'the tag that opens an issue opened one');
   assert.equal(db.issues[0][3], 'Wrong price');
   assert.equal(db.issues[0][5], 'high');
   assert.deepEqual(db.changes.map((c) => [c[0], c[1]]), [['u-admin', 'issues']], 'the admin gets a dot; a member who cannot see the chatbot does not');
   assert.equal(db.updates.length, 1);
-  assert.equal(String(db.updates[0][0]), String(new Date('2026-12-03T10:00:00Z')), 'tagged_through is the updated_at that was read');
+  assert.equal(db.updates[0][0], '2026-12-03 10:00:00.123456+00', 'tagged_through is the updated_at that was read, to the microsecond');
   assert.ok(db.updates[0].includes('Asked the price of an installation.'), 'the summary is kept');
   assert.equal(db.usage.length, 1, 'the call is recorded');
   assert.ok(db.usage[0].includes('tagging'), 'as tagging');
@@ -178,8 +200,8 @@ await check('a quiet conversation is read once, its tags written, and the issue 
 
 await check('nothing due means no call; a failed call is handed back for later', async () => {
   asked.length = 0; db.updates = []; db.released = [];
-  tick.conversations = [CONV()];
-  tick.existing = ['lead', 'wrong', 'angry'];
+  tick.conversations = [{ ...CONV(), news: false }];
+  tick.existing = [['lead', 'on'], ['wrong', 'on'], ['angry', 'off'], ['vip', 'no']];
   await runTaggingTick({ fetchImpl: fakeFetch });
   assert.equal(asked.length, 0);
   assert.equal(db.updates.length, 1, 'still marked as read');
@@ -190,10 +212,54 @@ await check('nothing due means no call; a failed call is handed back for later',
   const report = await runTaggingTick({ fetchImpl: fakeFetch });
   assert.equal(report.failed, 1);
   assert.equal(db.released.length, 1);
-  assert.equal(db.released[0][0], '30 minutes', 'tried again in half an hour');
+  assert.ok(db.released[0].includes('30 minutes'), 'tried again in half an hour');
+  assert.ok(db.released[0].includes(MAX_ATTEMPTS), 'and set aside after a few tries');
 
   tick.tags = [];
   assert.deepEqual(await runTaggingTick({ fetchImpl: fakeFetch }), { conversations: 0, runs: 0, tagged: 0, failed: 0 }, 'no AI tags anywhere: nothing is read');
+});
+
+await check('many tags are asked in turns, each answer with room for every line', async () => {
+  asked.length = 0;
+  tick.tags = Array.from({ length: TAGS_PER_CALL + 5 }, (_, i) => T(`k${i}`, { org_id: 'org-1', description: `rule ${i}` }));
+  tick.conversations = [CONV()];
+  tick.existing = [];
+  answer = '{"summary":"x","tags":[]}';
+  await runTaggingTick({ fetchImpl: fakeFetch });
+  assert.equal(asked.length, 2, `${TAGS_PER_CALL} a call`);
+  assert.ok(asked[0].max_tokens >= 400 + 90 * TAGS_PER_CALL - 1 || asked[0].max_tokens === 4000);
+  assert.ok(asked[1].max_tokens < asked[0].max_tokens, 'the second, smaller turn asks for less room');
+});
+
+await check('an organization the model refuses is not asked again in the same tick', async () => {
+  asked.length = 0; db.released = [];
+  /* Another organization: the gateway keeps an organization's route for 30 seconds. */
+  tick.tags = [T('lead', { org_id: 'org-9', description: 'Asked for a price' })];
+  tick.conversations = [CONV('a', 'org-9'), CONV('b', 'org-9'), CONV('c', 'org-9')];
+  tick.existing = [];
+  const realDb = globalThis.__db;
+  globalThis.__db = (raw, params) => (/left join org_model_keys k on k\.org_id = o\.id/.test(raw.replace(/\s+/g, ' '))
+    ? [{ model_source: null, platform_enabled: false }] : realDb(raw, params));
+  const report = await runTaggingTick({ fetchImpl: fakeFetch, concurrency: 1 });
+  globalThis.__db = realDb;
+  assert.equal(asked.length, 0, 'no model set up: nothing is sent');
+  assert.equal(report.failed, 1, 'the first is refused');
+  assert.equal(db.released.length, 3, 'all three are handed back');
+  assert.ok(db.released.every((p) => p.includes('360 minutes')), 'for hours, not minutes');
+});
+
+await check('a run is read with its automation\'s secrets blanked out', async () => {
+  asked.length = 0; db.updates = [];
+  tick.tags = [T('crm', { org_id: 'org-1', applies_to: 'runs', description: 'The CRM step failed' })];
+  tick.runs = [{ id: 'run-1', automation_id: 'au1', source: 'webhook', status: 'failed', error: 'bad key sk_live_SECRET123', input: { key: 'sk_live_SECRET123' }, output: null,
+    finished_at: new Date('2026-12-03T10:00:00Z'), tagged_at: null, org_id: 'org-1', owner_id: 'u-admin', automation_name: 'New lead', secrets: { CRM_KEY: 'sk_live_SECRET123' } }];
+  tick.steps = [{ step_id: 'crm', step_type: 'http', status: 'failed', output: { sent: 'sk_live_SECRET123' }, error: 'HTTP 401 for sk_live_SECRET123' }];
+  answer = '{"summary":"The CRM refused the key.","tags":[{"id":"crm","applies":true,"reason":"the crm step failed"}]}';
+  await runTaggingTick({ fetchImpl: fakeFetch });
+  assert.equal(asked.length, 1);
+  assert.doesNotMatch(JSON.stringify(asked[0]), /sk_live_SECRET123/);
+  assert.equal(db.updates.length, 1, 'the run is marked read');
+  tick.runs = []; tick.steps = [];
 });
 
 /* ── issues ── */
@@ -298,6 +364,7 @@ await check('writes to tags, issues and dashboards mark their sections; a previe
   assert.equal(changeOf('POST', 'dashboards/preview', { spec: {} }, {}), null);
   assert.equal(changeOf('POST', 'tags/t1', { action: 'backfill', days: 30 }, {}), null, 'asking what it would cost changes nothing');
   assert.equal(changeOf('POST', 'tags/t1', { action: 'backfill', days: 30, dryRun: false }, {}).area, 'tags');
+  assert.equal(changeOf('POST', 'tags/t1', { action: 'apply', itemType: 'conversation', itemId: 's1' }, { ok: true }).action, 'update', 'acting on a tag is not making one');
 });
 
 /* ── MCP ── */

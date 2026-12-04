@@ -73,7 +73,8 @@ export function changeOf(method, path, reqBody, resBody) {
 
   /* A write to the thing itself (not to its rows, files or knowledge) makes or removes it. */
   const whole = segs.length <= 2 && segs[0] !== 'documents';
-  const action = whole ? (ACTIONS[m] || 'update') : 'update';
+  /* A POST to one thing (tags/<id>: put it on, take it off) acts on it; only a POST to the list makes one. */
+  const action = whole ? (m === 'POST' && segs.length > 1 ? 'update' : (ACTIONS[m] || 'update')) : 'update';
   if (!itemId && area === 'issues' && m === 'POST') itemId = text(res.key);
   const itemName = text(res.name) || text(res.data && res.data.name) || text(req.name)
     || (area === 'issues' ? [text(res.key), text(res.title)].filter(Boolean).join(' ') : '');
