@@ -12,6 +12,9 @@
   - As the page scrolls it ducks out and comes back on the other side, a bit
     higher or lower, and waves hello when it gets there. Every 0.75 of a
     screen scrolled is one swap, so scrolling back brings it back where it was.
+  - A page can send it away for good from one point down: mark that element
+    data-peek-stop. The phone page does, at its MCP section; the computer
+    page has no stop, so the spider stays to the end.
   - While it waits it makes faces: a wink, a look around, its tongue out,
     surprise, another wave. It blinks now and then.
 
@@ -158,7 +161,15 @@
   /* Where on the screen it looks in from (its middle, as a share of the
      window's height), swap by swap. */
   var HEIGHTS = [0.6, 0.36, 0.66, 0.42, 0.56, 0.32];
+  /* A page can say where the spider bows out: from the element marked
+     data-peek-stop on, it stays out of sight (the phone page marks its MCP
+     section). It goes once that element's top is halfway up the screen,
+     about where the spider is, and comes back when the page is scrolled up
+     above it again. */
+  var GONE = -2;
+  var stop = document.querySelector('[data-peek-stop]');
   function stepNow() {
+    if (stop && stop.getBoundingClientRect().top < window.innerHeight * 0.5) return GONE;
     var y = window.pageYOffset || document.documentElement.scrollTop || 0;
     return Math.max(0, Math.floor(y / (Math.max(window.innerHeight, 320) * 0.75)));
   }
@@ -168,8 +179,15 @@
   }
 
   if (still) {
-    place(stepNow());
-    peek.classList.remove('is-away');
+    /* No motion: it stays where it first appears, only out of sight past
+       the page's stop. */
+    var stay = function () { peek.classList.toggle('is-away', stepNow() === GONE); };
+    place(0);
+    stay();
+    if (stop) {
+      window.addEventListener('scroll', stay, { passive: true });
+      window.addEventListener('resize', stay);
+    }
     return;
   }
 
@@ -194,8 +212,14 @@
   function go() {
     if (moving || want === shown) return;
     moving = true;
-    var first = shown < 0;
-    if (!first) peek.classList.add('is-away');
+    var out = shown < 0;   /* not in yet, or gone past the stop */
+    if (!out) peek.classList.add('is-away');
+    if (want === GONE) {
+      clearTimeout(moodTimer);
+      shown = GONE;
+      setTimeout(function () { moving = false; go(); }, 380);
+      return;
+    }
     setTimeout(function () {
       var step = want;
       peek.classList.add('is-instant');
@@ -205,7 +229,7 @@
       shown = step;
       mood('hello', 1900);
       setTimeout(function () { moving = false; go(); }, 700);
-    }, first ? 600 : 380);
+    }, shown === -1 ? 600 : out ? 0 : 380);
   }
 
   var queued = false;
