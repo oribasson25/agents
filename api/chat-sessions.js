@@ -2,6 +2,8 @@ import { sql } from './_db.js';
 import { requireSession } from './_auth.js';
 import { member, visible, accessTo, allows, refuse } from './_access.js';
 import { validSessionId } from './_agentRunner.js';
+import { tagsFor } from './_tags.js';
+import { listIssues } from './_issues.js';
 
 /** The ids of the agents whose conversations this person may read. */
 async function readableAgentIds(user) {
@@ -27,7 +29,11 @@ async function readableAgentIds(user) {
  *
  *   GET ?…filters                → { sessions, total, sources } — each with its whole transcript
  *   GET ?…filters&preview=1      → the same, each with first_user_message instead of messages
- *   GET ?id=<id>                 → { session } — one conversation, whole
+ *   GET ?id=<id>                 → { session } — one conversation, whole, with its tags,
+ *                                  its summary and the issues opened about it
+ *
+ * Every conversation listed carries its `tags` and `issues` (how many are not
+ * yet resolved); `tagId` keeps only the conversations with that tag.
  */
 export default async function handler(req, res) {
   const user = await requireSession(req, res);
@@ -45,6 +51,7 @@ export default async function handler(req, res) {
   const minSeconds   = int(req.query.minSeconds);
   const maxSeconds   = int(req.query.maxSeconds);
   const minMessages  = int(req.query.minMessages);
+  const tagId        = str(req.query.tagId);
   const sort         = ['started', 'duration', 'messages', 'updated'].includes(req.query.sort) ? req.query.sort : 'started';
   const dir          = req.query.dir === 'asc' ? 'asc' : 'desc';
   const limit        = Math.min(parseInt(req.query.limit) || 25, 200);
@@ -86,6 +93,7 @@ export default async function handler(req, res) {
       and (${minSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) >= ${minSeconds})
       and (${maxSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) <= ${maxSeconds})
       and (${minMessages}::int is null or jsonb_array_length(cs.messages) >= ${minMessages})
+      and (${tagId}::text is null or exists (select 1 from conversation_tags ct where ct.session_id = cs.id and ct.tag_id = ${tagId} and ct.state = 'on'))
     order by cs.started_at desc
     limit ${limit} offset ${offset}
   `
@@ -112,6 +120,7 @@ export default async function handler(req, res) {
       and (${minSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) >= ${minSeconds})
       and (${maxSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) <= ${maxSeconds})
       and (${minMessages}::int is null or jsonb_array_length(cs.messages) >= ${minMessages})
+      and (${tagId}::text is null or exists (select 1 from conversation_tags ct where ct.session_id = cs.id and ct.tag_id = ${tagId} and ct.state = 'on'))
     order by (
       case ${sort}::text
         when 'duration' then extract(epoch from (cs.updated_at - cs.started_at))
@@ -136,6 +145,7 @@ export default async function handler(req, res) {
       and (${minSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) >= ${minSeconds})
       and (${maxSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) <= ${maxSeconds})
       and (${minMessages}::int is null or jsonb_array_length(cs.messages) >= ${minMessages})
+      and (${tagId}::text is null or exists (select 1 from conversation_tags ct where ct.session_id = cs.id and ct.tag_id = ${tagId} and ct.state = 'on'))
   `;
 
   // Channels actually present, for the source filter's options.
@@ -151,14 +161,23 @@ export default async function handler(req, res) {
 
   /* Three independent questions: asked at once rather than one after another. */
   const [rows, [countRow], sources] = await Promise.all([listed, counted, present]);
-  return res.json({ sessions: rows, total: countRow.total, sources, limit, offset });
+  const ids = rows.map((r) => r.id);
+  const [tags, issues] = await Promise.all([
+    tagsFor('conversation', ids),
+    ids.length ? sql`
+      select session_id, count(*)::int as n from issues
+      where session_id = any(${ids}::text[]) and status in ('open', 'in_progress') group by session_id` : [],
+  ]);
+  const openIssues = new Map(issues.map((r) => [r.session_id, r.n]));
+  const sessions = rows.map((r) => ({ ...r, tags: tags.get(r.id) || [], issues: openIssues.get(r.id) || 0 }));
+  return res.json({ sessions, total: countRow.total, sources, limit, offset });
 }
 
 /** One conversation, whole, for whoever may see the chatbot it was with. */
 async function oneSession(req, res, user) {
   const id = str(req.query.id);
   const [row] = await sql`
-    select cs.id, cs.agent_id, cs.source, cs.messages, cs.started_at, cs.updated_at,
+    select cs.id, cs.agent_id, cs.source, cs.messages, cs.started_at, cs.updated_at, cs.summary, cs.tagged_at,
            greatest(extract(epoch from (cs.updated_at - cs.started_at)), 0)::int as duration_seconds,
            jsonb_array_length(cs.messages) as message_count,
            a.data->>'name' as agent_name, a.data->>'avatar' as agent_avatar
@@ -170,7 +189,11 @@ async function oneSession(req, res, user) {
     const { level } = await accessTo(user, 'agent', row.agent_id);
     if (!allows(level, 'view')) return res.status(404).json({ error: 'Not found' });
   }
-  return res.json({ session: row });
+  const [tags, issues] = await Promise.all([
+    tagsFor('conversation', [row.id]),
+    listIssues(user, { conversationId: row.id, limit: 50 }),
+  ]);
+  return res.json({ session: { ...row, tags: tags.get(row.id) || [], issues: issues.issues } });
 }
 
 /**

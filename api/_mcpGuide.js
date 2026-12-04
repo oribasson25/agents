@@ -20,9 +20,10 @@ export const SERVER_INSTRUCTIONS = [
   '- Automations: a trigger and steps the platform runs (webhook, schedule, WhatsApp, email, table rows; HTTP, code, AI, approvals…).',
   '- Apps: small web pages the platform hosts that talk to the chatbots, tables, automations and models through a `legs` object.',
   '- Conversations (real users, by channel), test conversations, errors, and model usage.',
+  '- Tags (labels the model puts on conversations and automation runs by their description), issues (ISS-0001: things to fix, with a severity and a status) and dashboards (widgets over conversations, runs and issues).',
   '',
   'How to work:',
-  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations or apps) unless you already did in this conversation.',
+  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, apps, or monitoring for tags, issues and dashboards) unless you already did in this conversation.',
   '- Tools take a name or an id wherever they take a chatbot, table, automation or app.',
   '- Chatbot edits land on a draft. Customers keep talking to the published version until publish_chatbot. test_chatbot talks to the draft.',
   '- save_automation saves a draft; test_automation runs it for real (requests are sent, messages go out, rows are written); publish_automation makes it what the trigger fires. Ask the person before running anything that contacts people or spends money, before publishing, and before deleting anything.',
@@ -57,6 +58,9 @@ connected you.
 - **Conversations** — every conversation real users had, by channel
   (widget, whatsapp, app…), kept apart from the builder's own test
   conversations.
+- **Tags, issues, dashboards** — tags the model puts on conversations and
+  automation runs by their description; issues (ISS-0001) for what has to be
+  fixed; dashboards that count both. See the \`monitoring\` guide.
 - **Models** — provided by the platform. The organization has a default and a
   list of others a chatbot, an automation's AI step or an app may name.
   Usage is charged to the organization.
@@ -212,12 +216,103 @@ The guide below is the one the CLI writes into a pulled folder. Here:
 
 ${APP_MD}`;
 
+const MONITORING = `# Tags, issues and dashboards
+
+## Tags
+
+A tag is a label with a name and a description, defined once for the
+organization (create_tag; its admin, or someone who may edit everything).
+
+- **AI tag** (\`kind: "ai"\`, the default): the model reads each conversation
+  about 30 minutes after it goes quiet (again if the customer comes back), and
+  each automation run once it finishes, and puts the tag on when the
+  description matches. One short model call judges every tag due at once and
+  also writes a one-line summary of the conversation; it is charged to the
+  organization and listed as "Tagging" in Team › Usage & limits.
+- **Manual tag** (\`kind: "manual"\`): only people (and tag_item) put it on.
+- **Write the description as a rule**, specific about what counts and what
+  does not: "The customer asked for a price or a quote. A question about
+  opening hours does not count." Vague descriptions tag everything.
+- **Scope**: \`applies_to\` conversations, runs or both; \`chatbots\` /
+  \`automations\` narrow it (left out = every one).
+- **From now on**: a new tag judges conversations active from the moment it
+  was made. apply_tag_to_past goes back up to 90 days — call it once without
+  \`confirm\` to get the count and an estimate, tell the person, and only then
+  with \`confirm: true\`.
+- **People win**: a tag a person took off (tag_item remove) is never put back
+  by the model; a tag they put on stays.
+- **opens_issue**: putting the tag on opens an issue (once per conversation or
+  run) with the tag's \`issue_severity\` — e.g. a tag "Wrong price quoted"
+  that opens a high issue.
+
+list_conversations and get_automation_runs filter by \`tag\`; get_conversation
+shows each tag with the model's reason.
+
+## Issues
+
+Something somebody has to fix. Each has a key (ISS-0012), a title, a
+description, a severity (high, medium, low), a status (open → in_progress →
+resolved → closed), an assignee, and what it is about: a message
+(\`conversation_id\` + \`message_index\`, the [n] in get_conversation), an
+automation run step (\`run_id\` + \`step\`), or a chatbot or automation.
+
+- Write the title as what went wrong; the description as what happened, what
+  should have happened, and how often if it repeats.
+- One issue per root cause: if it happens in many conversations, say so in one
+  issue rather than opening one per conversation.
+- Closing keeps the record; delete_issue erases it.
+- Anyone who may see the chatbot or automation may read and update its issues.
+
+## Dashboards
+
+A dashboard is \`{ name, visibility: "org" | "private", spec: { range, widgets } }\`.
+\`range\`: today, 7d, 30d, 90d, month (this calendar month) or 365d.
+Each viewer sees only the numbers of the chatbots and automations they may see.
+
+A widget:
+
+| Field | Values |
+|---|---|
+| \`type\` | number, bar, line, pie, table |
+| \`title\` | what it shows |
+| \`source\` | conversations, runs (live automation runs), issues |
+| \`measure\` | count (default), percent (the share of the filtered rows that also match \`match\`), avg (of \`field\`) |
+| \`field\` | for avg — conversations: messages, duration (seconds); runs: duration; issues: days_open |
+| \`groupBy\` | bar/pie/line — conversations: tag, chatbot, channel, day, week, month; runs: tag, automation, status, trigger, day, week, month; issues: severity, status, chatbot, automation, assignee, tag, day, week, month. A line takes day, week or month. |
+| \`splitBy\` | bar/line: a second, non-date grouping (one bar segment / one line each) |
+| \`filters\` | \`[{ field, op, value }]\`, all must hold. Fields — conversations: tag, chatbot, channel, messages, duration; runs: tag, automation, status, trigger, duration; issues: severity, status, chatbot, automation, assignee, tag. \`op\`: is / is_not with a value or a list (tags, chatbots and automations by name or id), gt / lt for numbers. |
+| \`match\` | percent only: the filters of the part, e.g. \`[{ "field": "tag", "op": "is", "value": "Lead" }]\` |
+| \`limit\` | bars/slices/rows shown (default 10) |
+| \`size\` | 1, 2 or 3 columns of a 3-column grid |
+| \`range\` | overrides the dashboard's |
+| \`columns\` | table — conversations: started, chatbot, channel, tags, messages, duration, summary; runs: started, automation, status, trigger, tags, duration; issues: key, title, severity, status, assignee, chatbot, created |
+
+A conversation with two tags counts once under each when grouped by tag; one
+with none is under "No tag". Days are Israel time.
+
+Examples:
+
+\`\`\`json
+{ "type": "number", "title": "Lead rate", "source": "conversations", "measure": "percent",
+  "match": [{ "field": "tag", "op": "is", "value": "Lead" }] }
+{ "type": "line", "title": "Angry customers per day", "source": "conversations",
+  "groupBy": "day", "filters": [{ "field": "tag", "op": "is", "value": "Angry" }], "size": 2 }
+{ "type": "bar", "title": "Tags by chatbot", "source": "conversations", "groupBy": "tag", "splitBy": "chatbot" }
+{ "type": "table", "title": "Open high issues", "source": "issues",
+  "filters": [{ "field": "severity", "op": "is", "value": "high" }, { "field": "status", "op": "is", "value": ["open", "in_progress"] }] }
+\`\`\`
+
+get_dashboard reads every widget's numbers; get_dashboard "overview" shows the
+built-in one, a good start to copy from.
+`;
+
 export const GUIDES = {
   overview: { title: 'The platform', text: OVERVIEW },
   chatbots: { title: 'Building AI Chatbots', text: CHATBOTS },
   tables: { title: 'Tables', text: TABLES },
   automations: { title: 'Automations', text: AUTOMATIONS },
   apps: { title: 'Apps', text: APPS },
+  monitoring: { title: 'Tags, issues and dashboards', text: MONITORING },
 };
 
 export const GUIDE_TOPICS = Object.keys(GUIDES);

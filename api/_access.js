@@ -144,6 +144,27 @@ export async function visible(me, kind, rows, orgOf = (r) => r.org_id, idOf = (r
     .filter(x => x.level !== 'none');
 }
 
+/**
+ * The chatbots and automations of this person's organization they may at
+ * least view, for the screens that count across them (tags, issues,
+ * dashboards): `{ all, agents: Set, automations: Set }`. `all` is true for the
+ * organization's admin, who sees everything in it, including what refers to a
+ * chatbot that has since been deleted.
+ */
+export async function readableIds(me) {
+  if (!me || !me.orgId) return { all: false, agents: new Set(), automations: new Set() };
+  const [agents, automations] = await Promise.all([
+    sql`select id, org_id from agents where org_id = ${me.orgId}`,
+    sql`select id, org_id from automations where org_id = ${me.orgId}`,
+  ]);
+  const [a, b] = await Promise.all([visible(me, 'agent', agents), visible(me, 'automation', automations)]);
+  return {
+    all: !!me.isPlatformAdmin || isOrgAdmin(me),
+    agents: new Set(a.map(({ row }) => row.id)),
+    automations: new Set(b.map(({ row }) => row.id)),
+  };
+}
+
 /** The answer a handler gives when access falls short. */
 export function refuse(res, level, what = 'that') {
   if (level === 'view') return res.status(403).json({ error: `You can view ${what} but not change it.`, code: 'READ_ONLY' });

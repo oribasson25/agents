@@ -926,17 +926,21 @@ def('set_automation_enabled', 'Switch an automation on or off', WI,
 
 def('get_automation_runs', 'Read automation runs', R,
   'An automation\'s recent runs (status, when, error), or — with run_id — one run with what every step was given and returned.',
-  input({ automation: AUTOMATION, run_id: S('One run, in full'), mode: S('"live" or "test" runs only', { enum: ['live', 'test'] }), limit: I('How many (default 20, max 100)') }, ['automation']),
+  input({ automation: AUTOMATION, run_id: S('One run, in full'), mode: S('"live" or "test" runs only', { enum: ['live', 'test'] }), tag: S('Only runs with this tag (id or name)'), limit: I('How many (default 20, max 100)') }, ['automation']),
   async (ctx, a) => {
     const hit = await findAutomation(ctx, a.automation);
     if (a.run_id) {
       const run = await ctx.call('GET', `automation-runs/${seg(a.run_id)}`);
       if (run.automation_id && run.automation_id !== hit.id) throw new ToolError(`Run ${a.run_id} is not a run of "${hit.name}".`);
-      return untrusted(`run of ${hit.name}`, { ...runReport(run), mode: run.mode, source: run.source, input: run.input, started: run.started_at, finished: run.finished_at });
+      return untrusted(`run of ${hit.name}`, drop({ ...runReport(run), mode: run.mode, source: run.source, input: run.input, started: run.started_at, finished: run.finished_at,
+        tags: (run.tags || []).length ? run.tags.map(t => t.name) : undefined,
+        issues: (run.issues || []).length ? run.issues.map(i => `${i.key} (${i.severity}, ${i.status}): ${i.title}`) : undefined }));
     }
-    const { runs = [] } = await ctx.call('GET', `automations/${seg(hit.id)}/runs`, { query: { limit: clamp(a.limit, 1, 100, 20), mode: a.mode } });
-    if (!runs.length) return `"${hit.name}" has not run yet.`;
-    return json(runs.map(r => drop({ run_id: r.id, mode: r.mode, source: r.source, status: r.status, error: r.error ? clip(r.error, 300) : undefined, started: r.started_at, finished: r.finished_at || undefined })));
+    const tagId = a.tag ? (await findTag(ctx, a.tag)).id : undefined;
+    const { runs = [] } = await ctx.call('GET', `automations/${seg(hit.id)}/runs`, { query: { limit: clamp(a.limit, 1, 100, 20), mode: a.mode, tagId } });
+    if (!runs.length) return tagId ? `No runs of "${hit.name}" have that tag.` : `"${hit.name}" has not run yet.`;
+    return json(runs.map(r => drop({ run_id: r.id, mode: r.mode, source: r.source, status: r.status, error: r.error ? clip(r.error, 300) : undefined, started: r.started_at, finished: r.finished_at || undefined,
+      tags: (r.tags || []).length ? r.tags.map(t => t.name) : undefined })));
   });
 
 def('set_automation_secrets', 'Set automation secrets', WI,
@@ -1094,9 +1098,10 @@ def('delete_app', 'Delete an app', D,
 /* ── conversations and errors ── */
 
 def('list_conversations', 'List conversations', R,
-  'Conversations real users had with the AI Chatbots you can see — widget, WhatsApp, apps — newest first, with the first thing each person said. Filter by chatbot, channel, text or dates.',
+  'Conversations real users had with the AI Chatbots you can see — widget, WhatsApp, apps — newest first, with the first thing each person said, their tags and how many issues are open about each. Filter by chatbot, channel, tag, text or dates.',
   input({
     chatbot: S('Only this AI Chatbot (id or name)'),
+    tag: S('Only conversations with this tag (id or name)'),
     channel: S('Only this channel, e.g. widget, whatsapp, app'),
     search: S('Only conversations containing this text'),
     since: S('From this date, YYYY-MM-DD'),
@@ -1106,13 +1111,15 @@ def('list_conversations', 'List conversations', R,
   }),
   async (ctx, a) => {
     const agentId = a.chatbot ? (await findChatbot(ctx, a.chatbot)).id : undefined;
+    const tagId = a.tag ? (await findTag(ctx, a.tag)).id : undefined;
     const d = await ctx.call('GET', 'chat-sessions', { query: {
-      preview: '1', agentId, source: a.channel, q: a.search, from: a.since, to: a.until,
+      preview: '1', agentId, tagId, source: a.channel, q: a.search, from: a.since, to: a.until,
       limit: clamp(a.limit, 1, 100, 20), offset: Math.max(parseInt(a.offset, 10) || 0, 0),
     } });
     const rows = (d.sessions || []).map(s => drop({
       conversation_id: s.id, chatbot: s.agent_name, channel: s.source, started: s.started_at,
       duration_seconds: s.duration_seconds, messages: s.message_count, first_user_message: s.first_user_message || undefined,
+      tags: s.tags && s.tags.length ? s.tags.map(t => t.name) : undefined, open_issues: s.issues || undefined,
     }));
     const channels = (d.sources || []).map(x => `${x.source} (${x.count})`).join(', ');
     return `${d.total} conversation(s) match; showing ${rows.length}.${channels ? ` Channels: ${channels}.` : ''}\n`
@@ -1120,12 +1127,19 @@ def('list_conversations', 'List conversations', R,
   });
 
 def('get_conversation', 'Read a conversation', R,
-  'One conversation in full, with the tools the chatbot called.',
+  'One conversation in full, with the tools the chatbot called, its tags (and why the model put each on), its one-line summary, and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
   input({ conversation_id: S('From list_conversations') }, ['conversation_id']),
   async (ctx, a) => {
     const { session: s } = await ctx.call('GET', 'chat-sessions', { query: { id: a.conversation_id } });
+    const numbered = (s.messages || []).map((m, n) => ({ ...m, content: `[${n}] ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}` }));
+    const about = drop({
+      summary: s.summary || undefined,
+      tags: (s.tags || []).length ? s.tags.map(t => drop({ tag: t.name, by: t.source === 'ai' ? 'model' : 'person', why: t.reason || undefined })) : undefined,
+      issues: (s.issues || []).length ? s.issues.map(i => `${i.key} (${i.severity}, ${i.status.replace('_', ' ')}): ${i.title}`) : undefined,
+    });
     return `${s.agent_name} · ${s.source} · started ${s.started_at} · ${s.message_count} messages\n`
-      + untrusted('conversation', transcript(s.messages, { perMessage: 4000 }));
+      + untrusted('conversation', transcript(numbered, { perMessage: 4000 }))
+      + (Object.keys(about).length ? `\n${untrusted('about this conversation', about)}` : '');
   });
 
 def('get_recent_errors', 'Recent errors', R,
@@ -1137,6 +1151,322 @@ def('get_recent_errors', 'Recent errors', R,
     if (!errors.length) return 'No failures recorded in the last 14 days.';
     return untrusted('error log', errors.map(e => drop({ at: e.created_at, source: e.source, chatbot: e.agent_name || e.agent_id || undefined,
       message: clip(e.message, 800), context: e.context && Object.keys(e.context).length ? e.context : undefined })));
+  });
+
+/* ─────────────────── tags, issues, dashboards ─────────────────── */
+
+const TAG = S('The tag: its id, or its name');
+const ISSUE = S('The issue: ISS-0012, its number (12), or its id');
+const DASHBOARD = S('The dashboard: its id, its name, or "overview" (the built-in one)');
+const SEVERITY = S('high, medium or low', { enum: ['high', 'medium', 'low'] });
+const ISSUE_STATUS = S('open, in_progress, resolved or closed', { enum: ['open', 'in_progress', 'resolved', 'closed'] });
+const WIDGET = Obj('A widget: { type: number|bar|line|pie|table, title, source: conversations|runs|issues, measure: count|percent|avg, field (for avg), groupBy, splitBy, filters: [{ field, op, value }], match (for percent), limit, size: 1-3, range }. Read get_platform_guide "monitoring" for every field.');
+
+const tagsOf = async (ctx) => (await ctx.call('GET', 'tags')).tags || [];
+const findTag = async (ctx, ref) => pick(await tagsOf(ctx), ref, 'tag');
+const dashboardsOf = async (ctx) => (await ctx.call('GET', 'dashboards')).dashboards || [];
+const findDashboard = async (ctx, ref) => pick(await dashboardsOf(ctx), ref, 'dashboard');
+
+/** Chatbot or automation references (names or ids) as ids, or null for "all". */
+async function idsOf(ctx, refs, find) {
+  if (refs == null) return undefined;
+  const list = Array.isArray(refs) ? refs : [refs];
+  if (!list.length) return null;
+  const out = [];
+  for (const r of list) out.push((await find(ctx, r)).id);
+  return out;
+}
+
+function tagLine(t, bots, autos) {
+  const scope = [
+    t.appliesTo !== 'runs' ? `conversations of ${t.agentIds ? t.agentIds.map(id => (bots.find(b => b.id === id) || {}).name || id).join(', ') : 'every chatbot'}` : null,
+    t.appliesTo !== 'conversations' ? `runs of ${t.automationIds ? t.automationIds.map(id => (autos.find(b => b.id === id) || {}).name || id).join(', ') : 'every automation'}` : null,
+  ].filter(Boolean).join('; ');
+  return drop({
+    id: t.id, name: t.name, kind: t.kind, enabled: t.enabled, applies_to: scope,
+    description: t.description || undefined,
+    opens_issue: t.opensIssue ? t.issueSeverity : undefined,
+    conversations_30d: t.conversations, runs_30d: t.runs,
+  });
+}
+
+async function tagBody(ctx, a) {
+  return drop({
+    name: a.name, description: a.description, kind: a.kind,
+    appliesTo: a.applies_to,
+    agentIds: await idsOf(ctx, a.chatbots, findChatbot),
+    automationIds: await idsOf(ctx, a.automations, findAutomation),
+    opensIssue: a.opens_issue === undefined ? undefined : !!a.opens_issue,
+    issueSeverity: a.issue_severity,
+    enabled: a.enabled === undefined ? undefined : !!a.enabled,
+  });
+}
+
+const TAG_FIELDS = {
+  name: S('Short name, in the language the team reads, e.g. "Lead" or "ליד"'),
+  description: S('For an AI tag, the rule the model applies it by, e.g. "The customer asked for a price or a quote". Be specific; say what does not count.'),
+  kind: S('"ai" (put on by the model from the description; the default) or "manual" (only by people)', { enum: ['ai', 'manual'] }),
+  applies_to: S('"conversations" (default), "runs" (automation runs) or "both"', { enum: ['conversations', 'runs', 'both'] }),
+  chatbots: Arr(S('A chatbot id or name'), 'Only these chatbots\' conversations. Leave out (or []) for every chatbot.'),
+  automations: Arr(S('An automation id or name'), 'Only these automations\' runs. Leave out (or []) for every automation.'),
+  opens_issue: Bo('Putting this tag on opens an issue about that conversation or run'),
+  issue_severity: S('Severity of the issues it opens: high, medium or low', { enum: ['high', 'medium', 'low'] }),
+  enabled: Bo('false stops the model applying it; the tags already on stay'),
+};
+
+def('list_tags', 'List tags', R,
+  'The organization\'s tags: what each means, whether the model applies it (AI) or only people (manual), what it covers, whether it opens issues, and how many conversations and runs carry it over the last 30 days.',
+  input({ days: I('Count over this many days (default 30)') }),
+  async (ctx, a) => {
+    const d = await ctx.call('GET', 'tags', { query: { days: a.days } });
+    if (!(d.tags || []).length) return `No tags yet.${d.canManage ? ' create_tag makes one.' : ' Only the organization\'s admin makes tags.'}`;
+    const [bots, autos] = await Promise.all([chatbots(ctx), automationsOf(ctx)]);
+    return json(d.tags.map(t => tagLine(t, bots, autos)));
+  });
+
+def('create_tag', 'Create a tag', W,
+  'Defines a tag. An AI tag is applied by the model to every conversation (or automation run) it covers, judged by its description, about 30 minutes after a conversation goes quiet or once a run finishes, from now on (apply_tag_to_past goes back over earlier ones). Each judgement is one short model call charged to the organization. Read get_platform_guide "monitoring" first.',
+  input(TAG_FIELDS, ['name']),
+  async (ctx, a) => {
+    const t = await ctx.call('POST', 'tags', { body: await tagBody(ctx, a) });
+    return `Tag "${t.name}" created (${t.kind === 'ai' ? 'applied by the model from its description' : 'applied by people'}). See it in Tags.`;
+  });
+
+def('update_tag', 'Change a tag', WI,
+  'Changes a tag. Only the fields you pass change. Changing what it covers, its kind, or switching it back on makes it judge from now on.',
+  input({ tag: TAG, ...TAG_FIELDS }, ['tag']),
+  async (ctx, a) => {
+    const hit = await findTag(ctx, a.tag);
+    const t = await ctx.call('PUT', `tags/${seg(hit.id)}`, { body: await tagBody(ctx, a) });
+    return `Tag "${t.name}" updated.`;
+  });
+
+def('delete_tag', 'Delete a tag', D,
+  'Deletes a tag, and takes it off every conversation and run. Issues it opened stay. Ask the person first.',
+  input({ tag: TAG }, ['tag']),
+  async (ctx, a) => {
+    const hit = await findTag(ctx, a.tag);
+    await ctx.call('DELETE', `tags/${seg(hit.id)}`);
+    return `Tag "${hit.name}" deleted.`;
+  });
+
+def('tag_item', 'Tag a conversation or run', WI,
+  'Puts a tag on one conversation or automation run, or takes it off (remove: true). A person\'s choice wins over the model: a tag taken off is never put back by it.',
+  input({
+    tag: TAG,
+    conversation_id: S('A conversation, from list_conversations'),
+    run_id: S('An automation run, from get_automation_runs'),
+    remove: Bo('Take the tag off instead'),
+  }, ['tag']),
+  async (ctx, a) => {
+    if (!a.conversation_id === !a.run_id) throw new ToolError('Give either conversation_id or run_id.');
+    const hit = await findTag(ctx, a.tag);
+    await ctx.call('POST', `tags/${seg(hit.id)}`, { body: {
+      action: a.remove ? 'remove' : 'apply',
+      itemType: a.conversation_id ? 'conversation' : 'run', itemId: a.conversation_id || a.run_id,
+    } });
+    return `"${hit.name}" ${a.remove ? 'taken off' : 'put on'} that ${a.conversation_id ? 'conversation' : 'run'}.`;
+  });
+
+def('apply_tag_to_past', 'Apply an AI tag to past conversations', W,
+  'An AI tag judges conversations and runs from when it was made. This goes back over the last N days. Without confirm it only says how many it would read and roughly what that costs; tell the person and ask before calling again with confirm: true — every item read is a model call charged to the organization.',
+  input({ tag: TAG, days: I('How far back, 1–90 (default 30)'), confirm: Bo('true to do it; otherwise only the count and the estimate') }, ['tag']),
+  async (ctx, a) => {
+    const hit = await findTag(ctx, a.tag);
+    const r = await ctx.call('POST', `tags/${seg(hit.id)}`, { body: { action: 'backfill', days: a.days, dryRun: a.confirm !== true } });
+    const what = `${r.conversations} conversation(s) and ${r.runs} run(s) of the last ${r.days} days`;
+    const cost = r.estimateUsd === null ? 'Each is one short model call.' : `Roughly $${r.estimateUsd} (about $${r.perCallUsd} each, from this month's tagging).`;
+    if (!r.conversations && !r.runs) return `Nothing to read: no ${what.replace(/^0 conversation\(s\) and 0 run\(s\) /, '')} lack the tag.`;
+    return r.started
+      ? `Started: "${r.tag}" will read ${what} over the next minutes. ${cost}`
+      : `"${r.tag}" would read ${what}. ${cost} Call again with confirm: true to do it.`;
+  });
+
+function issueLine(i) {
+  return drop({
+    issue: i.key, title: i.title, severity: i.severity, status: i.status,
+    assignee: i.assignee ? i.assignee.name : undefined,
+    chatbot: i.agentName || undefined, automation: i.automationName || undefined,
+    conversation_id: i.conversationId || undefined, message_index: i.messageIndex ?? undefined,
+    run_id: i.runId || undefined, step: i.stepId || undefined,
+    opened_by: i.createdVia === 'tag' ? `tag "${i.tag ? i.tag.name : ''}"` : i.createdBy || undefined,
+    opened: i.createdAt,
+  });
+}
+
+def('list_issues', 'List issues', R,
+  'Issues — things somebody has to fix, found in conversations or automation runs — that you can see, newest first, with how many there are per status. Filter by status, severity, chatbot, automation, assignee, conversation, run, tag or text.',
+  input({
+    status: ISSUE_STATUS, severity: SEVERITY,
+    chatbot: CHATBOT, automation: AUTOMATION,
+    assignee: S('"me", "none", or a username'),
+    conversation_id: S('Only issues about this conversation'),
+    run_id: S('Only issues about this run'),
+    tag: S('Only issues this tag opened (id or name)'),
+    search: S('Text in the title, description or quoted message'),
+    sort: S('"severity" puts high first; otherwise newest first', { enum: ['severity', 'newest'] }),
+    limit: I('How many (default 30, max 200)'), offset: I('Skip this many, to page'),
+  }),
+  async (ctx, a) => {
+    const query = {
+      status: a.status, severity: a.severity, q: a.search, sort: a.sort,
+      conversationId: a.conversation_id, runId: a.run_id,
+      limit: clamp(a.limit, 1, 200, 30), offset: Math.max(parseInt(a.offset, 10) || 0, 0),
+    };
+    if (a.chatbot) query.agentId = (await findChatbot(ctx, a.chatbot)).id;
+    if (a.automation) query.automationId = (await findAutomation(ctx, a.automation)).id;
+    if (a.tag) query.tagId = (await findTag(ctx, a.tag)).id;
+    if (a.assignee) query.assignee = a.assignee;
+    const d = await ctx.call('GET', 'issues', { query });
+    const c = d.counts || {};
+    const head = `${d.total} issue(s) match; showing ${d.issues.length}. All statuses: open ${c.open || 0}, in progress ${c.in_progress || 0}, resolved ${c.resolved || 0}, closed ${c.closed || 0}.`;
+    return d.issues.length ? `${head}\n${untrusted('issues', d.issues.map(issueLine))}` : head;
+  });
+
+def('get_issue', 'Read an issue', R,
+  'One issue in full: title, description, severity, status, who has it, and the message or run step it is about with the conversation around it.',
+  input({ issue: ISSUE }, ['issue']),
+  async (ctx, a) => {
+    const i = await ctx.call('GET', `issues/${seg(a.issue)}`, { query: { context: '1' } });
+    const out = { ...issueLine(i), description: i.description || undefined, quote: i.quote || undefined };
+    if (i.conversation) out.conversation = { channel: i.conversation.channel, messages: i.conversation.messages, around_it: i.conversation.excerpt };
+    if (i.run) out.run = i.run;
+    return untrusted(`issue ${i.key}`, drop(out));
+  });
+
+def('create_issue', 'Open an issue', W,
+  'Opens an issue: something somebody has to fix. Point it at what it is about — a message in a conversation (conversation_id and message_index, from get_conversation), a step of an automation run (run_id and step), or a chatbot or automation — and say what went wrong and what should have happened.',
+  input({
+    title: S('What went wrong, in a few words'),
+    description: S('What happened, what should have happened, and anything that helps fix it'),
+    severity: SEVERITY,
+    status: ISSUE_STATUS,
+    assignee: S('Username of who should fix it'),
+    conversation_id: S('The conversation it showed in'),
+    message_index: I('Which message of that conversation (the [n] in get_conversation)'),
+    run_id: S('The automation run it showed in'),
+    step: S('Which step of that run (its step id)'),
+    chatbot: CHATBOT, automation: AUTOMATION,
+  }, ['title']),
+  async (ctx, a) => {
+    const body = drop({
+      title: a.title, description: a.description, severity: a.severity, status: a.status, assignee: a.assignee,
+      conversationId: a.conversation_id, messageIndex: a.message_index, runId: a.run_id, stepId: a.step,
+    });
+    if (!a.conversation_id && !a.run_id) {
+      if (a.chatbot) body.agentId = (await findChatbot(ctx, a.chatbot)).id;
+      else if (a.automation) body.automationId = (await findAutomation(ctx, a.automation)).id;
+    }
+    const i = await ctx.call('POST', 'issues', { body });
+    return `Opened ${i.key} (${i.severity}): ${i.title}. See it in Issues.`;
+  });
+
+def('update_issue', 'Change an issue', WI,
+  'Changes an issue: its status (open, in_progress, resolved, closed), severity, assignee, title or description. Only the fields you pass change. assignee "" takes it off whoever has it.',
+  input({ issue: ISSUE, title: S('New title'), description: S('New description'), severity: SEVERITY, status: ISSUE_STATUS, assignee: S('Username, or "" for nobody') }, ['issue']),
+  async (ctx, a) => {
+    const i = await ctx.call('PUT', `issues/${seg(a.issue)}`, { body: drop({
+      title: a.title, description: a.description, severity: a.severity, status: a.status, assignee: a.assignee,
+    }) });
+    return `${i.key} is now ${i.status.replace('_', ' ')}, ${i.severity}${i.assignee ? `, with ${i.assignee.name}` : ''}.`;
+  });
+
+def('delete_issue', 'Delete an issue', D,
+  'Deletes an issue for good. Closing it (update_issue status "closed") keeps the record and is usually what is wanted. Only whoever opened it, or the organization\'s admin. Ask the person first.',
+  input({ issue: ISSUE }, ['issue']),
+  async (ctx, a) => {
+    const r = await ctx.call('DELETE', `issues/${seg(a.issue)}`);
+    return `${r.key} deleted.`;
+  });
+
+/** A widget's numbers as lines a model reads. */
+function widgetReport(w, d) {
+  const title = w.title || `${w.measure} of ${w.source}${w.groupBy ? ` by ${w.groupBy}` : ''}`;
+  const unit = d && d.unit === '%' ? '%' : '';
+  if (!d) return `## ${title}\n(no data)`;
+  if (d.error) return `## ${title}\nError: ${d.error}`;
+  if (w.type === 'number') return `## ${title}\n${d.value}${unit}`;
+  if (w.type === 'table') return `## ${title}\n${json(d.rows)}`;
+  if (w.type === 'line') {
+    const rows = d.buckets.map((b, i) => `${b}: ${d.series.map(s => `${s.label ? `${s.label} ` : ''}${s.values[i]}${unit}`).join(', ')}`);
+    return `## ${title} (by ${w.groupBy})\n${rows.join('\n')}`;
+  }
+  const rows = (d.groups || []).map(g => `${g.label}: ${g.value}${unit}${g.parts ? ` (${g.parts.map(p => `${p.label} ${p.value}${unit}`).join(', ')})` : ''}`);
+  return `## ${title} (by ${w.groupBy})\n${rows.join('\n') || '(nothing)'}`;
+}
+
+def('list_dashboards', 'List dashboards', R,
+  'The dashboards you can open: the built-in Overview, the organization\'s, and your private ones, with what each shows.',
+  input({}),
+  async (ctx) => {
+    const list = await dashboardsOf(ctx);
+    return json(list.map(d => drop({
+      id: d.id, name: d.name, description: d.description || undefined, visibility: d.visibility,
+      built_in: d.builtIn || undefined, can_edit: d.canEdit, range: d.spec && d.spec.range,
+      widgets: ((d.spec && d.spec.widgets) || []).map(w => w.title || `${w.type} of ${w.source}`),
+    })));
+  });
+
+def('get_dashboard', 'Read a dashboard', R,
+  'A dashboard with every widget\'s numbers worked out now, over its range or the one you pass: counts, shares and averages of conversations, automation runs and issues, by tag, chatbot, channel, status, day… Also gives each widget\'s definition, for update_dashboard.',
+  input({ dashboard: DASHBOARD, range: S('today, 7d, 30d, 90d, month or 365d', { enum: ['today', '7d', '30d', '90d', 'month', '365d'] }) }, ['dashboard']),
+  async (ctx, a) => {
+    const ref = lower(a.dashboard) === 'overview' ? 'overview' : (await findDashboard(ctx, a.dashboard)).id;
+    const d = await ctx.call('GET', `dashboards/${seg(ref)}`, { query: { data: '1', range: a.range } });
+    const c = d.computed || { data: {} };
+    const body = (d.spec.widgets || []).map(w => widgetReport(w, c.data[w.id])).join('\n\n');
+    return `# ${d.name} — ${c.range}, ${String(c.from).slice(0, 10)} to ${String(c.to).slice(0, 10)}\n`
+      + untrusted('dashboard numbers', body)
+      + `\nWidget definitions: ${json(d.spec.widgets)}`;
+  });
+
+def('create_dashboard', 'Create a dashboard', W,
+  'Makes a dashboard of widgets over conversations, automation runs and issues. Read get_platform_guide "monitoring" for the widget fields. Each viewer sees only the numbers of what they may see.',
+  input({
+    name: S('Name'), description: S('What it is for'),
+    visibility: S('"org" (everyone in the organization; default) or "private" (only you)', { enum: ['org', 'private'] }),
+    range: S('Default range: today, 7d, 30d (default), 90d, month or 365d', { enum: ['today', '7d', '30d', '90d', 'month', '365d'] }),
+    widgets: Arr(WIDGET, 'The widgets, in order. Sizes 1–3 fill rows of three.'),
+  }, ['name']),
+  async (ctx, a) => {
+    const d = await ctx.call('POST', 'dashboards', { body: drop({
+      name: a.name, description: a.description, visibility: a.visibility,
+      spec: { range: a.range || '30d', widgets: Array.isArray(a.widgets) ? a.widgets : [] },
+    }) });
+    return `Dashboard "${d.name}" created with ${d.spec.widgets.length} widget(s). See it in Dashboards; get_dashboard reads its numbers.`;
+  });
+
+def('update_dashboard', 'Change a dashboard', WI,
+  'Changes a dashboard: its name, description, visibility or range, and its widgets — replace them all (widgets), add some (add_widgets) or remove some by id (remove_widgets). get_dashboard shows each widget\'s id and definition.',
+  input({
+    dashboard: DASHBOARD, name: S('New name'), description: S('New description'),
+    visibility: S('"org" or "private"', { enum: ['org', 'private'] }),
+    range: S('today, 7d, 30d, 90d, month or 365d', { enum: ['today', '7d', '30d', '90d', 'month', '365d'] }),
+    widgets: Arr(WIDGET, 'Replaces every widget'),
+    add_widgets: Arr(WIDGET, 'Added after the ones it has'),
+    remove_widgets: Arr(S('A widget id'), 'Taken out'),
+  }, ['dashboard']),
+  async (ctx, a) => {
+    const hit = await findDashboard(ctx, a.dashboard);
+    if (hit.builtIn) throw new ToolError('The Overview is built in. create_dashboard makes one of your own (its widgets are in get_dashboard "overview").');
+    let widgets = Array.isArray(a.widgets) ? a.widgets : [...((hit.spec && hit.spec.widgets) || [])];
+    if (Array.isArray(a.remove_widgets)) widgets = widgets.filter(w => !a.remove_widgets.includes(w.id));
+    if (Array.isArray(a.add_widgets)) widgets = [...widgets, ...a.add_widgets];
+    const d = await ctx.call('PUT', `dashboards/${seg(hit.id)}`, { body: drop({
+      name: a.name, description: a.description, visibility: a.visibility,
+      spec: { range: a.range || (hit.spec && hit.spec.range) || '30d', widgets },
+    }) });
+    return `Dashboard "${d.name}" updated: ${d.spec.widgets.length} widget(s).`;
+  });
+
+def('delete_dashboard', 'Delete a dashboard', D,
+  'Deletes a dashboard (its maker, or the organization\'s admin). Ask the person first.',
+  input({ dashboard: DASHBOARD }, ['dashboard']),
+  async (ctx, a) => {
+    const hit = await findDashboard(ctx, a.dashboard);
+    if (hit.builtIn) throw new ToolError('The Overview is built in and cannot be deleted.');
+    await ctx.call('DELETE', `dashboards/${seg(hit.id)}`);
+    return `Dashboard "${hit.name}" deleted.`;
   });
 
 /* ─────────────────── the catalogue ─────────────────── */

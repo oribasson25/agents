@@ -17,6 +17,8 @@ import { advance, freshState, clip, maskSecrets } from './_automationEngine.js';
 import { fillConfig, runStep } from './_automationSteps.js';
 import { nextRun, nextRunAfter } from './_schedule.js';
 import { canUseConnection } from './_connections.js';
+import { tagsFor } from './_tags.js';
+import { listIssues } from './_issues.js';
 
 /** How long one function works a run before handing it on (seconds). */
 export const WORK_BUDGET_MS = 240 * 1000;
@@ -599,16 +601,18 @@ export async function testStep({ id, user, stepId, host }) {
   };
 }
 
-export async function listRuns({ id, user, limit = 50, mode = null }) {
+export async function listRuns({ id, user, limit = 50, mode = null, tagId = null }) {
   const loaded = await loadAutomation({ id, user });
   if (!loaded) return null;
   const rows = await sql`
     select id, mode, source, status, error, started_at, finished_at, resume_at
     from automation_runs
     where automation_id = ${loaded.row.id} and (${mode}::text is null or mode = ${mode})
+      and (${tagId}::text is null or exists (select 1 from run_tags rt where rt.run_id = automation_runs.id and rt.tag_id = ${tagId} and rt.state = 'on'))
     order by started_at desc limit ${Math.max(1, Math.min(200, Number(limit) || 50))}
   `;
-  return rows;
+  const tags = await tagsFor('run', rows.map((r) => r.id));
+  return rows.map((r) => ({ ...r, tags: tags.get(r.id) || [] }));
 }
 
 /** One run with every step it took, if the caller may see its automation. */
@@ -624,7 +628,8 @@ export async function getRun({ runId, user }) {
     select step_id, step_type, step_name, status, port, iteration, input, output, error, ms, created_at
     from automation_run_steps where run_id = ${run.id} order by id
   `;
-  return { ...run, input: maskSecrets(run.input, loaded.row.secrets), steps };
+  const [tags, issues] = await Promise.all([tagsFor('run', [run.id]), listIssues(user, { runId: run.id, limit: 50 })]);
+  return { ...run, input: maskSecrets(run.input, loaded.row.secrets), steps, tags: tags.get(run.id) || [], issues: issues.issues };
 }
 
 /** Stops a run that is waiting or queued. A step already under way finishes. */

@@ -54,7 +54,7 @@ export default async function handler(req, res) {
     }
 
     if (action === 'runs' && req.method === 'GET') {
-      const runs = await listRuns({ id, user, limit: req.query.limit, mode: req.query.mode || null });
+      const runs = await listRuns({ id, user, limit: req.query.limit, mode: req.query.mode || null, tagId: req.query.tagId || null });
       return runs ? res.json({ runs }) : notFound();
     }
 

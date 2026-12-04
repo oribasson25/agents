@@ -47,6 +47,12 @@ import apps from './apps.js';
 import appOne from './apps/[id]/index.js';
 import appFiles from './apps/[id]/files.js';
 import appVersions from './apps/[id]/versions.js';
+import tags from './tags.js';
+import tagOne from './tags/[id].js';
+import issues from './issues.js';
+import issueOne from './issues/[id].js';
+import dashboards from './dashboards.js';
+import dashboardOne from './dashboards/[id].js';
 
 /** Path pattern → handler. `:name` is a path parameter, as Vercel fills req.query. */
 const ROUTES = [
@@ -77,6 +83,12 @@ const ROUTES = [
   ['apps/:id', appOne],
   ['apps/:id/files', appFiles],
   ['apps/:id/versions', appVersions],
+  ['tags', tags],
+  ['tags/:id', tagOne],
+  ['issues', issues],
+  ['issues/:id', issueOne],
+  ['dashboards', dashboards],
+  ['dashboards/:id', dashboardOne],
 ].map(([pattern, handler]) => ({ parts: pattern.split('/'), handler }));
 
 /** The handler for a path, and its parameters. Ids are matched as one segment each. */

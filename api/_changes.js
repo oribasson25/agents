@@ -23,8 +23,11 @@ const AREA_OF = {
   tables: 'tables',
   connections: 'connections',
   settings: 'settings',
+  tags: 'tags',
+  issues: 'issues',
+  dashboards: 'dashboards',
 };
-export const CHANGE_AREAS = ['agents', 'apps', 'automations', 'tables', 'connections', 'settings', 'team'];
+export const CHANGE_AREAS = ['agents', 'apps', 'automations', 'tables', 'connections', 'settings', 'team', 'tags', 'issues', 'dashboards'];
 
 const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const ACTIONS = { POST: 'create', DELETE: 'delete' };
@@ -39,10 +42,12 @@ function segmentsOf(path) {
     .split('/').filter(Boolean).map(decode);
 }
 
-/** Writes that change nothing anyone would look for: a search, a test run. */
-function changesNothing([head, , action]) {
+/** Writes that change nothing anyone would look for: a search, a test run, a dashboard's preview, a price asked for. */
+function changesNothing([head, second, action], req) {
   return (head === 'agents' && action === 'retrieve')
-      || (head === 'automations' && (action === 'run' || action === 'test-step'));
+      || (head === 'automations' && (action === 'run' || action === 'test-step'))
+      || (head === 'dashboards' && second === 'preview')
+      || (head === 'tags' && req && req.action === 'backfill' && req.dryRun !== false);
 }
 
 /**
@@ -54,7 +59,7 @@ export function changeOf(method, path, reqBody, resBody) {
   const m = String(method || '').toUpperCase();
   if (!WRITES.has(m)) return null;
   const segs = segmentsOf(path);
-  if (!segs.length || changesNothing(segs)) return null;
+  if (!segs.length || changesNothing(segs, reqBody && typeof reqBody === 'object' ? reqBody : null)) return null;
   const area = segs[0] === 'org' ? (segs[1] === 'members' ? 'team' : null) : AREA_OF[segs[0]];
   if (!area) return null;
   const req = reqBody && typeof reqBody === 'object' ? reqBody : {};
@@ -69,7 +74,9 @@ export function changeOf(method, path, reqBody, resBody) {
   /* A write to the thing itself (not to its rows, files or knowledge) makes or removes it. */
   const whole = segs.length <= 2 && segs[0] !== 'documents';
   const action = whole ? (ACTIONS[m] || 'update') : 'update';
-  const itemName = text(res.name) || text(res.data && res.data.name) || text(req.name);
+  if (!itemId && area === 'issues' && m === 'POST') itemId = text(res.key);
+  const itemName = text(res.name) || text(res.data && res.data.name) || text(req.name)
+    || (area === 'issues' ? [text(res.key), text(res.title)].filter(Boolean).join(' ') : '');
   return { area, itemId: itemId.slice(0, 200), itemName: itemName.slice(0, 120), action };
 }
 
