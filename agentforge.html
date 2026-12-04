@@ -848,7 +848,6 @@
     docs: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>,
     settings: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>,
     admin: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>,
-    sparkle: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z"/></svg>,
     interactions: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>,
     edit: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>,
     chat: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>,
@@ -1875,7 +1874,6 @@
               onMouseEnter={e => { if (!assistantOpen) e.currentTarget.style.background = 'var(--bg-hover)'; }}
               onMouseLeave={e => { if (!assistantOpen) e.currentTarget.style.background = 'var(--bg-card)'; }}
             >
-              <span style={{ display: 'flex', color: 'var(--primary)' }}>{React.cloneElement(Icons.sparkle, { width: 15, height: 15 })}</span>
               {L('Assistant', 'אסיסטנט')}
             </button>
           )}
@@ -1954,7 +1952,7 @@
           ...things.filter(hit).slice(0, 12),
           ...pages.filter(hit),
           { key: 'ask', group: 'ask', label: L(`Ask the assistant: “${q.trim()}”`, `לשאול את האסיסטנט: ”${q.trim()}“`),
-            icon: Icons.sparkle, accent: true, run: () => onAsk(q.trim()) },
+            icon: Icons.chat, accent: true, run: () => onAsk(q.trim()) },
         ]
       : [
           ...things.slice(0, 6),
@@ -2513,7 +2511,6 @@
         onMouseEnter={e => { if (!on) e.currentTarget.style.background = 'var(--bg-hover)'; }}
         onMouseLeave={e => { if (!on) e.currentTarget.style.background = 'var(--bg-card)'; }}
       >
-        <span style={{ display: 'flex', color: 'var(--primary)' }}>{React.cloneElement(Icons.sparkle, { width: 13, height: 13 })}</span>
         {L('Ask AI', 'שאל AI')}
       </button>
     );
@@ -6631,7 +6628,7 @@ function markSvgString(color, size = 30) {
                title={L('A real conversation through the live channel — it lands in Interactions', 'שיחה אמיתית דרך הערוץ החי. היא נשמרת ב-Interactions')}>Test</Btn>
           <OverflowMenu items={[
             { label: viewOnly(agent) ? L('Open', 'פתיחה') : L('Edit', 'עריכה'), icon: Icons.edit, onClick: onEdit },
-            onEditWithAi && { label: L('Edit with AI', 'עריכה עם AI'), icon: Icons.sparkle, onClick: onEditWithAi },
+            onEditWithAi && { label: L('Edit with AI', 'עריכה עם AI'), onClick: onEditWithAi },
             onDuplicate && { label: L('Duplicate', 'שכפול'), icon: Icons.copy, onClick: onDuplicate },
             onExport && { label: L('Export', 'ייצוא'), icon: Icons.export, onClick: onExport },
             onDelete && '-',
@@ -6678,7 +6675,7 @@ function markSvgString(color, size = 30) {
                title={L('A real conversation through the live channel — it lands in Interactions', 'שיחה אמיתית דרך הערוץ החי. היא נשמרת ב-Interactions')}>Test</Btn>
           <OverflowMenu items={[
             { label: viewOnly(agent) ? L('Open', 'פתיחה') : L('Edit', 'עריכה'), icon: Icons.edit, onClick: onEdit },
-            onEditWithAi && { label: L('Edit with AI', 'עריכה עם AI'), icon: Icons.sparkle, onClick: onEditWithAi },
+            onEditWithAi && { label: L('Edit with AI', 'עריכה עם AI'), onClick: onEditWithAi },
             onDuplicate && { label: L('Duplicate', 'שכפול'), icon: Icons.copy, onClick: onDuplicate },
             onExport && { label: L('Export', 'ייצוא'), icon: Icons.export, onClick: onExport },
             onDelete && '-',
@@ -6773,7 +6770,7 @@ function markSvgString(color, size = 30) {
                 <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 }}>Two tours over the platform itself, five steps each. The first opens the first time you arrive; the second waits until there is a chatbot you built yourself. Run either again whenever you like.</div>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Btn variant="primary" icon={Icons.sparkle} onClick={() => onReplayTour('platform')}>Tour the platform</Btn>
+                <Btn variant="primary" onClick={() => onReplayTour('platform')}>Tour the platform</Btn>
                 <Btn icon={Icons.sliders} onClick={() => onReplayTour('editor')}>Tour the editor</Btn>
               </div>
             </div>
@@ -8399,7 +8396,7 @@ npm run migrate            # run it`}</Block>
     search: autoSvg('M21 21l-4.3-4.3', <circle cx="11" cy="11" r="7" />),
     table: autoSvg('M3 10h18|M3 15h18|M9 5v14', <rect x="3" y="5" width="18" height="14" rx="2" />),
     agent: autoSvg('M8 10h.01|M12 10h.01|M16 10h.01|M21 12a8 8 0 0 1-11.5 7.2L4 20l1-4.6A8 8 0 1 1 21 12z'),
-    ai: autoSvg('M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z|M19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z'),
+    ai: autoSvg('M9 2v3|M15 2v3|M9 19v3|M15 19v3|M2 9h3|M2 15h3|M19 9h3|M19 15h3', <rect x="5" y="5" width="14" height="14" rx="2" />),
     vars: autoSvg('M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1|M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1'),
   };
 
@@ -13317,7 +13314,6 @@ npm run migrate            # run it`}</Block>
                     <div style={panel}>
                       {/* the summary line */}
                       <div style={{ padding: '15px 17px', borderRadius: 16, background: 'var(--bg-card)', border: '1px solid var(--border)', display: 'flex', gap: 13, alignItems: 'flex-start' }}>
-                        <div style={tileStyle(34, 10)}>{Icons.sparkle}</div>
                         <div>
                           <div style={{ fontSize: 15, fontWeight: 750 }}>{plan.kind || L('Your chatbot', 'הצ\'אטבוט שלך')}</div>
                           <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 3, lineHeight: 1.6, unicodeBidi: 'plaintext' }}>{plan.summary}</div>
@@ -13947,7 +13943,7 @@ npm run migrate            # run it`}</Block>
               {/* The moment someone wants an agent is the moment to mention
                   that something here can build one for them. */}
               {canCreateNow() && (
-                <Btn icon={Icons.sparkle}
+                <Btn
                   title="Let the assistant build an AI Chatbot for you"
                   onClick={() => onBuildInChat(NEW_AGENT_ASK())}>
                   Build with the assistant
@@ -13988,7 +13984,7 @@ npm run migrate            # run it`}</Block>
                 Not sure where to start? Describe what you want in plain words<br />and the assistant will build the agent for you.
               </div>
             </div>
-            <Btn variant="primary" icon={Icons.sparkle}
+            <Btn variant="primary"
               onClick={() => onBuildInChat(FIRST_AGENT_ASK())}>
               Build my first AI Chatbot with the assistant
             </Btn>
@@ -18668,7 +18664,6 @@ npm run migrate            # run it`}</Block>
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: compact ? 0 : 560, maxWidth: compact ? 'none' : 900 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: compact ? 10 : 16, flexShrink: 0 }}>
-          {!compact && <div style={tileStyle(38, 11)}>{Icons.sparkle}</div>}
           <div style={{ flex: 1, minWidth: 0 }}>
             {!compact && <div style={{ fontWeight: 800, fontSize: 22, letterSpacing: '-0.02em' }}>Assistant</div>}
             <div style={{ fontSize: compact ? 11 : 12, color: 'var(--text-muted)', marginTop: compact ? 0 : 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -18992,9 +18987,7 @@ npm run migrate            # run it`}</Block>
         borderRadius: 'var(--r-lg)', padding: 14, boxShadow: 'var(--shadow)',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, minWidth: 0 }}>
-          {agent ? <AvatarDisplay value={agent.avatar} size={38} /> : (
-            <div style={tileStyle(38, 11)}>{Icons.sparkle}</div>
-          )}
+          {agent && <AvatarDisplay value={agent.avatar} size={38} />}
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontWeight: 800, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {agent ? agent.name : c.pendingName}
@@ -19493,7 +19486,6 @@ npm run migrate            # run it`}</Block>
         boxShadow: '0 12px 40px rgba(0,0,0,0.45), 0 0 0 4px var(--primary-glow)',
       }}>
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, marginBottom: 9 }}>
-          <span style={{ display: 'flex', color: 'var(--primary)', flexShrink: 0, marginTop: 1 }}>{Icons.sparkle}</span>
           <div style={{ flex: 1, fontWeight: 800, fontSize: 14, lineHeight: 1.45 }}>{copy.title}</div>
           <button onClick={onDismiss} title={copy.dismiss}
             style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: 16, lineHeight: 1, padding: 0, flexShrink: 0 }}>×</button>
@@ -19574,7 +19566,6 @@ npm run migrate            # run it`}</Block>
             display: 'flex', flexDirection: 'column', overflow: 'hidden',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '11px 14px', borderBottom: '1px solid var(--border)', background: 'var(--bg-panel)', flexShrink: 0 }}>
-              <span style={{ display: 'flex', color: 'var(--primary)' }}>{Icons.sparkle}</span>
               <div style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>Assistant</div>
               <IconBtn onClick={() => setOpen(false)} title={L('Collapse', 'לקפל')}>▾</IconBtn>
             </div>
@@ -19730,7 +19721,7 @@ npm run migrate            # run it`}</Block>
             <div style={{ fontWeight: 800, fontSize: 32, letterSpacing: '-0.035em' }}>Assistant</div>
             <CountLabel n={sessions.length} nouns={[L('chat', 'שיחה'), L('chats', 'שיחות')]} />
           </div>
-          <Btn variant="primary" icon={Icons.sparkle} onClick={() => askAssistant('')}
+          <Btn variant="primary" onClick={() => askAssistant('')}
                style={{ height: 48, fontSize: 14 }}>Ask the assistant</Btn>
           <SearchField value={query} onChange={setQuery} placeholder="Search all conversations" style={{ height: 48, flex: 'none' }} />
           <div className="m-scroll-x" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
@@ -19771,7 +19762,7 @@ npm run migrate            # run it`}</Block>
         <PageHeader
           eyebrow="Working with the builder"
           title="Assistant"
-          actions={<Btn variant="primary" icon={Icons.sparkle} onClick={() => askAssistant('')}>Ask the assistant</Btn>}
+          actions={<Btn variant="primary" onClick={() => askAssistant('')}>Ask the assistant</Btn>}
         />
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
@@ -19788,7 +19779,6 @@ npm run migrate            # run it`}</Block>
           <div style={{ color: 'var(--text-2)', padding: 30 }}>{L('Loading…', 'טוען…')}</div>
         ) : sessions.length === 0 ? (
           <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '60px 20px', fontSize: 14, background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)' }}>
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12, color: 'var(--text-muted)' }}>{Icons.sparkle}</div>
             {query || kind
                         ? L('No conversation matches the filter.', 'אין שיחות שתואמות את הסינון.')
                         : L('You have not talked to the assistants yet. The "Ask the assistant" button in the corner opens the chat.', 'עוד לא דיברת עם האסיסטנטים. הכפתור "שאל את האסיסטנט" בפינה למטה פותח את הצ\'אט.')}
@@ -20268,7 +20258,7 @@ npm run migrate            # run it`}</Block>
     /* Everything the platform does, for the welcome panel. Keep it to what the
        app really does: these are claims to someone deciding to sign up. */
     const loginFeatures = [
-      { key: 'assistant', icon: Icons.sparkle, title: L('Just say what you need', 'פשוט אומרים מה צריך'),
+      { key: 'assistant', icon: Icons.chat, title: L('Just say what you need', 'פשוט אומרים מה צריך'),
         text: L('Describe it in your own words. The built-in assistant builds the chatbot, automation or app for you.',
                 'מתארים במילים שלכם. העוזר המובנה בונה בשבילכם את הצ\'אטבוט, האוטומציה או האפליקציה.') },
       { key: 'chatbots', icon: Icons.agents, title: L('AI Chatbots', 'צ\'אטבוטים'),
@@ -25082,7 +25072,6 @@ npm run migrate            # run it`}</Block>
         ) : (
         <div style={{ ...rowStyle, alignItems: 'flex-start' }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-            <div style={{ ...iconBox, color: 'var(--text-2)' }}>{Icons.sparkle}</div>
             <div>
               <div style={{ fontSize: 14, fontWeight: 600 }}>{L('Work in 8Legs from Claude, ChatGPT or Cursor', 'לעבוד ב-8Legs מתוך Claude, ChatGPT או Cursor')}</div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.55 }}>
@@ -25989,7 +25978,7 @@ npm run migrate            # run it`}</Block>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '40px 20px', background: 'var(--bg-card)', borderRadius: 'var(--r-xl)', border: '1px dashed var(--border)', textAlign: 'center' }}>
             <div style={{ color: 'var(--text)', fontWeight: 700, fontSize: 15 }}>No AI Chatbots yet</div>
             <div style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.6 }}>Describe what you want in plain words and the assistant will build the AI Chatbot for you.</div>
-            <Btn variant="primary" icon={Icons.sparkle} onClick={() => onBuildInChat(FIRST_AGENT_ASK())}>
+            <Btn variant="primary" onClick={() => onBuildInChat(FIRST_AGENT_ASK())}>
               Build it with the assistant
             </Btn>
             <Btn onClick={onNew} icon={Icons.plus}>New AI Chatbot</Btn>
