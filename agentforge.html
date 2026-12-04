@@ -20177,10 +20177,10 @@ npm run migrate            # run it`}</Block>
       }
     }
 
-    /* The welcome panel keeps its dark gradient, so its text carries its own
-       ink — the page's text colour is written for a light background. */
-    const HERO_INK = '#f2f3f7';
-    const HERO_INK_DIM = 'rgba(242,243,247,0.66)';
+    /* The welcome panel is always white, with grey dots that fade out by
+       its middle, so its text carries its own ink whatever the theme. */
+    const HERO_INK = '#14161c';
+    const HERO_INK_DIM = 'rgba(20,22,28,0.62)';
 
     /* Everything the platform does, for the welcome panel. Keep it to what the
        app really does: these are claims to someone deciding to sign up. */
@@ -20235,12 +20235,20 @@ npm run migrate            # run it`}</Block>
         {/* Left panel: what 8Legs is, all of it. The form sits on the right,
             so this is the one place a visitor sees everything the platform
             does before they sign up. It scrolls on a short screen. */}
-        <div style={{ flex: 1, minWidth: 0, display: isMobile ? 'none' : 'block', background: 'linear-gradient(135deg, #0b0d10 0%, #0f1320 100%)', borderRight: '1px solid var(--border)', position: 'relative', overflow: 'hidden' }}>
+        <div style={{ flex: 1, minWidth: 0, display: isMobile ? 'none' : 'block', background: '#ffffff', borderRight: '1px solid var(--border)', position: 'relative', overflow: 'hidden' }}>
+          {/* Grey dots from the top edge, fading out by the middle */}
+          <div aria-hidden="true" style={{
+            position: 'absolute', inset: 0, pointerEvents: 'none',
+            backgroundImage: 'radial-gradient(circle, rgba(20,22,28,0.2) 1.3px, transparent 1.7px)',
+            backgroundSize: '22px 22px', backgroundPosition: '11px 11px',
+            WebkitMaskImage: 'linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.55) 25%, transparent 50%)',
+            maskImage: 'linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.55) 25%, transparent 50%)',
+          }} />
           {/* Decorative glow */}
           <div style={{ position: 'absolute', top: '22%', left: '50%', transform: 'translate(-50%,-50%)', width: 520, height: 520, borderRadius: '50%', background: 'radial-gradient(circle, rgba(239,159,39,0.08) 0%, transparent 70%)', pointerEvents: 'none' }} />
           {/* Watermark logo */}
-          {/* The watermark is tuned for the light page; on this dark panel the
-              same opacity reads as a second logo. */}
+          {/* Toned down further than on the app's own pages, so it stays a
+              faint shape in the corner rather than a second logo. */}
           <BgLogo size={420} wrapStyle={{ bottom: '-60px', left: '-60px', opacity: 0.35 }} />
           <div data-login-showcase style={{ position: 'relative', zIndex: 1, height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '40px 56px 18px' }}>
             {/* margin:auto centres the content when it fits and lets it
@@ -20269,7 +20277,7 @@ npm run migrate            # run it`}</Block>
                   cards around it. */}
               <div dir={uiDir()} style={{ width: '100%', marginTop: 40, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', columnGap: 40, rowGap: 30 }}>
                 {loginFeatures.map(f => (
-                  <div key={f.key} data-login-feature={f.key} style={{ textAlign: 'start', borderTop: '1px solid rgba(242,243,247,0.12)', paddingTop: 16 }}>
+                  <div key={f.key} data-login-feature={f.key} style={{ textAlign: 'start', borderTop: '1px solid rgba(20,22,28,0.10)', paddingTop: 16 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 9, color: HERO_INK, marginBottom: 7 }}>
                       <span style={{ display: 'flex', opacity: 0.9 }}>{React.cloneElement(f.icon, { width: 17, height: 17, 'aria-hidden': true })}</span>
                       <span style={{ fontSize: 14.5, fontWeight: 700, letterSpacing: '-0.01em' }}>{f.title}</span>
@@ -20279,7 +20287,7 @@ npm run migrate            # run it`}</Block>
                 ))}
               </div>
 
-              <div dir={uiDir()} style={{ marginTop: 34, fontSize: 12.5, color: 'rgba(242,243,247,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
+              <div dir={uiDir()} style={{ marginTop: 34, fontSize: 12.5, color: 'rgba(20,22,28,0.5)', textAlign: 'center', lineHeight: 1.6 }}>
                 {L('Works with WhatsApp, Gmail, Microsoft 365, a widget on your website, Claude, ChatGPT and Cursor.',
                    'עובד עם וואטסאפ, Gmail,‏ Microsoft 365, וידג\'ט באתר שלכם, Claude,‏ ChatGPT ו-Cursor.')}
               </div>
@@ -20288,11 +20296,11 @@ npm run migrate            # run it`}</Block>
             {/* Publicly reachable, and linked from the app's front door: Google's
                 OAuth review looks for exactly this before it will let the Gmail
                 connection out of testing. */}
-            <div style={{ marginTop: 32, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, fontSize: 11, color: 'rgba(242,243,247,0.45)', letterSpacing: '0.04em' }}>
+            <div style={{ marginTop: 32, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, fontSize: 11, color: 'rgba(20,22,28,0.45)', letterSpacing: '0.04em' }}>
               <span>by <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Ori Basson</span></span>
               <span style={{ opacity: 0.4 }}>·</span>
-              <a href="/privacy" target="_blank" rel="noreferrer" style={{ color: 'rgba(242,243,247,0.62)', textDecoration: 'none', borderBottom: '1px solid rgba(242,243,247,0.25)' }}>Privacy</a>
-              <a href="/terms" target="_blank" rel="noreferrer" style={{ color: 'rgba(242,243,247,0.62)', textDecoration: 'none', borderBottom: '1px solid rgba(242,243,247,0.25)' }}>Terms</a>
+              <a href="/privacy" target="_blank" rel="noreferrer" style={{ color: 'rgba(20,22,28,0.6)', textDecoration: 'none', borderBottom: '1px solid rgba(20,22,28,0.2)' }}>Privacy</a>
+              <a href="/terms" target="_blank" rel="noreferrer" style={{ color: 'rgba(20,22,28,0.6)', textDecoration: 'none', borderBottom: '1px solid rgba(20,22,28,0.2)' }}>Terms</a>
             </div>
           </div>
         </div>
