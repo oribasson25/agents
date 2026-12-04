@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import {
   sniff, loadDocuments, readDocument, readDocuments, textLayerReads, mightRead, nameFromDisposition,
-  PDF, DOCX, OCR_LIMITS, READ_PROMPT,
+  PDF, DOCX, OCR_LIMITS, READ_PROMPT, providerReason,
 } from '../api/_ocr.js';
 import { checkAutomation, portsOf } from '../api/_automationSpec.js';
 import { fillConfig } from '../api/_automationSteps.js';
@@ -237,11 +237,36 @@ await check('one document hands on its text; several hand on each, and their tex
   assert.equal(many.count, 2);
   assert.deepEqual(many.documents.map(d => [d.name, d.method]), [['invoice.pdf', 'text'], ['photo.jpg', 'ai']]);
   assert.deepEqual(many.skipped, ['logo.ics', 'blob.bin'], 'one by its type, one by its bytes');
+  assert.deepEqual(many.failed, []);
   assert.equal(many.text, `=== invoice.pdf ===\n${INVOICE}\n\n=== photo.jpg ===\nחשבונית 1001\nסה״כ 250`);
 
   const single = await readDocuments([att('1', 'invoice.pdf', PDF)], { io: world().io });
   assert.equal(single.count, 1, 'a list stays a list, so {{step.documents}} is always there for one');
-  await rejects(readDocuments([att('3', 'a.ics', 'text/calendar')], { io: world().io }), /found nothing it reads: "a.ics" is not a PDF/);
+  await rejects(readDocuments([att('3', 'a.ics', 'text/calendar')], { io: world().io }), /found nothing it could read: "a.ics" is not a PDF/);
+});
+
+await check('in a list, a file that cannot be fetched or read is named, and the others are still read', async () => {
+  const att = (n, name) => ({ file: 'email', connection: 'Sales', message: 'm1', attachment: n, name, mime: PDF, size: 10 });
+  const w = world({
+    mail: (ref) => { if (ref.attachment === '2') throw new Error('the mail server answered 404'); return { bytes: pdf(ref.attachment), name: ref.name, mime: PDF }; },
+    textLayer: () => ({ text: '', pages: 1 }),
+    model: (parts) => { if (parts[0].file.filename === 'broken.pdf') throw new Error('the model could not read the document: The PDF specified was not valid.'); return { text: 'ok' }; },
+  });
+  const r = await readDocuments([att('1', 'good.pdf'), att('2', 'gone.pdf'), att('3', 'broken.pdf')], { io: w.io });
+  assert.equal(r.count, 1);
+  assert.deepEqual(r.failed, [
+    { name: 'gone.pdf', error: 'the mail server answered 404' },
+    { name: 'broken.pdf', error: 'the model could not read the document: The PDF specified was not valid.' }]);
+  await rejects(readDocuments([att('2', 'gone.pdf')], { io: w.io }), /found nothing it could read: "gone.pdf": the mail server answered 404/);
+  await rejects(readDocuments({ data: pdf('x').toString('base64'), name: 'broken.pdf' }, { io: w.io }), /The PDF specified was not valid/, 'one document on its own still fails the step');
+});
+
+await check('a provider\'s refusal is told in its own words', () => {
+  const raw = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'messages.0.content.0.pdf.source.base64.data: The PDF specified was not valid.' } });
+  assert.equal(providerReason({ error: { message: 'Provider returned error', code: 400, metadata: { raw, provider_name: 'Anthropic' } } }, 400), 'The PDF specified was not valid.');
+  assert.equal(providerReason({ error: { message: 'Provider returned error', metadata: { raw: 'upstream timed out' } } }, 502), 'upstream timed out');
+  assert.equal(providerReason({ error: { message: 'Insufficient credits' } }, 402), 'Insufficient credits');
+  assert.equal(providerReason({}, 500), 'it answered 500');
 });
 
 await check('the text handed on is capped, so a step never hands on more than it may', async () => {

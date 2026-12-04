@@ -235,7 +235,7 @@ step by it, so renaming one means updating every \`{{id.…}}\` that reads it.
 | \`table\` | \`table\` (id), \`action\`: \`find\` (\`q\`, \`limit\`), \`add\` (\`fields\`), \`update\` (\`rowId\`, \`fields\`) | out | \`rows\` / \`row\` |
 | \`agent\` | \`agentId\`, \`message\` — asks one of your AI Chatbots | out | \`text\` |
 | \`ai\` | \`prompt\`, \`json\` (true to get an object back), \`model\` (optional) | out | \`text\`, or the object |
-| \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` |
+| \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` (not files it reads), \`failed\` (\`name\`, \`error\`) |
 
 An \`ocr\` step (Read document) reads PDF, Word (.docx) and pictures (JPEG,
 PNG, WebP, GIF) up to 10 MB, and hands on the text as it is written: put an

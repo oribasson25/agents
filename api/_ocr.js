@@ -145,7 +145,14 @@ export async function loadDocuments(value, { name = '', io }) {
       else list.push(x);
     }
     if (list.length > OCR_LIMITS.documents) throw fail(`was handed ${list.length} documents; it reads at most ${OCR_LIMITS.documents} at a time (use a Loop for more)`);
-    for (const one of list) for (const d of await loadDocuments(one, { name: '', io })) out.push({ ...d, inList: true });
+    /* One attachment that cannot be fetched does not cost the others. */
+    for (const one of list) {
+      try {
+        for (const d of await loadDocuments(one, { name: '', io })) out.push({ ...d, inList: true });
+      } catch (err) {
+        out.push({ failed: true, name: String((one && typeof one === 'object' && one.name) || 'untitled'), error: err.message });
+      }
+    }
     return out;
   }
   if (typeof v === 'object') {
@@ -281,23 +288,51 @@ const stripFence = (text) => String(text || '').trim().replace(/^```[a-z]*\n([\s
 /**
  * Everything a step's "Document" value stands for, read: what the step hands on.
  *
- * One document gives its text and what it was. A list gives every one it read
- * and their texts together, and names the files it passed over.
+ * One document gives its text and what it was, or fails the step. A list gives
+ * every one it read and their texts together; the files it passed over
+ * (`skipped`) and the ones that could not be fetched or read (`failed`, with
+ * why) are named, and fail the step only when nothing at all was read.
  */
 export async function readDocuments(value, { name = '', mode = 'auto', io }) {
   const loaded = await loadDocuments(value, { name, io });
   const read = [];
   const skipped = [];
+  const failed = [];
   for (const d of loaded) {
+    if (d.failed) { failed.push({ name: d.name, error: d.error }); continue; }
     if (d.skipped || (d.inList && !sniff(d.bytes, d.name, d.mime))) { skipped.push(d.name || 'untitled'); continue; }
-    read.push(await readDocument(d, { mode, io }));
+    if (!d.inList) { read.push(await readDocument(d, { mode, io })); continue; }
+    try { read.push(await readDocument(d, { mode, io })); }
+    catch (err) { failed.push({ name: d.name || 'untitled', error: err.message }); }
   }
   if (!read.length) {
-    throw fail(`found nothing it reads: ${skipped.map(n => `"${n}"`).join(', ')} ${skipped.length === 1 ? 'is not' : 'are none of them'} a PDF, a Word file or a picture`);
+    const why = [
+      ...failed.map(f => `"${f.name}": ${f.error}`),
+      ...(skipped.length ? [`${skipped.map(n => `"${n}"`).join(', ')} ${skipped.length === 1 ? 'is not' : 'are none of them'} a PDF, a Word file or a picture`] : []),
+    ];
+    throw fail(`found nothing it could read: ${why.join('; ')}`);
   }
   const describe = (r) => ({ name: r.name, type: KIND_WORDS[r.mime] || r.mime, pages: r.pages, method: r.method, size: r.size,
                              ...(r.cut ? { cut: true } : {}), text: r.text });
   if (read.length === 1 && !Array.isArray(value) && !skipped.length) return describe(read[0]);
   const text = read.length === 1 ? read[0].text : read.map(r => `=== ${r.name || 'document'} ===\n${r.text}`).join('\n\n');
-  return { text: clipText(text), count: read.length, documents: read.map(describe), skipped };
+  return { text: clipText(text), count: read.length, documents: read.map(describe), skipped, failed };
+}
+
+/**
+ * Why a model's provider refused a call, in its own words. OpenRouter says
+ * only "Provider returned error" and puts the provider's answer in
+ * metadata.raw ("messages.0.content.0.pdf.source.base64.data: The PDF
+ * specified was not valid."): that is what a person can act on.
+ */
+export function providerReason(data, status) {
+  const e = (data && data.error) || {};
+  let why = String(e.message || e.code || '');
+  const raw = e.metadata && e.metadata.raw;
+  if (raw && (!why || /provider returned error/i.test(why))) {
+    let inner = '';
+    try { const j = JSON.parse(raw); inner = (j && j.error && j.error.message) || (j && j.message) || ''; } catch { inner = String(raw); }
+    if (inner) why = String(inner).replace(/^[\w.[\]]+:\s*/, '');
+  }
+  return (why || `it answered ${status}`).slice(0, 300);
 }

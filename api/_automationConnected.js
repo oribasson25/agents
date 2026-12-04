@@ -20,7 +20,7 @@ import { llmFetch, replyText } from './_llm.js';
 import { fieldsToObject, waitSeconds } from './_automationSpec.js';
 import { internalSecret } from './_auth.js';
 import { safeFetch } from './_netGuard.js';
-import { readDocuments, nameFromDisposition, OCR_LIMITS } from './_ocr.js';
+import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
 
 const source = (ctx) => `automation:${ctx.automationId || ''}`;
 
@@ -243,7 +243,7 @@ async function readWithModel(parts, config, ctx) {
     cfg, meta, fetchImpl: ctx.fetch || fetch,
     body: { max_tokens: OCR_LIMITS.answerTokens, messages: [{ role: 'user', content: parts }] },
   });
-  if (!ok) throw new Error(`the model could not read the document: ${(d.error && d.error.message) || `it answered ${status}`}`);
+  if (!ok) throw new Error(`the model could not read the document: ${providerReason(d, status)}`);
   const choice = d && d.choices && d.choices[0];
   return { text: replyText(d), cut: !!choice && choice.finish_reason === 'length' };
 }
