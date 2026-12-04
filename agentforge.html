@@ -19845,8 +19845,10 @@ npm run migrate            # run it`}</Block>
 
         {/* The home screen is one conversation at a time, so the ones before it
             live here — a chat you left half-finished is a thing you come back
-            to, not something to go hunting for in a history tab. */}
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', padding: '0 12px' }}>
+            to, not something to go hunting for in a history tab. On a short
+            window it gets what room is left and clips to it: without the clip
+            its heading spilled over Documentation and Settings below. */}
+        <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', padding: '0 12px' }}>
           {groupLabel(L('Recent chats', 'שיחות אחרונות'), (
             <button onClick={onNewChat} title={en ? 'New chat' : 'שיחה חדשה'} aria-label={en ? 'New chat' : 'שיחה חדשה'}
               style={{ display: 'flex', alignItems: 'center', background: 'transparent', color: 'var(--text-muted)', padding: 2, borderRadius: 7 }}
