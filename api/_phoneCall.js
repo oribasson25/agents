@@ -54,14 +54,20 @@ export function heardPart(says, spans, now) {
 export class PhoneCall {
   /**
    * `send(msg)` hands Twilio a message (media, mark, clear) for this stream;
-   * `hangUp()` closes the stream, which ends the call. `turn`, `say`, `save`
-   * and `now` stand in for the real ones in probes.
+   * `hangUp()` closes the stream, which ends the call. `onChange()` is told
+   * when `lines` or `state` change, for whoever watches the call live.
+   * `turn`, `say`, `save` and `now` stand in for the real ones in probes.
    */
   constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp,
-    turn = voiceTurn, say = speak, save = saveSession, now = Date.now, maxMs = 780_000, log = () => {} }) {
-    Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, sendMsg: send, hangUpFn: hangUp, turnFn: turn, sayFn: say, saveFn: save, now, maxMs, log });
+    turn = voiceTurn, say = speak, save = saveSession, now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
+    Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, sendMsg: send, hangUpFn: hangUp, turnFn: turn, sayFn: say, saveFn: save, now, maxMs, log, onChange });
     this.status = 'starting';
     this.startedAt = now();
+    /* What a live view shows: the call as it goes (VoiceCall's lines and status, in the browser). */
+    this.lines = [];
+    this.lineN = 0;
+    this.state = 'starting';
+    this.userLine = null;
     this.history = [];
     this.pending = { prior: '', segments: [] };
     this.turn = null;
@@ -83,6 +89,14 @@ export class PhoneCall {
     this.marks = new Map();
     this.markN = 0;
   }
+
+  /* ─────────── what a live view shows ─────────── */
+
+  changed() { try { this.onChange(); } catch { /* the watcher's trouble is its own */ } }
+  setState(s) { if (this.state !== s && this.status !== 'ended') { this.state = s; this.changed(); } }
+  line(l) { const x = { id: ++this.lineN, at: this.now() - this.startedAt, ...l }; this.lines.push(x); this.changed(); return x; }
+  edit(x, patch) { if (x) { Object.assign(x, patch); this.changed(); } }
+  drop(x) { if (x) { this.lines = this.lines.filter((l) => l !== x); this.changed(); } }
 
   /* ─────────── the line, out ─────────── */
 
@@ -175,6 +189,7 @@ export class PhoneCall {
         /* They were not done: the turn sent at the pause goes along with this. */
         this.dropTurn();
       }
+      if (this.voiced >= START && !(this.reply && this.reply.playing)) this.setState('hearing');
       if (this.quiet >= SEND || this.seg.length >= MAX_FRAMES) this.speechEnds();
     }
 
@@ -199,7 +214,11 @@ export class PhoneCall {
     const seg = this.seg;
     this.seg = [];
     /* Not enough to stop the answer, or to be words at all: a cough, a click, the line. */
-    if ((this.reply && this.reply.playing) || this.voiced < MIN_VOICED) return;
+    if ((this.reply && this.reply.playing) || this.voiced < MIN_VOICED) {
+      if (!this.reply && !this.turn) this.setState('listening');
+      else if (this.turn && !this.turn.playing) this.setState('thinking');
+      return;
+    }
     this.pending.segments.push(seg);
     this.send();
   }
@@ -209,6 +228,7 @@ export class PhoneCall {
   start() {
     this.status = 'live';
     if (this.opening && this.opening.trim()) this.greet(this.opening.trim());
+    else this.setState('listening');
   }
 
   newReply(extra) {
@@ -221,6 +241,8 @@ export class PhoneCall {
     const r = this.newReply({ greeting: true, says: [{ seq: 0, text, said: false }], text, playing: true, committed: true });
     this.reply = r;
     this.spans = new Map();
+    r.line = this.line({ role: 'assistant', text });
+    this.setState('speaking');
     const s = this.settings;
     try {
       await this.sayFn({
@@ -258,6 +280,7 @@ export class PhoneCall {
     const frames = segments.flatMap((seg, i) => (i ? [...gap, ...seg] : seg));
     const t = this.newReply({ endedAt: this.lastVoice });
     this.turn = t;
+    this.setState('thinking');
     const signal = t.controller.signal;
     Promise.resolve()
       .then(() => this.turnFn({
@@ -277,16 +300,22 @@ export class PhoneCall {
     switch (ev.t) {
       case 'heard':
         t.heard = ev.text;
+        if (this.userLine) this.edit(this.userLine, { text: ev.text, pending: true });
+        else this.userLine = this.line({ role: 'user', text: ev.text, pending: true });
         break;
       case 'empty':
         this.turn = null;
         this.pending = { prior: '', segments: [] };
+        this.drop(this.userLine);
+        this.userLine = null;
+        if (!this.inSpeech) this.setState('listening');
         break;
       case 'say':
         t.says.push({ seq: ev.seq, text: ev.text, said: false });
         break;
       case 'text':
         t.text += ev.d;
+        if (t.line) this.edit(t.line, { text: t.text });
         break;
       case 'audio': {
         const pcm = this.toLine(t, ev.seq, ev.data, ev.rate);
@@ -301,6 +330,7 @@ export class PhoneCall {
       }
       case 'tool':
         t.tools.push(ev.name);
+        if (t.line) this.edit(t.line, { tools: t.tools.slice() });
         break;
       case 'done':
         t.done = true;
@@ -312,10 +342,13 @@ export class PhoneCall {
       case 'error':
         if (ev.seq !== undefined) break;   // one clause could not be voiced; the rest still is
         this.log(`a turn failed: ${ev.message}`);
-        if (FATAL.includes(ev.code)) { this.end('error'); return; }
+        if (FATAL.includes(ev.code)) { this.end('error', ev.message); return; }
         if (t.playing) { t.done = true; t.final = t.text; break; }
         this.turn = null;
         this.pending = { prior: '', segments: [] };
+        if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
+        this.line({ role: 'error', text: ev.message });
+        if (!this.inSpeech) this.setState('listening');
         break;
       default:
     }
@@ -348,7 +381,11 @@ export class PhoneCall {
     this.reply = t;
     this.history.push({ role: 'user', content: t.heard || '' });
     this.pending = { prior: '', segments: [] };
-    if (t.firstAudio && t.endedAt) this.log(`answered ${Math.round(t.firstAudio - t.endedAt)} ms after they stopped talking`);
+    if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
+    const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
+    if (ms !== null) this.log(`answered ${ms} ms after they stopped talking`);
+    t.line = this.line({ role: 'assistant', text: t.text, ms, tools: t.tools.slice() });
+    this.setState('speaking');
   }
 
   /* The answer was heard to the end. */
@@ -357,8 +394,10 @@ export class PhoneCall {
     if (this.turn === r) this.turn = null;
     const text = r.greeting ? r.text : (r.final || r.text);
     this.history.push({ role: 'assistant', content: text });
+    this.edit(r.line, { text, tools: r.tools.slice() });
     if (r.ended) { this.log('the chatbot hung up'); this.end('hangup'); return; }
     this.save();
+    this.setState(this.inSpeech ? 'hearing' : this.turn ? 'thinking' : 'listening');
   }
 
   /* They talked over the answer: it stops where they cut in. */
@@ -370,7 +409,9 @@ export class PhoneCall {
     if (this.turn === r) this.turn = null;
     const part = heardPart(r.says, spans, now);
     this.history.push({ role: 'assistant', content: part ? `${part}… ${CUT_MARK}` : CUT_MARK });
+    this.edit(r.line, { text: part ? `${part}…` : '', cut: true });
     this.save();
+    this.setState('hearing');
   }
 
   dropTurn() {
@@ -389,15 +430,20 @@ export class PhoneCall {
 
   /**
    * The call is over: `reason` 'stopped' when the caller hung up (Twilio
-   * closes the stream itself); otherwise the line is dropped from here.
+   * closes the stream itself); otherwise ('hangup', 'limit', 'error') the
+   * line is dropped from here.
    */
-  end(reason = 'stopped') {
+  end(reason = 'stopped', message = '') {
     if (this.status === 'ended') return this.saving;
-    this.status = 'ended';
     if (this.turn) this.turn.controller.abort();
     if (this.reply) this.reply.controller.abort();
     this.turn = null;
     this.reply = null;
+    if (this.userLine && this.userLine.pending) this.edit(this.userLine, { pending: false });
+    this.line({ role: 'note', note: reason, ...(message ? { text: message } : {}) });
+    this.state = 'ended';
+    this.status = 'ended';
+    this.changed();
     this.saving = this.save();
     if (reason !== 'stopped') this.hangUpFn();
     return this.saving;

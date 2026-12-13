@@ -267,6 +267,91 @@ await check('a call ends before the stream\'s function does', async () => {
   assert.equal(r.hungUp(), true);
 });
 
+/* ── what a live view sees ── */
+await check('a live view sees the call as it goes: listening, hearing, thinking, speaking, and what was said', async () => {
+  const r = rig();
+  const states = [];
+  r.call.onChange = () => { if (states[states.length - 1] !== r.call.state) states.push(r.call.state); };
+  r.call.start();
+  assert.equal(r.call.state, 'listening');
+  await r.feed(LOUD, 30);
+  assert.equal(r.call.state, 'hearing');
+  await r.feed(QUIET, 20);                                     // sent, not yet committed
+  assert.equal(r.call.state, 'thinking');
+  const user = r.call.lines.find((l) => l.role === 'user');
+  assert.ok(user && user.pending && user.text === 'שלום', JSON.stringify(r.call.lines));
+  await r.feed(QUIET, 14);
+  assert.equal(r.call.state, 'speaking');
+  assert.equal(user.pending, false);
+  const said = r.call.lines.find((l) => l.role === 'assistant');
+  assert.equal(said.text, 'בטח, אני כאן.');
+  assert.ok(Number.isFinite(said.ms) && said.ms >= 0);
+  r.markBack();
+  await r.feed(QUIET, 80);
+  assert.equal(r.call.state, 'listening');
+  await r.call.end('stopped');
+  assert.equal(r.call.state, 'ended');
+  const note = r.call.lines[r.call.lines.length - 1];
+  assert.equal(note.role, 'note');
+  assert.equal(note.note, 'stopped');
+  assert.deepEqual(states, ['listening', 'hearing', 'thinking', 'speaking', 'listening', 'ended']);
+  assert.deepEqual(r.call.lines.map((l) => l.id), [1, 2, 3]);
+});
+
+await check('a live view sees an answer cut short where they talked over it, and a turn that heard nothing go', async () => {
+  const r = rig({ reply: 'אחת שתיים שלוש ארבע חמש שש שבע שמונה' });
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 34);
+  await r.feed(QUIET, 5);
+  await r.feed(LOUD, 14);
+  const said = r.call.lines.find((l) => l.role === 'assistant');
+  assert.equal(said.cut, true);
+  assert.equal(r.call.state, 'hearing');
+
+  const q = rig();
+  q.call.turnFn = async ({ emit }) => { await tick(); emit({ t: 'heard', text: 'אמ' }); emit({ t: 'empty' }); };
+  q.call.start();
+  await q.feed(LOUD, 30);
+  await q.feed(QUIET, 20);
+  assert.equal(q.call.lines.length, 0, JSON.stringify(q.call.lines));
+  assert.equal(q.call.state, 'listening');
+});
+
+await check('a live call is written at most every so often, in order, and once more as ended', async () => {
+  const { liveCall } = await import('../api/_phoneLive.js');
+  const writes = [];
+  const clock = { t: 0 };
+  let slow = null;
+  const db = (strings, ...params) => {
+    const text = strings.join('?');
+    writes.push({ text, params });
+    if (/^\s*update/.test(text) && !slow) { slow = new Promise((r) => setTimeout(r, 10)); return slow; }
+    return Promise.resolve([]);
+  };
+  const live = liveCall({ id: 'call:+1:CA1', orgId: 'org-1', numberId: 'num-1', agentId: 'agent-1', number: '+97243767977', caller: '+972501234567' },
+    { db, now: () => clock.t, every: 30, beatMs: 60_000 });
+  const call = { lines: [{ id: 1, role: 'user', text: 'a' }], state: 'hearing' };
+  live.changed(call);                                           // at once
+  clock.t += 5; call.state = 'thinking'; live.changed(call);    // held
+  clock.t += 5; call.state = 'speaking'; live.changed(call);    // folded into the held one
+  await new Promise((r) => setTimeout(r, 60));
+  const ups = () => writes.filter((w) => /^\s*update/.test(w.text));
+  assert.match(writes[0].text, /insert into phone_calls/);
+  assert.equal(ups().length, 2, 'one at once, one for what came after');
+  assert.equal(ups()[1].params[1], 'speaking');
+  await live.end({ ...call, lines: [...call.lines, { id: 2, role: 'note', note: 'stopped' }] });
+  await live.end(call);                                         // once is enough
+  const last = ups()[ups().length - 1];
+  assert.equal(ups().length, 3);
+  assert.equal(last.params[1], 'ended');
+  assert.equal(last.params[2], 'ended');
+  assert.equal(JSON.parse(last.params[0]).length, 2);
+  live.changed(call);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(ups().length, 3, 'nothing after the end');
+});
+
 await check('what of an answer was heard: whole clauses, then the words of the one cut short', () => {
   const says = [{ seq: 0, text: 'one two', said: true }, { seq: 1, text: 'three four five six', said: true }];
   const spans = new Map([[0, { start: 0, end: 1000, secs: 1 }], [1, { start: 1000, end: 3000, secs: 2 }]]);
@@ -336,6 +421,41 @@ await check('a stream without a good pass is closed before anything is heard', a
     });
     assert.equal(closed, 1008);
   } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+await check('a call with a good pass is written live, and as ended when the caller hangs up', async () => {
+  const { default: server } = await import('../api/phone/stream.js');
+  const { WebSocket } = await import('ws');
+  const seen = [];
+  const before = globalThis.__db;
+  const opening = AGENT.data.openingMessage;
+  AGENT.data.openingMessage = '';                               // nothing to say, so nothing goes out to a voice
+  globalThis.__db = (text, params) => { if (/phone_calls/.test(text)) seen.push({ text, params }); return before(text, params); };
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  try {
+    const callSid = 'CA42';
+    const from = '+972501234567';
+    const pass = tw.streamPass(TOKEN, { callSid, numberId: 'num-1', from });
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/phone/stream`);
+      ws.on('open', () => {
+        ws.send(JSON.stringify({ event: 'start', streamSid: 'MZ1', start: { accountSid: SID, callSid, customParameters: { pass, from } } }));
+        setTimeout(() => { ws.send(JSON.stringify({ event: 'stop' })); ws.close(); }, 150);
+      });
+      ws.on('close', () => setTimeout(resolve, 150));
+      ws.on('error', reject);
+    });
+    assert.ok(seen.some((w) => /insert into phone_calls/.test(w.text) && w.params[0] === callSessionId(callSid, from) && w.params[1] === 'org-1'), JSON.stringify(seen.map((w) => w.text.slice(0, 40))));
+    const last = seen.filter((w) => /update phone_calls/.test(w.text)).pop();
+    assert.ok(last, 'the call was written');
+    assert.equal(last.params[2], 'ended');
+    assert.equal(JSON.parse(last.params[0]).pop().note, 'stopped');
+  } finally {
+    globalThis.__db = before;
+    AGENT.data.openingMessage = opening;
     await new Promise((r) => server.close(r));
   }
 });

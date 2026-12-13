@@ -10372,6 +10372,155 @@ npm run migrate            # run it`}</Block>
 
   const apiPhoneNumbers = () => appsCall('/api/phone/numbers', {}, 'load the phone numbers');
   const apiPhoneNumbersDo = (body, what) => appsCall('/api/phone/numbers', { method: 'POST', body: JSON.stringify(body) }, what);
+  const apiPhoneCalls = () => appsCall('/api/phone/calls', {}, 'load the calls');
+  const apiPhoneCall = (id) => appsCall(`/api/phone/calls?${new URLSearchParams({ id })}`, {}, 'load the call');
+
+  /* Calls something every `ms` while the page is in front, and once more when it comes back. */
+  function usePoll(fn, ms) {
+    const fnRef = useRef(fn);
+    fnRef.current = fn;
+    useEffect(() => {
+      if (!ms) return undefined;
+      const tick = () => { if (document.visibilityState === 'visible') fnRef.current(); };
+      const t = setInterval(tick, ms);
+      document.addEventListener('visibilitychange', tick);
+      return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick); };
+    }, [ms]);
+  }
+
+  const clockOf = (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  const callLength = (c, now = Date.now()) => {
+    const from = new Date(c.startedAt).getTime();
+    const to = c.live ? now : new Date(c.endedAt || c.startedAt).getTime();
+    return Number.isFinite(from) && Number.isFinite(to) ? to - from : 0;
+  };
+  const callStateText = (s) => ({
+    starting: L('Picking up', 'עונה'),
+    listening: L('Listening', 'מקשיב'),
+    hearing: L('The caller is talking', 'המתקשר מדבר'),
+    thinking: L('Thinking', 'חושב'),
+    speaking: L('Speaking', 'מדבר'),
+    ended: L('Call ended', 'השיחה הסתיימה'),
+  }[s] || L('On a call', 'בשיחה'));
+  const callStateColor = (s) => ({
+    listening: 'var(--success)', hearing: 'var(--success)', thinking: 'var(--warning)', speaking: 'var(--primary)', starting: 'var(--text-muted)',
+  }[s] || 'var(--text-muted)');
+  const callEndText = (l) => ({
+    stopped: L('The caller hung up', 'המתקשר ניתק'),
+    hangup: L('The chatbot ended the call', 'הצ׳טבוט סיים את השיחה'),
+    limit: L('The call reached its longest (13 minutes)', 'השיחה הגיעה לאורך המרבי (13 דקות)'),
+    error: L('The call stopped on an error', 'השיחה נעצרה בגלל שגיאה'),
+  }[l.note] || L('The call ended', 'השיחה הסתיימה')) + (l.text ? `: ${l.text}` : '');
+
+  /** A dot that beats while a call is on. */
+  function LiveDot({ color = 'var(--danger)', size = 8 }) {
+    return <span aria-hidden="true" style={{ width: size, height: size, borderRadius: '50%', background: color, display: 'inline-block', flexShrink: 0, animation: 'pulseDot 1.2s ease-in-out infinite' }} />;
+  }
+
+  /**
+   * One phone call, as it goes: what the caller said (grey while it is still
+   * being made out), what the chatbot answered, and what it is doing now. Read
+   * from what the call's function writes (api/phone/calls.js) every second
+   * while it is on; an ended call shows what was said.
+   */
+  function PhoneCallDialog({ id, onClose }) {
+    const [call, setCall] = useState(null);
+    const [error, setError] = useState('');
+    const [now, setNow] = useState(Date.now());
+    const threadRef = useRef(null);
+    const load = useCallback(() => apiPhoneCall(id).then(d => { setCall(d.call); setError(''); }).catch(err => setError(err.message)), [id]);
+    useEffect(() => { load(); }, [load]);
+    const live = !!(call && call.live);
+    usePoll(load, live || (!call && !error) ? 1000 : 0);
+    useEffect(() => {
+      if (!live) return undefined;
+      const t = setInterval(() => setNow(Date.now()), 1000);
+      return () => clearInterval(t);
+    }, [live]);
+    const count = call ? call.lines.length : 0;
+    const last = call && count ? call.lines[count - 1].text : '';
+    useEffect(() => { const el = threadRef.current; if (el) el.scrollTop = el.scrollHeight; }, [count, last]);
+    useEffect(() => {
+      const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+      document.addEventListener('keydown', onKey);
+      return () => document.removeEventListener('keydown', onKey);
+    }, [onClose]);
+
+    const lines = call ? call.lines : [];
+    const avatar = <AvatarDisplay value={call && call.agentAvatar} size={22} />;
+    const state = call ? call.state : '';
+    return (
+      <div className="m-scrim" onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <div className="m-dialog fade-in" role="dialog" aria-label={L('Phone call', 'שיחת טלפון')} data-phone-call={id} onClick={e => e.stopPropagation()} dir={uiDir()}
+          style={{ width: 'min(620px, 100%)', height: 'min(720px, 92%)', display: 'flex', flexDirection: 'column', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)', overflow: 'hidden' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px', borderBottom: '1px solid var(--border)' }}>
+            <AvatarDisplay value={call && call.agentAvatar} size={36} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div dir="auto" style={{ fontWeight: 800, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {call ? (call.agentName || L('A chatbot that was deleted', 'צ׳טבוט שנמחק')) : L('Loading…', 'טוען…')}
+              </div>
+              {call && (
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span>{L('Caller', 'מתקשר')}</span>
+                  <span dir="ltr" style={{ unicodeBidi: 'isolate', fontWeight: 600, color: 'var(--text-2)' }}>{call.caller || L('a hidden number', 'מספר חסוי')}</span>
+                  <span>·</span>
+                  <span>{L('to', 'אל')}</span>
+                  <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>{call.number}</span>
+                </div>
+              )}
+            </div>
+            {call && (
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
+                <span data-phone-call-state={state} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 999, background: 'var(--bg-input)', color: live ? 'var(--text)' : 'var(--text-muted)' }}>
+                  {live ? <LiveDot color={callStateColor(state)} /> : iconAt(Icons.phoneOff, 12)}
+                  {callStateText(state)}
+                </span>
+                <span dir="ltr" style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>{clockOf(callLength(call, now))}</span>
+              </div>
+            )}
+          </div>
+          <div ref={threadRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px 20px', background: 'var(--bg-panel)' }}>
+            {error && <div dir="auto" style={{ fontSize: 13, color: 'var(--danger)', marginBottom: 12 }}>{error}</div>}
+            {call && !lines.length && (
+              <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{live ? L('Nothing said yet.', 'עוד לא נאמר כלום.') : L('Nothing was said.', 'לא נאמר כלום.')}</div>
+            )}
+            <div className="cb-thread">
+              {lines.map((l, i) => {
+                const lead = i === 0 || lines[i - 1].role !== l.role;
+                if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(Icons.phoneOff, 12)}<span dir="auto">{callEndText(l)}</span></div>;
+                if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={avatar}>{l.text}</ChatLine>;
+                if (l.role === 'user') return <ChatLine key={l.id} mine lead={lead} style={l.pending ? { opacity: 0.55 } : undefined}>{l.text}</ChatLine>;
+                const used = (l.tools || []).filter((n) => n !== 'end_call');
+                const note = [
+                  used.length ? `${L('Used', 'השתמש ב')} ${used.join(', ')}` : '',
+                  l.cut ? L('Cut off by the caller', 'המתקשר קטע אותו') : '',
+                  Number.isFinite(l.ms) ? L(`Answered ${(l.ms / 1000).toFixed(1)}s after the caller stopped`, `ענה ${(l.ms / 1000).toFixed(1)} שנ׳ אחרי שהמתקשר סיים`) : '',
+                ].filter(Boolean).join(' · ');
+                return (
+                  <ChatLine key={l.id} lead={lead} avatar={avatar} under={note || undefined}>
+                    {l.text || (l.cut ? '…' : <span className="cb-typing"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></span>)}
+                  </ChatLine>
+                );
+              })}
+              {live && state === 'thinking' && !(lines.length && lines[lines.length - 1].role === 'assistant' && !lines[lines.length - 1].text) && (
+                <ChatLine lead avatar={avatar}><span className="cb-typing"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></span></ChatLine>
+              )}
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 18px', borderTop: '1px solid var(--border)' }}>
+            <div style={{ flex: 1, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+              {live ? L('Updates as the call goes. You are only watching: the caller does not know.', 'מתעדכן תוך כדי השיחה. אתם רק צופים, המתקשר לא שומע אתכם.')
+                : L('The conversation is also in Interactions.', 'השיחה שמורה גם ב-Interactions.')}
+            </div>
+            <Btn onClick={onClose}>{L('Close', 'סגירה')}</Btn>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   /**
    * Phone numbers: each one the platform's Twilio account holds, and the
@@ -10388,9 +10537,23 @@ npm run migrate            # run it`}</Block>
     const [number, setNumber] = useState('');
     const [label, setLabel] = useState('');
     const [confirm, setConfirm] = useState(null);
+    const [calls, setCalls] = useState([]);
+    const [watching, setWatching] = useState(null);
 
     const load = useCallback(() => apiPhoneNumbers().then(setData).catch(err => { setData({ numbers: [] }); setError(err.message); }), []);
     useEffect(() => { load(); }, [load]);
+    /* Calls on now and the last few: every few seconds while one is on, less often otherwise. */
+    const loadCalls = useCallback(() => apiPhoneCalls().then(d => setCalls(d.calls || [])).catch(() => {}), []);
+    const hasNumbers = !!(data && data.numbers && data.numbers.length);
+    useEffect(() => { if (hasNumbers) loadCalls(); }, [hasNumbers, loadCalls]);
+    const anyLive = calls.some(c => c.live);
+    usePoll(loadCalls, hasNumbers ? (anyLive ? 2000 : 8000) : 0);
+    const [, tickNow] = useState(0);
+    useEffect(() => {
+      if (!anyLive) return undefined;
+      const t = setInterval(() => tickNow(n => n + 1), 1000);
+      return () => clearInterval(t);
+    }, [anyLive]);
     useEffect(() => {
       let live = true;
       apiList().then(list => {
@@ -10417,8 +10580,8 @@ npm run migrate            # run it`}</Block>
       <div style={{ marginTop: 30 }}>
         <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Phone numbers', 'מספרי טלפון')}</div>
         <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.6 }}>
-          {L('A call to a number is answered by the chatbot picked here, in the voice and with the settings of its Voice call tab. Calls show up in Interactions.',
-             'לשיחה למספר עונה הצ׳טבוט שנבחר כאן, בקול ובהגדרות של הלשונית "שיחה קולית" שלו. השיחות מופיעות ב-Interactions.')}
+          {L('A call to a number is answered by the chatbot picked here, in the voice and with the settings of its Voice call tab. While a call is on you can watch it live here; calls are also kept in Interactions.',
+             'לשיחה למספר עונה הצ׳טבוט שנבחר כאן, בקול ובהגדרות של הלשונית "שיחה קולית" שלו. בזמן שיחה אפשר לצפות בה כאן בשידור חי, והשיחות נשמרות גם ב-Interactions.')}
         </div>
         {error && <div dir="auto" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12, lineHeight: 1.6 }}>{error}</div>}
         {canAdd && !ready && (
@@ -10438,7 +10601,19 @@ npm run migrate            # run it`}</Block>
                     {n.label ? <span>{n.label} · </span> : null}
                     {n.agentId ? L(`Answered by ${n.agentName || 'a chatbot'}`, `עונה: ${n.agentName || 'צ׳טבוט'}`) : L('No chatbot answers yet: calls get a busy tone', 'עוד אין צ׳טבוט שעונה: המתקשרים שומעים צליל תפוס')}
                   </div>
+                  {calls.filter(c => c.live && c.numberId === n.id).map(c => (
+                    <div key={c.id} data-phone-live={c.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginTop: 6, flexWrap: 'wrap' }}>
+                      <LiveDot />
+                      <span style={{ fontWeight: 700 }}>{L('On a call with', 'בשיחה עם')}</span>
+                      <span dir="ltr" style={{ unicodeBidi: 'isolate', fontWeight: 700 }}>{c.caller || L('a hidden number', 'מספר חסוי')}</span>
+                      <span style={{ color: 'var(--text-muted)' }}>· {callStateText(c.state)} ·</span>
+                      <span dir="ltr" style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>{clockOf(callLength(c))}</span>
+                    </div>
+                  ))}
                 </div>
+                {calls.filter(c => c.live && c.numberId === n.id).slice(0, 1).map(c => (
+                  <Btn key={c.id} size="sm" variant="primary" onClick={() => setWatching(c.id)}>{L('Watch live', 'צפייה בשידור חי')}</Btn>
+                ))}
                 {canManage && (
                   <select value={n.agentId || ''} disabled={busy} aria-label={L('Which chatbot answers', 'איזה צ׳טבוט עונה')}
                     onChange={e => run({ op: 'assign', id: n.id, agentId: e.target.value || null }, 'choose the chatbot')}
@@ -10473,6 +10648,30 @@ npm run migrate            # run it`}</Block>
         ) : (
           <Btn icon={ConnIcons.phone} onClick={() => { setAdding(true); setError(''); }}>{L('Add a phone number', 'הוספת מספר טלפון')}</Btn>
         ))}
+
+        {calls.length > 0 && (
+          <div style={{ marginTop: 22 }}>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{L('Recent calls', 'שיחות אחרונות')}</div>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', overflow: 'hidden' }}>
+              {calls.slice(0, 8).map((c, i) => (
+                <button key={c.id} type="button" data-phone-call-row={c.id} onClick={() => setWatching(c.id)}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '10px 16px', border: 'none', borderTop: i ? '1px solid var(--border)' : 'none', background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'start', cursor: 'pointer' }}>
+                  {c.live ? <LiveDot /> : <span style={{ width: 8, display: 'inline-block', flexShrink: 0 }} />}
+                  <span dir="ltr" style={{ unicodeBidi: 'isolate', fontWeight: 600, fontSize: 13, minWidth: 0 }}>{c.caller || L('a hidden number', 'מספר חסוי')}</span>
+                  <span dir="auto" style={{ flex: 1, minWidth: 0, fontSize: 12, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {c.agentName || L('A chatbot that was deleted', 'צ׳טבוט שנמחק')}
+                  </span>
+                  <span style={{ fontSize: 12, color: c.live ? 'var(--danger)' : 'var(--text-muted)', fontWeight: c.live ? 700 : 400, flexShrink: 0 }}>
+                    {c.live ? L('Live now', 'עכשיו בשיחה') : timeAgo(c.startedAt)}
+                  </span>
+                  <span dir="ltr" style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', flexShrink: 0, minWidth: 36, textAlign: 'end' }}>{clockOf(callLength(c))}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {watching && <PhoneCallDialog id={watching} onClose={() => { setWatching(null); loadCalls(); }} />}
 
         {confirm && (
           <ConfirmDialog busy={busy}

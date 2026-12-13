@@ -2,6 +2,7 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { waitUntil } from '@vercel/functions';
 import { PhoneCall } from '../_phoneCall.js';
+import { liveCall } from '../_phoneLive.js';
 import { twilioAccount, checkPass } from '../_twilio.js';
 import { numberById, callSetup, callSessionId } from '../_phoneNumbers.js';
 import { appBaseUrl } from '../_agentRunner.js';
@@ -29,6 +30,7 @@ const wss = new WebSocketServer({ server, maxPayload: 256 * 1024 });
 
 wss.on('connection', (ws, req) => {
   let call = null;
+  let live = null;
   let starting = false;
   let streamSid = '';
   const early = [];
@@ -37,6 +39,9 @@ wss.on('connection', (ws, req) => {
   const send = (msg) => {
     if (ws.readyState === ws.OPEN && streamSid) ws.send(JSON.stringify({ ...msg, streamSid }));
   };
+
+  /* The call is over: its conversation is saved, and its live record says so. */
+  const over = () => Promise.all([call.end('stopped'), live.end(call)]);
 
   async function start(m) {
     const s = m.start || {};
@@ -49,16 +54,22 @@ wss.on('connection', (ws, req) => {
       : null;
     if (!numberId) { ws.close(1008, 'forbidden'); return; }
     try {
-      const setup = await callSetup(await numberById(numberId));
+      const number = await numberById(numberId);
+      const setup = await callSetup(number);
       if (!setup) { ws.close(1011, 'no chatbot'); return; }
       if (ws.readyState !== ws.OPEN) return;
+      const sessionId = callSessionId(s.callSid, from);
+      const log = (msg) => console.log(`[phone ${String(s.callSid || '').slice(-8)}] ${msg}`);
+      /* Written as it goes, for the Phone numbers page to show live (api/phone/calls.js). */
+      live = liveCall({ id: sessionId, orgId: number.org_id, numberId, agentId: setup.agentId, number: number.number, caller: from });
       call = new PhoneCall({
         ...setup,
         baseUrl: appBaseUrl(req),
-        sessionId: callSessionId(s.callSid, from),
+        sessionId,
         send,
         hangUp: () => { if (ws.readyState === ws.OPEN) ws.close(1000, 'done'); },
-        log: (msg) => console.log(`[phone ${String(s.callSid || '').slice(-8)}] ${msg}`),
+        log,
+        onChange: () => { if (call) { if (call.status === 'ended') live.end(call); else live.changed(call); } },
       });
       clearTimeout(timer);
       call.start();
@@ -89,14 +100,14 @@ wss.on('connection', (ws, req) => {
         if (call && m.mark) call.marked(String(m.mark.name || ''));
         break;
       case 'stop':
-        if (call) waitUntil(call.end('stopped'));
+        if (call) waitUntil(over());
         break;
       default:
     }
   });
   ws.on('close', () => {
     clearTimeout(timer);
-    if (call) waitUntil(call.end('stopped'));
+    if (call) waitUntil(over());
   });
   ws.on('error', (err) => console.warn('[phone] stream error:', err.message));
 });
