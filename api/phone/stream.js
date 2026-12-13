@@ -1,0 +1,104 @@
+import http from 'node:http';
+import { WebSocketServer } from 'ws';
+import { waitUntil } from '@vercel/functions';
+import { PhoneCall } from '../_phoneCall.js';
+import { twilioAccount, checkPass } from '../_twilio.js';
+import { numberById, callSetup, callSessionId } from '../_phoneNumbers.js';
+import { appBaseUrl } from '../_agentRunner.js';
+import { logError } from '../_errorLog.js';
+
+/**
+ * A phone call's audio, both ways: Twilio's Media Stream for a call that
+ * api/phone/twilio.js connected here. A WebSocket, held open for the whole
+ * call (vercel.json gives this function its longest run; the call ends a
+ * little before it, in api/_phoneCall.js).
+ *
+ * Twilio sends JSON messages: `connected`, then `start` (the call, and the
+ * parameters the TwiML gave it: the pass and who called), then `media` every
+ * 20 ms (8 kHz μ-law, base64), `mark` when a mark we sent has been played, and
+ * `stop` when the call is over. Nothing is heard or said before the pass in
+ * `start` checks out.
+ */
+
+const server = http.createServer((req, res) => {
+  res.statusCode = 426;
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.end('This address takes a phone call\'s audio stream.');
+});
+const wss = new WebSocketServer({ server, maxPayload: 256 * 1024 });
+
+wss.on('connection', (ws, req) => {
+  let call = null;
+  let starting = false;
+  let streamSid = '';
+  const early = [];
+  /* A stream that never says which call it is goes. */
+  const timer = setTimeout(() => { if (!call) ws.close(1008, 'no start'); }, 15000);
+  const send = (msg) => {
+    if (ws.readyState === ws.OPEN && streamSid) ws.send(JSON.stringify({ ...msg, streamSid }));
+  };
+
+  async function start(m) {
+    const s = m.start || {};
+    streamSid = String(m.streamSid || s.streamSid || '');
+    const params = s.customParameters || {};
+    const account = twilioAccount();
+    const from = typeof params.from === 'string' ? params.from : '';
+    const numberId = account && s.accountSid === account.sid
+      ? checkPass(account.token, params.pass, { callSid: s.callSid, from })
+      : null;
+    if (!numberId) { ws.close(1008, 'forbidden'); return; }
+    try {
+      const setup = await callSetup(await numberById(numberId));
+      if (!setup) { ws.close(1011, 'no chatbot'); return; }
+      if (ws.readyState !== ws.OPEN) return;
+      call = new PhoneCall({
+        ...setup,
+        baseUrl: appBaseUrl(req),
+        sessionId: callSessionId(s.callSid, from),
+        send,
+        hangUp: () => { if (ws.readyState === ws.OPEN) ws.close(1000, 'done'); },
+        log: (msg) => console.log(`[phone ${String(s.callSid || '').slice(-8)}] ${msg}`),
+      });
+      clearTimeout(timer);
+      call.start();
+      for (const payload of early.splice(0)) call.media(payload);
+    } catch (err) {
+      console.error('[phone] a call could not start:', err.message);
+      waitUntil(logError({ source: 'phone', message: `A call could not start: ${err.message}`, context: { number: numberId } }));
+      ws.close(1011, 'error');
+    }
+  }
+
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) return;
+    let m;
+    try { m = JSON.parse(data.toString('utf8')); } catch { return; }
+    switch (m && m.event) {
+      case 'start':
+        if (starting) return;
+        starting = true;
+        start(m);
+        break;
+      case 'media':
+        if (!m.media || (m.media.track && m.media.track !== 'inbound')) return;
+        if (call) call.media(m.media.payload);
+        else if (starting && early.length < 50) early.push(m.media.payload);
+        break;
+      case 'mark':
+        if (call && m.mark) call.marked(String(m.mark.name || ''));
+        break;
+      case 'stop':
+        if (call) waitUntil(call.end('stopped'));
+        break;
+      default:
+    }
+  });
+  ws.on('close', () => {
+    clearTimeout(timer);
+    if (call) waitUntil(call.end('stopped'));
+  });
+  ws.on('error', (err) => console.warn('[phone] stream error:', err.message));
+});
+
+export default server;

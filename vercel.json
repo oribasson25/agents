@@ -116,6 +116,12 @@
     "api/voice.js": {
       "maxDuration": 120,
       "supportsCancellation": true
+    },
+    "api/phone/stream.js": {
+      "maxDuration": 800
+    },
+    "api/phone/twilio.js": {
+      "maxDuration": 30
     }
   },
   "headers": [

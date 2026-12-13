@@ -1,0 +1,343 @@
+/**
+ * Phone calls (api/_twilio.js, api/_phoneCall.js, api/phone/*): the phone
+ * line's audio both ways, Twilio's signature, a call's pass to its stream, the
+ * call engine on a clock of its own (pauses, an answer held until they are
+ * done, talking over it, the chatbot hanging up), the incoming-call webhook,
+ * and a stream that does not show a good pass. No network, no database:
+ * the database is the stub in neon-stub.mjs.
+ *
+ *   node --import ./probes/stub-db.mjs probes/phone-probe.mjs
+ */
+import assert from 'node:assert/strict';
+import { seal } from '../api/_connections.js';
+
+let passed = 0;
+const check = async (name, fn) => {
+  try { await fn(); passed++; } catch (err) { console.error(`✗ ${name}\n  ${err.stack || err.message}`); process.exitCode = 1; }
+};
+
+const SID = `AC${'a'.repeat(32)}`;
+const TOKEN = 'probe-auth-token';
+process.env.TWILIO_ACCOUNT_SID = SID;
+process.env.TWILIO_AUTH_TOKEN = TOKEN;
+process.env.APP_URL = 'https://8legs.example';
+
+/* ── the database stub ── */
+const NUMBER = { id: 'num-1', org_id: 'org-1', number: '+97243767977', provider: 'twilio', provider_sid: `PN${'b'.repeat(32)}`, agent_id: 'agent-1', label: '' };
+let numberRow = NUMBER;
+const AGENT = { data: { name: 'Maya', openingMessage: 'שלום, כאן מאיה', voice: { gender: 'female' } }, user_id: 'u1', org_id: 'org-1' };
+globalThis.__db = (text) => {
+  if (/select \* from platform_billing/.test(text)) return [{ openrouter_key: seal('sk-or-v1-PLATFORM'), default_model: 'anthropic/claude-haiku-5.5', monthly_ceiling_usd: '50' }];
+  if (/left join org_model_keys k on k.org_id = o.id/.test(text)) return [{ model_source: 'platform', platform_enabled: true, provider: null, api_key: null, default_model: null }];
+  if (/from phone_numbers where number =/.test(text)) return numberRow ? [numberRow] : [];
+  if (/from phone_numbers where id =/.test(text)) return numberRow ? [numberRow] : [];
+  if (/select data, user_id, org_id from agents/.test(text)) return [AGENT];
+  return [];
+};
+
+const tw = await import('../api/_twilio.js');
+const { PhoneCall, heardPart, CUT_MARK } = await import('../api/_phoneCall.js');
+const { wavInfo } = await import('../api/_voice.js');
+const { callSessionId } = await import('../api/_phoneNumbers.js');
+const { validSessionId } = await import('../api/_agentRunner.js');
+
+/* ── audio ── */
+await check('μ-law: silence and the ends of the scale', () => {
+  assert.equal(tw.toUlaw(Int16Array.of(0))[0], 0xff);
+  assert.equal(tw.fromUlaw(Buffer.from([0xff]))[0], 0);
+  assert.equal(tw.fromUlaw(Buffer.from([0x80]))[0], 32124);
+  assert.equal(tw.fromUlaw(Buffer.from([0x00]))[0], -32124);
+});
+
+await check('μ-law: a round trip stays within the step it is coded to', () => {
+  for (const v of [-32768, -20000, -1000, -100, -5, 0, 5, 100, 1000, 20000, 32767]) {
+    const back = tw.fromUlaw(tw.toUlaw(Int16Array.of(v)))[0];
+    assert.ok(Math.abs(back - v) <= Math.max(8, Math.abs(v) * 0.07), `${v} came back as ${back}`);
+  }
+});
+
+await check('down to 8 kHz: a third of the samples from 24 kHz, the same in pieces as at once', () => {
+  const pcm = Int16Array.from({ length: 2400 }, (_, i) => Math.round(8000 * Math.sin(i / 10)));
+  const whole = new tw.LineResampler(24000).push(pcm);
+  assert.equal(whole.length, 800);
+  const r = new tw.LineResampler(24000);
+  const parts = [r.push(pcm.subarray(0, 1001)), r.push(pcm.subarray(1001, 1777)), r.push(pcm.subarray(1777))];
+  const joined = Int16Array.from(parts.flatMap((p) => Array.from(p)));
+  assert.deepEqual(Array.from(joined), Array.from(whole));
+  assert.equal(new tw.LineResampler(8000).push(pcm).length, 2400);
+  assert.equal(new tw.LineResampler(22050).push(new Int16Array(22050)).length, 8000);
+});
+
+await check('samples from a Buffer that is not aligned', () => {
+  const b = Buffer.alloc(7);
+  b.writeInt16LE(-2, 1); b.writeInt16LE(300, 3);
+  assert.deepEqual(Array.from(tw.samplesOf(b.subarray(1))), [-2, 300, 0].slice(0, 3));
+});
+
+await check('the WAV a stretch is sent as is one the transcription accepts, at 8 kHz', () => {
+  const info = wavInfo(tw.wavOf([new Int16Array(160), new Int16Array(160)]));
+  assert.ok(info);
+  assert.equal(info.rate, 8000);
+  assert.equal(Math.round(info.seconds * 1000), 40);
+});
+
+/* ── requests from Twilio ── */
+await check('a request signed with the account\'s token is Twilio; changed, or signed otherwise, it is not', () => {
+  const url = 'https://8legs.example/api/phone/twilio';
+  const params = { CallSid: 'CA1', From: '+972501234567', To: '+97243767977', AccountSid: SID };
+  const sig = tw.twilioSignature(TOKEN, url, params);
+  assert.ok(tw.fromTwilio(TOKEN, sig, [url], params));
+  assert.ok(tw.fromTwilio(TOKEN, tw.twilioSignature(TOKEN, 'https://8legs.example:443/api/phone/twilio', params), [url], params));
+  assert.ok(!tw.fromTwilio(TOKEN, sig, [url], { ...params, To: '+97200000000' }));
+  assert.ok(!tw.fromTwilio('another-token', sig, [url], params));
+  assert.ok(!tw.fromTwilio(TOKEN, '', [url], params));
+  assert.ok(!tw.fromTwilio(TOKEN, sig, ['https://elsewhere.example/api/phone/twilio'], params));
+});
+
+await check('a stream pass is for its call and caller, and only for a while', () => {
+  const now = 1_800_000_000_000;
+  const pass = tw.streamPass(TOKEN, { callSid: 'CA1', numberId: 'num-1', from: '+972501234567' }, 120, now);
+  assert.equal(tw.checkPass(TOKEN, pass, { callSid: 'CA1', from: '+972501234567' }, now + 1000), 'num-1');
+  assert.equal(tw.checkPass(TOKEN, pass, { callSid: 'CA2', from: '+972501234567' }, now), null);
+  assert.equal(tw.checkPass(TOKEN, pass, { callSid: 'CA1', from: '+972509999999' }, now), null);
+  assert.equal(tw.checkPass(TOKEN, pass, { callSid: 'CA1', from: '+972501234567' }, now + 121_000), null);
+  assert.equal(tw.checkPass('other', pass, { callSid: 'CA1', from: '+972501234567' }, now), null);
+  assert.equal(tw.checkPass(TOKEN, pass.replace('num-1', 'num-2'), { callSid: 'CA1', from: '+972501234567' }, now), null);
+  assert.equal(tw.checkPass(TOKEN, 'junk', { callSid: 'CA1' }, now), null);
+});
+
+await check('numbers as E.164', () => {
+  assert.equal(tw.e164('+972 4 376 7977'), '+97243767977');
+  assert.equal(tw.e164('04-376-7977'), '+97243767977');
+  assert.equal(tw.e164('054-123-4567'), '+972541234567');
+  assert.equal(tw.e164('00972 4 376 7977'), '+97243767977');
+  assert.equal(tw.e164('+1 (415) 555-0100'), '+14155550100');
+  assert.equal(tw.e164('call me'), '');
+  assert.equal(tw.e164('+0123'), '');
+});
+
+await check('TwiML escapes what it carries', () => {
+  const x = tw.streamTwiml('wss://h/api/phone/stream', { pass: 'a.b.c', from: '<"&>' });
+  assert.match(x, /<Connect><Stream url="wss:\/\/h\/api\/phone\/stream"><Parameter name="pass" value="a\.b\.c"\/><Parameter name="from" value="&lt;&quot;&amp;&gt;"\/><\/Stream><\/Connect>/);
+});
+
+await check('a call\'s conversation id is one the store takes', () => {
+  const id = callSessionId(`CA${'0'.repeat(32)}`, '+972501234567');
+  assert.equal(id, `call:+972501234567:CA${'0'.repeat(32)}`);
+  assert.ok(validSessionId(id));
+  assert.ok(validSessionId(callSessionId('CA1', 'Anonymous')));
+});
+
+/* ── the call engine, on its own clock ── */
+const tone = (n, amp) => Int16Array.from({ length: n }, (_, i) => Math.round(amp * Math.sin((2 * Math.PI * 300 * i) / 8000)));
+const LOUD = tw.toUlaw(tone(160, 6000)).toString('base64');
+const QUIET = tw.toUlaw(new Int16Array(160)).toString('base64');
+const pcm24 = (seconds) => { const b = Buffer.alloc(Math.round(24000 * seconds) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 7)), i * 2); return b; };
+const tick = () => new Promise((r) => setImmediate(r));
+
+function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false } = {}) {
+  const out = [];
+  const turns = [];
+  const saves = [];
+  const clock = { t: 1_000_000 };
+  let hungUp = false;
+  const call = new PhoneCall({
+    agent: {}, agentId: 'agent-1', settings: { tts: 'x/y', voice: 'sarah', speed: 1, stt: 'a/b', language: 'he' }, cfg: {}, meta: {},
+    baseUrl: 'https://8legs.example', sessionId: 'call:+1:CA1', opening,
+    send: (m) => out.push(m), hangUp: () => { hungUp = true; },
+    now: () => clock.t,
+    say: async ({ onAudio, signal }) => { await tick(); if (!signal.aborted) onAudio(pcm24(0.5), 24000); },
+    turn: async ({ emit, signal, wav, prior, history }) => {
+      turns.push({ wav, prior, history, signal });
+      await tick();
+      if (signal.aborted) return;
+      emit({ t: 'heard', text: [prior, 'שלום'].filter(Boolean).join(' ') });
+      if (slow) await new Promise((r) => setTimeout(r, 5));
+      emit({ t: 'say', seq: 0, text: reply });
+      emit({ t: 'text', d: reply });
+      emit({ t: 'audio', seq: 0, rate: 24000, data: pcm24(1) });
+      emit({ t: 'said', seq: 0 });
+      emit({ t: 'done', text: reply, tools: [], ended });
+    },
+    save: async (...a) => { saves.push(a); return true; },
+  });
+  const feed = async (payload, frames) => {
+    for (let i = 0; i < frames; i++) { clock.t += 20; call.media(payload); if (i % 5 === 4) await tick(); }
+    await tick();
+  };
+  const markBack = () => { for (const m of out.filter((x) => x.event === 'mark')) call.marked(m.mark.name); };
+  return { call, out, turns, saves, clock, feed, markBack, hungUp: () => hungUp };
+}
+const mediaBytes = (out) => out.filter((m) => m.event === 'media').reduce((n, m) => n + Buffer.from(m.media.payload, 'base64').length, 0);
+
+await check('the opening is said as the call is picked up, at 8 kHz, and kept once it was heard', async () => {
+  const r = rig({ opening: 'שלום, כאן מאיה' });
+  r.call.start();
+  await tick(); await tick();
+  assert.equal(mediaBytes(r.out), 4000);                       // half a second at 8 kHz
+  assert.ok(r.out.some((m) => m.event === 'mark'));
+  r.markBack();
+  await r.feed(QUIET, 40);
+  assert.deepEqual(r.call.history, [{ role: 'assistant', content: 'שלום, כאן מאיה' }]);
+  assert.equal(r.call.reply, null);
+});
+
+await check('a stretch goes after a short pause; its answer plays only after a long one, then is kept and saved', async () => {
+  const r = rig();
+  r.call.start();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  assert.equal(r.turns.length, 0);
+  await r.feed(QUIET, 20);                                     // past SEND (18), short of COMMIT (32)
+  assert.equal(r.turns.length, 1);
+  const info = wavInfo(r.turns[0].wav);
+  assert.equal(info.rate, 8000);
+  assert.ok(info.seconds > 0.6);                                // the speech, and the 300 ms before it
+  assert.equal(mediaBytes(r.out), 0, 'nothing plays before they are surely done');
+  await r.feed(QUIET, 14);                                     // past COMMIT
+  assert.equal(mediaBytes(r.out), 8000);                        // one second of answer
+  assert.deepEqual(r.call.history, [{ role: 'user', content: 'שלום' }]);
+  r.markBack();
+  await r.feed(QUIET, 80);
+  assert.deepEqual(r.call.history, [{ role: 'user', content: 'שלום' }, { role: 'assistant', content: 'בטח, אני כאן.' }]);
+  assert.equal(r.saves.length, 1);
+  assert.equal(r.saves[0][3], 'phone');
+  assert.equal(r.saves[0][0], 'call:+1:CA1');
+});
+
+await check('they carry on after the short pause: that turn is dropped, and what was heard goes along with the next', async () => {
+  const r = rig();
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 20);
+  assert.equal(r.turns.length, 1);
+  await r.feed(LOUD, 15);
+  assert.ok(r.turns[0].signal.aborted);
+  await r.feed(QUIET, 20);
+  assert.equal(r.turns.length, 2);
+  assert.equal(r.turns[1].prior, 'שלום');
+  assert.equal(mediaBytes(r.out), 0);
+});
+
+await check('talking over the answer stops it where they cut in, and the chatbot is told', async () => {
+  const r = rig({ reply: 'אחת שתיים שלוש ארבע חמש שש שבע שמונה' });
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 34);
+  assert.ok(mediaBytes(r.out) > 0);
+  await r.feed(QUIET, 5);
+  await r.feed(LOUD, 14);                                      // over BARGE (12)
+  assert.ok(r.out.some((m) => m.event === 'clear'));
+  const last = r.call.history[r.call.history.length - 1];
+  assert.equal(last.role, 'assistant');
+  assert.ok(last.content.endsWith(CUT_MARK), last.content);
+  assert.equal(r.call.reply, null);
+});
+
+await check('the chatbot hangs up once its goodbye has been heard, and the call is saved', async () => {
+  const r = rig({ reply: 'להתראות!', ended: true });
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  assert.equal(r.hungUp(), false, 'not before the goodbye is heard');
+  r.markBack();
+  await r.feed(QUIET, 60);
+  assert.equal(r.hungUp(), true);
+  assert.equal(r.call.status, 'ended');
+  assert.equal(r.saves.length, 1);
+});
+
+await check('the caller hangs up: the call stops, is saved, and the line is not dropped from here', async () => {
+  const r = rig();
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 20);
+  await r.call.end('stopped');
+  assert.ok(r.turns[0].signal.aborted);
+  assert.equal(r.hungUp(), false);
+  r.call.media(LOUD);
+  assert.equal(r.turns.length, 1);
+});
+
+await check('a call ends before the stream\'s function does', async () => {
+  const r = rig();
+  r.call.maxMs = 1000;
+  r.call.start();
+  await r.feed(QUIET, 60);
+  assert.equal(r.hungUp(), true);
+});
+
+await check('what of an answer was heard: whole clauses, then the words of the one cut short', () => {
+  const says = [{ seq: 0, text: 'one two', said: true }, { seq: 1, text: 'three four five six', said: true }];
+  const spans = new Map([[0, { start: 0, end: 1000, secs: 1 }], [1, { start: 1000, end: 3000, secs: 2 }]]);
+  assert.equal(heardPart(says, spans, 2000), 'one two three four');
+  assert.equal(heardPart(says, spans, 500), 'one');
+  assert.equal(heardPart(says, spans, 0), '');
+});
+
+/* ── the webhook ── */
+const { default: incoming } = await import('../api/phone/twilio.js');
+function fakeRes() {
+  const r = { statusCode: 200, headers: {}, body: '' };
+  r.setHeader = (k, v) => { r.headers[k.toLowerCase()] = v; };
+  r.status = (c) => { r.statusCode = c; return r; };
+  r.json = (o) => { r.body = JSON.stringify(o); return r; };
+  r.end = (b) => { if (b !== undefined) r.body = String(b); return r; };
+  return r;
+}
+const callForm = { CallSid: 'CA9', AccountSid: SID, From: '+972501234567', To: '+97243767977', Direction: 'inbound' };
+const signed = (form, url = 'https://8legs.example/api/phone/twilio') => ({
+  method: 'POST', url: '/api/phone/twilio', body: form,
+  headers: { host: '8legs.example', 'x-twilio-signature': tw.twilioSignature(TOKEN, url, form) },
+});
+
+await check('an incoming call is connected to the stream, with a pass for this call', async () => {
+  const res = fakeRes();
+  await incoming(signed(callForm), res);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.headers['content-type'], /text\/xml/);
+  const url = /<Stream url="([^"]+)"/.exec(res.body)[1];
+  assert.equal(url, 'wss://8legs.example/api/phone/stream');
+  const pass = /name="pass" value="([^"]+)"/.exec(res.body)[1];
+  assert.equal(tw.checkPass(TOKEN, pass, { callSid: 'CA9', from: '+972501234567' }), 'num-1');
+});
+
+await check('a request not signed by Twilio is refused', async () => {
+  const res = fakeRes();
+  await incoming({ ...signed(callForm), headers: { host: '8legs.example', 'x-twilio-signature': 'nope' } }, res);
+  assert.equal(res.statusCode, 403);
+  const res2 = fakeRes();
+  await incoming(signed({ ...callForm, AccountSid: `AC${'c'.repeat(32)}` }), res2);
+  assert.equal(res2.statusCode, 403);
+});
+
+await check('a number that points at no chatbot turns the call away', async () => {
+  numberRow = { ...NUMBER, agent_id: null };
+  try {
+    const res = fakeRes();
+    await incoming(signed(callForm), res);
+    assert.match(res.body, /<Reject/);
+  } finally { numberRow = NUMBER; }
+});
+
+/* ── the stream ── */
+await check('a stream without a good pass is closed before anything is heard', async () => {
+  const { default: server } = await import('../api/phone/stream.js');
+  const { WebSocket } = await import('ws');
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  try {
+    const closed = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/phone/stream`);
+      ws.on('open', () => ws.send(JSON.stringify({ event: 'start', streamSid: 'MZ1', start: { accountSid: SID, callSid: 'CA9', customParameters: { pass: 'num-1.9999999999.forged-signature-xxxxxxxxxxxx', from: '+972501234567' } } })));
+      ws.on('close', (code) => resolve(code));
+      ws.on('error', reject);
+      setTimeout(() => reject(new Error('the stream stayed open')), 3000);
+    });
+    assert.equal(closed, 1008);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+console.log(`${passed} phone checks passed${process.exitCode ? ', some failed' : ''}`);
