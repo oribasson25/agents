@@ -230,6 +230,12 @@ const END_CONVERSATION_TOOL = {
   description: 'End this conversation. Call it when the person asks to end, stop or close the conversation, or says goodbye with nothing left open. Then reply with a short goodbye: their next message starts a new conversation that does not remember this one.',
 };
 
+/* On a voice call: the chatbot hangs up (api/_voiceCall.js ends the call once the goodbye has been heard). */
+export const END_CALL_TOOL = {
+  name: 'end_call',
+  description: 'Hang up this voice call. Call it when the conversation is over: the person said goodbye, asked to end the call, or there is nothing left to do. In the same reply, say a short goodbye first, then call this. The line drops once your goodbye has been heard.',
+};
+
 function buildOpenAITools(agent) {
   const toolDefs = (agent.tools || []).filter(t => t.name !== 'switch_skill' && !(agent.canEndConversation && t.name === END_CONVERSATION_TOOL.name));
   const tools = toolDefs.map(t => {
@@ -469,9 +475,15 @@ export async function runAgentTurn({ agent, agentId, messages, baseUrl, audience
  * with a cache mark, Claude Haiku through OpenRouter started 0.6-1.4 s later
  * (measured 2026-12-13), more than a cache could win back on a short prompt.
  *
- * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted }`.
+ * `onTool(name, id)` and `onToolDone(name, id)` bracket each tool the
+ * chatbot runs (a call says something if it runs long). With `hangUp`, the
+ * chatbot is given end_call: once it calls it, the turn ends after its
+ * goodbye (one more round to write one if it said nothing first) and
+ * `ended` is true.
+ *
+ * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended }`.
  */
-export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, extraPrompt = '', signal, onText = () => {}, onTool = () => {} }) {
+export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, extraPrompt = '', signal, hangUp = false, onText = () => {}, onTool = () => {}, onToolDone = () => {} }) {
   const history = turnHistory(messages);
   const lastUserMsg = [...history].reverse().find(m => m.role === 'user')?.content || '';
   const cfg = agent.apiConfig || {};
@@ -485,19 +497,19 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
   const ragChunks = lastUserMsg.trim() ? await retrieveRagChunks(agentId, lastUserMsg) : [];
   const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), extraPrompt) };
 
-  const runTool = async (name, inputs) => {
-    if (name === END_CONVERSATION_TOOL.name) return 'Done. Now say a short goodbye.';
-    return executeTool(name, inputs, agent, baseUrl, agentId);
-  };
+  /* The WhatsApp end_conversation tool is not a call's: a call has end_call. */
+  const callAgent = { ...agent, canEndConversation: false };
+  const openAITools = buildOpenAITools(callAgent);
+  if (hangUp) openAITools.push({ type: 'function', function: { ...END_CALL_TOOL, parameters: { type: 'object', properties: {} } } });
 
   const tools = [];
   let text = '';
   let msgs = [system, ...safeMessages];
+  let hangingUp = false;
   for (let round = 0; round < 10; round++) {
     /* No thinking before it speaks: by default Claude Haiku thinks for ~170
        tokens first, a second of silence on a call (measured 2026-12-13). */
     const body = { messages: msgs, max_tokens: 1024, reasoning: { effort: 'none' } };
-    const openAITools = buildOpenAITools(agent);
     if (openAITools.length > 0) body.tools = openAITools;
 
     let said = '';
@@ -510,19 +522,36 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
 
     const message = out.data.choices[0].message;
     const calls = message.tool_calls || [];
-    if (!calls.length) return { text, safeMessages, tools, aborted: false };
+    /* The goodbye written after end_call: whatever else it asked for, the call is over. */
+    if (hangingUp) return { text, safeMessages, tools, aborted: false, ended: true };
+    if (!calls.length) return { text, safeMessages, tools, aborted: false, ended: false };
+
+    const ending = hangUp && calls.some((tc) => tc.function.name === END_CALL_TOOL.name);
+    const others = calls.filter((tc) => tc.function.name !== END_CALL_TOOL.name);
+    /* It said goodbye and hung up: nothing more to ask the model. */
+    if (ending && !others.length && said.trim()) {
+      tools.push({ name: END_CALL_TOOL.name, input: {}, result: 'OK' });
+      return { text, safeMessages, tools, aborted: false, ended: true };
+    }
 
     /* Between what it said before the tool and what it says after, a pause in the voice. */
     if (said && !/\s$/.test(said)) { text += '\n'; onText('\n'); }
     const results = await Promise.all(calls.map(async (tc) => {
       let inputs = {};
       try { inputs = JSON.parse(tc.function.arguments || '{}'); } catch { /* a model that wrote broken JSON gets an empty call */ }
-      onTool(tc.function.name);
-      const result = String(await runTool(tc.function.name, inputs));
-      tools.push({ name: tc.function.name, input: inputs, result: result.slice(0, 2000) });
+      const name = tc.function.name;
+      let result;
+      if (name === END_CALL_TOOL.name && hangUp) {
+        result = 'The call ends after your next words: say a short goodbye now, and nothing else.';
+      } else {
+        onTool(name, tc.id);
+        try { result = String(await executeTool(name, inputs, callAgent, baseUrl, agentId)); } finally { onToolDone(name, tc.id); }
+      }
+      tools.push({ name, input: inputs, result: result.slice(0, 2000) });
       return { role: 'tool', tool_call_id: tc.id, content: result };
     }));
     if (signal && signal.aborted) return { text, safeMessages, tools, aborted: true };
+    if (ending) hangingUp = true;
     msgs = [...msgs, { role: 'assistant', content: message.content || '', tool_calls: calls }, ...results];
   }
   throw new Error('Too many tool call rounds (max 10)');

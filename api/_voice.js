@@ -16,7 +16,7 @@
  * model and transcribed back; time to the first byte from Israel), and
  * voiceGender reads the voice's name.
  */
-import { OPENROUTER_BASE, orHeaders, holdAudio, settleAudio, releaseAudio } from './_llm.js';
+import { OPENROUTER_BASE, orHeaders, holdAudio, settleAudio, releaseAudio, llmStream, replyText } from './_llm.js';
 import { logError } from './_errorLog.js';
 
 const fail = (message, code, status) => Object.assign(new Error(message), { code, status });
@@ -424,7 +424,7 @@ export function nextClause(buffer, { first = false, final = false } = {}) {
 /* ─────────────────── what the chatbot is told on a call ─────────────────── */
 
 /** Added to the chatbot's prompt for a voice call. */
-export function callInstructions(language) {
+export function callInstructions(language, { hangUp = false } = {}) {
   const he = language === 'he';
   return [
     '## Voice call',
@@ -435,6 +435,62 @@ export function callInstructions(language) {
     '- Ask one question at a time, then stop and let the person answer.',
     '- Before using a tool, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.',
     '- If a message of yours ends with "[the person interrupted here]", they cut in: do not repeat what was cut off unless they ask.',
+    hangUp ? '- When the conversation is over, say a short goodbye and call end_call to hang up. Do not hang up while the person still needs something.' : '',
     he ? '- Speak Hebrew unless the person speaks another language.' : '',
   ].filter(Boolean).join('\n');
+}
+
+/* ─────────────────── while a tool runs ─────────────────── */
+
+/**
+ * What a tool says on a call when it runs long, as set on the tool
+ * (tool.announce): `{ after: seconds, mode: 'fixed' | 'ai', text }`, or null
+ * when it says nothing. With 'ai', `text` is an optional hint at what to say.
+ */
+export function announceOf(tool) {
+  const a = tool && tool.announce;
+  if (!a || typeof a !== 'object' || (a.mode !== 'fixed' && a.mode !== 'ai')) return null;
+  const text = typeof a.text === 'string' ? a.text.trim().slice(0, 300) : '';
+  if (a.mode === 'fixed' && !text) return null;
+  const after = a.after === '' || a.after === null ? NaN : Number(a.after);   // left empty: the default
+  return { mode: a.mode, text, after: Number.isFinite(after) ? Math.min(Math.max(after, 0), 120) : 3 };
+}
+
+const isHebrew = (s) => /[\u0590-\u05FF]/.test(String(s || ''));
+
+/** The line said when nothing better is to hand: still working, in their language and the chatbot's gender. */
+export function stillWorkingLine({ language, gender, heard }) {
+  const he = language === 'he' || (!language && isHebrew(heard));
+  if (he) return gender === 'male' ? 'רק עוד רגע, אני עדיין בודק.' : 'רק עוד רגע, אני עדיין בודקת.';
+  return 'Just a moment, I\'m still on it.';
+}
+
+/**
+ * A line the model writes to fill the wait while a tool runs: one short
+ * sentence, in the person's language, on the call's model, counted like any
+ * other call. '' when it cannot be had.
+ */
+export async function announcementLine({ cfg, meta, tool, hint = '', heard = '', said = '', language = '', gender = '', signal }) {
+  const he = language === 'he' || (!language && isHebrew(heard));
+  const form = gender === 'female' ? ' You are a woman: in Hebrew, use the feminine forms.' : gender === 'male' ? ' You are a man: in Hebrew, use the masculine forms.' : '';
+  const body = {
+    messages: [
+      { role: 'system', content: [
+        'You are on a live voice call. You started a task a moment ago and it is taking a while.',
+        `The task: ${String(tool.name || '')}${tool.description ? ` (${String(tool.description).slice(0, 300)})` : ''}.`,
+        'Write one short sentence (at most 12 words) to say out loud now, so the person knows you are still on it. Do not invent results.',
+        said.trim() ? 'They already heard what you said before the task, so do not say it again: say, in other words, that it is taking a moment longer.' : '',
+        hint ? `What to say, roughly: ${hint}` : '',
+        he ? 'Write it in Hebrew.' : 'Write it in the language the person speaks.',
+        form.trim(),
+        'Write only the sentence: no quotes, no Markdown.',
+      ].filter(Boolean).join('\n') },
+      { role: 'user', content: `The person said: ${String(heard || '').slice(0, 500)}${said.trim() ? `\nYou said: ${said.trim().slice(-300)}` : ''}` },
+    ],
+    max_tokens: 60,
+    reasoning: { effort: 'none' },
+  };
+  const out = await llmStream({ cfg, body, meta, signal });
+  if (!out.ok) return '';
+  return speakable(replyText(out.data)).split('\n')[0].replace(/^["'“”״]+|["'“”״]+$/g, '').trim().slice(0, 200);
 }

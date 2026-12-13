@@ -349,34 +349,170 @@ await check('a voice turn streams its words across a tool call, with a pause bet
     bodies.push(JSON.parse(opts.body));
     const first = bodies.length === 1;
     return { ok: true, status: 200, headers: headers({}), body: chunks(sse(first ? [
-      { id: 'g1', choices: [{ delta: { content: 'רגע, אני מסיימת' } }] },
-      { id: 'g1', choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'end_conversation', arguments: '{}' } }] } }] },
+      { id: 'g1', choices: [{ delta: { content: 'רגע, אני בודקת' } }] },
+      { id: 'g1', choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'lookup', arguments: '{}' } }] } }] },
       { id: 'g1', choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 40, completion_tokens: 6, cost: 0.00001 } },
     ] : [
-      { id: 'g2', choices: [{ delta: { content: 'להתראות!' } }] },
+      { id: 'g2', choices: [{ delta: { content: 'מצאתי.' } }] },
       { id: 'g2', choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 60, completion_tokens: 3, cost: 0.00001 } },
     ])) };
   };
   try {
     const heard = [];
-    const tools = [];
+    const started = [];
+    const ended = [];
     const out = await runner.runVoiceTurn({
-      agent: { basePrompt: 'Base.', canEndConversation: true, voice: { gender: 'female' }, apiConfig: CFG },
-      agentId: 'a1', messages: [{ role: 'user', content: 'ביי' }], baseUrl: 'http://x', meta: META, extraPrompt: voice.callInstructions('he'),
-      onText: (d) => heard.push(d), onTool: (n) => tools.push(n),
+      agent: { basePrompt: 'Base.', voice: { gender: 'female' }, apiConfig: CFG, tools: [] },
+      agentId: 'a1', messages: [{ role: 'user', content: 'איפה ההזמנה?' }], baseUrl: 'http://x', meta: META, extraPrompt: voice.callInstructions('he'),
+      onText: (d) => heard.push(d), onTool: (n, id) => started.push(`${n}:${id}`), onToolDone: (n, id) => ended.push(`${n}:${id}`),
     });
-    assert.deepEqual(heard, ['רגע, אני מסיימת', '\n', 'להתראות!']);
-    assert.equal(out.text, 'רגע, אני מסיימת\nלהתראות!');
-    assert.deepEqual(tools, ['end_conversation']);
-    assert.equal(out.tools[0].name, 'end_conversation');
+    assert.deepEqual(heard, ['רגע, אני בודקת', '\n', 'מצאתי.']);
+    assert.equal(out.text, 'רגע, אני בודקת\nמצאתי.');
+    assert.deepEqual(started, ['lookup:c1']);
+    assert.deepEqual(ended, ['lookup:c1'], 'every tool started is reported finished');
+    assert.equal(out.ended, false);
     const sys = bodies[0].messages[0];
-    assert.equal(sys.role, 'system');
     assert.equal(typeof sys.content, 'string', 'parts with a cache mark made Claude start a second later');
     assert.match(sys.content, /feminine forms/);
     assert.match(sys.content, /## Voice call/);
+    assert.ok(!bodies[0].tools || !bodies[0].tools.some((t) => t.function.name === 'end_call'), 'no hanging up unless the call allows it');
     assert.equal(bodies[1].messages.at(-1).role, 'tool');
     assert.equal(writes.length, 2, 'both rounds counted');
   } finally { globalThis.fetch = realFetch; }
+});
+
+/* A fake model for the hang-up turns: each answer in `rounds` is one round. */
+function modelRounds(rounds, bodies) {
+  return async (url, opts = {}) => {
+    const c = catalogFetch(String(url)); if (c) return c;
+    if (!/chat\/completions/.test(String(url))) return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+    bodies.push(JSON.parse(opts.body));
+    const r = rounds[bodies.length - 1] || { text: '' };
+    const events = [];
+    if (r.text) events.push({ id: 'g', choices: [{ delta: { content: r.text } }] });
+    (r.tools || []).forEach((name, i) => events.push({ id: 'g', choices: [{ delta: { tool_calls: [{ index: i, id: `t${i}`, type: 'function', function: { name, arguments: '{}' } }] } }] }));
+    events.push({ id: 'g', choices: [{ delta: {}, finish_reason: r.tools ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.000001 } });
+    return { ok: true, status: 200, headers: headers({}), body: chunks(sse(events)) };
+  };
+}
+
+await check('the chatbot hangs up: a goodbye then end_call ends the turn at once, with no other round', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelRounds([{ text: 'תודה, להתראות!', tools: ['end_call'] }], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'זהו, תודה' }],
+      baseUrl: 'http://x', meta: META, hangUp: true, extraPrompt: voice.callInstructions('he', { hangUp: true }),
+    });
+    assert.equal(out.ended, true);
+    assert.equal(out.text, 'תודה, להתראות!');
+    assert.equal(bodies.length, 1);
+    assert.ok(bodies[0].tools.some((t) => t.function.name === 'end_call'));
+    assert.match(bodies[0].messages[0].content, /call end_call to hang up/);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('a chatbot that hangs up without a word is asked for its goodbye first', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelRounds([{ tools: ['end_call'] }, { text: 'להתראות!', tools: ['end_call'] }], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'ביי' }],
+      baseUrl: 'http://x', meta: META, hangUp: true,
+    });
+    assert.equal(bodies.length, 2);
+    assert.match(bodies[1].messages.at(-1).content, /say a short goodbye now/);
+    assert.equal(out.text, 'להתראות!');
+    assert.equal(out.ended, true, 'and whatever it asks for then, the call is over');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+/* Speech and transcription for voiceTurn, with a stand-in for the chatbot's turn. */
+const lineAsks = [];
+function audioFetch(spoken) {
+  return async (url, opts = {}) => {
+    const c = catalogFetch(String(url)); if (c) return c;
+    if (/audio\/transcriptions/.test(String(url))) return { ok: true, status: 200, json: async () => ({ text: 'מה עם ההזמנה?', usage: { cost: 0.0001 } }) };
+    if (/audio\/speech$/.test(String(url))) {
+      spoken.push(JSON.parse(opts.body).input);
+      return { ok: true, status: 200, headers: headers({ 'content-type': 'audio/pcm;rate=24000' }), body: chunks([new Uint8Array([1, 0, 2, 0])]) };
+    }
+    if (/chat\/completions/.test(String(url))) lineAsks.push(JSON.parse(opts.body));
+    if (/chat\/completions/.test(String(url))) return { ok: true, status: 200, headers: headers({}), body: chunks(sse([{ id: 'g', choices: [{ delta: { content: '"עוד רגע, אני מחפשת את ההזמנה."' }, finish_reason: 'stop' }], usage: { prompt_tokens: 50, completion_tokens: 9, cost: 0.000002 } }])) };
+    return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+  };
+}
+const fakeTurn = (toolMs) => async ({ onText, onTool, onToolDone }) => {
+  onText('בודקת.');
+  onTool('lookup', 'c1');
+  await new Promise((r) => setTimeout(r, toolMs));
+  onToolDone('lookup', 'c1');
+  onText('\n');
+  onText('ההזמנה בדרך.');
+  return { text: 'בודקת.\nההזמנה בדרך.', tools: [{ name: 'lookup' }], aborted: false, ended: false };
+};
+const turnWith = async (announce, toolMs, settingsExtra = {}) => {
+  const { voiceTurn } = await import('../api/_voiceCall.js');
+  const events = [];
+  const spoken = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = audioFetch(spoken);
+  try {
+    await voiceTurn({
+      agent: { basePrompt: 'Base.', tools: [{ name: 'lookup', description: 'Finds an order', announce }] },
+      agentId: 'a1', settings: { stt: 'assemblyai/universal-3-6-pro', tts: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', gender: 'female', language: 'he', speed: 1, hangUp: true, ...settingsExtra },
+      history: [], wav: wav(1), cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal,
+      emit: (ev) => events.push(ev), runTurn: fakeTurn(toolMs),
+    });
+  } finally { globalThis.fetch = realFetch; }
+  return { events, spoken, says: events.filter((e) => e.t === 'say').map((e) => e.text), done: events.find((e) => e.t === 'done') };
+};
+
+await check('a tool that runs past its time says its fixed line once, in its place, and the line is kept', async () => {
+  reset();
+  const { says, spoken, done } = await turnWith({ mode: 'fixed', after: 0.05, text: 'עוד רגע, אני מחפשת.' }, 250);
+  assert.deepEqual(says, ['בודקת.', 'עוד רגע, אני מחפשת.', 'ההזמנה בדרך.'], 'what came before the tool is said first, then the line');
+  assert.deepEqual(spoken, says);
+  assert.equal(done.text, 'בודקת.\nעוד רגע, אני מחפשת.\nההזמנה בדרך.');
+  assert.equal(done.ended, false);
+});
+
+await check('a tool that finishes in time says nothing', async () => {
+  reset();
+  const { says } = await turnWith({ mode: 'fixed', after: 0.3, text: 'עוד רגע.' }, 20);
+  assert.deepEqual(says, ['בודקת.', 'ההזמנה בדרך.']);
+});
+
+await check('with "ai", the model writes the line, without quotes, counted to the chatbot', async () => {
+  reset();
+  const { says } = await turnWith({ mode: 'ai', after: 0.05 }, 300);
+  assert.deepEqual(says, ['בודקת.', 'עוד רגע, אני מחפשת את ההזמנה.', 'ההזמנה בדרך.']);
+  assert.ok(writes.some((w) => usageRow(w).model === 'anthropic/claude-haiku-5.5'), 'the line was counted');
+  const ask = lineAsks.at(-1);
+  assert.match(ask.messages[1].content, /You said: בודקת\./, 'it knows what was already said, so it does not say it again');
+  assert.match(ask.messages[0].content, /do not say it again/);
+});
+
+await check('what a tool says is read from the tool, and nothing when it is off or empty', async () => {
+  assert.equal(voice.announceOf({ announce: { mode: 'off', after: 2, text: 'x' } }), null);
+  assert.equal(voice.announceOf({ announce: { mode: 'fixed', after: 2, text: '  ' } }), null);
+  assert.deepEqual(voice.announceOf({ announce: { mode: 'ai', after: 'x' } }), { mode: 'ai', text: '', after: 3 });
+  assert.deepEqual(voice.announceOf({ announce: { mode: 'fixed', after: 500, text: 'רגע' } }), { mode: 'fixed', text: 'רגע', after: 120 });
+  assert.equal(voice.announceOf({ announce: { mode: 'ai', after: '' } }).after, 3, 'an emptied field is the default, not at once');
+  assert.equal(voice.announceOf({ announce: { mode: 'ai', after: 0 } }).after, 0);
+  assert.equal(voice.stillWorkingLine({ language: '', gender: 'male', heard: 'שלום' }), 'רק עוד רגע, אני עדיין בודק.');
+  assert.match(voice.stillWorkingLine({ language: 'en' }), /still on it/);
+});
+
+await check('the tab can stop the chatbot hanging up; it may by default', async () => {
+  assert.equal(cleanSettings({}).hangUp, true);
+  assert.equal(cleanSettings({ hangUp: false }).hangUp, false);
 });
 
 console.log(`voice-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

@@ -3916,6 +3916,52 @@ function markSvgString(color, size = 30) {
     return `${base}${separator}${n}`;
   }
 
+  /*
+   * What the chatbot says on a voice call when this tool takes a while: a
+   * sentence given here, or one the model writes for the moment. Said once,
+   * and only if the tool is still running by then. Kept on the tool as
+   * `announce: { mode, after, text }`.
+   */
+  function ToolAnnounceField({ value, onChange, labelStyle }) {
+    const a = value || {};
+    const mode = a.mode === 'fixed' || a.mode === 'ai' ? a.mode : 'off';
+    const set = (patch) => onChange({ mode, after: a.after, text: a.text || '', ...patch });
+    const hint = { fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5, marginTop: 6 };
+    return (
+      <div data-tool-announce>
+        <label style={labelStyle}>{L('On voice calls, if it takes a while', 'בשיחה קולית, אם הוא לוקח זמן')}</label>
+        <AutoSeg value={mode} onChange={(m) => set({ mode: m })} options={[
+          { id: 'off', label: L('Say nothing', 'לא לומר כלום') },
+          { id: 'fixed', label: L('A set sentence', 'משפט קבוע') },
+          { id: 'ai', label: L('AI writes it', 'AI מנסח') },
+        ]} />
+        {mode !== 'off' && (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 12.5, color: 'var(--text-2)' }}>
+              <span>{L('After', 'אחרי')}</span>
+              <input type="number" min={0} max={120} step={0.5} placeholder="3" dir="ltr"
+                value={a.after === undefined || a.after === null ? '' : a.after}
+                onChange={(e) => set({ after: e.target.value === '' ? undefined : Math.min(120, Math.max(0, Number(e.target.value))) })}
+                style={{ width: 70 }} />
+              <span>{L('seconds', 'שניות')}</span>
+            </div>
+            <textarea rows={2} dir="auto" value={a.text || ''} maxLength={300}
+              onChange={(e) => set({ text: e.target.value })}
+              placeholder={mode === 'fixed'
+                ? L('One moment, I\'m checking that for you.', 'רק רגע, אני בודקת את זה בשבילך.')
+                : L('Optional: what to mention, e.g. that it is looking up the order', 'לא חובה: מה להזכיר, למשל שהוא מחפש את ההזמנה')}
+              style={{ marginTop: 10, width: '100%', resize: 'vertical', fontSize: 13 }} />
+            <div style={hint}>
+              {mode === 'fixed'
+                ? L('Said word for word, once, if the tool is still running by then.', 'נאמר מילה במילה, פעם אחת, אם הטול עדיין רץ עד אז.')
+                : L('The model writes one short sentence that fits the conversation, said once if the tool is still running by then.', 'המודל כותב משפט קצר אחד שמתאים לשיחה, ונאמר פעם אחת אם הטול עדיין רץ עד אז.')}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
   function ToolsTab({ agent, onUpdate, onRailList }) {
     const tools = agent.tools || [];
     // { kind: 'builtin' } | { kind: 'tool', id } | { kind: 'new' }
@@ -4108,6 +4154,8 @@ function markSvgString(color, size = 30) {
                 </label>
                 <input value={selected.packages || ''} onChange={e => patch({ packages: e.target.value })} placeholder="requests, httpx, beautifulsoup4" style={{ fontFamily: 'monospace', fontSize: 13 }} />
               </div>
+              <ToolAnnounceField value={selected.announce} onChange={v => patch({ announce: v })}
+                labelStyle={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6, display: 'block' }} />
             </div>
 
             <div style={{ display: panelTab === 'secrets' ? 'flex' : 'none', flexDirection: 'column', gap: 10, padding: 14, overflowY: 'auto' }}>
@@ -5447,6 +5495,7 @@ function markSvgString(color, size = 30) {
     const [pending, setPending] = useState(false);
     const [activeSkillId, setActiveSkillId] = useState(null);
     const [showHistory, setShowHistory] = useState(!live && !!initialSessionId);
+    const [voice, setVoice] = useState(false);   // talking to it out loud instead of typing
     const [viewingSession, setViewingSession] = useState(null); // { startedAt, messages }
     const [historyTick, setHistoryTick] = useState(0);
     const listRef = useRef(null);
@@ -5626,12 +5675,17 @@ function markSvgString(color, size = 30) {
                   the rows below it more than it needs the sentence. */}
               {!fullScreen && (
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {live
+                  {voice
+                    ? L(`A voice call${!live && branch && branch !== 'main' ? ` on ${branch}` : ''} — saved to Manual tests`, `שיחה קולית${!live && branch && branch !== 'main' ? ` על ${branch}` : ''} — נשמרת ב-Manual tests`)
+                    : live
                     ? L('A real conversation — it goes through the live channel and is saved to Interactions', 'שיחה אמיתית — עוברת דרך הערוץ החי ונשמרת ב-Interactions')
                     : L(`A manual test${branch && branch !== 'main' ? ` on ${branch}` : ''} — saved to Manual tests`, `בדיקה ידנית${branch && branch !== 'main' ? ` על ${branch}` : ''} — נשמרת ב-Manual tests`)}
                 </div>
               )}
             </div>
+            <IconBtn onClick={() => { setVoice(v => !v); setShowHistory(false); }}
+              title={voice ? L('Back to typing', 'חזרה להקלדה') : L('Voice call', 'שיחה קולית')}
+              style={{ display: 'flex', background: voice ? 'var(--bg-hover)' : undefined, color: voice ? 'var(--text)' : undefined }}>{iconAt(Icons.mic, 16)}</IconBtn>
             {!live && (
               <IconBtn onClick={() => setShowHistory(h => !h)} title="Chat history" style={{ background: showHistory ? 'var(--bg-hover)' : undefined }}>{Icons.clock}</IconBtn>
             )}
@@ -5695,7 +5749,11 @@ function markSvgString(color, size = 30) {
             );
           })()}
 
+          {/* Out loud: the call takes the place of the messages and the box. */}
+          {voice && <TestVoiceCall agent={agent} branch={live ? 'main' : branch} />}
+
           {/* Messages */}
+          {!voice && <>
           <div ref={listRef} className="cb-thread" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: fullScreen ? '14px 12px' : '18px 18px', background: 'var(--bg-panel)' }}>
             {messages.map((msg, i) => {
               const avatar = <AvatarDisplay value={agent.avatar} size={22} />;
@@ -5757,6 +5815,7 @@ function markSvgString(color, size = 30) {
                 : <React.Fragment>Use #SkillName to switch skills &nbsp;•&nbsp; @toolName to call tools</React.Fragment>}
             </div>
           </div>
+          </>}
         </div>
       </>
     );
@@ -6786,6 +6845,7 @@ function markSvgString(color, size = 30) {
           t.done = true;
           t.final = ev.text;
           t.tools = (ev.tools || []).map((x) => x.name);
+          t.ended = !!ev.ended;
           if (t.committed && !t.playing) this.begin(t);
           break;
         case 'error':
@@ -6839,8 +6899,13 @@ function markSvgString(color, size = 30) {
       const text = r.greeting ? r.text : (r.final || r.text);
       this.history.push({ role: 'assistant', content: text });
       if (r.line) this.edit(r.line, { text, tools: r.tools.slice() });
+      /* The chatbot hung up, and its goodbye has now been heard. */
+      if (r.ended) {
+        this.line({ role: 'note', text: L('The chatbot ended the call', 'הצ\'אטבוט סיים את השיחה') });
+        this.end();   // which saves
+        return;
+      }
       this.save();
-      if (r.tools.includes('end_conversation')) { this.end(); return; }
       this.setStatus(this.inSpeech ? 'hearing' : this.turn ? 'thinking' : 'listening');
     }
 
@@ -6973,47 +7038,208 @@ function markSvgString(color, size = 30) {
   }
 
   /*
-   * The Voice call tab: how the chatbot sounds and hears on the left, the
-   * call on the right. The choices are kept on the chatbot (agent.voice), so
-   * a call next time, and later the widget and the phone, sound the same.
+   * A voice call with the chatbot: how it is going, what was said, and the
+   * buttons. The Voice call tab shows it beside the settings; the Test panel
+   * shows it in place of the typed chat (`compact`), its controls at the
+   * bottom where the message box was.
    */
-  function VoiceTab({ agent, onUpdate, branch, stacked }) {
-    const [cat, setCat] = useState(null);
-    const [catError, setCatError] = useState('');
-    const [moreVoices, setMoreVoices] = useState(false);
-    const [sampling, setSampling] = useState('');
-    const [sampleError, setSampleError] = useState('');
+  function VoiceCallPanel({ agent, branch, cat, catError, settings, stacked, compact }) {
     const [, redraw] = useState(0);
     const callRef = useRef(null);
     const meterRef = useRef(null);
     const threadRef = useRef(null);
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
 
+    useEffect(() => () => { if (callRef.current) callRef.current.end(); }, []);
+    useEffect(() => {
+      const el = threadRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+
+    const call = callRef.current;
+    const status = call ? call.status : 'idle';
+    const inCall = call && status !== 'ended';
+    const ready = cat && cat.ready;
+    const lines = call ? call.lines : [];
+    const startCall = () => {
+      voiceSampleStop();
+      const c = new VoiceCall({
+        agentId: agent.id, branch, opening: agent.openingMessage || '',
+        settings: () => settingsRef.current,
+        onChange: () => redraw((n) => n + 1),
+        onLevel: (rms) => {
+          const el = meterRef.current;
+          if (el) el.style.transform = `scale(${1 + Math.min(0.6, Math.sqrt(rms) * 2.2)})`;
+        },
+      });
+      callRef.current = c;
+      redraw((n) => n + 1);
+      c.start();
+    };
+    const endCall = () => { if (callRef.current) callRef.current.end(); };
+    const mute = () => call.setMuted(!call.muted);
+
+    const statusText = {
+      idle: L('Not in a call', 'לא בשיחה'),
+      starting: L('Opening the microphone…', 'פותח את המיקרופון…'),
+      listening: L('Listening', 'מקשיב'),
+      hearing: L('Hearing you', 'שומע אותך'),
+      thinking: L('Thinking', 'חושב'),
+      speaking: L('Speaking — talk to cut in', 'מדבר — דברו כדי לקטוע'),
+      ended: L('Call ended', 'השיחה הסתיימה'),
+    }[status];
+    const orb = {
+      listening: 'var(--success)', hearing: 'var(--success)', thinking: 'var(--warning)', speaking: 'var(--primary)',
+    }[status] || 'var(--text-muted)';
+    const size = compact ? 44 : 52;
+
+    const head = (
+      <div style={compact
+        ? { display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', borderTop: '1px solid var(--border)', background: 'var(--bg-app)', flexShrink: 0 }
+        : { display: 'flex', alignItems: 'center', gap: 16, padding: '18px 22px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+          <div ref={meterRef} style={{
+            position: 'absolute', inset: 0, borderRadius: '50%', background: orb, opacity: inCall ? 0.18 : 0,
+            transition: 'transform 0.08s linear, opacity 0.2s',
+          }} />
+          <div style={{
+            position: 'absolute', inset: compact ? 6 : 8, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: inCall ? orb : 'var(--bg-input)', color: inCall ? '#fff' : 'var(--text-muted)', transition: 'background 0.2s',
+          }}>{iconAt(call && call.muted ? Icons.micOff : Icons.mic, compact ? 16 : 18)}</div>
+        </div>
+        <div style={{ flex: 1, minWidth: compact ? 0 : 140 }}>
+          <div style={{ fontWeight: 700, fontSize: compact ? 14 : 15 }} data-voice-status={status}>{statusText}</div>
+          <div style={{ fontSize: compact ? 11 : 12, color: 'var(--text-muted)', marginTop: 2 }}>
+            {L(`Talking to ${branch || 'main'} · saved in Manual tests`, `מדבר עם ${branch || 'main'} · נשמר בבדיקות ידניות`)}
+          </div>
+        </div>
+        {inCall && (compact
+          ? <IconBtn onClick={mute} title={call.muted ? L('Unmute', 'בטל השתקה') : L('Mute', 'השתק')}
+              style={{ display: 'flex', background: call.muted ? 'var(--bg-hover)' : undefined }}>{iconAt(call.muted ? Icons.micOff : Icons.mic, 16)}</IconBtn>
+          : <Btn icon={call.muted ? Icons.micOff : Icons.mic} onClick={mute}>{call.muted ? L('Unmute', 'בטל השתקה') : L('Mute', 'השתק')}</Btn>)}
+        {inCall
+          ? <Btn danger size={compact ? 'sm' : 'md'} icon={Icons.phoneOff} onClick={endCall}>{compact ? L('Hang up', 'ניתוק') : L('End call', 'סיום שיחה')}</Btn>
+          : <Btn variant="primary" size={compact ? 'sm' : 'md'} icon={Icons.mic} onClick={startCall} disabled={!ready}>{L('Start a call', 'התחלת שיחה')}</Btn>}
+      </div>
+    );
+
+    const thread = (
+      <div ref={threadRef} style={compact
+        ? { flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px 18px', background: 'var(--bg-panel)' }
+        : { flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px 22px' }}>
+        {catError && <div style={{ fontSize: 13, color: 'var(--danger)' }}>{catError}</div>}
+        {cat && !cat.ready && (
+          <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--bg-input)' }}>
+            {cat.why || L('Voice calls are not available for this organization yet.', 'שיחות קוליות עוד לא זמינות לארגון הזה.')}
+          </div>
+        )}
+        {call && call.error && (
+          <div style={{ fontSize: 13, color: 'var(--danger)', marginBottom: 12, lineHeight: 1.6 }}>{call.error}</div>
+        )}
+        {(ready || (compact && !cat && !catError)) && !lines.length && !(call && call.error) && (
+          <div style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.7, maxWidth: 460 }}>
+            {L('Start a call and talk. The chatbot answers out loud as soon as you pause, and you can cut in while it talks, the way you would on the phone. Headphones help it hear you over itself.',
+               'התחילו שיחה ודברו. הצ\'אטבוט עונה בקול ברגע שאתם עוצרים, ואפשר לקטוע אותו באמצע, כמו בטלפון. עם אוזניות הוא שומע אתכם טוב יותר.')}
+            {compact && <div style={{ marginTop: 8 }}>{L('Its voice and models are set in its Voice call tab.', 'הקול והמודלים מוגדרים בטאב Voice call שלו.')}</div>}
+          </div>
+        )}
+        <div className="cb-thread">
+          {lines.map((l, i) => {
+            const lead = i === 0 || lines[i - 1].role !== l.role;
+            if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(Icons.phoneOff, 12)}<span>{l.text}</span></div>;
+            if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={<AvatarDisplay value={agent.avatar} size={22} />}>{l.text}</ChatLine>;
+            if (l.role === 'user') {
+              return (
+                <ChatLine key={l.id} mine lead={lead} style={l.pending ? { opacity: 0.55 } : undefined}>{l.text}</ChatLine>
+              );
+            }
+            const used = (l.tools || []).filter((n) => n !== 'end_call');
+            const note = [
+              used.length ? `${L('Used', 'השתמש ב')} ${used.join(', ')}` : '',
+              l.cut ? L('Cut off', 'נקטע') : '',
+              l.ms !== null && l.ms !== undefined ? L(`Answered ${(l.ms / 1000).toFixed(1)}s after you stopped`, `ענה ${(l.ms / 1000).toFixed(1)} שנ׳ אחרי שסיימתם`) : '',
+            ].filter(Boolean).join(' · ');
+            return (
+              <ChatLine key={l.id} lead={lead} avatar={<AvatarDisplay value={agent.avatar} size={22} />} under={note || undefined}>
+                {l.text || (l.cut ? '…' : <span className="cb-typing"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></span>)}
+              </ChatLine>
+            );
+          })}
+        </div>
+      </div>
+    );
+
+    if (compact) return <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{thread}{head}</div>;
+    return (
+      <div style={{
+        flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: stacked ? 420 : 0,
+        background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden',
+      }}>
+        {head}
+        {thread}
+      </div>
+    );
+  }
+
+  /* The Test panel's voice call, in the voice its Voice call tab set. */
+  function TestVoiceCall({ agent, branch }) {
+    const [cat, catError] = useVoiceCatalog();
+    return <VoiceCallPanel agent={agent} branch={branch} cat={cat} catError={catError} settings={voiceSettingsFor(agent, cat)} compact />;
+  }
+
+  /*
+   * The Voice call tab: how the chatbot sounds and hears on the left, the
+   * call on the right. The choices are kept on the chatbot (agent.voice), so
+   * a call next time, and later the widget and the phone, sound the same.
+   */
+  /* The speech models, their voices and the defaults, as the server offers them. */
+  function useVoiceCatalog() {
+    const [cat, setCat] = useState(null);
+    const [error, setError] = useState('');
     useEffect(() => {
       let live = true;
-      apiJson('/api/voice?op=models').then((d) => { if (live) setCat(d); }).catch((e) => { if (live) setCatError(e.message); });
-      return () => { live = false; voiceSampleStop(); if (callRef.current) callRef.current.end(); };
+      apiJson('/api/voice?op=models').then((d) => { if (live) setCat(d); }).catch((e) => { if (live) setError(e.message); });
+      return () => { live = false; };
     }, []);
+    return [cat, error];
+  }
 
+  /* What a call runs with: what the Voice call tab chose, the defaults for the rest. */
+  function voiceSettingsFor(agent, cat) {
     const defaults = (cat && cat.defaults) || { stt: '', tts: '', model: '', voice: { female: '', male: '' } };
     const saved = agent.voice || {};
     const gender = saved.gender === 'male' ? 'male' : 'female';
     const tts = saved.tts || defaults.tts;
-    const ttsModels = (cat && cat.tts) || [];
-    const sttModels = (cat && cat.stt) || [];
-    const ttsModel = ttsModels.find((m) => m.id === tts) || null;
-    const sttModel = sttModels.find((m) => m.id === (saved.stt || defaults.stt)) || null;
-    const voiceFor = (model, g) => (model && model.id === defaults.tts ? defaults.voice[g] : voiceFirst(model, g));
-    const settings = {
+    const ttsModel = ((cat && cat.tts) || []).find((m) => m.id === tts);
+    return {
       stt: saved.stt || defaults.stt,
       tts,
-      voice: saved.voice || voiceFor(ttsModel || { id: tts }, gender),
+      voice: saved.voice || (tts === defaults.tts ? defaults.voice[gender] : voiceFirst(ttsModel, gender)),
       gender,
       language: saved.language !== undefined ? saved.language : (uiHe() ? 'he' : ''),
       speed: saved.speed || 1,
       model: saved.model || '',
+      hangUp: saved.hangUp !== false,
     };
-    const settingsRef = useRef(settings);
-    settingsRef.current = settings;
+  }
+
+  function VoiceTab({ agent, onUpdate, branch, stacked }) {
+    const [cat, catError] = useVoiceCatalog();
+    const [moreVoices, setMoreVoices] = useState(false);
+    const [sampling, setSampling] = useState('');
+    const [sampleError, setSampleError] = useState('');
+
+    useEffect(() => voiceSampleStop, []);
+
+    const defaults = (cat && cat.defaults) || { stt: '', tts: '', model: '', voice: { female: '', male: '' } };
+    const settings = voiceSettingsFor(agent, cat);
+    const { gender } = settings;
+    const ttsModels = (cat && cat.tts) || [];
+    const sttModels = (cat && cat.stt) || [];
+    const ttsModel = ttsModels.find((m) => m.id === settings.tts) || null;
+    const sttModel = sttModels.find((m) => m.id === settings.stt) || null;
+    const voiceFor = (model, g) => (model && model.id === defaults.tts ? defaults.voice[g] : voiceFirst(model, g));
     const set = (patch) => onUpdate({ ...agent, voice: { ...settings, ...patch } });
 
     const pickGender = (g) => {
@@ -7033,31 +7259,6 @@ function markSvgString(color, size = 30) {
         .finally(() => setSampling((v) => (v === voice ? '' : v)));
     };
 
-    const call = callRef.current;
-    const status = call ? call.status : 'idle';
-    const inCall = call && status !== 'ended';
-    const startCall = () => {
-      voiceSampleStop();
-      const c = new VoiceCall({
-        agentId: agent.id, branch, opening: agent.openingMessage || '',
-        settings: () => settingsRef.current,
-        onChange: () => redraw((n) => n + 1),
-        onLevel: (rms) => {
-          const el = meterRef.current;
-          if (el) el.style.transform = `scale(${1 + Math.min(0.6, Math.sqrt(rms) * 2.2)})`;
-        },
-      });
-      callRef.current = c;
-      redraw((n) => n + 1);
-      c.start();
-    };
-    const endCall = () => { if (callRef.current) callRef.current.end(); };
-
-    useEffect(() => {
-      const el = threadRef.current;
-      if (el) el.scrollTop = el.scrollHeight;
-    });
-
     const sec = (first) => (stacked
       ? { background: 'var(--bg-panel)', borderRadius: 'var(--r-lg)', padding: 24, border: '1px solid var(--border)' }
       : { padding: '20px 22px', borderTop: first ? 'none' : '1px solid var(--border)' });
@@ -7068,22 +7269,6 @@ function markSvgString(color, size = 30) {
     const mine = voices.filter((v) => v.gender === gender);
     const others = voices.filter((v) => v.gender !== gender);
     const shown = moreVoices || !mine.length ? [...mine, ...others] : mine;
-
-    const statusText = {
-      idle: L('Not in a call', 'לא בשיחה'),
-      starting: L('Opening the microphone…', 'פותח את המיקרופון…'),
-      listening: L('Listening', 'מקשיב'),
-      hearing: L('Hearing you', 'שומע אותך'),
-      thinking: L('Thinking', 'חושב'),
-      speaking: L('Speaking — talk to cut in', 'מדבר — דברו כדי לקטוע'),
-      ended: L('Call ended', 'השיחה הסתיימה'),
-    }[status];
-    const orb = {
-      listening: 'var(--success)', hearing: 'var(--success)', thinking: 'var(--warning)', speaking: 'var(--primary)',
-    }[status] || 'var(--text-muted)';
-
-    const ready = cat && cat.ready;
-    const lines = call ? call.lines : [];
 
     const settingsPane = (
       <div style={stacked
@@ -7172,81 +7357,22 @@ function markSvgString(color, size = 30) {
           <VoiceModelField value={settings.model} fallback={defaults.model} onChange={(id) => set({ model: id })} />
           <div style={hint}>{L('Calls run on a model of their own, quick to start answering. The prompt, skills, tools and knowledge are the chatbot\'s.', 'שיחות רצות על מודל משלהן, שמתחיל לענות מהר. הפרומפט, הסקילים, הכלים והידע הם של הצ\'אטבוט.')}</div>
         </div>
-      </div>
-    );
 
-    const callPane = (
-      <div style={{
-        flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: stacked ? 420 : 0,
-        background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '18px 22px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative', width: 52, height: 52, flexShrink: 0 }}>
-            <div ref={meterRef} style={{
-              position: 'absolute', inset: 0, borderRadius: '50%', background: orb, opacity: inCall ? 0.18 : 0,
-              transition: 'transform 0.08s linear, opacity 0.2s',
-            }} />
-            <div style={{
-              position: 'absolute', inset: 8, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: inCall ? orb : 'var(--bg-input)', color: inCall ? '#fff' : 'var(--text-muted)', transition: 'background 0.2s',
-            }}>{iconAt(call && call.muted ? Icons.micOff : Icons.mic, 18)}</div>
-          </div>
-          <div style={{ flex: 1, minWidth: 140 }}>
-            <div style={{ fontWeight: 700, fontSize: 15 }} data-voice-status={status}>{statusText}</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-              {L(`Talking to ${branch || 'main'} · saved in Manual tests`, `מדבר עם ${branch || 'main'} · נשמר בבדיקות ידניות`)}
+        <div style={sec(false)}>
+          <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('On the call', 'במהלך השיחה')}</div>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{L('The chatbot can hang up', 'הצ\'אטבוט יכול לנתק')}</div>
+              <div style={hint}>{L('Once the conversation is over it says goodbye and calls end_call, and the line drops after the goodbye is heard.', 'כשהשיחה נגמרת הוא נפרד וקורא ל-end_call, והשיחה מתנתקת אחרי שהפרידה נשמעת.')}</div>
             </div>
+            <JvToggle on={settings.hangUp} onChange={(v) => set({ hangUp: v })} label={L('The chatbot can hang up', 'הצ\'אטבוט יכול לנתק')} />
           </div>
-          {inCall && (
-            <Btn icon={call.muted ? Icons.micOff : Icons.mic} onClick={() => call.setMuted(!call.muted)}>
-              {call.muted ? L('Unmute', 'בטל השתקה') : L('Mute', 'השתק')}
-            </Btn>
-          )}
-          {inCall
-            ? <Btn danger icon={Icons.phoneOff} onClick={endCall}>{L('End call', 'סיום שיחה')}</Btn>
-            : <Btn variant="primary" icon={Icons.mic} onClick={startCall} disabled={!ready}>{L('Start a call', 'התחלת שיחה')}</Btn>}
-        </div>
-
-        <div ref={threadRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px 22px' }}>
-          {catError && <div style={{ fontSize: 13, color: 'var(--danger)' }}>{catError}</div>}
-          {cat && !cat.ready && (
-            <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--bg-input)' }}>
-              {cat.why || L('Voice calls are not available for this organization yet.', 'שיחות קוליות עוד לא זמינות לארגון הזה.')}
-            </div>
-          )}
-          {call && call.error && (
-            <div style={{ fontSize: 13, color: 'var(--danger)', marginBottom: 12, lineHeight: 1.6 }}>{call.error}</div>
-          )}
-          {ready && !lines.length && !(call && call.error) && (
-            <div style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.7, maxWidth: 460 }}>
-              {L('Start a call and talk. The chatbot answers out loud as soon as you pause, and you can cut in while it talks, the way you would on the phone. Headphones help it hear you over itself.',
-                 'התחילו שיחה ודברו. הצ\'אטבוט עונה בקול ברגע שאתם עוצרים, ואפשר לקטוע אותו באמצע, כמו בטלפון. עם אוזניות הוא שומע אתכם טוב יותר.')}
-            </div>
-          )}
-          <div className="cb-thread">
-            {lines.map((l, i) => {
-              const lead = i === 0 || lines[i - 1].role !== l.role;
-              if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={<AvatarDisplay value={agent.avatar} size={22} />}>{l.text}</ChatLine>;
-              if (l.role === 'user') {
-                return (
-                  <ChatLine key={l.id} mine lead={lead} style={l.pending ? { opacity: 0.55 } : undefined}>{l.text}</ChatLine>
-                );
-              }
-              const note = [
-                l.tools && l.tools.length ? `${L('Used', 'השתמש ב')} ${l.tools.join(', ')}` : '',
-                l.cut ? L('Cut off', 'נקטע') : '',
-                l.ms !== null && l.ms !== undefined ? L(`Answered ${(l.ms / 1000).toFixed(1)}s after you stopped`, `ענה ${(l.ms / 1000).toFixed(1)} שנ׳ אחרי שסיימתם`) : '',
-              ].filter(Boolean).join(' · ');
-              return (
-                <ChatLine key={l.id} lead={lead} avatar={<AvatarDisplay value={agent.avatar} size={22} />} under={note || undefined}>
-                  {l.text || (l.cut ? '…' : <span className="cb-typing"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></span>)}
-                </ChatLine>
-              );
-            })}
-          </div>
+          <div style={{ ...hint, marginTop: 14 }}>{L('What it says while a slow tool runs is set on each tool, under Tools.', 'מה הוא אומר בזמן שטול איטי רץ מוגדר בכל טול, בטאב Tools.')}</div>
         </div>
       </div>
     );
+
+    const callPane = <VoiceCallPanel agent={agent} branch={branch} cat={cat} catError={catError} settings={settings} stacked={stacked} />;
 
     return (
       <div style={stacked
@@ -27186,6 +27312,7 @@ npm run migrate            # run it`}</Block>
             </div>
             <div><label style={M_FIELD_LABEL}>Packages <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(pip, comma-separated)</span></label>
               <input value={selected.packages || ''} onChange={e => patch({ packages: e.target.value })} placeholder="requests, httpx" style={{ fontFamily: 'monospace' }} /></div>
+            <ToolAnnounceField value={selected.announce} onChange={v => patch({ announce: v })} labelStyle={M_FIELD_LABEL} />
             <div>
               <label style={M_FIELD_LABEL}>Secrets <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>— os.environ["KEY"], never sent to the assistant</span></label>
               <div style={{ background: 'var(--bg-hover)', borderRadius: 'var(--r-md)', padding: 12 }}>

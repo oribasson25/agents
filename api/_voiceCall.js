@@ -1,7 +1,7 @@
 import { runVoiceTurn } from './_agentRunner.js';
 import { isStopped, openRouterModels } from './_llm.js';
 import { logError } from './_errorLog.js';
-import { transcribe, speak, speechModels, nextClause, callInstructions } from './_voice.js';
+import { transcribe, speak, speechModels, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine } from './_voice.js';
 
 /**
  * One turn of a voice call, whatever carries it: the editor's Voice call tab
@@ -12,11 +12,11 @@ import { transcribe, speak, speechModels, nextClause, callInstructions } from '.
  *   { t: 'heard', text }            what the person said this turn (prior + the audio, transcribed)
  *   { t: 'empty' }                  the audio had no words; nothing more follows
  *   { t: 'text', d }                the answer, as it is written
- *   { t: 'tool', name }             a tool started
+ *   { t: 'tool', name }             a tool started (and if it runs long, a line about it is said)
  *   { t: 'say', seq, text }         a clause that will be spoken
  *   { t: 'audio', seq, rate, data } its audio: a Buffer of 16-bit mono PCM, in order
  *   { t: 'said', seq }              its audio is complete
- *   { t: 'done', text, tools }      the turn is over
+ *   { t: 'done', text, tools, ended }  the turn is over; `ended`: the chatbot hung up, after this
  *   { t: 'error', message, code }
  *
  * Hearing is one call on a finished stretch of speech (`wav`), with `prior`
@@ -24,9 +24,10 @@ import { transcribe, speak, speechModels, nextClause, callInstructions } from '.
  * transcription passes `prior` alone, the whole of what was said, and no `wav`.
  *
  * `signal` cancels everything: the model stops and the speech stops, and what
- * they used so far is counted. Nothing is emitted after it fires.
+ * they used so far is counted. Nothing is emitted after it fires. `runTurn`
+ * stands in for the chatbot's turn in probes.
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, cfg, meta, baseUrl, signal, emit }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -103,22 +104,62 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       }
     })();
 
+    /* Everything said, announcements included: what the conversation keeps. */
+    let spoken = '';
+    const sayText = (d) => { spoken += d; send({ t: 'text', d }); };
+
+    /* A tool that runs long says something, once, after the time set on it. */
+    const waits = new Map();
+    const toolStarts = (name, id) => {
+      send({ t: 'tool', name });
+      cut(true);   // what it said before the tool is spoken now, not after it
+      const tool = (agent.tools || []).find((x) => x && x.name === name);
+      const a = announceOf(tool);
+      if (!a) return;
+      const w = { running: true, timers: [], line: a.mode === 'fixed' ? Promise.resolve(a.text) : null };
+      const write = () => {
+        if (!w.line) {
+          w.line = announcementLine({ cfg, meta, tool, hint: a.text, heard, said: spoken, language: settings.language, gender: settings.gender, signal })
+            .catch(() => '');
+        }
+      };
+      /* The model's line is asked for a little before it is needed, not for every tool that runs. */
+      if (a.mode === 'ai') w.timers.push(setTimeout(write, Math.max(0, a.after * 1000 - 1500)));
+      w.timers.push(setTimeout(async () => {
+        write();
+        const line = (await w.line) || stillWorkingLine({ language: settings.language, gender: settings.gender, heard });
+        if (!w.running || signal.aborted || !writing) return;
+        sayText(`${spoken && !/\s$/.test(spoken) ? '\n' : ''}${line}\n`);
+        say(line);
+        first = false;
+      }, a.after * 1000));
+      waits.set(id, w);
+    };
+    const toolEnds = (name, id) => {
+      const w = waits.get(id);
+      if (!w) return;
+      w.running = false;
+      w.timers.forEach(clearTimeout);
+    };
+
     let out;
     try {
-      out = await runVoiceTurn({
-        agent, agentId, messages, baseUrl, meta,
-        extraPrompt: callInstructions(settings.language), signal,
-        onText: (d) => { buffer += d; send({ t: 'text', d }); cut(false); },
-        onTool: (name) => send({ t: 'tool', name }),
+      out = await runTurn({
+        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp,
+        extraPrompt: callInstructions(settings.language, { hangUp: settings.hangUp }),
+        onText: (d) => { buffer += d; sayText(d); cut(false); },
+        onTool: toolStarts,
+        onToolDone: toolEnds,
       });
       cut(true);
     } finally {
       writing = false;
+      for (const w of waits.values()) { w.running = false; w.timers.forEach(clearTimeout); }
       news.ring();
     }
     await outbox;
     if (out.aborted || signal.aborted) return;
-    send({ t: 'done', text: out.text, tools: out.tools });
+    send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended });
   } catch (err) {
     writing = false;
     news.ring();

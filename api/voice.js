@@ -60,6 +60,8 @@ export function cleanSettings(s, saved = {}) {
     language: v.language === 'he' || v.language === 'en' ? v.language : '',
     speed: Number.isFinite(speed) && speed >= 0.5 && speed <= 2 ? speed : 1,
     model: model(v.model, ''),
+    /* The chatbot may hang up (end_call) unless the tab says not. */
+    hangUp: v.hangUp !== false,
   };
 }
 
