@@ -1,0 +1,440 @@
+/**
+ * Voice: speech-to-text and text-to-speech through OpenRouter, for voice calls
+ * with an AI Chatbot (api/voice.js).
+ *
+ * A call is a cascade, the way most voice-agent products work: the browser
+ * hears the person and cuts their speech where they pause, the speech is
+ * transcribed here (transcribe), the chatbot answers as usual, streamed
+ * (api/_llm.js llmStream), and the answer is spoken clause by clause
+ * (nextClause, speak), so the first words play while the rest is still being
+ * written. Everything goes through the platform's OpenRouter key and is held
+ * and settled like any model call (holdAudio / settleAudio).
+ *
+ * OpenRouter's catalogs say which voices a model has, but not what language
+ * each speaks or whether a voice is a woman's or a man's. HEBREW and FAST
+ * below are what was measured on 2026-12-13 (a Hebrew sentence spoken by each
+ * model and transcribed back; time to the first byte from Israel), and
+ * voiceGender reads the voice's name.
+ */
+import { OPENROUTER_BASE, orHeaders, holdAudio, settleAudio, releaseAudio } from './_llm.js';
+import { logError } from './_errorLog.js';
+
+const fail = (message, code, status) => Object.assign(new Error(message), { code, status });
+
+/* What a call starts with until someone picks otherwise: the fastest that speak Hebrew well. */
+export const VOICE_DEFAULTS = {
+  stt: 'assemblyai/universal-3-6-pro',
+  tts: 'elevenlabs/eleven-v4-turbo',
+  model: 'anthropic/claude-haiku-5.5',
+  voice: { female: 'sarah', male: 'george' },
+};
+
+/*
+ * Measured on 2026-12-13. `he`: true speaks (or transcribes) Hebrew
+ * correctly, false does not (an English accent reading the letters, or the
+ * provider refuses 'he'). `ms`: milliseconds to the first audio byte (speech)
+ * or to the text of a three-second clip (transcription), from Israel.
+ */
+export const MEASURED = {
+  tts: {
+    'elevenlabs/eleven-v4-turbo': { he: true, ms: 610 },
+    'elevenlabs/eleven-v4': { he: true, ms: 1160 },
+    'elevenlabs/eleven-v3': { he: true, ms: 1350 },
+    'elevenlabs/eleven-v3-conversational': { he: true, ms: 1300 },
+    'x-ai/grok-voice-tts-1.0': { he: true, ms: 590 },
+    'mistralai/voxtral-mini-tts-3-0': { he: true, ms: 660 },
+    'assemblyai/assemblyai-tts-1-1': { he: true, ms: 790 },
+    'heygen/heygen-voice-1-turbo': { he: true, ms: 1470 },
+    'google/gemini-3.8-flash-tts': { he: true, ms: 3400 },
+    'google/gemini-3.8-flash-lite-tts': { he: true, ms: 2400 },
+    'google/gemini-2.5-flash-tts': { he: true, ms: 3240 },
+    'minimax/speech-2.8-turbo': { he: true, ms: 2320 },
+    'bytedance-seed/seed-tts-3-0': { he: true, ms: 2310 },
+    'elevenlabs/eleven-flash-v2.5': { he: false, ms: 510 },
+    'elevenlabs/eleven-turbo-v2.5': { he: false, ms: 660 },
+    'elevenlabs/eleven-multilingual-v2': { he: false, ms: 760 },
+    'microsoft/mai-voice-2.1-flash': { he: false, ms: 1830 },
+    'qwen/qwen3-tts-1.7b': { he: false, ms: 1300 },
+    'qwen/qwen-audio-3.1-tts-flash': { he: false, ms: 2260 },
+    'deepgram/flux-tts': { he: false, ms: 950 },
+    'speechify/simba-3.5': { he: false, ms: 570 },
+  },
+  stt: {
+    'assemblyai/universal-3-6-pro': { he: true, ms: 330, perMin: 0.005 },
+    'x-ai/grok-stt-2.0': { he: true, ms: 470, perMin: 0.00167 },
+    'nvidia/nemotron-3.5-transcribe': { he: true, ms: 500, perMin: 0.001 },
+    'openai/gpt-4o-mini-transcribe': { he: true, ms: 580, perMin: 0.0021 },
+    'microsoft/mai-transcribe-2.5': { he: true, ms: 630, perMin: 0.00167 },
+    'openai/whisper-large-v3-turbo': { he: true, ms: 640, perMin: 0.0002 },
+    'openai/gpt-4o-transcribe': { he: true, ms: 680, perMin: 0.0043 },
+    'elevenlabs/scribe-v2': { he: true, ms: 690, perMin: 0.0037 },
+    'openai/whisper-1': { he: true, ms: 1700, perMin: 0.006 },
+    'deepgram/nova-3': { he: true, ms: 2000, perMin: 0.0043 },
+    'google/gemini-3.5-transcribe': { he: true, ms: 2700, perMin: 0.0069 },
+    'qwen/qwen-audio-3.1-asr-flash': { he: true, ms: 5700, perMin: 0.0003 },
+    'mistralai/voxtral-mini-transcribe-3-0': { he: false },
+    'cohere/transcribe-2': { he: false },
+    'cohere/transcribe-2-nano': { he: false },
+  },
+};
+
+/* ─────────────────── who a voice is ─────────────────── */
+
+const GEMINI_VOICES = {
+  female: ['zephyr', 'kore', 'leda', 'aoede', 'callirrhoe', 'autonoe', 'despina', 'erinome', 'laomedeia', 'achernar', 'gacrux', 'pulcherrima', 'vindemiatrix', 'sulafat'],
+  male: ['puck', 'charon', 'fenrir', 'orus', 'enceladus', 'iapetus', 'umbriel', 'algieba', 'algenib', 'rasalgethi', 'alnilam', 'schedar', 'achird', 'zubenelgenubi', 'sadachbia', 'sadaltager'],
+};
+/* First names that appear in the voices' ids across the catalog. */
+const NAMES = {
+  female: 'sarah alice bella jessica laura lily matilda charlotte aria eve ara emily harper mia isla olivia sophia emma nadine tabitha noelle meredith sabrina elowen jocelyn marielle corinne iona cecily felicity audrey carrie constanza dua giada hailey ina kyla magdalena malvina marlize nancy orla sara soile hyerim kanon jane marie valeria soleil tara leah jess serena vivian sohee anna thalia amalthea andromeda agathe agustina antonia ama aisha alexis alicia alma ayana bree brittany brooke bukola nova sky skye kore leda aoede zendaya sharron nadia heart nicole river belinda beatrice'.split(' '),
+  male: 'george adam bill brian callum charlie chris daniel eric harry liam roger will rex leo paul oliver grant klaus dhruv bram gareth lucian weston vincent soren kieran hugh ewan jonah simon rory antonioluis corne donatien egemen ernest espen ewald gunther heitung hongbin javierfernando jorg kliment mauritz nelson oriol oz peter shubham steven titus troy tuan yasser uncle_fu dylan eric ryan aiden dan zac apollo arcas aries alvaro aquila bruce mpho livesteve valentino simba alec alfonso alton amon ankit anthony archie arun'.split(' '),
+};
+const FEMALE_WORD = /(^|[^a-z])(female|woman|girl|lady|queen|wife|mother|mom|sister)/i;
+const MALE_WORD = /(^|[^a-z])(male|man|boy|guy|bloke|gentleman|husband|father|dad|brother|king)(?![a-z])/i;
+
+/** 'female' | 'male' | '' (not known) for one of a model's voices. */
+export function voiceGender(model, voice) {
+  /* "English_CalmWoman" → "english_calm_woman", so the words can be told apart. */
+  const v = String(voice || '').replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+  if (!v) return '';
+  if (/^google\//.test(String(model))) {
+    if (GEMINI_VOICES.female.includes(v)) return 'female';
+    if (GEMINI_VOICES.male.includes(v)) return 'male';
+  }
+  if (FEMALE_WORD.test(v) || /(^|_)female(_|$)/.test(v)) return 'female';
+  if (MALE_WORD.test(v) || /(^|_)male(_|$)/.test(v)) return 'male';
+  const words = v.replace(/^(aai|aura-2|flux|multi|en|gb|fr|es|de)[-_]/g, '').split(/[^a-z]+/).filter(Boolean);
+  for (const w of words) {
+    if (NAMES.female.includes(w)) return 'female';
+    if (NAMES.male.includes(w)) return 'male';
+  }
+  return '';
+}
+
+/* ─────────────────── the catalogs ─────────────────── */
+
+const CATALOG_TTL_MS = 10 * 60_000;
+const caches = { tts: null, stt: null };
+
+async function getJson(url, fetchImpl) {
+  const r = await fetchImpl(url);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !Array.isArray(d.data)) throw new Error((d.error && d.error.message) || `OpenRouter answered ${r.status}`);
+  return d.data;
+}
+
+const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? 0 : Number(v));
+const about = (s) => String(s || '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
+
+/**
+ * OpenRouter's speech models: `{ id, name, about, voices: [{ id, gender }],
+ * formats, speed: {min,max}|null, instructions, price: { prompt, completion },
+ * perChar, he, ms }`. Public; needs no key.
+ */
+export async function speechModels({ fetchImpl = fetch } = {}) {
+  if (caches.tts && Date.now() - caches.tts.at < CATALOG_TTL_MS) return caches.tts.list;
+  const [models, priced] = await Promise.all([
+    getJson(`${OPENROUTER_BASE}/audio/speech/models`, fetchImpl),
+    getJson(`${OPENROUTER_BASE}/models?output_modalities=speech`, fetchImpl).catch(() => []),
+  ]);
+  const prices = new Map(priced.map((m) => [m.id, m.pricing || {}]));
+  const list = models.map((m) => {
+    const out = (Array.isArray(m.output_modalities) && m.output_modalities.find((o) => o && o.type === 'speech')) || {};
+    const sp = out.supported_parameters || {};
+    const voices = Array.isArray(sp.voice && sp.voice.values) ? sp.voice.values.map(String) : [];
+    const pr = prices.get(m.id) || {};
+    const price = { prompt: num(pr.prompt), completion: num(pr.completion) };
+    const measured = MEASURED.tts[m.id] || {};
+    return {
+      id: m.id,
+      name: m.name || m.id,
+      about: about(m.description),
+      voices: voices.map((v) => ({ id: v, gender: voiceGender(m.id, v) })),
+      formats: Array.isArray(sp.response_format && sp.response_format.values) ? sp.response_format.values : [],
+      speed: sp.speed && sp.speed.type === 'range' ? { min: num(sp.speed.min), max: num(sp.speed.max) } : null,
+      instructions: !!sp.instructions,
+      price,
+      /* Most speech models are priced by the character of text; the rest by tokens or seconds. */
+      perChar: price.prompt > 0 && !price.completion,
+      he: measured.he === undefined ? null : measured.he,
+      ms: measured.ms || null,
+    };
+  }).filter((m) => m.formats.includes('pcm'));
+  if (list.length) caches.tts = { at: Date.now(), list };
+  return list;
+}
+
+/** What a transcription model costs a minute, in USD, as well as can be told. */
+function sttPerMinute(id, price) {
+  const m = MEASURED.stt[id];
+  if (m && m.perMin) return m.perMin;
+  if (price.completion > 0) return null;            // priced by tokens: not known per minute
+  if (price.prompt >= 0.01) return price.prompt / 60; // priced by the hour
+  return price.prompt > 0 ? price.prompt * 60 : null; // priced by the second
+}
+
+/** OpenRouter's transcription models: `{ id, name, about, perMin, he, ms }`. */
+export async function transcriptionModels({ fetchImpl = fetch } = {}) {
+  if (caches.stt && Date.now() - caches.stt.at < CATALOG_TTL_MS) return caches.stt.list;
+  const [models, priced] = await Promise.all([
+    getJson(`${OPENROUTER_BASE}/audio/transcriptions/models`, fetchImpl),
+    getJson(`${OPENROUTER_BASE}/models?output_modalities=transcription`, fetchImpl).catch(() => []),
+  ]);
+  const prices = new Map(priced.map((m) => [m.id, m.pricing || {}]));
+  const list = models.map((m) => {
+    const pr = prices.get(m.id) || {};
+    const price = { prompt: num(pr.prompt), completion: num(pr.completion) };
+    const measured = MEASURED.stt[m.id] || {};
+    return {
+      id: m.id,
+      name: m.name || m.id,
+      about: about(m.description),
+      perMin: sttPerMinute(m.id, price),
+      he: measured.he === undefined ? null : measured.he,
+      ms: measured.ms || null,
+    };
+  });
+  if (list.length) caches.stt = { at: Date.now(), list };
+  return list;
+}
+
+/* ─────────────────── audio ─────────────────── */
+
+/**
+ * A WAV file's format: `{ rate, channels, bits, seconds, dataOffset }`, or null
+ * when it is not plain 16-bit PCM WAV (the only kind the browser sends).
+ */
+export function wavInfo(buf) {
+  if (!buf || buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return null;
+  let at = 12;
+  let fmt = null;
+  while (at + 8 <= buf.length) {
+    const id = buf.toString('ascii', at, at + 4);
+    const size = buf.readUInt32LE(at + 4);
+    if (id === 'fmt ') {
+      fmt = { format: buf.readUInt16LE(at + 8), channels: buf.readUInt16LE(at + 10), rate: buf.readUInt32LE(at + 12), bits: buf.readUInt16LE(at + 22) };
+    } else if (id === 'data') {
+      if (!fmt || fmt.format !== 1 || fmt.bits !== 16 || fmt.channels < 1 || fmt.rate < 8000 || fmt.rate > 48000) return null;
+      const bytes = Math.min(size, buf.length - at - 8);
+      return { rate: fmt.rate, channels: fmt.channels, bits: 16, seconds: bytes / (fmt.rate * fmt.channels * 2), dataOffset: at + 8 };
+    }
+    at += 8 + size + (size % 2);
+  }
+  return null;
+}
+
+/* The longest stretch of speech transcribed in one call: OpenRouter stops at about a minute. */
+export const MAX_SEGMENT_SECONDS = 55;
+
+/**
+ * Transcribes one stretch of speech (a WAV buffer). Held and settled on the
+ * platform's tokens. Returns `{ text, cost, seconds }`.
+ */
+export async function transcribe({ cfg, meta = {}, model, wav, language, signal, fetchImpl = fetch }) {
+  const info = wavInfo(wav);
+  if (!info) throw fail('The audio must be 16-bit PCM WAV.', 'BAD_AUDIO', 400);
+  if (info.seconds > MAX_SEGMENT_SECONDS) throw fail(`A stretch of speech may be up to ${MAX_SEGMENT_SECONDS} seconds.`, 'TOO_LONG', 413);
+  const measured = MEASURED.stt[model];
+  const perSecond = measured && measured.perMin ? measured.perMin / 60 : 0.0005;
+  const est = Math.max(info.seconds * perSecond * 2, 0.00005);
+  const { key, hold, orgId } = await holdAudio({ cfg, meta, est });
+
+  const body = { model, input_audio: { data: wav.toString('base64'), format: 'wav' } };
+  if (language && /^[a-z]{2}$/.test(language)) body.language = language;
+  let r;
+  let d;
+  try {
+    r = await fetchImpl(`${OPENROUTER_BASE}/audio/transcriptions`, { method: 'POST', headers: orHeaders(key), body: JSON.stringify(body), signal });
+    d = await r.json().catch(() => ({}));
+  } catch (err) {
+    await releaseAudio(hold);
+    throw err;
+  }
+  if (!r.ok || typeof d.text !== 'string') {
+    await releaseAudio(hold);
+    const said = (d.error && d.error.message) || `HTTP ${r.status}`;
+    await logError({ source: 'openrouter', message: `Transcription failed (${model}): ${String(said).slice(0, 400)}`, context: { model, from: meta.source || null, org: orgId } });
+    throw fail(`The speech could not be transcribed: ${said}`, 'STT', r.ok ? 502 : r.status);
+  }
+  const cost = d.usage && Number.isFinite(Number(d.usage.cost)) ? Number(d.usage.cost) : info.seconds * perSecond;
+  await settleAudio({ orgId, meta, model, cost, hold, fetchImpl });
+  return { text: d.text.trim(), cost, seconds: info.seconds };
+}
+
+/* What a stretch of speech costs when OpenRouter's catalog prices it by tokens (Gemini: ~25 audio tokens a second). */
+function speechEstimate(info, chars, seconds) {
+  if (!info) return chars * 0.0001;
+  if (info.perChar) return chars * info.price.prompt;
+  return info.price.prompt * Math.ceil(chars / 2) + info.price.completion * 25 * Math.max(seconds, chars / 12);
+}
+
+/* Asks OpenRouter what a generation cost, a few times: it knows only after some seconds. */
+async function generationCost(id, key, fetchImpl, { tries = 8, every = 2500 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    await new Promise((res) => setTimeout(res, every));
+    try {
+      const r = await fetchImpl(`${OPENROUTER_BASE}/generation?id=${encodeURIComponent(id)}`, { headers: orHeaders(key) });
+      if (r.ok) {
+        const d = await r.json();
+        const c = d && d.data && Number(d.data.total_cost);
+        if (Number.isFinite(c)) return c;
+      }
+    } catch { /* try again */ }
+  }
+  return null;
+}
+
+async function later(work) {
+  try {
+    const { waitUntil } = await import('@vercel/functions');
+    waitUntil(work);
+  } catch { await work; }
+}
+
+/**
+ * Speaks `text` with a model and voice. The audio (16-bit little-endian mono
+ * PCM) is handed to `onAudio(buffer, rate)` as it arrives, each piece a whole
+ * number of samples. Held and settled on the platform's tokens: a model priced
+ * by the character is settled at once; any other is asked of OpenRouter in the
+ * background. Aborting `signal` stops it (the text is paid for all the same).
+ * Returns `{ seconds, rate, cost }`.
+ */
+export async function speak({ cfg, meta = {}, model, voice, text, speed, instructions, signal, onAudio = () => {}, fetchImpl = fetch }) {
+  const input = String(text || '').trim();
+  if (!input) return { seconds: 0, rate: 24000, cost: 0 };
+  const info = (await speechModels({ fetchImpl }).catch(() => [])).find((m) => m.id === model) || null;
+  const est = speechEstimate(info, input.length, input.length / 12) * 1.5;
+  const { key, hold, orgId } = await holdAudio({ cfg, meta, est });
+
+  const body = { model, input, response_format: 'pcm' };
+  if (voice) body.voice = String(voice);
+  const sp = Number(speed);
+  if (info && info.speed && Number.isFinite(sp) && sp !== 1) body.speed = Math.min(Math.max(sp, info.speed.min), info.speed.max);
+  if (instructions && info && info.instructions) body.instructions = String(instructions).slice(0, 500);
+
+  let r;
+  try {
+    r = await fetchImpl(`${OPENROUTER_BASE}/audio/speech`, { method: 'POST', headers: orHeaders(key), body: JSON.stringify(body), signal });
+  } catch (err) {
+    await releaseAudio(hold);
+    throw err;
+  }
+  if (!r.ok || !r.body) {
+    const t = await r.text().catch(() => '');
+    let said = `HTTP ${r.status}`;
+    try { const j = JSON.parse(t); said = (j.error && j.error.message) || said; } catch { if (t) said = t.slice(0, 300); }
+    await releaseAudio(hold);
+    await logError({ source: 'openrouter', message: `Speech failed (${model}): ${String(said).slice(0, 400)}`, context: { model, voice: voice || null, from: meta.source || null, org: orgId } });
+    throw fail(`The answer could not be spoken: ${said}`, 'TTS', r.status || 502);
+  }
+  const rate = Number(((r.headers.get('content-type') || '').match(/rate=(\d+)/) || [])[1]) || 24000;
+  const genId = r.headers.get('x-generation-id');
+
+  let bytes = 0;
+  let carry = null;
+  try {
+    for await (const chunk of r.body) {
+      let buf = Buffer.from(chunk);
+      if (carry) { buf = Buffer.concat([carry, buf]); carry = null; }
+      if (buf.length % 2) { carry = buf.subarray(buf.length - 1); buf = buf.subarray(0, buf.length - 1); }
+      if (!buf.length) continue;
+      bytes += buf.length;
+      try { onAudio(buf, rate); } catch { /* the listener's trouble is its own */ }
+    }
+  } catch (err) {
+    if (!(signal && signal.aborted)) {
+      await settleAudio({ orgId, meta, model, cost: speechEstimate(info, input.length, bytes / (rate * 2)), hold, fetchImpl });
+      throw err;
+    }
+  }
+  const seconds = bytes / (rate * 2);
+  const estimate = speechEstimate(info, input.length, seconds);
+  if (info && info.perChar) {
+    await settleAudio({ orgId, meta, model, cost: estimate, hold, fetchImpl });
+    return { seconds, rate, cost: estimate };
+  }
+  await later((async () => {
+    const real = genId ? await generationCost(genId, key, fetchImpl) : null;
+    await settleAudio({ orgId, meta, model, cost: real === null ? estimate : real, hold, fetchImpl });
+  })());
+  return { seconds, rate, cost: estimate };
+}
+
+/* ─────────────────── answers, a clause at a time ─────────────────── */
+
+/**
+ * Text as it should be spoken: no Markdown, no links read out letter by
+ * letter, no emoji.
+ */
+export function speakable(text) {
+  return String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/^\s{0,3}(#{1,6}|[-*•]|\d+[.)])\s+/gm, '')
+    .replace(/[*_~#>|]+/g, '')
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/*
+ * Where an answer can be cut and spoken while the rest is still coming. The
+ * first piece is cut early, at a comma, so the chatbot starts speaking as soon
+ * as it can; later ones run to the end of a sentence, so the voice keeps its
+ * intonation.
+ */
+const SENTENCE_END = /[.!?…]+["'”’)]*\s|[\n]/g;
+const CLAUSE_END = /[,;:،—–]\s/g;
+
+/**
+ * The next piece of `buffer` ready to be spoken, or null to wait for more:
+ * `{ clause, rest }`. `first` is whether nothing was spoken yet. With `final`,
+ * whatever is left is the last piece.
+ */
+export function nextClause(buffer, { first = false, final = false } = {}) {
+  const text = String(buffer || '');
+  if (!text.trim()) return null;
+  const cut = (at) => {
+    const clause = speakable(text.slice(0, at));
+    return clause ? { clause, rest: text.slice(at) } : { clause: '', rest: text.slice(at) };
+  };
+  let m;
+  SENTENCE_END.lastIndex = 0;
+  while ((m = SENTENCE_END.exec(text))) {
+    const at = m.index + m[0].length;
+    if (speakable(text.slice(0, at)).length >= 2) return cut(at);
+  }
+  const minClause = first ? 12 : 70;
+  CLAUSE_END.lastIndex = 0;
+  while ((m = CLAUSE_END.exec(text))) {
+    const at = m.index + m[0].length;
+    if (speakable(text.slice(0, at)).length >= minClause) return cut(at);
+  }
+  if (text.length > 240) {
+    const space = text.lastIndexOf(' ', 220);
+    return cut(space > 40 ? space + 1 : 220);
+  }
+  if (final) return cut(text.length);
+  return null;
+}
+
+/* ─────────────────── what the chatbot is told on a call ─────────────────── */
+
+/** Added to the chatbot's prompt for a voice call. */
+export function callInstructions(language) {
+  const he = language === 'he';
+  return [
+    '## Voice call',
+    'You are speaking with the person on a live voice call: everything you write is read out loud by a voice, the moment you write it.',
+    '- Answer briefly: one to three short sentences. Say the most useful thing first.',
+    '- Write only words to be spoken: no Markdown, lists, headings, emoji, links or code.',
+    '- Write numbers, dates, times and amounts the way they are said out loud.',
+    '- Ask one question at a time, then stop and let the person answer.',
+    '- Before using a tool, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.',
+    '- If a message of yours ends with "[the person interrupted here]", they cut in: do not repeat what was cut off unless they ask.',
+    he ? '- Speak Hebrew unless the person speaks another language.' : '',
+  ].filter(Boolean).join('\n');
+}

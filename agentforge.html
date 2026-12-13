@@ -885,6 +885,10 @@
     clock: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>,
     check: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>,
     play: <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5l12 7.5-12 7.5z"/></svg>,
+    mic: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21.5"/></svg>,
+    micOff: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 9.5V5.5a3 3 0 0 0-5.8-1.1"/><path d="M9 9v2.5a3 3 0 0 0 5.1 2.1"/><path d="M18.5 11a6.5 6.5 0 0 1-1.2 3.8M5.5 11a6.5 6.5 0 0 0 10.4 5.2"/><line x1="12" y1="17.5" x2="12" y2="21.5"/><line x1="3" y1="3" x2="21" y2="21"/></svg>,
+    phoneOff: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 14.5c4.7-4 12.3-4 17 0l-1.8 2.6a1 1 0 0 1-1.3.3l-2.6-1.4a1 1 0 0 1-.5-.9v-1.8a11 11 0 0 0-4.6 0v1.8a1 1 0 0 1-.5.9l-2.6 1.4a1 1 0 0 1-1.3-.3z"/></svg>,
+    stopSq: <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>,
     tidy: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="18" y2="18"/></svg>,
     users: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>,
     jarvis: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 6.5l1 2.3 2.3 1-2.3 1L12 13l-1-2.2-2.3-1 2.3-1z"/></svg>,
@@ -4414,11 +4418,21 @@ function markSvgString(color, size = 30) {
      first, then what changes per question, and the date last — so a model
      provider's prompt cache keeps matching the start from minute to minute,
      and the test chat answers from the prompt production uses. */
+  /* Who the chatbot is, when its voice says (the Voice call tab): in Hebrew it
+     speaks of itself in that form. The same words as api/_agentRunner.js. */
+  function genderLine(agent) {
+    const g = agent && agent.voice && agent.voice.gender;
+    if (g === 'female') return 'You are a woman. When you speak about yourself in a language with grammatical gender, such as Hebrew, use the feminine forms (for example "אני שמחה לעזור", "בדקתי").';
+    if (g === 'male') return 'You are a man. When you speak about yourself in a language with grammatical gender, such as Hebrew, use the masculine forms (for example "אני שמח לעזור", "בדקתי").';
+    return '';
+  }
   function buildSystemPrompt(agent, ragChunks = [], webChunks = []) {
     let system = String(agent.basePrompt || '');
     if (agent.skills && agent.skills.length > 0) {
       system += '\n\n' + agent.skills.map(s => `## Skill: ${s.name}\n${s.description ? s.description + '\n' : ''}${s.prompt}`).join('\n\n');
     }
+    const gender = genderLine(agent);
+    if (gender) system += `\n\n${gender}`;
     const dlp = agent.dlp || {};
     if (dlp.creditCard || dlp.israeliId) {
       system += '\n\n[SECURITY NOTICE] Never process, repeat, or store personal identifiable information (PII). If the user provides sensitive data such as credit card numbers or ID numbers, refuse to repeat it and treat it as [MASKED].';
@@ -6353,6 +6367,896 @@ function markSvgString(color, size = 30) {
     );
   }
 
+  /* ─────────────────── VOICE CALL ─────────────────── */
+
+  /*
+   * A voice call with an AI Chatbot, from its editor. The microphone is heard
+   * here; each stretch of speech goes to POST /api/voice (op 'turn') as soon
+   * as the person pauses, and the answer comes back a clause at a time as
+   * audio, played as it arrives. Talking over the answer stops it, and the
+   * chatbot is told how much of it was heard.
+   *
+   * The time it takes is mostly won by starting early: a stretch is sent
+   * after a short pause (VOICE_SEND) and its answer only played once the
+   * pause is long enough to be the end of what they meant (VOICE_COMMIT). If
+   * they carry on, that turn is dropped, and what was heard of it goes along
+   * with the next one, so nothing is transcribed twice.
+   */
+  const VOICE_RATE = 16000;
+  const VOICE_PREROLL = 15;          // 20 ms frames kept from before the speech started: 300 ms
+  const VOICE_START = 3;             // frames over the line before it is speech: 60 ms
+  const VOICE_SEND = 18;             // frames of quiet before the stretch is sent: 360 ms
+  const VOICE_COMMIT = 32;           // frames of quiet before its answer may play: 640 ms
+  const VOICE_MIN_VOICED = 10;       // less voice than this in a stretch (200 ms) is a cough, not words
+  const VOICE_DUCK = 4;              // frames of talking over the answer before it is turned down: 80 ms
+  const VOICE_BARGE = 12;            // ... and before it stops: 240 ms
+  const VOICE_MAX_FRAMES = 50 * 50;  // a stretch goes after 50 s whatever happens
+  const VOICE_CUT_MARK = '[the person interrupted here]';
+
+  /* Hands the microphone over in 20 ms frames, at whatever rate the device runs. */
+  const VOICE_WORKLET = `
+    class VoiceTap extends AudioWorkletProcessor {
+      constructor() { super(); this.n = Math.round(sampleRate / 50); this.buf = new Float32Array(this.n); this.at = 0; }
+      process(inputs) {
+        const ch = inputs[0] && inputs[0][0];
+        if (ch) for (let i = 0; i < ch.length; i++) {
+          this.buf[this.at++] = ch[i];
+          if (this.at === this.n) { this.port.postMessage(this.buf); this.buf = new Float32Array(this.n); this.at = 0; }
+        }
+        return true;
+      }
+    }
+    registerProcessor('voice-tap', VoiceTap);
+  `;
+
+  /* One 20 ms frame, down to 16 kHz 16-bit: each sample the average of the ones it stands for. */
+  function voiceTo16k(frame) {
+    const n = VOICE_RATE / 50;
+    const ratio = frame.length / n;
+    const out = new Int16Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor(i * ratio);
+      const b = Math.max(a + 1, Math.floor((i + 1) * ratio));
+      let sum = 0;
+      for (let j = a; j < b; j++) sum += frame[j];
+      const v = sum / (b - a);
+      out[i] = v <= -1 ? -32768 : v >= 1 ? 32767 : Math.round(v * 32767);
+    }
+    return out;
+  }
+
+  /* 16 kHz frames as a WAV file, in base64. */
+  function voiceWav(frames) {
+    const n = frames.reduce((sum, f) => sum + f.length, 0);
+    const buf = new ArrayBuffer(44 + n * 2);
+    const dv = new DataView(buf);
+    const word = (at, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(at + i, s.charCodeAt(i)); };
+    word(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); word(8, 'WAVE'); word(12, 'fmt '); dv.setUint32(16, 16, true);
+    dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, VOICE_RATE, true); dv.setUint32(28, VOICE_RATE * 2, true);
+    dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); word(36, 'data'); dv.setUint32(40, n * 2, true);
+    let at = 44;
+    for (const f of frames) for (let i = 0; i < f.length; i++, at += 2) dv.setInt16(at, f[i], true);
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+
+  /* base64 16-bit PCM, as the server sends it, to samples. */
+  function voicePcm(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length & ~1);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Int16Array(bytes.buffer);
+  }
+
+  /* A raw PCM answer (op 'speak'), handed on in whole samples as it arrives. */
+  async function voiceReadPcm(r, onPcm) {
+    const rate = Number((/rate=(\d+)/.exec(r.headers.get('Content-Type') || '') || [])[1]) || 24000;
+    const reader = r.body.getReader();
+    let carry = null;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      let bytes = value;
+      if (carry) { bytes = new Uint8Array(carry.length + value.length); bytes.set(carry); bytes.set(value, carry.length); }
+      const even = bytes.length & ~1;
+      carry = even < bytes.length ? bytes.slice(even) : null;
+      if (even) onPcm(new Int16Array(bytes.slice(0, even).buffer), rate);
+    }
+  }
+
+  /*
+   * Plays the answer: each piece queued after the last, through one gain that
+   * can be turned down while the person talks over it, and stopped. It keeps
+   * when each clause (seq) started and how long it ran, which is how the call
+   * knows how much of an answer was heard.
+   */
+  class VoicePlayer {
+    constructor(ctx) {
+      this.ctx = ctx;
+      this.gain = ctx.createGain();
+      this.gain.connect(ctx.destination);
+      this.at = 0;
+      this.sources = new Set();
+      this.spans = new Map();
+    }
+    /** Queues samples of clause `seq`; returns the AudioContext time they start. */
+    play(seq, pcm, rate) {
+      if (!pcm.length) return null;
+      const buf = this.ctx.createBuffer(1, pcm.length, rate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(this.gain);
+      const t = Math.max(this.ctx.currentTime + 0.03, this.at);
+      src.start(t);
+      this.at = t + buf.duration;
+      this.sources.add(src);
+      src.onended = () => this.sources.delete(src);
+      const span = this.spans.get(seq) || { start: t, end: t, secs: 0 };
+      span.end = this.at;
+      span.secs += buf.duration;
+      this.spans.set(seq, span);
+      return t;
+    }
+    busy() { return this.at > this.ctx.currentTime; }
+    /** A new answer: its clauses are counted from here (the greeting's and each answer's start at 0). */
+    fresh() { this.spans = new Map(); }
+    duck(on) { this.gain.gain.setTargetAtTime(on ? 0.25 : 1, this.ctx.currentTime, 0.04); }
+    /** Stops it all, and says how far each clause got. */
+    stop() {
+      const now = this.ctx.currentTime;
+      for (const s of this.sources) { try { s.stop(); } catch (_) { /* already over */ } }
+      this.sources.clear();
+      const spans = this.spans;
+      this.spans = new Map();
+      this.at = 0;
+      this.gain.gain.cancelScheduledValues(now);
+      this.gain.gain.setValueAtTime(1, now);
+      return { now, spans };
+    }
+  }
+
+  /* What of an answer was heard before it stopped: its whole clauses, then the words of the one cut short. */
+  function voiceHeardPart(says, spans, now) {
+    const out = [];
+    for (const s of says) {
+      const span = spans.get(s.seq);
+      if (!span || span.start >= now) break;
+      if (s.said && span.end <= now) { out.push(s.text); continue; }
+      const whole = s.said ? span.secs : Math.max(span.secs, s.text.length * 0.065);
+      const words = s.text.split(/\s+/);
+      const k = Math.floor(words.length * Math.min(1, (now - span.start) / whole));
+      if (k > 0) out.push(words.slice(0, k).join(' '));
+      break;
+    }
+    return out.join(' ');
+  }
+
+  /** Error codes after which a call cannot go on. */
+  const VOICE_FATAL = ['VOICE_NEEDS_TOKENS', 'NOT_SET_UP', 'PLATFORM_OFF', 'NO_PLATFORM_KEY', 'NO_MODEL', 'PROVIDER_REFUSED', 'BUDGET', 'ORG_CAP', 'ITEM_LIMIT', 'MEMBER_LIMIT', 'BILLING_UNAVAILABLE'];
+
+  /*
+   * One call. `settings()` is read at every turn, so a change in the tab
+   * applies from the next answer. `onChange()` is told when what is on screen
+   * changes (status, transcript); `onLevel(rms)` gets the microphone's level
+   * every 20 ms.
+   */
+  class VoiceCall {
+    constructor({ agentId, branch, opening, settings, onChange, onLevel }) {
+      Object.assign(this, { agentId, branch, opening, settings, onChange, onLevel });
+      this.sessionId = uid();
+      this.status = 'starting';
+      this.error = '';
+      this.muted = false;
+      this.history = [];             // what the server is sent: the person's and the chatbot's words
+      this.lines = [];               // what is on screen
+      this.pending = { prior: '', segments: [] };   // said and not yet answered
+      this.turn = null;              // the answer being fetched
+      this.reply = null;             // the answer being played (a turn, or the greeting)
+      this.userLine = null;
+      /* listening */
+      this.floor = 0.004;
+      this.above = 0;
+      this.quiet = 0;
+      this.inSpeech = false;
+      this.seg = [];
+      this.voiced = 0;
+      this.preroll = [];
+      this.ducked = false;
+      this.lastVoice = 0;
+    }
+
+    changed() { if (this.onChange) this.onChange(); }
+    setStatus(s) { if (this.status !== s && this.status !== 'ended') { this.status = s; this.changed(); } }
+    line(l) { const x = { id: uid(), ...l }; this.lines = [...this.lines, x]; this.changed(); return x; }
+    edit(x, patch) { Object.assign(x, patch); this.lines = this.lines.slice(); this.changed(); }
+    drop(x) { this.lines = this.lines.filter((l) => l !== x); this.changed(); }
+
+    async start() {
+      /* Made in the click, or Safari keeps it silent. */
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.ctx = ctx;
+      try {
+        await ctx.resume();
+        this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+        if (this.status === 'ended') { this.release(); return; }
+        const url = URL.createObjectURL(new Blob([VOICE_WORKLET], { type: 'application/javascript' }));
+        await ctx.audioWorklet.addModule(url);
+        URL.revokeObjectURL(url);
+        const tap = new AudioWorkletNode(ctx, 'voice-tap');
+        tap.port.onmessage = (e) => this.frame(e.data);
+        ctx.createMediaStreamSource(this.stream).connect(tap);
+        /* Some browsers only run a node whose sound goes somewhere: here, nowhere audible. */
+        const sink = ctx.createGain();
+        sink.gain.value = 0;
+        tap.connect(sink);
+        sink.connect(ctx.destination);
+        this.player = new VoicePlayer(ctx);
+      } catch (e) {
+        this.fail(e && e.name === 'NotAllowedError'
+          ? L('The browser was not allowed to use the microphone. Allow it in the address bar and start again.', 'הדפדפן לא קיבל גישה למיקרופון. אשרו גישה בשורת הכתובת והתחילו שוב.')
+          : `${L('The microphone could not be opened', 'לא ניתן לפתוח את המיקרופון')}: ${e.message || e}`);
+        return;
+      }
+      if (this.opening && this.opening.trim()) this.greet(this.opening.trim());
+      else this.setStatus('listening');
+    }
+
+    /* The opening message, said out loud, as a phone call opens. */
+    async greet(text) {
+      const reply = { greeting: true, controller: new AbortController(), says: [{ seq: 0, text, said: false }], text, done: false, tools: [], playing: true, line: null };
+      this.reply = reply;
+      this.player.fresh();
+      reply.line = this.line({ role: 'assistant', text });
+      this.setStatus('speaking');
+      const s = this.settings();
+      try {
+        const r = await apiFetch('/api/voice', { method: 'POST', signal: reply.controller.signal,
+          body: JSON.stringify({ op: 'speak', model: s.tts, voice: s.voice, speed: s.speed, gender: s.gender, language: s.language, agentId: this.agentId, text }) });
+        if (!r.ok) {
+          const d = await r.json().catch(() => null);
+          throw Object.assign(new Error((d && d.error && d.error.message) || `HTTP ${r.status}`), { code: (d && d.error && d.error.code) || '' });
+        }
+        await voiceReadPcm(r, (pcm, rate) => { if (this.reply === reply) this.player.play(0, pcm, rate); });
+      } catch (e) {
+        if (reply.controller.signal.aborted) return;
+        if (VOICE_FATAL.includes(e.code)) { this.fail(e.message); return; }
+        this.line({ role: 'error', text: e.message });
+      }
+      reply.says[0].said = true;
+      reply.done = true;
+    }
+
+    frame(samples) {
+      if (this.status === 'ended') return;
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+      const rms = this.muted ? 0 : Math.sqrt(sum / samples.length);
+      if (this.onLevel) this.onLevel(rms);
+      const pcm = voiceTo16k(samples);
+      const speaking = this.player && this.player.busy();
+      /* While the answer plays, the echo the browser did not take out must not count as the person. */
+      const on = Math.max(this.floor * (speaking ? 4.5 : 3), speaking ? 0.02 : 0.01);
+      const off = Math.max(this.floor * 2, 0.006);
+      const loud = rms > (this.inSpeech ? off : on);
+
+      if (!this.inSpeech) {
+        this.preroll.push(pcm);
+        if (this.preroll.length > VOICE_PREROLL) this.preroll.shift();
+        if (loud) {
+          if (++this.above >= VOICE_START) this.speechStarts();
+        } else {
+          this.above = 0;
+          this.quiet++;
+          this.floor = Math.min(0.05, Math.max(0.0005, this.floor + (rms - this.floor) * (rms < this.floor ? 0.1 : 0.01)));
+        }
+      } else {
+        this.seg.push(pcm);
+        if (loud) { this.voiced++; this.quiet = 0; this.lastVoice = performance.now(); } else this.quiet++;
+        if (this.reply && this.reply.playing && this.player.busy()) {
+          /* Talking over the answer: down at once, stopped once it is clearly speech. */
+          if (this.voiced >= VOICE_DUCK && !this.ducked) { this.player.duck(true); this.ducked = true; }
+          if (this.voiced >= VOICE_BARGE) this.bargeIn();
+        } else if (this.turn && !this.turn.playing && this.voiced >= VOICE_MIN_VOICED) {
+          /* They were not done: the turn sent at the pause goes along with this. */
+          this.dropTurn();
+        }
+        if (this.voiced >= VOICE_START && !(this.reply && this.reply.playing)) this.setStatus('hearing');
+        if (this.quiet >= VOICE_SEND || this.seg.length >= VOICE_MAX_FRAMES) this.speechEnds();
+      }
+
+      const t = this.turn;
+      if (t && !t.committed && !this.inSpeech && this.quiet >= VOICE_COMMIT) this.commit(t);
+      if (this.reply && this.reply.done && !this.player.busy()) this.finish(this.reply);
+    }
+
+    speechStarts() {
+      this.inSpeech = true;
+      this.seg = this.preroll;
+      this.preroll = [];
+      this.voiced = this.above;
+      this.above = 0;
+      this.quiet = 0;
+      this.ducked = false;
+      this.lastVoice = performance.now();
+    }
+
+    speechEnds() {
+      this.inSpeech = false;
+      const seg = this.seg;
+      this.seg = [];
+      if (this.ducked) { this.player.duck(false); this.ducked = false; }
+      /* Not enough to stop the answer, or to be words at all: a cough, a click, the echo. */
+      if ((this.reply && this.reply.playing) || this.voiced < VOICE_MIN_VOICED) {
+        if (!this.reply && !this.turn) this.setStatus('listening');
+        else if (this.turn && !this.turn.playing) this.setStatus('thinking');
+        return;
+      }
+      this.pending.segments.push(seg);
+      this.send();
+    }
+
+    /* What was said and not yet answered, to the server. */
+    send() {
+      if (this.turn) this.dropTurn();
+      const { prior, segments } = this.pending;
+      const gap = Array.from({ length: 6 }, () => new Int16Array(VOICE_RATE / 50));
+      const frames = segments.flatMap((seg, i) => (i ? [...gap, ...seg] : seg));
+      const t = {
+        controller: new AbortController(), heard: null, committed: false, playing: false, queue: [],
+        says: [], text: '', done: false, tools: [], endedAt: this.lastVoice, line: null,
+      };
+      this.turn = t;
+      this.setStatus('thinking');
+      const body = {
+        op: 'turn', agentId: this.agentId, branch: this.branch, history: this.history,
+        prior, audio: frames.length ? voiceWav(frames) : null, settings: this.settings(),
+      };
+      this.fetchTurn(t, body);
+    }
+
+    async fetchTurn(t, body) {
+      try {
+        const r = await apiFetch('/api/voice', { method: 'POST', body: JSON.stringify(body), signal: t.controller.signal });
+        if (!r.ok) {
+          const d = await r.json().catch(() => null);
+          throw Object.assign(new Error((d && d.error && d.error.message) || `HTTP ${r.status}`), { code: (d && d.error && d.error.code) || '' });
+        }
+        const reader = r.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            const chunk = buf.slice(0, i);
+            buf = buf.slice(i + 2);
+            if (chunk.startsWith('data: ')) this.event(t, JSON.parse(chunk.slice(6)));
+          }
+        }
+        if (!t.done && !t.controller.signal.aborted) {
+          if (t.playing) { t.done = true; t.final = t.text; } else this.event(t, { t: 'error', message: L('The answer stopped before it was over.', 'התשובה נקטעה לפני שהסתיימה.') });
+        }
+      } catch (e) {
+        if (t.controller.signal.aborted) return;
+        this.event(t, { t: 'error', message: e.message, code: e.code || '' });
+      }
+    }
+
+    event(t, ev) {
+      if (this.turn !== t && this.reply !== t) return;
+      switch (ev.t) {
+        case 'heard':
+          t.heard = ev.text;
+          if (this.userLine) this.edit(this.userLine, { text: ev.text, pending: true });
+          else this.userLine = this.line({ role: 'user', text: ev.text, pending: true });
+          break;
+        case 'empty':
+          this.turn = null;
+          this.pending = { prior: '', segments: [] };
+          if (this.userLine) { this.drop(this.userLine); this.userLine = null; }
+          if (!this.inSpeech) this.setStatus('listening');
+          break;
+        case 'say':
+          t.says.push({ seq: ev.seq, text: ev.text, said: false });
+          break;
+        case 'text':
+          t.text += ev.d;
+          if (t.line) this.edit(t.line, { text: t.text });
+          break;
+        case 'audio': {
+          const pcm = voicePcm(ev.data);
+          if (t.committed) this.play(t, ev.seq, pcm, ev.rate); else t.queue.push([ev.seq, pcm, ev.rate]);
+          break;
+        }
+        case 'said': {
+          const s = t.says.find((x) => x.seq === ev.seq);
+          if (s) s.said = true;
+          break;
+        }
+        case 'tool':
+          t.tools.push(ev.name);
+          break;
+        case 'done':
+          t.done = true;
+          t.final = ev.text;
+          t.tools = (ev.tools || []).map((x) => x.name);
+          if (t.committed && !t.playing) this.begin(t);
+          break;
+        case 'error':
+          if (ev.seq !== undefined) break;   // one clause could not be voiced; the rest still is
+          if (VOICE_FATAL.includes(ev.code)) { this.fail(ev.message); return; }
+          if (t.playing) { t.done = true; t.final = t.text; break; }
+          this.turn = null;
+          this.pending = { prior: '', segments: [] };
+          if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
+          this.line({ role: 'error', text: ev.message });
+          if (!this.inSpeech) this.setStatus('listening');
+          break;
+        default:
+      }
+    }
+
+    /* The pause was long enough: they are done, and the answer may be heard. */
+    commit(t) {
+      t.committed = true;
+      const queued = t.queue;
+      t.queue = [];
+      for (const [seq, pcm, rate] of queued) this.play(t, seq, pcm, rate);
+      if (!t.playing && t.done) this.begin(t);
+    }
+
+    play(t, seq, pcm, rate) {
+      if (!t.playing) this.player.fresh();
+      const at = this.player.play(seq, pcm, rate);
+      if (!t.playing && at !== null) {
+        t.firstAudio = performance.now() + (at - this.ctx.currentTime) * 1000;
+        this.begin(t);
+      }
+    }
+
+    /* The answer starts: what they said is now part of the conversation. */
+    begin(t) {
+      t.playing = true;
+      this.reply = t;
+      this.history.push({ role: 'user', content: t.heard || '' });
+      this.pending = { prior: '', segments: [] };
+      if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
+      const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
+      t.line = this.line({ role: 'assistant', text: t.text, ms, tools: t.tools.slice() });
+      this.setStatus('speaking');
+    }
+
+    /* The answer was heard to the end. */
+    finish(r) {
+      this.reply = null;
+      if (this.turn === r) this.turn = null;
+      const text = r.greeting ? r.text : (r.final || r.text);
+      this.history.push({ role: 'assistant', content: text });
+      if (r.line) this.edit(r.line, { text, tools: r.tools.slice() });
+      this.save();
+      if (r.tools.includes('end_conversation')) { this.end(); return; }
+      this.setStatus(this.inSpeech ? 'hearing' : this.turn ? 'thinking' : 'listening');
+    }
+
+    /* The person talked over the answer: it stops where they cut in. */
+    bargeIn() {
+      const r = this.reply;
+      const { now, spans } = this.player.stop();
+      this.ducked = false;
+      r.controller.abort();
+      this.reply = null;
+      if (this.turn === r) this.turn = null;
+      const part = voiceHeardPart(r.says, spans, now);
+      this.history.push({ role: 'assistant', content: part ? `${part}… ${VOICE_CUT_MARK}` : VOICE_CUT_MARK });
+      if (r.line) this.edit(r.line, { text: part ? `${part}…` : '', cut: true });
+      this.save();
+      this.setStatus('hearing');
+    }
+
+    dropTurn() {
+      const t = this.turn;
+      this.turn = null;
+      t.controller.abort();
+      if (t.heard !== null) this.pending = { prior: t.heard, segments: [] };
+    }
+
+    setMuted(on) { this.muted = !!on; this.changed(); }
+
+    save() {
+      if (!this.history.some((m) => m.role === 'user' && m.content)) return;
+      const msgs = [];
+      if (this.opening && this.opening.trim() && !(this.history[0] && this.history[0].role === 'assistant')) msgs.push({ role: 'assistant', content: this.opening.trim() });
+      saveTestSession(this.sessionId, this.agentId, [...msgs, ...this.history]);
+    }
+
+    fail(message) {
+      this.error = message;
+      this.end();
+    }
+
+    end() {
+      if (this.status === 'ended') return;
+      if (this.turn) this.turn.controller.abort();
+      if (this.reply && this.reply.controller) this.reply.controller.abort();
+      if (this.player) this.player.stop();
+      this.turn = null;
+      this.reply = null;
+      this.release();
+      this.save();
+      this.status = 'ended';
+      this.changed();
+    }
+
+    release() {
+      if (this.stream) this.stream.getTracks().forEach((tr) => tr.stop());
+      if (this.ctx && this.ctx.state !== 'closed') this.ctx.close().catch(() => {});
+    }
+  }
+
+  /* One voice sample at a time, from the voice list. */
+  let VOICE_SAMPLE = null;
+  function voiceSampleStop() {
+    if (!VOICE_SAMPLE) return;
+    VOICE_SAMPLE.controller.abort();
+    VOICE_SAMPLE.ctx.close().catch(() => {});
+    VOICE_SAMPLE = null;
+  }
+  async function voiceSample(body) {
+    voiceSampleStop();
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const me = { ctx, controller: new AbortController() };
+    VOICE_SAMPLE = me;
+    const player = new VoicePlayer(ctx);
+    try {
+      await ctx.resume();
+      const r = await apiFetch('/api/voice', { method: 'POST', body: JSON.stringify({ op: 'speak', ...body }), signal: me.controller.signal });
+      if (!r.ok) {
+        const d = await r.json().catch(() => null);
+        throw new Error((d && d.error && d.error.message) || `HTTP ${r.status}`);
+      }
+      await voiceReadPcm(r, (pcm, rate) => player.play(0, pcm, rate));
+      await new Promise((res) => setTimeout(res, Math.max(0, (player.at - ctx.currentTime) * 1000) + 100));
+    } catch (e) {
+      if (!me.controller.signal.aborted) throw e;
+    } finally {
+      if (VOICE_SAMPLE === me) voiceSampleStop();
+    }
+  }
+
+  /* Under a model's name: Hebrew or not, how quick it was in our tests, what it costs. */
+  function VoiceModelFacts({ model, price, first }) {
+    if (!model) return null;
+    const facts = [
+      model.he === true ? L('Hebrew: tested, works', 'עברית: נבדק, עובד') : model.he === false ? L('Hebrew: does not work', 'עברית: לא עובד') : L('Hebrew: not tested', 'עברית: לא נבדק'),
+      model.ms ? `${voiceSecs(model.ms)} ${first}` : '',
+      price,
+    ].filter(Boolean);
+    return (
+      <div style={{ fontSize: 12, color: model.he === false ? 'var(--warning)' : 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 }}>
+        {facts.map((f, i) => <React.Fragment key={i}>{i ? ' · ' : ''}<bdi>{f}</bdi></React.Fragment>)}
+      </div>
+    );
+  }
+
+  function voiceFirst(model, gender) {
+    const vs = (model && model.voices) || [];
+    return (vs.find((v) => v.gender === gender) || vs[0] || {}).id || '';
+  }
+  const voiceSecs = (ms) => (ms ? `~${(ms / 1000).toFixed(1)}${L('s', ' שנ׳')}` : '');
+  const voiceHe = (he) => (he === true ? L('Hebrew', 'עברית') : he === false ? L('no Hebrew', 'בלי עברית') : '');
+
+  /** The model calls run on: the fastest to its first word by default, or any of the organization's. */
+  function VoiceModelField({ value, onChange, fallback }) {
+    const [org, setOrg] = useState(null);
+    const [open, setOpen] = useState(false);
+    useEffect(() => { let live = true; apiOrgModels().then((o) => { if (live) setOrg(o); }); return () => { live = false; }; }, []);
+    return (
+      <div>
+        <ModelField catalog={org ? org.models : null} value={value} defaultModel={fallback} busy={!org}
+          defaultTag={L('fastest for calls', 'המהיר לשיחות')} onOpen={() => setOpen(true)} />
+        {open && org && (
+          <ModelPicker catalog={org.models} value={value} withDefault defaultModel={fallback} toolsFirst={false}
+            title={L('Which model answers on calls', 'איזה מודל עונה בשיחות')}
+            defaultLabel={L('The fastest for calls', 'המהיר ביותר לשיחות')}
+            defaultNote={L('first to start answering in our Hebrew tests', 'הראשון להתחיל לענות בבדיקות שלנו בעברית')}
+            priceNote={L('Prices are what the organization is charged, in USD per million tokens.', 'המחירים הם מה שהארגון משלם, בדולרים למיליון טוקנים.')}
+            onClose={() => setOpen(false)} onPick={(id) => { setOpen(false); if (id !== value) onChange(id); }} />
+        )}
+      </div>
+    );
+  }
+
+  /*
+   * The Voice call tab: how the chatbot sounds and hears on the left, the
+   * call on the right. The choices are kept on the chatbot (agent.voice), so
+   * a call next time, and later the widget and the phone, sound the same.
+   */
+  function VoiceTab({ agent, onUpdate, branch, stacked }) {
+    const [cat, setCat] = useState(null);
+    const [catError, setCatError] = useState('');
+    const [moreVoices, setMoreVoices] = useState(false);
+    const [sampling, setSampling] = useState('');
+    const [sampleError, setSampleError] = useState('');
+    const [, redraw] = useState(0);
+    const callRef = useRef(null);
+    const meterRef = useRef(null);
+    const threadRef = useRef(null);
+
+    useEffect(() => {
+      let live = true;
+      apiJson('/api/voice?op=models').then((d) => { if (live) setCat(d); }).catch((e) => { if (live) setCatError(e.message); });
+      return () => { live = false; voiceSampleStop(); if (callRef.current) callRef.current.end(); };
+    }, []);
+
+    const defaults = (cat && cat.defaults) || { stt: '', tts: '', model: '', voice: { female: '', male: '' } };
+    const saved = agent.voice || {};
+    const gender = saved.gender === 'male' ? 'male' : 'female';
+    const tts = saved.tts || defaults.tts;
+    const ttsModels = (cat && cat.tts) || [];
+    const sttModels = (cat && cat.stt) || [];
+    const ttsModel = ttsModels.find((m) => m.id === tts) || null;
+    const sttModel = sttModels.find((m) => m.id === (saved.stt || defaults.stt)) || null;
+    const voiceFor = (model, g) => (model && model.id === defaults.tts ? defaults.voice[g] : voiceFirst(model, g));
+    const settings = {
+      stt: saved.stt || defaults.stt,
+      tts,
+      voice: saved.voice || voiceFor(ttsModel || { id: tts }, gender),
+      gender,
+      language: saved.language !== undefined ? saved.language : (uiHe() ? 'he' : ''),
+      speed: saved.speed || 1,
+      model: saved.model || '',
+    };
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
+    const set = (patch) => onUpdate({ ...agent, voice: { ...settings, ...patch } });
+
+    const pickGender = (g) => {
+      const cur = ttsModel && ttsModel.voices.find((v) => v.id === settings.voice);
+      set({ gender: g, voice: cur && cur.gender === g ? settings.voice : voiceFor(ttsModel, g) || settings.voice });
+    };
+    const pickTts = (id) => {
+      const m = ttsModels.find((x) => x.id === id);
+      set({ tts: id, voice: m && m.voices.some((v) => v.id === settings.voice) ? settings.voice : voiceFor(m, gender) });
+    };
+    const sample = (voice) => {
+      setSampleError('');
+      if (sampling === voice) { voiceSampleStop(); setSampling(''); return; }
+      setSampling(voice);
+      voiceSample({ model: settings.tts, voice, speed: settings.speed, gender, language: settings.language, agentId: agent.id })
+        .catch((e) => setSampleError(e.message))
+        .finally(() => setSampling((v) => (v === voice ? '' : v)));
+    };
+
+    const call = callRef.current;
+    const status = call ? call.status : 'idle';
+    const inCall = call && status !== 'ended';
+    const startCall = () => {
+      voiceSampleStop();
+      const c = new VoiceCall({
+        agentId: agent.id, branch, opening: agent.openingMessage || '',
+        settings: () => settingsRef.current,
+        onChange: () => redraw((n) => n + 1),
+        onLevel: (rms) => {
+          const el = meterRef.current;
+          if (el) el.style.transform = `scale(${1 + Math.min(0.6, Math.sqrt(rms) * 2.2)})`;
+        },
+      });
+      callRef.current = c;
+      redraw((n) => n + 1);
+      c.start();
+    };
+    const endCall = () => { if (callRef.current) callRef.current.end(); };
+
+    useEffect(() => {
+      const el = threadRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+
+    const sec = (first) => (stacked
+      ? { background: 'var(--bg-panel)', borderRadius: 'var(--r-lg)', padding: 24, border: '1px solid var(--border)' }
+      : { padding: '20px 22px', borderTop: first ? 'none' : '1px solid var(--border)' });
+    const label = { fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6, display: 'block' };
+    const hint = { fontSize: 12, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 };
+
+    const voices = (ttsModel && ttsModel.voices) || [];
+    const mine = voices.filter((v) => v.gender === gender);
+    const others = voices.filter((v) => v.gender !== gender);
+    const shown = moreVoices || !mine.length ? [...mine, ...others] : mine;
+
+    const statusText = {
+      idle: L('Not in a call', 'לא בשיחה'),
+      starting: L('Opening the microphone…', 'פותח את המיקרופון…'),
+      listening: L('Listening', 'מקשיב'),
+      hearing: L('Hearing you', 'שומע אותך'),
+      thinking: L('Thinking', 'חושב'),
+      speaking: L('Speaking — talk to cut in', 'מדבר — דברו כדי לקטוע'),
+      ended: L('Call ended', 'השיחה הסתיימה'),
+    }[status];
+    const orb = {
+      listening: 'var(--success)', hearing: 'var(--success)', thinking: 'var(--warning)', speaking: 'var(--primary)',
+    }[status] || 'var(--text-muted)';
+
+    const ready = cat && cat.ready;
+    const lines = call ? call.lines : [];
+
+    const settingsPane = (
+      <div style={stacked
+        ? { display: 'flex', flexDirection: 'column', gap: 14 }
+        : { flex: '0 1 440px', minWidth: 300, display: 'flex', flexDirection: 'column', overflowY: 'auto', alignSelf: 'flex-start', maxHeight: '100%',
+            background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)' }}>
+        <div style={sec(true)}>
+          <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('Voice', 'קול')}</div>
+          <label style={label}>{L('Speaks as', 'מדבר/ת בתור')}</label>
+          <AutoSeg value={gender} onChange={pickGender}
+            options={[{ id: 'female', label: L('A woman', 'אישה') }, { id: 'male', label: L('A man', 'גבר') }]} />
+          <div style={hint}>{L('In Hebrew the chatbot speaks of itself in this form, in chats too.', 'בעברית הצ\'אטבוט ידבר על עצמו בלשון הזאת, גם בצ\'אט.')}</div>
+
+          <label style={{ ...label, marginTop: 16 }}>{L('Voice', 'קול')}</label>
+          {!cat && !catError && <div style={hint}>{L('Loading the voices…', 'טוען את הקולות…')}</div>}
+          {cat && !voices.length && <div style={hint}>{L('This speech model has no voices to choose from.', 'למודל ההקראה הזה אין קולות לבחירה.')}</div>}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {shown.map((v) => {
+              const on = v.id === settings.voice;
+              return (
+                <div key={v.id} style={{
+                  display: 'inline-flex', alignItems: 'center', borderRadius: 99, overflow: 'hidden',
+                  border: `1px solid ${on ? 'transparent' : 'var(--border)'}`, background: on ? 'var(--sel)' : 'var(--bg-input)',
+                  color: on ? 'var(--sel-ink)' : 'var(--text-2)',
+                }}>
+                  <button type="button" onClick={() => set({ voice: v.id })} data-voice={v.id}
+                    style={{ padding: '6px 4px 6px 12px', fontSize: 12.5, fontWeight: on ? 700 : 550, background: 'transparent', color: 'inherit', cursor: 'pointer' }}>
+                    <span dir="ltr">{v.id}</span>
+                  </button>
+                  <button type="button" onClick={() => sample(v.id)} title={L('Hear it', 'האזנה')} aria-label={L('Hear it', 'האזנה')}
+                    style={{ display: 'flex', alignItems: 'center', padding: '6px 10px 6px 6px', background: 'transparent', color: 'inherit', cursor: 'pointer', opacity: 0.8 }}>
+                    {sampling === v.id ? iconAt(Icons.stopSq, 11) : iconAt(Icons.play, 11)}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {mine.length > 0 && others.length > 0 && (
+            <button type="button" onClick={() => setMoreVoices((x) => !x)}
+              style={{ marginTop: 8, fontSize: 12, fontWeight: 600, color: 'var(--text-2)', background: 'transparent', cursor: 'pointer', padding: 0 }}>
+              {moreVoices ? L('Fewer voices', 'פחות קולות') : L(`${others.length} more voices`, `עוד ${others.length} קולות`)}
+            </button>
+          )}
+          {sampleError && <div style={{ ...hint, color: 'var(--danger)' }}>{sampleError}</div>}
+        </div>
+
+        <div style={sec(false)}>
+          <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('Speech models', 'מודלים של דיבור')}</div>
+          <label style={label}>{L('Speaks with (text to speech)', 'מקריא עם (טקסט לדיבור)')}</label>
+          <select value={settings.tts} onChange={(e) => pickTts(e.target.value)} disabled={!cat} style={{ width: '100%' }} data-voice-tts>
+            {!ttsModels.some((m) => m.id === settings.tts) && <option value={settings.tts}>{settings.tts}</option>}
+            {[...ttsModels].sort((a, b) => (b.he === true) - (a.he === true) || (a.ms || 9e9) - (b.ms || 9e9)).map((m) => (
+              <option key={m.id} value={m.id}>{m.he === false ? `${m.name} (${voiceHe(false)})` : m.name}</option>
+            ))}
+          </select>
+          <VoiceModelFacts model={ttsModel} price={ttsModel && ttsModel.per1k !== null && ttsModel.per1k !== undefined ? L(`$${ttsModel.per1k} per 1,000 characters`, `$${ttsModel.per1k} ל-1,000 תווים`) : ''}
+            first={L('to the first sound', 'עד הצליל הראשון')} />
+
+          <label style={{ ...label, marginTop: 16 }}>{L('Hears with (speech to text)', 'שומע עם (דיבור לטקסט)')}</label>
+          <select value={settings.stt} onChange={(e) => set({ stt: e.target.value })} disabled={!cat} style={{ width: '100%' }} data-voice-stt>
+            {!sttModels.some((m) => m.id === settings.stt) && <option value={settings.stt}>{settings.stt}</option>}
+            {[...sttModels].sort((a, b) => (b.he === true) - (a.he === true) || (a.ms || 9e9) - (b.ms || 9e9)).map((m) => (
+              <option key={m.id} value={m.id}>{m.he === false ? `${m.name} (${voiceHe(false)})` : m.name}</option>
+            ))}
+          </select>
+          <VoiceModelFacts model={sttModel} price={sttModel && sttModel.perMin !== null && sttModel.perMin !== undefined ? L(`$${sttModel.perMin} a minute`, `$${sttModel.perMin} לדקה`) : ''}
+            first={L('to the words', 'עד התמלול')} />
+        </div>
+
+        <div style={sec(false)}>
+          <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('Language and pace', 'שפה וקצב')}</div>
+          <label style={label}>{L('The call is in', 'השיחה ב')}</label>
+          <AutoSeg value={settings.language} onChange={(v) => set({ language: v })}
+            options={[{ id: 'he', label: L('Hebrew', 'עברית') }, { id: 'en', label: L('English', 'אנגלית') }, { id: '', label: L('Either', 'כל שפה') }]} />
+          {ttsModel && ttsModel.speed && (
+            <>
+              <label style={{ ...label, marginTop: 16 }}>{L('Pace', 'קצב')}</label>
+              <AutoSeg value={String(settings.speed)} onChange={(v) => set({ speed: Number(v) })}
+                options={[{ id: '0.9', label: L('Slower', 'איטי') }, { id: '1', label: L('Normal', 'רגיל') }, { id: '1.15', label: L('Faster', 'מהיר') }]} />
+            </>
+          )}
+        </div>
+
+        <div style={sec(false)}>
+          <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('Model on calls', 'המודל בשיחות')}</div>
+          <VoiceModelField value={settings.model} fallback={defaults.model} onChange={(id) => set({ model: id })} />
+          <div style={hint}>{L('Calls run on a model of their own, quick to start answering. The prompt, skills, tools and knowledge are the chatbot\'s.', 'שיחות רצות על מודל משלהן, שמתחיל לענות מהר. הפרומפט, הסקילים, הכלים והידע הם של הצ\'אטבוט.')}</div>
+        </div>
+      </div>
+    );
+
+    const callPane = (
+      <div style={{
+        flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: stacked ? 420 : 0,
+        background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden',
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '18px 22px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', width: 52, height: 52, flexShrink: 0 }}>
+            <div ref={meterRef} style={{
+              position: 'absolute', inset: 0, borderRadius: '50%', background: orb, opacity: inCall ? 0.18 : 0,
+              transition: 'transform 0.08s linear, opacity 0.2s',
+            }} />
+            <div style={{
+              position: 'absolute', inset: 8, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              background: inCall ? orb : 'var(--bg-input)', color: inCall ? '#fff' : 'var(--text-muted)', transition: 'background 0.2s',
+            }}>{iconAt(call && call.muted ? Icons.micOff : Icons.mic, 18)}</div>
+          </div>
+          <div style={{ flex: 1, minWidth: 140 }}>
+            <div style={{ fontWeight: 700, fontSize: 15 }} data-voice-status={status}>{statusText}</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+              {L(`Talking to ${branch || 'main'} · saved in Manual tests`, `מדבר עם ${branch || 'main'} · נשמר בבדיקות ידניות`)}
+            </div>
+          </div>
+          {inCall && (
+            <Btn icon={call.muted ? Icons.micOff : Icons.mic} onClick={() => call.setMuted(!call.muted)}>
+              {call.muted ? L('Unmute', 'בטל השתקה') : L('Mute', 'השתק')}
+            </Btn>
+          )}
+          {inCall
+            ? <Btn danger icon={Icons.phoneOff} onClick={endCall}>{L('End call', 'סיום שיחה')}</Btn>
+            : <Btn variant="primary" icon={Icons.mic} onClick={startCall} disabled={!ready}>{L('Start a call', 'התחלת שיחה')}</Btn>}
+        </div>
+
+        <div ref={threadRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px 22px' }}>
+          {catError && <div style={{ fontSize: 13, color: 'var(--danger)' }}>{catError}</div>}
+          {cat && !cat.ready && (
+            <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, padding: '12px 14px', borderRadius: 'var(--r-md)', background: 'var(--bg-input)' }}>
+              {cat.why || L('Voice calls are not available for this organization yet.', 'שיחות קוליות עוד לא זמינות לארגון הזה.')}
+            </div>
+          )}
+          {call && call.error && (
+            <div style={{ fontSize: 13, color: 'var(--danger)', marginBottom: 12, lineHeight: 1.6 }}>{call.error}</div>
+          )}
+          {ready && !lines.length && !(call && call.error) && (
+            <div style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.7, maxWidth: 460 }}>
+              {L('Start a call and talk. The chatbot answers out loud as soon as you pause, and you can cut in while it talks, the way you would on the phone. Headphones help it hear you over itself.',
+                 'התחילו שיחה ודברו. הצ\'אטבוט עונה בקול ברגע שאתם עוצרים, ואפשר לקטוע אותו באמצע, כמו בטלפון. עם אוזניות הוא שומע אתכם טוב יותר.')}
+            </div>
+          )}
+          <div className="cb-thread">
+            {lines.map((l, i) => {
+              const lead = i === 0 || lines[i - 1].role !== l.role;
+              if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={<AvatarDisplay value={agent.avatar} size={22} />}>{l.text}</ChatLine>;
+              if (l.role === 'user') {
+                return (
+                  <ChatLine key={l.id} mine lead={lead} style={l.pending ? { opacity: 0.55 } : undefined}>{l.text}</ChatLine>
+                );
+              }
+              const note = [
+                l.tools && l.tools.length ? `${L('Used', 'השתמש ב')} ${l.tools.join(', ')}` : '',
+                l.cut ? L('Cut off', 'נקטע') : '',
+                l.ms !== null && l.ms !== undefined ? L(`Answered ${(l.ms / 1000).toFixed(1)}s after you stopped`, `ענה ${(l.ms / 1000).toFixed(1)} שנ׳ אחרי שסיימתם`) : '',
+              ].filter(Boolean).join(' · ');
+              return (
+                <ChatLine key={l.id} lead={lead} avatar={<AvatarDisplay value={agent.avatar} size={22} />} under={note || undefined}>
+                  {l.text || (l.cut ? '…' : <span className="cb-typing"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></span>)}
+                </ChatLine>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+
+    return (
+      <div style={stacked
+        ? { display: 'flex', flexDirection: 'column', gap: 14 }
+        : { display: 'flex', gap: 18, height: '100%', minHeight: 560, alignItems: 'stretch' }}>
+        {stacked ? <>{callPane}{settingsPane}</> : <>{settingsPane}{callPane}</>}
+      </div>
+    );
+  }
+
   /** The tabs of an agent, as the rail down the left of the editor. */
   const AGENT_NAV = [
     { id: 'configuration', label: 'Configuration', icon: Icons.sliders },
@@ -6360,6 +7264,7 @@ function markSvgString(color, size = 30) {
     { id: 'tools',         label: 'Tools',         icon: Icons.code },
     { id: 'knowledge',     label: 'Knowledge',     icon: Icons.database },
     { id: 'tables',        label: 'Resources',     icon: Icons.rows },
+    { id: 'voice',         label: 'Voice call',    icon: Icons.mic },
     { id: 'manual tests',  label: 'Manual tests',  icon: Icons.flask },
     { id: 'export',        label: 'Export',        icon: Icons.export },
   ];
@@ -6549,6 +7454,7 @@ function markSvgString(color, size = 30) {
             {tab === 'knowledge' && <KnowledgeTab agent={agent} />}
             {tab === 'tables' && <AgentTablesTab agent={agent} onUpdate={update} />}
             {tab === 'export' && <ExportTab agent={agent} />}
+            {tab === 'voice' && <VoiceTab agent={agent} onUpdate={update} branch={branchNow} />}
             {tab === 'manual tests' && <ManualTestsTab agent={agent} onTest={testThis} />}
           </ReadOnlyArea>
         </div>
@@ -26408,6 +27314,7 @@ npm run migrate            # run it`}</Block>
             {tab === 'tools' && <MobileToolsTab agent={agent} onUpdate={onUpdate} onDetail={setDetail} />}
             {tab === 'knowledge' && <KnowledgeTab agent={agent} />}
             {tab === 'tables' && <AgentTablesTab agent={agent} onUpdate={onUpdate} />}
+            {tab === 'voice' && <VoiceTab agent={agent} onUpdate={onUpdate} branch={agentBranch(agent)} stacked />}
             {tab === 'manual tests' && <ManualTestsTab agent={agent} onTest={onTest} />}
             {tab === 'export' && <ExportTab agent={agent} stacked />}
           </ReadOnlyArea>

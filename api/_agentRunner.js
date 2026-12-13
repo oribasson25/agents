@@ -6,7 +6,7 @@ import { logError } from './_errorLog.js';
 import { TABLE_TOOLS, runAgentTableTool } from './_tables.js';
 import { AUTOMATION_TOOLS, runAgentAutomationTool } from './_automationTools.js';
 import { internalSecret } from './_auth.js';
-import { llmFetch, replyText } from './_llm.js';
+import { llmFetch, llmStream, replyText } from './_llm.js';
 import { configUsable } from './_settings.js';
 import { runToolCode } from './_toolRunner.js';
 
@@ -118,19 +118,35 @@ export function dlpMessages(messages, dlp) {
   });
 }
 
+/**
+ * Who the chatbot is, when its voice settings say (agent.voice.gender): in
+ * Hebrew and other languages with grammatical gender, the way it speaks about
+ * itself follows. On every channel, not only calls, so its text and its voice
+ * agree. The browser's test chat says the same (agentforge.html).
+ */
+export function genderLine(agent) {
+  const g = agent && agent.voice && agent.voice.gender;
+  if (g === 'female') return 'You are a woman. When you speak about yourself in a language with grammatical gender, such as Hebrew, use the feminine forms (for example "אני שמחה לעזור", "בדקתי").';
+  if (g === 'male') return 'You are a man. When you speak about yourself in a language with grammatical gender, such as Hebrew, use the masculine forms (for example "אני שמח לעזור", "בדקתי").';
+  return '';
+}
+
 /*
  * Ordered from what never changes to what changes every turn, so a provider's
  * prompt cache can keep the long, fixed start (the prompt and the skills)
  * from one turn and one tool round to the next. Every chatbot is told the
  * date, whatever else it is told — last, because it changes every minute.
  */
-export function buildSystemPrompt(agent, ragChunks = [], at = new Date()) {
+export function buildSystemPrompt(agent, ragChunks = [], at = new Date(), extra = '') {
   let system = String(agent.basePrompt || '');
   if (agent.skills && agent.skills.length > 0) {
     system += '\n\n' + agent.skills.map(s =>
       `## Skill: ${s.name}\n${s.description ? s.description + '\n' : ''}${s.prompt}`
     ).join('\n\n');
   }
+  const gender = genderLine(agent);
+  if (gender) system += `\n\n${gender}`;
+  if (extra) system += `\n\n${extra}`;
   const dlp = agent.dlp || {};
   if (dlp.creditCard || dlp.israeliId) {
     system += '\n\n[SECURITY NOTICE] Never process, repeat, or store personal identifiable information (PII). If the user provides sensitive data such as credit card numbers or ID numbers, refuse to repeat it and treat it as [MASKED].';
@@ -436,6 +452,78 @@ export async function runAgentTurn({ agent, agentId, messages, baseUrl, audience
     }));
 
     msgs = [...msgs, choice.message, ...toolResultMsgs];
+  }
+  throw new Error('Too many tool call rounds (max 10)');
+}
+
+/**
+ * One turn of a voice call: runAgentTurn, streamed (api/voice.js).
+ *
+ * Whatever the chatbot writes is handed to `onText` as it arrives, in every
+ * round: what it says before a tool runs ("one moment, let me check") is
+ * spoken too, which fills the wait. `onTool(name)` says a tool started.
+ * Aborting `signal` stops the turn where it is (the person talked over it).
+ *
+ * `meta` says whom the calls are counted to; `extraPrompt` is the call's own
+ * instructions. The system prompt goes as one plain string: split into parts
+ * with a cache mark, Claude Haiku through OpenRouter started 0.6-1.4 s later
+ * (measured 2026-12-13), more than a cache could win back on a short prompt.
+ *
+ * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted }`.
+ */
+export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, extraPrompt = '', signal, onText = () => {}, onTool = () => {} }) {
+  const history = turnHistory(messages);
+  const lastUserMsg = [...history].reverse().find(m => m.role === 'user')?.content || '';
+  const cfg = agent.apiConfig || {};
+  const dlp = agent.dlp || {};
+  const safeMessages = dlpMessages(history, dlp);
+  if (!configUsable(cfg)) {
+    const err = new Error('The platform has not set up a model for this AI Chatbot\'s organization yet.');
+    err.code = 'NO_API_KEY';
+    throw err;
+  }
+  const ragChunks = lastUserMsg.trim() ? await retrieveRagChunks(agentId, lastUserMsg) : [];
+  const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), extraPrompt) };
+
+  const runTool = async (name, inputs) => {
+    if (name === END_CONVERSATION_TOOL.name) return 'Done. Now say a short goodbye.';
+    return executeTool(name, inputs, agent, baseUrl, agentId);
+  };
+
+  const tools = [];
+  let text = '';
+  let msgs = [system, ...safeMessages];
+  for (let round = 0; round < 10; round++) {
+    /* No thinking before it speaks: by default Claude Haiku thinks for ~170
+       tokens first, a second of silence on a call (measured 2026-12-13). */
+    const body = { messages: msgs, max_tokens: 1024, reasoning: { effort: 'none' } };
+    const openAITools = buildOpenAITools(agent);
+    if (openAITools.length > 0) body.tools = openAITools;
+
+    let said = '';
+    const out = await llmStream({
+      cfg, body, meta, signal,
+      onDelta: (d) => { said += d; text += d; onText(d); },
+    });
+    if (out.aborted) return { text, safeMessages, tools, aborted: true };
+    if (!out.ok) throw Object.assign(new Error((out.data && out.data.error && out.data.error.message) || `The model answered ${out.status}`), { status: out.status });
+
+    const message = out.data.choices[0].message;
+    const calls = message.tool_calls || [];
+    if (!calls.length) return { text, safeMessages, tools, aborted: false };
+
+    /* Between what it said before the tool and what it says after, a pause in the voice. */
+    if (said && !/\s$/.test(said)) { text += '\n'; onText('\n'); }
+    const results = await Promise.all(calls.map(async (tc) => {
+      let inputs = {};
+      try { inputs = JSON.parse(tc.function.arguments || '{}'); } catch { /* a model that wrote broken JSON gets an empty call */ }
+      onTool(tc.function.name);
+      const result = String(await runTool(tc.function.name, inputs));
+      tools.push({ name: tc.function.name, input: inputs, result: result.slice(0, 2000) });
+      return { role: 'tool', tool_call_id: tc.id, content: result };
+    }));
+    if (signal && signal.aborted) return { text, safeMessages, tools, aborted: true };
+    msgs = [...msgs, { role: 'assistant', content: message.content || '', tool_calls: calls }, ...results];
   }
   throw new Error('Too many tool call rounds (max 10)');
 }

@@ -112,6 +112,10 @@
     },
     "api/dashboards/[id].js": {
       "maxDuration": 60
+    },
+    "api/voice.js": {
+      "maxDuration": 120,
+      "supportsCancellation": true
     }
   },
   "headers": [

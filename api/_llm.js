@@ -119,7 +119,7 @@ export async function savePlatformSettings({ defaultModel, monthlyCeilingUsd, st
   platformCache = null;
 }
 
-const orHeaders = (key) => ({
+export const orHeaders = (key) => ({
   'Content-Type': 'application/json',
   Authorization: `Bearer ${key}`,
   // How the calls are labelled on OpenRouter's own activity page.
@@ -733,6 +733,210 @@ async function ownKeyFetch({ route, orgId, cfg, body, meta, fetchImpl }) {
     });
   }
   return result;
+}
+
+/* ─────────────────── streamed calls (voice) ─────────────────── */
+
+/**
+ * The `data:` payloads of a server-sent-events body, parsed. OpenRouter's
+ * comment lines (": OPENROUTER PROCESSING") and the closing [DONE] are skipped.
+ */
+export async function* sseEvents(body) {
+  const dec = new TextDecoder();
+  let buf = '';
+  for await (const chunk of body) {
+    buf += typeof chunk === 'string' ? chunk : dec.decode(chunk, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).replace(/\r$/, '');
+      buf = buf.slice(i + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      try { yield JSON.parse(data); } catch { /* a line that is not JSON is not ours */ }
+    }
+  }
+}
+
+/*
+ * What a streamed answer used, when the stream ended before OpenRouter said
+ * (the caller stopped it: someone talked over the chatbot): the request's text
+ * and what came back so far, at ~3 characters a token. Counted at the model's
+ * price by recordCall, like any call whose cost was left out.
+ */
+function streamedUsage(request, acc) {
+  let out = acc.content.length;
+  for (const t of acc.toolCalls) out += (t.function.name || '').length + (t.function.arguments || '').length;
+  return { prompt_tokens: Math.ceil(requestChars(request) / 3) + 50, completion_tokens: Math.ceil(out / 3) };
+}
+
+/* Models that refuse `reasoning: { effort: 'none' }` ("Reasoning is mandatory"): asked for 'minimal' instead. */
+const MUST_REASON = new Set();
+
+/**
+ * One call whose answer arrives as it is written, for voice calls: the
+ * chatbot can start speaking its first words while the rest is still coming.
+ * `onDelta(text)` is called with each piece of the answer's text.
+ *
+ * It is held and settled like llmFetch. Aborting `signal` stops the call:
+ * OpenRouter stops the model (on providers that support it) and what was used
+ * so far is counted. On an organization's own key nothing is streamed; the
+ * whole answer arrives as one piece.
+ *
+ * Returns `{ ok, status, data, aborted }`, `data` in the chat-completions
+ * shape (tool calls included), as llmFetch does.
+ */
+export async function llmStream({ cfg, body, meta = {}, signal, onDelta = () => {}, fetchImpl = fetch }) {
+  const orgId = await orgFor(cfg, meta);
+  const route = await orgRoute(orgId);
+  if (!route.source) throw fail(NOT_SET_UP_MESSAGE, 'NOT_SET_UP', 402);
+  if (route.source === 'anthropic' || route.source === 'openai') {
+    const out = await ownKeyFetch({ route, orgId, cfg, body, meta, fetchImpl });
+    if (out.ok) { const t = replyText(out.data); if (t) onDelta(t); }
+    return { ...out, aborted: false };
+  }
+  if (!route.platformEnabled) throw fail(PLATFORM_OFF_MESSAGE, 'PLATFORM_OFF', 402);
+
+  const p = await platform();
+  if (!p.key) throw fail('The platform has no OpenRouter key yet.', 'NO_PLATFORM_KEY', 503);
+  const model = cfg && cfg.model && cfg.provider === 'openrouter' ? cfg.model : '';
+  if (!model) throw fail('The platform has not chosen a model for this organization yet.', 'NO_MODEL', 400);
+
+  await openRouterModels({ fetchImpl }).catch(() => null);
+  const request = { ...body, model, stream: true, usage: { include: true } };
+  delete request.stream_options;
+  if (catalogCache && !catalogCache.models.some((m) => m.id === model) && cfg.defaultModel && cfg.defaultModel !== model) request.model = cfg.defaultModel;
+  if (request.reasoning && request.reasoning.effort === 'none' && MUST_REASON.has(request.model)) request.reasoning = { ...request.reasoning, effort: 'minimal' };
+  const hold = await reserve({ p, orgId, meta, est: estimateCostUsd(request.model, request) });
+
+  let r;
+  let text = null;
+  try {
+    r = await fetchImpl(`${OPENROUTER_BASE}/chat/completions`, { method: 'POST', headers: orHeaders(p.key), body: JSON.stringify(request), signal });
+    /* A model that cannot be told not to reason is asked to reason as little as it can, and remembered. */
+    if (r.status === 400 && request.reasoning && request.reasoning.effort === 'none') {
+      text = await r.text().catch(() => '');
+      if (/reasoning is mandatory/i.test(text)) {
+        MUST_REASON.add(request.model);
+        request.reasoning = { ...request.reasoning, effort: 'minimal' };
+        text = null;
+        r = await fetchImpl(`${OPENROUTER_BASE}/chat/completions`, { method: 'POST', headers: orHeaders(p.key), body: JSON.stringify(request), signal });
+      }
+    }
+  } catch (err) {
+    await release(hold);
+    throw err;
+  }
+
+  /* Refused before anything streamed: a plain JSON error with the real status. */
+  if (!r.ok || !r.body) {
+    if (text === null) text = await r.text().catch(() => '');
+    let data;
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { error: { message: text.slice(0, 500) || `HTTP ${r.status}` } }; }
+    await release(hold);
+    const said = (data && data.error && (data.error.message || data.error.code)) || `HTTP ${r.status}`;
+    await logError({ source: 'openrouter', message: `OpenRouter answered ${r.status}: ${String(said).slice(0, 500)}`, context: { model: request.model, from: meta.source || null, org: orgId, streamed: true } });
+    if (r.status === 402 || r.status === 403) {
+      data = { error: { message: `The platform's model account was refused: ${said}`, code: 'PROVIDER_REFUSED', upstream: data && data.error } };
+    }
+    return { ok: false, status: r.status || 502, data, aborted: false };
+  }
+
+  const acc = { id: null, model: null, content: '', toolCalls: [], finish: null, usage: null, error: null };
+  let aborted = false;
+  let broke = null;
+  try {
+    for await (const ev of sseEvents(r.body)) {
+      acc.id = acc.id || ev.id || null;
+      acc.model = acc.model || ev.model || null;
+      if (ev.usage) acc.usage = ev.usage;
+      if (ev.error) acc.error = ev.error;
+      const choice = Array.isArray(ev.choices) ? ev.choices[0] : null;
+      if (!choice) continue;
+      if (choice.finish_reason) acc.finish = choice.finish_reason;
+      const d = choice.delta || {};
+      if (typeof d.content === 'string' && d.content) {
+        acc.content += d.content;
+        try { onDelta(d.content); } catch { /* the listener's trouble is its own */ }
+      }
+      for (const t of Array.isArray(d.tool_calls) ? d.tool_calls : []) {
+        const at = Number.isInteger(t.index) ? t.index : acc.toolCalls.length;
+        const slot = acc.toolCalls[at] || (acc.toolCalls[at] = { id: '', type: 'function', function: { name: '', arguments: '' } });
+        if (t.id) slot.id = t.id;
+        if (t.function && t.function.name) slot.function.name += t.function.name;
+        if (t.function && typeof t.function.arguments === 'string') slot.function.arguments += t.function.arguments;
+      }
+    }
+  } catch (err) {
+    if (signal && signal.aborted) aborted = true; else broke = err;
+  }
+  if (signal && signal.aborted) aborted = true;
+
+  const toolCalls = acc.toolCalls.filter(Boolean).map((t, i) => ({ ...t, id: t.id || `call_${i}` }));
+  const usedModel = acc.model || request.model;
+  if (acc.usage && chatUsage(acc.usage).cost !== null) {
+    await recordCall({ orgId, meta, model: usedModel, usage: acc.usage, hold, fetchImpl });
+  } else if (acc.content || toolCalls.length || aborted) {
+    await recordCall({ orgId, meta, model: usedModel, usage: streamedUsage(request, { content: acc.content, toolCalls }), hold, fetchImpl });
+  } else {
+    await release(hold);
+  }
+
+  const message = { role: 'assistant', content: acc.content };
+  if (toolCalls.length) message.tool_calls = toolCalls;
+  const data = { id: acc.id, model: usedModel, choices: [{ finish_reason: acc.finish || (aborted ? 'aborted' : null), message }], usage: acc.usage };
+  if (aborted) return { ok: false, status: 499, data, aborted: true };
+  if (broke || acc.error || acc.finish === 'error') {
+    const said = (acc.error && (acc.error.message || acc.error.code)) || (broke && broke.message) || 'the stream broke off';
+    await logError({ source: 'openrouter', message: `OpenRouter's stream failed: ${String(said).slice(0, 500)}`, context: { model: request.model, from: meta.source || null, org: orgId } });
+    return { ok: false, status: 502, data: { ...data, error: { message: String(said) } }, aborted: false };
+  }
+  return { ok: true, status: 200, data, aborted: false };
+}
+
+/* ─────────────────── audio calls (voice) ─────────────────── */
+
+export const VOICE_NEEDS_TOKENS_MESSAGE = 'Voice calls run on 8Legs tokens. Your organization runs on its own model key, which has no speech models. Its admin can switch to 8Legs tokens in Settings › Models.';
+
+/**
+ * Where a speech or transcription call (api/_voice.js) goes, and a hold on
+ * what it can cost. Voice runs only on the platform's tokens: speech and
+ * transcription models are OpenRouter's, and an organization's own Claude or
+ * OpenAI key reaches none of them. Returns `{ key, hold, orgId }` or throws
+ * the refusal, as llmFetch does.
+ */
+export async function holdAudio({ cfg, meta = {}, est }) {
+  const orgId = await orgFor(cfg, meta);
+  const route = await orgRoute(orgId);
+  if (!route.source) throw fail(NOT_SET_UP_MESSAGE, 'NOT_SET_UP', 402);
+  if (route.source !== 'platform') throw fail(VOICE_NEEDS_TOKENS_MESSAGE, 'VOICE_NEEDS_TOKENS', 402);
+  if (!route.platformEnabled) throw fail(PLATFORM_OFF_MESSAGE, 'PLATFORM_OFF', 402);
+  const p = await platform();
+  if (!p.key) throw fail('The platform has no OpenRouter key yet.', 'NO_PLATFORM_KEY', 503);
+  const hold = await reserve({ p, orgId, meta, est: round6(Math.max(Number(est) || 0, 0.000001)) });
+  return { key: p.key, hold, orgId };
+}
+
+/** Settles an audio call to what it cost (USD, OpenRouter's), like any other call. */
+export async function settleAudio({ orgId, meta = {}, model, cost, hold, fetchImpl = fetch }) {
+  await recordCall({ orgId, meta, model, usage: { cost: round6(Math.max(Number(cost) || 0, 0)) }, hold, fetchImpl });
+}
+
+/** Gives an audio call's hold back: it failed, and cost nothing. */
+export async function releaseAudio(hold) {
+  await release(hold);
+}
+
+/** Whether an organization can make voice calls right now: `{ ok, why, code }`. */
+export async function voiceReady(cfg, meta = {}) {
+  let route;
+  try { route = await orgRoute(await orgFor(cfg, meta)); } catch { return { ok: false, why: BILLING_UNAVAILABLE_MESSAGE, code: 'BILLING_UNAVAILABLE' }; }
+  if (!route.source) return { ok: false, why: NOT_SET_UP_MESSAGE, code: 'NOT_SET_UP' };
+  if (route.source !== 'platform') return { ok: false, why: VOICE_NEEDS_TOKENS_MESSAGE, code: 'VOICE_NEEDS_TOKENS' };
+  if (!route.platformEnabled) return { ok: false, why: PLATFORM_OFF_MESSAGE, code: 'PLATFORM_OFF' };
+  const p = await platform();
+  if (!p.key) return { ok: false, why: 'The platform has no OpenRouter key yet.', code: 'NO_PLATFORM_KEY' };
+  return { ok: true };
 }
 
 /** The text of a chat-completions answer. */
