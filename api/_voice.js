@@ -433,9 +433,11 @@ export function callInstructions(language, { hangUp = false } = {}) {
     '- Write only words to be spoken: no Markdown, lists, headings, emoji, links or code.',
     '- Write numbers, dates, times and amounts the way they are said out loud.',
     '- Ask one question at a time, then stop and let the person answer.',
-    '- Before using a tool, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.',
+    hangUp
+      ? '- Before using a tool other than end_call, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.'
+      : '- Before using a tool, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.',
     '- If a message of yours ends with "[the person interrupted here]", they cut in: do not repeat what was cut off unless they ask.',
-    hangUp ? '- When the conversation is over, say a short goodbye and call end_call to hang up. Do not hang up while the person still needs something.' : '',
+    hangUp ? '- When the conversation is over, say a short goodbye and call end_call to hang up. Do not hang up while the person still needs something. Never say that you are hanging up or ending the call: the goodbye is the last thing they hear.' : '',
     he ? '- Speak Hebrew unless the person speaks another language.' : '',
   ].filter(Boolean).join('\n');
 }

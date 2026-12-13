@@ -233,7 +233,7 @@ const END_CONVERSATION_TOOL = {
 /* On a voice call: the chatbot hangs up (api/_voiceCall.js ends the call once the goodbye has been heard). */
 export const END_CALL_TOOL = {
   name: 'end_call',
-  description: 'Hang up this voice call. Call it when the conversation is over: the person said goodbye, asked to end the call, or there is nothing left to do. In the same reply, say a short goodbye first, then call this. The line drops once your goodbye has been heard.',
+  description: 'Hang up this voice call. Call it when the conversation is over: the person said goodbye, asked to end the call, or there is nothing left to do. In the same reply, say a short goodbye first, then call this. Do not say that you are ending the call: the line drops once your goodbye has been heard.',
 };
 
 function buildOpenAITools(agent) {
