@@ -1,5 +1,5 @@
 import { voiceTurn } from './_voiceCall.js';
-import { speak } from './_voice.js';
+import { speak, transferFailedLine } from './_voice.js';
 import { saveSession } from './_agentRunner.js';
 import { fromUlaw, toUlaw, samplesOf, LineResampler, wavOf, LINE_RATE } from './_twilio.js';
 
@@ -69,12 +69,27 @@ export class PhoneCall {
    * went, and the tools it ran with what they were given and gave back),
    * `events` is the call's log: every stretch of sound and what became of it,
    * each turn sent, heard, dropped or answered, tools, cut-offs, errors.
+   *
+   * `transfer(target)` passes the call on (transfer_call): it resolves once
+   * the line is on its way there, and the stream then ends by itself. A call
+   * that comes back to the agent after a transfer that did not go through
+   * starts with what it had: `history` (the conversation) and `restore`
+   * (`{ lines, events, recording, startedAt }`, its record so far).
+   *
+   * `settings.interrupt` says when the caller may cut the agent off: 'always',
+   * 'not-opening' (not while the opening is said) or 'never'. While they may
+   * not, what they say over it is not heard at all.
    */
-  constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp, info = {},
+  constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp, transfer = null, info = {},
+    history = [], restore = null,
     turnExtras = {}, sayAs = (t) => t, turn = voiceTurn, say = speak, save = saveSession, now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
-    Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, turnExtras, sayAs, sendMsg: send, hangUpFn: hangUp, turnFn: turn, sayFn: say, saveFn: save, now, maxMs, log, onChange });
+    Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, turnExtras, sayAs, sendMsg: send, hangUpFn: hangUp, transferFn: transfer, turnFn: turn, sayFn: say, saveFn: save, now, maxMs, log, onChange });
     this.status = 'starting';
     this.startedAt = now();
+    /* This stream's own run is what is limited (maxMs from here), however long the call has been on. */
+    this.streamAt = this.startedAt;
+    this.passing = null;
+    this.unheard = null;
     /* What a live view shows: the call as it goes (VoiceCall's lines and status, in the browser). */
     this.lines = [];
     this.lineN = 0;
@@ -86,7 +101,15 @@ export class PhoneCall {
     const st = settings || {};
     this.info = { ...info, model: (cfg && cfg.model) || st.model || '', stt: st.stt || '', tts: st.tts || '', voice: st.voice || '', language: st.language || '' };
     this.speechAt = 0;
-    this.history = [];
+    this.history = (Array.isArray(history) ? history : []).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string');
+    if (restore) {
+      if (Number.isFinite(restore.startedAt)) this.startedAt = restore.startedAt;
+      this.lines = Array.isArray(restore.lines) ? restore.lines.slice() : [];
+      this.lineN = this.lines.reduce((n, l) => Math.max(n, Number(l && l.id) || 0), 0);
+      this.events = Array.isArray(restore.events) ? restore.events.slice() : [];
+      this.recording = restore.recording || null;
+    }
+    this.info.startedAt = this.startedAt;
     this.pending = { prior: '', segments: [], start: null };
     this.turn = null;
     this.reply = null;
@@ -166,7 +189,7 @@ export class PhoneCall {
 
   /** A media message's payload: base64 μ-law. */
   media(payload) {
-    if (this.status === 'ended') return;
+    if (this.status === 'ended' || this.passing) return;
     const pcm = fromUlaw(Buffer.from(payload || '', 'base64'));
     let buf = pcm;
     if (this.carry.length) { buf = new Int16Array(this.carry.length + pcm.length); buf.set(this.carry); buf.set(pcm, this.carry.length); }
@@ -183,9 +206,17 @@ export class PhoneCall {
     fn();
   }
 
+  /** Whether the caller may cut this answer off (settings.interrupt). */
+  canCut(r) {
+    const mode = (this.settings && this.settings.interrupt) || 'always';
+    if (mode === 'never') return false;
+    if (mode === 'not-opening') return !(r && r.greeting);
+    return true;
+  }
+
   frame(pcm) {
-    if (this.status === 'ended') return;
-    if (this.now() - this.startedAt > this.maxMs) { this.log('the call reached its longest'); this.end('limit'); return; }
+    if (this.status === 'ended' || this.passing) return;
+    if (this.now() - this.streamAt > this.maxMs) { this.log('the call reached its longest'); this.end('limit'); return; }
     let sum = 0;
     for (let i = 0; i < pcm.length; i++) { const v = pcm[i] / 32768; sum += v * v; }
     const rms = Math.sqrt(sum / pcm.length);
@@ -194,8 +225,26 @@ export class PhoneCall {
     const on = Math.max(this.floor * (speaking ? 4.5 : 3), speaking ? 0.02 : 0.01);
     const off = Math.max(this.floor * 2, 0.006);
     const loud = rms > (this.inSpeech ? off : on);
+    /* It may not be cut off now: what is said over it is not heard at all, and listening starts again once it is done. */
+    const deaf = speaking && this.reply && this.reply.playing && !this.canCut(this.reply);
 
-    if (!this.inSpeech) {
+    if (!deaf || (!loud && this.unheard && this.now() - this.unheard.to > SEND * 20)) this.notUnheard();
+    if (deaf) {
+      if (this.inSpeech) {
+        this.unheard = { from: this.speechAt, to: this.lastVoice, voiced: this.voiced };
+        this.inSpeech = false;
+        this.seg = [];
+      }
+      /* What they say now goes nowhere, but the call's log says they spoke. */
+      if (loud) {
+        if (!this.unheard) this.unheard = { from: this.now(), to: this.now(), voiced: 0 };
+        this.unheard.voiced++;
+        this.unheard.to = this.now();
+      }
+      this.above = 0;
+      this.quiet++;
+      this.preroll = [];
+    } else if (!this.inSpeech) {
       this.preroll.push(pcm);
       if (this.preroll.length > PREROLL) this.preroll.shift();
       if (loud) {
@@ -222,6 +271,14 @@ export class PhoneCall {
     if (t && !t.committed && !this.inSpeech && this.quiet >= COMMIT) this.commit(t);
     const r = this.reply;
     if (r && r.done && !this.busy() && (r.marksOut === 0 || this.now() - this.playEnd > MARK_WAIT_MS)) this.finish(r);
+  }
+
+  /* Speech the caller made while the agent could not be cut off, into the call's log once it is over. */
+  notUnheard() {
+    const u = this.unheard;
+    if (!u) return;
+    this.unheard = null;
+    if (u.voiced >= MIN_VOICED) this.note('sound', { from: this.rel(u.from), to: this.rel(u.to), voiced: u.voiced * 20, kept: false, why: 'no-cut' });
   }
 
   speechStarts() {
@@ -255,11 +312,21 @@ export class PhoneCall {
 
   /* ─────────── turns ─────────── */
 
-  start() {
+  /** The call is on: the agent says `greeting` (the opening message, unless told otherwise), or listens. */
+  start(greeting = this.opening) {
     this.status = 'live';
-    this.note('start', { model: this.info.model, stt: this.info.stt, tts: this.info.tts, voice: this.info.voice });
-    if (this.opening && this.opening.trim()) this.greet(this.opening.trim());
+    this.note('start', { model: this.info.model, stt: this.info.stt, tts: this.info.tts, voice: this.info.voice, interrupt: (this.settings && this.settings.interrupt) || 'always' });
+    if (greeting && greeting.trim()) this.greet(greeting.trim());
     else this.setState('listening');
+  }
+
+  /** Back from a transfer that did not go through: the agent says so, and the call goes on. */
+  resumeAfter(why, to = '') {
+    const last = [...this.history].reverse().find((m) => m.role === 'user');
+    this.note('transfer-back', { why, to });
+    this.line({ role: 'note', note: 'transfer-failed', text: to, why });
+    const s = this.settings || {};
+    this.start(transferFailedLine({ language: s.language, gender: s.gender, why, sample: last ? last.content : '' }));
   }
 
   newReply(extra) {
@@ -402,6 +469,7 @@ export class PhoneCall {
         });
         t.knowledge = Array.isArray(ev.knowledge) ? ev.knowledge.slice(0, 12) : [];
         t.ended = !!ev.ended;
+        t.transfer = ev.transfer && typeof ev.transfer === 'object' ? ev.transfer : null;
         if (t.line) this.edit(t.line, { calls: t.calls, knowledge: t.knowledge });
         if (t.committed && !t.playing) this.begin(t);
         break;
@@ -472,9 +540,33 @@ export class PhoneCall {
     const text = r.greeting ? r.text : (r.final || r.text);
     this.edit(r.line, { text, tools: r.tools.slice(), calls: r.calls, knowledge: r.knowledge, end: this.rel(Math.min(this.now(), this.playEnd || this.now())), mi: this.history.length });
     this.history.push({ role: 'assistant', content: text });
+    if (r.transfer && this.transferFn) { this.passOn(r.transfer); return; }
     if (r.ended) { this.log('the chatbot hung up'); this.end('hangup'); return; }
     this.save();
     this.setState(this.inSpeech ? 'hearing' : this.turn ? 'thinking' : 'listening');
+  }
+
+  /*
+   * It said it is transferring them, and that has been heard: the line goes
+   * to the destination. If that cannot even be started, the call stays with
+   * the agent, which says so.
+   */
+  async passOn(target) {
+    this.passing = target;
+    this.log(`transferring the call to ${target.name}`);
+    this.note('transfer', { to: target.name });
+    this.setState('transferring');
+    try {
+      await this.transferFn(target);
+      this.passing = null;
+      this.end('transfer', target.name);
+    } catch (e) {
+      this.passing = null;
+      if (this.status === 'ended') return;
+      this.log(`the call could not be transferred: ${e.message}`);
+      this.note('error', { message: `The call could not be transferred to ${target.name}: ${e.message}` });
+      this.resumeAfter('failed', target.name);
+    }
   }
 
   /* They talked over the answer: it stops where they cut in. */
@@ -509,8 +601,9 @@ export class PhoneCall {
 
   /**
    * The call is over: `reason` 'stopped' when the caller hung up (Twilio
-   * closes the stream itself); otherwise ('hangup', 'limit', 'error') the
-   * line is dropped from here.
+   * closes the stream itself), 'transfer' when it went on elsewhere (Twilio
+   * closes it too); otherwise ('hangup', 'limit', 'error') the line is
+   * dropped from here.
    */
   end(reason = 'stopped', message = '') {
     if (this.status === 'ended') return this.saving;
@@ -525,7 +618,7 @@ export class PhoneCall {
     this.status = 'ended';
     this.changed();
     this.saving = this.save();
-    if (reason !== 'stopped') this.hangUpFn();
+    if (reason !== 'stopped' && reason !== 'transfer') this.hangUpFn();
     return this.saving;
   }
 }

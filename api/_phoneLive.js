@@ -70,3 +70,27 @@ export function liveCall({ id, orgId, numberId, agentId, number, caller, callSid
     },
   };
 }
+
+/**
+ * A call that comes back to its agent after a transfer that did not go
+ * through: the conversation so far and its record so far, so the call goes on
+ * where it was. `{ history, restore: { lines, events, recording, startedAt } }`.
+ */
+export async function callSoFar(id, { db = sql } = {}) {
+  const [[session], [row]] = await Promise.all([
+    db`select messages from chat_sessions where id = ${id}`,
+    db`select lines, events, recording, info, started_at from phone_calls where id = ${id}`,
+  ]);
+  const history = session && Array.isArray(session.messages) ? session.messages : [];
+  if (!row) return { history, restore: null };
+  return {
+    history,
+    restore: {
+      lines: Array.isArray(row.lines) ? row.lines : [],
+      events: Array.isArray(row.events) ? row.events : [],
+      recording: row.recording || null,
+      /* When the call's times are counted from: kept with it, or close enough, when its record started. */
+      startedAt: row.info && Number.isFinite(row.info.startedAt) ? row.info.startedAt : row.started_at ? new Date(row.started_at).getTime() : undefined,
+    },
+  };
+}

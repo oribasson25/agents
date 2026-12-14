@@ -6,7 +6,7 @@ import { loadAgent } from './_branches.js';
 import { appBaseUrl } from './_agentRunner.js';
 import { voiceReady } from './_llm.js';
 import { rateLimit } from './_throttle.js';
-import { speechModels, transcriptionModels, speak, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
+import { speechModels, transcriptionModels, speak, cleanTransfer, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
 import { voiceTurn } from './_voiceCall.js';
 
 /**
@@ -62,8 +62,16 @@ export function cleanSettings(s, saved = {}) {
     model: model(v.model, ''),
     /* The chatbot may hang up (end_call) unless the tab says not. */
     hangUp: v.hangUp !== false,
+    /* The caller speaks first: the opening message is not said on calls. */
+    skipOpening: v.skipOpening === true,
+    /* When the caller may cut the agent off: any time, not while the opening is said, or never. */
+    interrupt: INTERRUPT.includes(v.interrupt) ? v.interrupt : 'always',
+    /* Where it may pass the call on to (transfer_call). */
+    transfer: cleanTransfer(v.transfer),
   };
 }
+
+export const INTERRUPT = ['always', 'not-opening', 'never'];
 
 /* The conversation so far, as the browser holds it: the person's and the chatbot's words only. */
 export function cleanHistory(history) {

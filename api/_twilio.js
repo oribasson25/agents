@@ -90,6 +90,36 @@ export function streamTwiml(url, params = {}) {
   return `<?xml version="1.0" encoding="UTF-8"?><Response><Connect><Stream url="${xml(url)}">${ps}</Stream></Connect></Response>`;
 }
 
+/**
+ * Pass the call on to `number` (an extension behind a switchboard: `ext`, the
+ * keys pressed once it answers; w is half a second's wait, and a second's is
+ * put before them unless they say otherwise). The caller hears it ring until
+ * the other end picks up. When it is over, or nobody answers, Twilio asks
+ * `action` what next. With no `callerId` the other end sees who is calling.
+ */
+export function transferTwiml({ number, ext = '', action, callerId = '', timeout = 25 }) {
+  const to = e164(number) || String(number || '').replace(/[^0-9+]/g, '');
+  const keys = String(ext || '').replace(/[^0-9*#w]/gi, '').toLowerCase();
+  const digits = keys ? ` sendDigits="${xml(keys.startsWith('w') ? keys : `ww${keys}`)}"` : '';
+  const from = callerId ? ` callerId="${xml(callerId)}"` : '';
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial action="${xml(action)}" method="POST" timeout="${Math.round(timeout)}" answerOnBridge="true"${from}><Number${digits}>${xml(to)}</Number></Dial></Response>`;
+}
+
+/**
+ * Where Twilio asks what next once a transfer is over or did not go through
+ * (api/phone/transfer.js): the destination's name, its number and keys, and
+ * which try this is. Twilio signs the address with the query, so these come
+ * back as they were sent.
+ */
+export function transferActionUrl(base, { to = '', number = '', ext = '', n = 1 }) {
+  return `${base}/api/phone/transfer?${new URLSearchParams({ to: String(to).slice(0, 60), num: String(number), ext: String(ext || ''), n: String(n) })}`;
+}
+
+/** The call is over. */
+export function hangupTwiml() {
+  return '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>';
+}
+
 /** Turn the call away: the caller hears it ring out as busy. */
 export function rejectTwiml() {
   return '<?xml version="1.0" encoding="UTF-8"?><Response><Reject reason="busy"/></Response>';
@@ -188,6 +218,12 @@ export async function recordingAudio(account, recordingSid, { range = '', fetchI
     },
     signal: AbortSignal.timeout(20000),
   });
+}
+
+/** Gives a call that is on new TwiML to follow from here (its stream, if any, ends). */
+export async function redirectCall(account, callSid, twiml, { fetchImpl } = {}) {
+  if (!CALL_SID.test(callSid || '')) throw new Error('Not a Twilio call id.');
+  await rest(account, `/Calls/${callSid}.json`, { method: 'POST', fetchImpl, form: { Twiml: twiml } });
 }
 
 /** The CallSid a call's conversation id ends with (`call:<from>:<CallSid>`). */

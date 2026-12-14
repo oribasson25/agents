@@ -51,7 +51,8 @@ export async function callSetup(row, call = null) {
     cfg,
     meta: { orgId: a.org_id || cfg.orgId || null, ownerId: a.user_id || null, source: 'phone', itemType: 'agent', itemId: row.agent_id, public: true },
     branchId: chosen.branchId || null,
-    opening: typeof base.openingMessage === 'string' ? base.openingMessage : '',
+    /* With "the caller speaks first" the opening message is not said on calls. */
+    opening: !settings.skipOpening && typeof base.openingMessage === 'string' ? base.openingMessage : '',
   };
 }
 

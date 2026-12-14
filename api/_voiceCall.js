@@ -1,7 +1,7 @@
 import { runVoiceTurn } from './_agentRunner.js';
 import { isStopped, openRouterModels } from './_llm.js';
 import { logError } from './_errorLog.js';
-import { transcribe, speak, speechModels, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine } from './_voice.js';
+import { transcribe, speak, speechModels, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine, transferTool } from './_voice.js';
 
 /**
  * One turn of a voice call, whatever carries it: the editor's Voice call tab
@@ -17,9 +17,11 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  *   { t: 'say', seq, text }         a clause that will be spoken
  *   { t: 'audio', seq, rate, data } its audio: a Buffer of 16-bit mono PCM, in order
  *   { t: 'said', seq }              its audio is complete
- *   { t: 'done', text, tools, ended, knowledge }  the turn is over; `ended`: the chatbot hung up,
- *                                   after this; `tools`: [{ name, input, result }]; `knowledge`: the
- *                                   titles of what was read from its knowledge for this answer
+ *   { t: 'done', text, tools, ended, knowledge, transfer }  the turn is over; `ended`: the chatbot
+ *                                   hung up, after this; `transfer`: and the call goes on to this
+ *                                   destination ({ id, name, number, ext }) instead; `tools`:
+ *                                   [{ name, input, result }]; `knowledge`: the titles of what was
+ *                                   read from its knowledge for this answer
  *   { t: 'error', message, code }
  *
  * Hearing is one call on a finished stretch of speech (`wav`), with `prior`
@@ -152,8 +154,8 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     let out;
     try {
       out = await runTurn({
-        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, extraTools,
-        extraPrompt: callInstructions(settings.language, { hangUp: settings.hangUp }),
+        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools,
+        extraPrompt: callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer) }),
         onText: (d) => { buffer += d; sayText(d); cut(false); },
         onTool: toolStarts,
         onToolDone: toolEnds,
@@ -166,7 +168,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     }
     await outbox;
     if (out.aborted || signal.aborted) return;
-    send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [] });
+    send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [], transfer: out.transfer || null });
   } catch (err) {
     writing = false;
     news.ring();

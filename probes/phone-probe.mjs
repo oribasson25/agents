@@ -135,15 +135,15 @@ const QUIET = tw.toUlaw(new Int16Array(160)).toString('base64');
 const pcm24 = (seconds) => { const b = Buffer.alloc(Math.round(24000 * seconds) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 7)), i * 2); return b; };
 const tick = () => new Promise((r) => setImmediate(r));
 
-function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false } = {}) {
+function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null } = {}) {
   const out = [];
   const turns = [];
   const saves = [];
   const clock = { t: 1_000_000 };
   let hungUp = false;
   const call = new PhoneCall({
-    agent: {}, agentId: 'agent-1', settings: { tts: 'x/y', voice: 'sarah', speed: 1, stt: 'a/b', language: 'he' }, cfg: {}, meta: {},
-    baseUrl: 'https://8legs.example', sessionId: 'call:+1:CA1', opening,
+    agent: {}, agentId: 'agent-1', settings: { tts: 'x/y', voice: 'sarah', speed: 1, stt: 'a/b', language: 'he', ...settings }, cfg: {}, meta: {},
+    baseUrl: 'https://8legs.example', sessionId: 'call:+1:CA1', opening, transfer, history, restore,
     send: (m) => out.push(m), hangUp: () => { hungUp = true; },
     now: () => clock.t,
     say: async ({ onAudio, signal }) => { await tick(); if (!signal.aborted) onAudio(pcm24(0.5), 24000); },
@@ -161,7 +161,7 @@ function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, sl
       clock.t += 250;                                           // their voice
       emit({ t: 'audio', seq: 0, rate: 24000, data: pcm24(1) });
       emit({ t: 'said', seq: 0 });
-      emit({ t: 'done', text: reply, ended, knowledge: tool ? ['Opening hours'] : [],
+      emit({ t: 'done', text: reply, ended: ended || !!transferTo, transfer: transferTo, knowledge: tool ? ['Opening hours'] : [],
         tools: tool ? [{ name: 'check_slots', input: { day: 'tomorrow' }, result: '10:00 is free' }] : [] });
     },
     save: async (...a) => { saves.push(a); return true; },
@@ -573,6 +573,176 @@ await check('a call with a good pass is written live, and as ended when the call
     AGENT.data.openingMessage = opening;
     await new Promise((r) => server.close(r));
   }
+});
+
+/* ── who speaks first, and when the caller may cut in ── */
+await check('"never": talking over the answer does not stop it, and what was said over it is not heard', async () => {
+  const r = rig({ reply: 'אחת שתיים שלוש ארבע חמש שש שבע שמונה', settings: { interrupt: 'never' } });
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 34);
+  assert.ok(mediaBytes(r.out) > 0);
+  await r.feed(LOUD, 30);                                      // well past BARGE
+  assert.ok(!r.out.some((m) => m.event === 'clear'), 'the answer was not stopped');
+  assert.ok(r.call.reply, 'and is still being said');
+  assert.equal(r.turns.length, 1, 'nothing said over it went to be transcribed');
+  r.markBack();
+  await r.feed(QUIET, 80);
+  assert.ok(r.call.events.some((e) => e.kind === 'sound' && e.why === 'no-cut' && e.voiced >= 500), 'the log says they spoke and were not heard');
+  assert.equal(r.call.reply, null, 'once it is done');
+  assert.ok(!r.call.history.some((m) => String(m.content).includes(CUT_MARK)));
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 20);
+  assert.equal(r.turns.length, 2, 'and after it, they are heard again');
+});
+
+await check('"not-opening": the opening cannot be cut, an answer after it can', async () => {
+  const r = rig({ opening: 'שלום, כאן מאיה מהמרפאה, במה אפשר לעזור היום?', reply: 'אחת שתיים שלוש ארבע חמש שש שבע שמונה', settings: { interrupt: 'not-opening' } });
+  r.call.start();
+  await tick(); await tick();
+  assert.ok(mediaBytes(r.out) > 0);
+  await r.feed(LOUD, 20);                                      // over the opening (it plays for half a second)
+  assert.ok(!r.out.some((m) => m.event === 'clear'), 'the opening was not stopped');
+  assert.equal(r.turns.length, 0);
+  r.markBack();
+  await r.feed(QUIET, 40);
+  assert.deepEqual(r.call.history, [{ role: 'assistant', content: 'שלום, כאן מאיה מהמרפאה, במה אפשר לעזור היום?' }]);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  assert.equal(r.turns.length, 1);
+  await r.feed(LOUD, 14);                                      // over BARGE, during the answer
+  assert.ok(r.out.some((m) => m.event === 'clear'), 'the answer was cut');
+  assert.ok(r.call.history.at(-1).content.endsWith(CUT_MARK));
+});
+
+await check('the caller speaks first: with no opening, nothing is said until they do', async () => {
+  const r = rig({ opening: '' });
+  r.call.start();
+  await tick(); await tick();
+  assert.equal(mediaBytes(r.out), 0);
+  assert.equal(r.call.state, 'listening');
+  const { callSetup } = await import('../api/_phoneNumbers.js');
+  const voiceWas = AGENT.data.voice;
+  try {
+    AGENT.data.voice = { gender: 'female', skipOpening: true };
+    assert.equal((await callSetup(NUMBER)).opening, '', 'skipOpening: the number answers with no opening');
+    AGENT.data.voice = { gender: 'female' };
+    assert.equal((await callSetup(NUMBER)).opening, AGENT.data.openingMessage);
+  } finally { AGENT.data.voice = voiceWas; }
+});
+
+/* ── passing the call on ── */
+const SALES = { id: 'sales', name: 'מכירות', number: '031234567', ext: '12', description: '' };
+
+await check('transfer_call: once "transferring you" has been heard, the call goes there, and the line is not dropped from here', async () => {
+  const asked = [];
+  const r = rig({ reply: 'מעבירה אותך למכירות.', transferTo: SALES, transfer: async (t) => { asked.push(t); } });
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  assert.equal(asked.length, 0, 'not before it has been heard');
+  r.markBack();
+  await r.feed(QUIET, 60);
+  assert.deepEqual(asked, [SALES]);
+  assert.equal(r.call.status, 'ended');
+  assert.equal(r.hungUp(), false, 'Twilio ends the stream itself');
+  assert.equal(r.call.lines.at(-1).note, 'transfer');
+  assert.equal(r.call.lines.at(-1).text, 'מכירות');
+  assert.ok(r.call.events.some((e) => e.kind === 'transfer' && e.to === 'מכירות'));
+  assert.ok(r.saves.length >= 1);
+  assert.equal(r.saves.at(-1)[2].at(-1).content, 'מעבירה אותך למכירות.');
+});
+
+await check('a transfer that cannot even start stays with the agent, which says so', async () => {
+  const r = rig({ reply: 'מעבירה אותך.', transferTo: SALES, transfer: async () => { throw new Error('Twilio answered 400'); } });
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  r.markBack();
+  await r.feed(QUIET, 60);
+  await tick(); await tick();
+  assert.equal(r.call.status, 'live');
+  assert.ok(r.call.lines.some((l) => l.note === 'transfer-failed' && l.why === 'failed'));
+  const said = r.call.lines.filter((l) => l.role === 'assistant').at(-1).text;
+  assert.match(said, /^מצטערת, לא הצלחתי להעביר/);
+  assert.equal(r.hungUp(), false);
+});
+
+await check('back from a transfer that did not go through, the call carries on where it was', async () => {
+  const before = { lines: [{ id: 1, at: 0, role: 'assistant', text: 'שלום' }, { id: 2, at: 900, role: 'user', text: 'מכירות' }, { id: 3, at: 2000, role: 'note', note: 'transfer', text: 'מכירות' }],
+    events: [{ at: 0, kind: 'start' }], recording: { sid: `RE${'1'.repeat(32)}`, at: 40 }, startedAt: 1_000_000 - 30_000 };
+  const r = rig({ history: [{ role: 'assistant', content: 'שלום' }, { role: 'user', content: 'מכירות' }, { role: 'assistant', content: 'מעבירה.' }, { role: 'system', content: 'x' }], restore: before });
+  r.call.resumeAfter('busy', 'מכירות');
+  await tick(); await tick();
+  assert.equal(r.call.startedAt, 1_000_000 - 30_000, 'times go on from the call\'s start');
+  assert.equal(r.call.history.length, 3, 'its words, and only words');
+  assert.equal(r.call.recording.sid, `RE${'1'.repeat(32)}`);
+  const back = r.call.lines.find((l) => l.note === 'transfer-failed');
+  assert.equal(back.id, 4, 'new lines follow the old ones');
+  assert.equal(back.why, 'busy');
+  assert.match(r.call.lines.at(-1).text, /^מצטערת, הקו תפוס/);
+  assert.ok(mediaBytes(r.out) > 0, 'and says so');
+  r.markBack();
+  await r.feed(QUIET, 40);
+  assert.equal(r.call.history.at(-1).role, 'assistant');
+  assert.equal(r.call.history.length, 4);
+});
+
+await check('the TwiML that passes a call on: the number, the extension\'s keys after a second, and where to ask next', () => {
+  const action = tw.transferActionUrl('https://8legs.example', { to: 'מכירות', number: '031234567', ext: '12', n: 1 });
+  const x = tw.transferTwiml({ number: '03-1234567', ext: '12', action });
+  assert.match(x, /<Dial action="https:\/\/8legs\.example\/api\/phone\/transfer\?to=[^"]+&amp;num=031234567&amp;ext=12&amp;n=1" method="POST" timeout="25" answerOnBridge="true">/);
+  assert.match(x, /<Number sendDigits="ww12">\+97231234567<\/Number>/);
+  assert.ok(!/callerId/.test(x), 'the other end sees who is calling');
+  assert.match(tw.transferTwiml({ number: '+97231234567', ext: 'wwww5', action, callerId: '+97243767977' }), /callerId="\+97243767977"><Number sendDigits="wwww5">/);
+  assert.match(tw.transferTwiml({ number: '+97231234567', action }), /<Number>\+97231234567<\/Number>/);
+  assert.match(tw.transferTwiml({ number: '+97231234567', ext: '1"/><Hangup', action }), /sendDigits="ww1"/, 'nothing but keys gets in');
+});
+
+const { default: afterTransfer } = await import('../api/phone/transfer.js');
+const transferReq = (form, query) => {
+  const path = `/api/phone/transfer?${new URLSearchParams(query)}`;
+  return { method: 'POST', url: path, body: form, headers: { host: '8legs.example', 'x-twilio-signature': tw.twilioSignature(TOKEN, `https://8legs.example${path}`, form) } };
+};
+const dialed = (status) => ({ ...callForm, CallSid: `CA${'7'.repeat(32)}`, CallStatus: 'in-progress', DialCallStatus: status });
+const q1 = { to: 'מכירות', num: '031234567', ext: '12', n: '1' };
+
+await check('after a transfer: a call that was answered is over', async () => {
+  const res = fakeRes();
+  await afterTransfer(transferReq(dialed('completed'), q1), res);
+  assert.match(res.body, /<Hangup\/>/);
+});
+
+await check('after a transfer: busy or no answer goes back to the agent, on a stream for this call that says why', async () => {
+  for (const [status, why] of [['busy', 'busy'], ['no-answer', 'no-answer']]) {
+    const res = fakeRes();
+    await afterTransfer(transferReq(dialed(status), q1), res);
+    assert.match(res.body, /<Stream url="wss:\/\/8legs\.example\/api\/phone\/stream">/);
+    assert.match(res.body, new RegExp(`name="resume" value="${why}"`));
+    assert.match(res.body, /name="target" value="מכירות"/);
+    const pass = /name="pass" value="([^"]+)"/.exec(res.body)[1];
+    assert.equal(tw.checkPass(TOKEN, pass, { callSid: `CA${'7'.repeat(32)}`, from: '+972501234567' }), 'num-1');
+  }
+});
+
+await check('after a transfer that could not go out: once more from our own number, then back to the agent', async () => {
+  const res = fakeRes();
+  await afterTransfer(transferReq(dialed('failed'), q1), res);
+  assert.match(res.body, /<Dial [^>]*callerId="\+97243767977"><Number sendDigits="ww12">\+97231234567<\/Number>/);
+  assert.match(res.body, /n=2/);
+  const res2 = fakeRes();
+  await afterTransfer(transferReq(dialed('failed'), { ...q1, n: '2' }), res2);
+  assert.match(res2.body, /name="resume" value="failed"/);
+});
+
+await check('after a transfer: a request not signed by Twilio, or with its destination changed, is refused', async () => {
+  const req = transferReq(dialed('busy'), q1);
+  const res = fakeRes();
+  await afterTransfer({ ...req, url: req.url.replace('num=031234567', 'num=0599999999') }, res);
+  assert.equal(res.statusCode, 403);
+  const res2 = fakeRes();
+  await afterTransfer({ ...req, headers: { host: '8legs.example', 'x-twilio-signature': 'nope' } }, res2);
+  assert.equal(res2.statusCode, 403);
 });
 
 console.log(`${passed} phone checks passed${process.exitCode ? ', some failed' : ''}`);

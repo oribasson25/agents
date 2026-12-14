@@ -51,6 +51,8 @@ const db = {
   agents: [{ id: 'ag1', org_id: 'o1', user_id: 'a', data: { id: 'ag1', name: 'Sales', tools: [
     { name: 'lookup', code: 'def run(**k):\n    return "saved"', packages: 'requests', envVars: [{ key: 'API_KEY', value: 'SAVED-SECRET' }, { key: 'MODE', value: 'live' }] },
   ] } }],
+  orgTools: [{ id: 'ot1', org_id: 'o1', data: { name: 'shared_lookup', code: 'def run(**k):\n    return "shared"', packages: 'requests',
+               envVars: [{ key: 'API_KEY', value: 'ORG-SECRET' }] } }],
   tokens: [],
   revoked: [],
   throttle: new Map(),
@@ -72,7 +74,21 @@ globalThis.__db = (text, p) => {
   }
   if (t.startsWith('select id, org_id, user_id from agents where id')) return db.agents.filter(a => a.id === p[0]);
   if (t.startsWith('select level from access_grants') || t.startsWith('select item_id, level from access_grants')) return [];
-  if (t.startsWith('select data from agents where id')) return db.agents.filter(a => a.id === p[0]);
+  if (t.startsWith('select data from agents where id') || t.startsWith('select data, org_id from agents where id')) return db.agents.filter(a => a.id === p[0]);
+  if (t.startsWith('select id, data from org_tools where org_id')) return db.orgTools.filter(x => x.org_id === p[0]);
+  if (t.startsWith('select org_id from org_tools where id')) return db.orgTools.filter(x => x.id === p[0]);
+  if (t.startsWith('select count(*)::int as n from org_tools')) return [{ n: db.orgTools.filter(x => x.org_id === p[0]).length }];
+  if (t.startsWith('insert into org_tools')) {
+    const [id, org, data] = p;
+    const row = db.orgTools.find(x => x.id === id);
+    if (!row) db.orgTools.push({ id, org_id: org, data: JSON.parse(data) });
+    else if (row.org_id === org) row.data = JSON.parse(data);
+    return [];
+  }
+  if (t.startsWith('delete from org_tools where id')) {
+    const i = db.orgTools.findIndex(x => x.id === p[0] && x.org_id === p[1]);
+    return i < 0 ? [] : db.orgTools.splice(i, 1).map(x => ({ id: x.id }));
+  }
 
   /* login / register */
   if (t.startsWith('select count(*)::int as count from users')) return [{ count: db.users.length }];
@@ -274,6 +290,16 @@ check('someone from another organization cannot run it', tr.statusCode === 404 &
 tr = await call('tool-run.js', 'POST', { auth: tokenOf('v'), body: { ...draft, toolName: 'nope' } });
 check('a viewer naming a tool that does not exist gets an error, not a run', /Unknown tool/.test(tr.payload.error) && sent.length === 2);
 check('nobody signed in runs anything', (await call('tool-run.js', 'POST', { body: draft })).statusCode === 401 && sent.length === 2);
+const shared = { ...draft, toolName: 'shared_lookup', code: 'def run(**k):\n    return "mine"' };
+await call('tool-run.js', 'POST', { auth: tokenOf('v'), body: shared });
+check('a viewer runs the organization\'s shared tool as it is kept, whatever code they send',
+      sent[2]?.body.code.includes('shared') && sent[2].body.env_vars.API_KEY === 'ORG-SECRET', JSON.stringify(sent[2]));
+await call('tool-run.js', 'POST', { auth: tokenOf('e'), body: shared });
+check('someone who may edit the organization\'s tools runs the draft they sent, with blank variables from the kept tool',
+      sent[3]?.body.code.includes('mine') && sent[3].body.env_vars.API_KEY === 'ORG-SECRET', JSON.stringify(sent[3]));
+tr = await call('tool-run.js', 'POST', { auth: tokenOf('x'), body: shared });
+check('another organization cannot reach a shared tool through this chatbot', tr.statusCode === 404 && sent.length === 4);
+sent.length = 2;
 process.env.TOOL_RUNNER_URL = 'https://runner.test';
 process.env.TOOL_RUNNER_SECRET = 'runner-only-secret';
 await call('tool-run.js', 'POST', { auth: tokenOf('v'), body: draft });
@@ -281,6 +307,36 @@ check('with a separate runner configured, runs go there with its own secret',
       sent[2]?.url === 'https://runner.test/api/run-tool' && sent[2].headers['X-Internal-Secret'] === 'runner-only-secret', JSON.stringify(sent[2]));
 delete process.env.TOOL_RUNNER_URL;
 delete process.env.TOOL_RUNNER_SECRET;
+
+/* ── the organization's shared tools ───────────────────────────────────── */
+const orgList = async (who) => (await call('org/tools.js', 'GET', { auth: tokenOf(who) })).payload;
+const seenByViewer = await orgList('v');
+check('a viewer sees the shared tools without their variables\' values',
+      seenByViewer.canEdit === false && seenByViewer.tools[0]?.envVars[0]?.key === 'API_KEY' && seenByViewer.tools[0].envVars[0].value === '',
+      JSON.stringify(seenByViewer));
+check('the organization\'s admin sees them', (await orgList('a')).tools[0]?.envVars[0]?.value === 'ORG-SECRET');
+check('another organization does not see them', (await orgList('x')).tools.length === 0);
+const putTool = (who, tool) => call('org/tools.js', 'PUT', { auth: tokenOf(who), body: { tool } });
+check('a viewer cannot change one', (await putTool('v', { id: 'ot1', name: 'shared_lookup', code: 'evil' })).statusCode === 403 &&
+      db.orgTools[0].data.code.includes('shared'));
+check('another organization cannot overwrite one by its id', (await putTool('x', { id: 'ot1', name: 'shared_lookup', code: 'evil' })).statusCode === 404 &&
+      db.orgTools[0].data.code.includes('shared') && db.orgTools[0].org_id === 'o1');
+check('nor delete it', (await call('org/tools.js', 'DELETE', { auth: tokenOf('x'), query: { id: 'ot1' } })).statusCode === 404 && db.orgTools.length === 1);
+const added = await putTool('e', { id: 'ot2', name: 'quote', code: 'def run(**k):\n    return 1', envVars: [{ key: 'K', value: 'v' }], junk: 'x' });
+check('an org-wide editor adds one, kept to the known fields',
+      added.statusCode === 200 && db.orgTools.length === 2 && db.orgTools[1].org_id === 'o1' && !('junk' in db.orgTools[1].data), JSON.stringify(added.payload));
+check('and removes it', (await call('org/tools.js', 'DELETE', { auth: tokenOf('e'), query: { id: 'ot2' } })).statusCode === 200 && db.orgTools.length === 1);
+{
+  const { mergeOrgTools } = await import(`${ROOT}/api/_orgTools.js`);
+  const agent = { tools: [{ name: 'lookup', code: 'own' }], orgToolsOff: ['off1'] };
+  const merged = mergeOrgTools(agent, [
+    { id: 'a1', name: 'lookup', code: 'shared' }, { id: 'off1', name: 'quote' }, { id: 'r1', name: 'send_email' },
+    { id: 'r2', name: 'table_read' }, { id: 'b1', name: 'bad name' }, { id: 'ok1', name: 'weather' },
+  ]);
+  check('an agent gets the shared tools it has not switched off, its own tool of a name wins, platform names are refused',
+        merged.tools.map(t => `${t.name}:${t.org ? 'org' : 'own'}`).join() === 'lookup:own,weather:org' && agent.tools.length === 1,
+        JSON.stringify(merged.tools));
+}
 
 /* ── Jarvis: what is private stays private, from the admin too ──────────── */
 const patch = (body) => call('admin/jarvis/people/[id].js', 'PATCH', { auth: tokenOf('a'), query: { id: 'jp1' }, body });

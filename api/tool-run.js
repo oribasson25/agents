@@ -1,8 +1,9 @@
 import { sql } from './_db.js';
 import { requireSession } from './_auth.js';
-import { accessTo, allows } from './_access.js';
+import { accessTo, allows, member, canCreate } from './_access.js';
 import { runToolCode } from './_toolRunner.js';
 import { appBaseUrl } from './_agentRunner.js';
+import { orgToolByName } from './_orgTools.js';
 
 /**
  * A person running one of a chatbot's tools from the platform: the tool panel
@@ -19,6 +20,12 @@ import { appBaseUrl } from './_agentRunner.js';
  *     secret never has to travel to the browser and back to be used;
  *   - someone who may only VIEW it runs the saved tool by name, exactly as a
  *     visitor's conversation would. Whatever code they sent is ignored.
+ *
+ * A name the chatbot has no tool of is looked for among its organization's
+ * own tools (api/_orgTools.js). One of those runs as it is kept, with its
+ * variables, unless the person may edit the organization's tools: then, as
+ * above, what they sent runs, with the kept values for variables sent empty.
+ * Nobody else's code ever runs beside those values.
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
@@ -33,13 +40,20 @@ export default async function handler(req, res) {
   const { level } = await accessTo(user, 'agent', agentId);
   if (!allows(level, 'view')) return res.status(404).json({ error: 'Not found' });
 
-  const [row] = await sql`select data from agents where id = ${agentId}`;
-  const saved = ((row && row.data && row.data.tools) || []).find(t => t && t.name === toolName) || null;
+  const [row] = await sql`select data, org_id from agents where id = ${agentId}`;
+  const own = ((row && row.data && row.data.tools) || []).find(t => t && t.name === toolName) || null;
+  const shared = !own && toolName && row ? await orgToolByName(row.org_id, toolName) : null;
+  const saved = own || shared;
   const savedEnv = Object.fromEntries(((saved && saved.envVars) || []).filter(e => e && e.key).map(e => [e.key, e.value ?? '']));
   const inputs = body.inputs && typeof body.inputs === 'object' && !Array.isArray(body.inputs) ? body.inputs : {};
+  let mayChange = allows(level, 'edit');
+  if (shared) {
+    const me = await member(user);
+    mayChange = !!me && (me.isPlatformAdmin || (me.orgId === row.org_id && canCreate(me)));
+  }
 
   let code, packages, envVars;
-  if (allows(level, 'edit') && typeof body.code === 'string') {
+  if (mayChange && typeof body.code === 'string') {
     code = body.code;
     packages = listOf(body.packages);
     const sent = body.env_vars && typeof body.env_vars === 'object' ? body.env_vars : {};

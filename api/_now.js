@@ -14,6 +14,22 @@
 
 export const PLATFORM_TZ = 'Asia/Jerusalem';
 
+/** Whether `tz` is a time zone this runtime knows (an IANA name such as `Europe/London`). */
+export function validZone(tz) {
+  if (typeof tz !== 'string' || !tz || tz.length > 64) return false;
+  try { new Intl.DateTimeFormat('en-GB', { timeZone: tz }); return true; } catch { return false; }
+}
+
+/**
+ * The zone an AI Agent lives in: the one set on it (agent.timezone), or the
+ * platform's. A business in London books in London time wherever the
+ * platform runs.
+ */
+export function zoneOf(agent) {
+  const tz = agent && agent.timezone;
+  return validZone(tz) ? tz : PLATFORM_TZ;
+}
+
 /** `2026-09-20`, in the platform's zone rather than the machine's. */
 function isoDay(date, tz) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);

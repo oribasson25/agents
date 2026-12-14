@@ -134,6 +134,9 @@
     "api/phone/twilio.js": {
       "maxDuration": 30
     },
+    "api/phone/transfer.js": {
+      "maxDuration": 30
+    },
     "api/admin/reseal.js": {
       "maxDuration": 300
     }

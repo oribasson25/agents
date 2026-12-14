@@ -424,8 +424,9 @@ export function nextClause(buffer, { first = false, final = false, firstMin = 12
 /* ─────────────────── what the chatbot is told on a call ─────────────────── */
 
 /** Added to the chatbot's prompt for a voice call. */
-export function callInstructions(language, { hangUp = false } = {}) {
+export function callInstructions(language, { hangUp = false, transfer = false } = {}) {
   const he = language === 'he';
+  const quiet = ['end_call', transfer ? 'transfer_call' : ''].filter(Boolean).join(' and ');
   return [
     '## Voice call',
     'You are speaking with the person on a live voice call: everything you write is read out loud by a voice, the moment you write it.',
@@ -433,13 +434,92 @@ export function callInstructions(language, { hangUp = false } = {}) {
     '- Write only words to be spoken: no Markdown, lists, headings, emoji, links or code.',
     '- Write numbers, dates, times and amounts the way they are said out loud.',
     '- Ask one question at a time, then stop and let the person answer.',
-    hangUp
-      ? '- Before using a tool other than end_call, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.'
+    hangUp || transfer
+      ? `- Before using a tool other than ${quiet}, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.`
       : '- Before using a tool, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.',
     '- If a message of yours ends with "[the person interrupted here]", they cut in: do not repeat what was cut off unless they ask.',
     hangUp ? '- When the conversation is over, say a short goodbye and call end_call to hang up. Do not hang up while the person still needs something. Never say that you are hanging up or ending the call: the goodbye is the last thing they hear.' : '',
+    transfer ? '- When the person should speak with someone else, or asks for a person or a department, pick the destination by the descriptions on transfer_call, tell them in a few words that you are transferring them, and call transfer_call. Never say a phone number or an extension out loud.' : '',
     he ? '- Speak Hebrew unless the person speaks another language.' : '',
   ].filter(Boolean).join('\n');
+}
+
+/* ─────────────────── passing the call on ─────────────────── */
+
+const TRANSFER_MAX = 20;
+/* A number as dialled: an international one (+972…), or a local one in digits. */
+const DIALLABLE = /^\+?[0-9]{3,16}$/;
+/* Keys pressed once the other end answers: digits, * and #, and w for half a second's wait. */
+const KEYS = /^[0-9*#w]{1,24}$/;
+
+/**
+ * Where a call can be passed on to, as set on the agent
+ * (agent.voice.transfer): `{ on, targets: [{ id, name, number, ext, description }] }`.
+ * `number` is what is dialled, `ext` the keys pressed once it answers (an
+ * extension behind a switchboard), `description` when to send a caller there
+ * (the model chooses by it). Anything that cannot be dialled is left out.
+ */
+export function cleanTransfer(t) {
+  const src = t && typeof t === 'object' ? t : {};
+  const seen = new Set();
+  const targets = [];
+  for (const x of Array.isArray(src.targets) ? src.targets : []) {
+    if (!x || typeof x !== 'object' || targets.length >= TRANSFER_MAX) continue;
+    const name = String(x.name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const number = String(x.number || '').replace(/[\s().-]+/g, '');
+    const ext = String(x.ext || '').replace(/\s+/g, '').toLowerCase();
+    if (!name || seen.has(name.toLowerCase()) || !DIALLABLE.test(number) || (ext && !KEYS.test(ext))) continue;
+    seen.add(name.toLowerCase());
+    targets.push({
+      id: typeof x.id === 'string' && /^[\w-]{1,40}$/.test(x.id) ? x.id : `t${targets.length + 1}`,
+      name, number, ext,
+      description: String(x.description || '').replace(/\s+/g, ' ').trim().slice(0, 400),
+    });
+  }
+  return { on: src.on === true, targets };
+}
+
+/** The transfer_call tool for a call, or null when the agent cannot pass calls on. */
+export function transferTool(transfer) {
+  const t = cleanTransfer(transfer);
+  if (!t.on || !t.targets.length) return null;
+  const list = t.targets.map((x) => `- "${x.name}"${x.description ? `: ${x.description}` : ''}`).join('\n');
+  return {
+    name: 'transfer_call',
+    description: [
+      'Transfer this phone call to a person or a department. In the same reply, first tell the caller in a few words that you are transferring them, then call this; the line is passed on once they have heard you.',
+      'Choose the destination by these descriptions:',
+      list,
+    ].join('\n'),
+    parameters: {
+      type: 'object',
+      properties: { to: { type: 'string', enum: t.targets.map((x) => x.name), description: 'The destination\'s name, exactly as listed.' } },
+      required: ['to'],
+    },
+  };
+}
+
+/** The destination a transfer_call asked for, by its name (or id), or null. */
+export function transferTarget(transfer, to) {
+  const t = cleanTransfer(transfer);
+  const want = String(to || '').trim().toLowerCase();
+  return t.targets.find((x) => x.name.toLowerCase() === want || x.id === to) || null;
+}
+
+/**
+ * What is said when a transfer did not go through and the call is back with
+ * the agent: in the call's language, or (when either will do) the one the
+ * caller last spoke, `sample`.
+ */
+export function transferFailedLine({ language, gender, why = '', sample = '' }) {
+  const he = language === 'he' || (language !== 'en' && (isHebrew(sample) || !String(sample || '').trim()));
+  const busy = why === 'busy';
+  if (!he) {
+    return busy ? 'Sorry, the line is busy right now. Is there anything else I can help with?' : 'Sorry, I could not get through just now. Is there anything else I can help with?';
+  }
+  const f = gender !== 'male';
+  if (busy) return f ? 'מצטערת, הקו תפוס כרגע. אפשר לעזור במשהו אחר?' : 'מצטער, הקו תפוס כרגע. אפשר לעזור במשהו אחר?';
+  return f ? 'מצטערת, לא הצלחתי להעביר את השיחה כרגע. אפשר לעזור במשהו אחר?' : 'מצטער, לא הצלחתי להעביר את השיחה כרגע. אפשר לעזור במשהו אחר?';
 }
 
 /* ─────────────────── while a tool runs ─────────────────── */

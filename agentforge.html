@@ -1038,6 +1038,7 @@
     play: <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5l12 7.5-12 7.5z"/></svg>,
     mic: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21.5"/></svg>,
     micOff: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 9.5V5.5a3 3 0 0 0-5.8-1.1"/><path d="M9 9v2.5a3 3 0 0 0 5.1 2.1"/><path d="M18.5 11a6.5 6.5 0 0 1-1.2 3.8M5.5 11a6.5 6.5 0 0 0 10.4 5.2"/><line x1="12" y1="17.5" x2="12" y2="21.5"/><line x1="3" y1="3" x2="21" y2="21"/></svg>,
+    phoneForward: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 2 22 6 18 10"/><line x1="14" y1="6" x2="22" y2="6"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>,
     phoneOff: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 14.5c4.7-4 12.3-4 17 0l-1.8 2.6a1 1 0 0 1-1.3.3l-2.6-1.4a1 1 0 0 1-.5-.9v-1.8a11 11 0 0 0-4.6 0v1.8a1 1 0 0 1-.5.9l-2.6 1.4a1 1 0 0 1-1.3-.3z"/></svg>,
     stopSq: <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>,
     tidy: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="18" y2="18"/></svg>,
@@ -3113,6 +3114,16 @@ function markSvgString(color, size = 30) {
           <ItemModelField value={agent.model || ''} onChange={v => update(['model'], v)} what={L('this AI Agent', 'ה-AI Agent הזה')} />
         </div>
 
+        {/* The time zone it lives in: what "today", "tomorrow" and "now" mean to it */}
+        <div data-agent-timezone style={sec(false)}>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Time zone', 'אזור זמן')}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.6 }}>
+            {L('The date and time the agent is told on every turn, on every channel, are in this zone.',
+               'התאריך והשעה שהסוכן מקבל בכל תור, בכל ערוץ, הם לפי האזור הזה.')}
+          </div>
+          <TimezoneField value={agent.timezone || ''} onChange={v => update(['timezone'], v)} />
+        </div>
+
         {/* DLP */}
         {(() => {
           const dlp = agent.dlp || {};
@@ -4092,25 +4103,212 @@ function markSvgString(color, size = 30) {
     );
   }
 
+  /*
+   * The organization's shared tools ("global tools"): Python tools every AI
+   * Agent of the organization has, unless one switches a tool off
+   * (agent.orgToolsOff). Kept on the server (api/org/tools.js), read here once
+   * and shared by every Tools tab and test chat on the page. A change shows at
+   * once and is saved a moment after the typing stops.
+   */
+  const orgToolsStore = { list: null, canEdit: false, error: '', loading: null, subs: new Set(), timers: new Map() };
+  function orgToolsChanged() { orgToolsStore.subs.forEach((f) => f()); }
+  function loadOrgTools() {
+    if (orgToolsStore.list) return Promise.resolve(orgToolsStore.list);
+    if (orgToolsStore.loading) return orgToolsStore.loading;
+    orgToolsStore.loading = apiJson('/api/org/tools')
+      .then((d) => {
+        orgToolsStore.list = Array.isArray(d && d.tools) ? d.tools : [];
+        orgToolsStore.canEdit = !!(d && d.canEdit);
+        orgToolsStore.error = '';
+        return orgToolsStore.list;
+      })
+      .catch((e) => { orgToolsStore.error = e.message; return []; })
+      .finally(() => { orgToolsStore.loading = null; orgToolsChanged(); });
+    return orgToolsStore.loading;
+  }
+  function useOrgTools() {
+    const [, redraw] = useState(0);
+    useEffect(() => {
+      const f = () => redraw((n) => n + 1);
+      orgToolsStore.subs.add(f);
+      loadOrgTools();
+      return () => { orgToolsStore.subs.delete(f); };
+    }, []);
+    return orgToolsStore;
+  }
+  function saveOrgTool(id) {
+    const tool = (orgToolsStore.list || []).find((t) => t.id === id);
+    if (!tool) return Promise.resolve();
+    return apiJson('/api/org/tools', { method: 'PUT', body: JSON.stringify({ tool }) })
+      .then(() => { if (orgToolsStore.error) { orgToolsStore.error = ''; orgToolsChanged(); } })
+      .catch((e) => { orgToolsStore.error = e.message; orgToolsChanged(); });
+  }
+  function patchOrgTool(id, fields) {
+    orgToolsStore.list = (orgToolsStore.list || []).map((t) => (t.id === id ? { ...t, ...fields } : t));
+    orgToolsChanged();
+    clearTimeout(orgToolsStore.timers.get(id));
+    orgToolsStore.timers.set(id, setTimeout(() => { orgToolsStore.timers.delete(id); saveOrgTool(id); }, 700));
+  }
+  async function addOrgTool(taken) {
+    const tool = { id: uid(), name: uniqueName(taken, 'shared_tool'), description: '', parameters: [], packages: '', envVars: [], code: DEFAULT_TOOL_CODE };
+    await apiJson('/api/org/tools', { method: 'PUT', body: JSON.stringify({ tool }) });
+    orgToolsStore.list = [...(orgToolsStore.list || []), tool];
+    orgToolsChanged();
+    return tool;
+  }
+  async function removeOrgTool(id) {
+    clearTimeout(orgToolsStore.timers.get(id));
+    orgToolsStore.timers.delete(id);
+    await apiJson(`/api/org/tools?id=${seg(id)}`, { method: 'DELETE' });
+    orgToolsStore.list = (orgToolsStore.list || []).filter((t) => t.id !== id);
+    orgToolsChanged();
+  }
+  /* Mirrors api/_orgTools.js mergeOrgTools, so the test chat has the tools a channel has. */
+  const ORG_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+  const ORG_TOOL_RESERVED = ['switch_skill', 'send_email', 'end_call', 'transfer_call', 'end_conversation'];
+  function withOrgTools(agent, list) {
+    if (!agent || !Array.isArray(list) || !list.length) return agent;
+    const own = agent.tools || [];
+    const taken = new Set(own.map((t) => t && t.name).filter(Boolean));
+    const off = new Set(agent.orgToolsOff || []);
+    const added = [];
+    for (const t of list) {
+      if (!t || off.has(t.id) || !ORG_TOOL_NAME.test(t.name || '') || ORG_TOOL_RESERVED.includes(t.name) || /^(table|automation)_/.test(t.name) || taken.has(t.name)) continue;
+      taken.add(t.name);
+      added.push({ ...t, org: true });
+    }
+    return added.length ? { ...agent, tools: [...own, ...added] } : agent;
+  }
+
+  /*
+   * Where a call can be passed on to (transfer_call), kept on the agent as
+   * agent.voice.transfer = { on, targets: [{ id, name, number, ext, description }] }.
+   */
+  function TransferTargetsEditor({ targets, onChange }) {
+    const list = Array.isArray(targets) ? targets : [];
+    const set = (id, patch) => onChange(list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+    const label = { fontSize: 11.5, fontWeight: 600, color: 'var(--text-2)', marginBottom: 4, display: 'block' };
+    const bad = (t) => {
+      const n = String(t.number || '').replace(/[\s().-]+/g, '');
+      if (!String(t.name || '').trim()) return L('Give it a name.', 'צריך לתת לה שם.');
+      if (!/^\+?[0-9]{3,16}$/.test(n)) return L('The number has to be digits, like 03-1234567 or +97231234567.', 'המספר צריך להיות ספרות, למשל 03-1234567 או ‎+97231234567.');
+      if (t.ext && !/^[0-9*#w]{1,24}$/i.test(String(t.ext).replace(/\s+/g, ''))) return L('An extension is digits (and * or #).', 'שלוחה היא ספרות (ואפשר * או #).');
+      return '';
+    };
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-transfer-targets>
+        {list.map((t, i) => (
+          <div key={t.id} style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: 12, background: 'var(--bg-panel)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 150px', minWidth: 0 }}>
+                <label style={label}>{L('Name', 'שם')}</label>
+                <input value={t.name || ''} onChange={(e) => set(t.id, { name: e.target.value })} dir="auto" maxLength={60}
+                  placeholder={L('e.g. Sales', 'למשל מכירות')} />
+              </div>
+              <div style={{ flex: '1 1 150px', minWidth: 0 }}>
+                <label style={label}>{L('Phone number', 'מספר טלפון')}</label>
+                <input value={t.number || ''} onChange={(e) => set(t.id, { number: e.target.value })} dir="ltr" inputMode="tel"
+                  placeholder="03-1234567" style={{ fontFamily: MONO, fontSize: 13 }} />
+              </div>
+              <div style={{ flex: '0 1 110px', minWidth: 80 }}>
+                <label style={label}>{L('Extension', 'שלוחה')}</label>
+                <input value={t.ext || ''} onChange={(e) => set(t.id, { ext: e.target.value })} dir="ltr" inputMode="tel"
+                  placeholder={L('optional', 'לא חובה')} style={{ fontFamily: MONO, fontSize: 13 }} />
+              </div>
+              <IconBtn danger title={L('Remove', 'הסרה')} onClick={() => onChange(list.filter((x) => x.id !== t.id))}>{Icons.trash}</IconBtn>
+            </div>
+            <div>
+              <label style={label}>{L('When to transfer here', 'מתי להעביר לכאן')}</label>
+              <textarea rows={2} dir="auto" value={t.description || ''} maxLength={400}
+                onChange={(e) => set(t.id, { description: e.target.value })}
+                placeholder={L('e.g. The caller wants to buy, asks for a price, or asks for a salesperson.', 'למשל: המתקשר רוצה לקנות, שואל על מחיר או מבקש איש מכירות.')}
+                style={{ width: '100%', resize: 'vertical', fontSize: 13 }} />
+            </div>
+            {bad(t) && <div style={{ fontSize: 11.5, color: 'var(--danger)' }}>{bad(t)}</div>}
+          </div>
+        ))}
+        <button type="button" onClick={() => onChange([...list, { id: uid().slice(0, 8), name: '', number: '', ext: '', description: '' }])}
+          style={{ alignSelf: 'flex-start', padding: '7px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 650, cursor: 'pointer', background: 'transparent', border: '1px dashed var(--border)', color: 'var(--text-2)' }}>
+          {L('＋ Add a destination', '＋ הוספת יעד')}
+        </button>
+      </div>
+    );
+  }
+
+  /* The built-in tools a call has: end_call and transfer_call, switched on and set up per agent (agent.voice). */
+  function CallToolPanel({ agent, onUpdate, which }) {
+    const voice = agent.voice || {};
+    const setVoice = (patch) => onUpdate({ ...agent, voice: { ...voice, ...patch } });
+    const transfer = voice.transfer && typeof voice.transfer === 'object' ? voice.transfer : { on: false, targets: [] };
+    const on = which === 'end_call' ? voice.hangUp !== false : !!transfer.on;
+    const toggle = (v) => (which === 'end_call' ? setVoice({ hangUp: v }) : setVoice({ transfer: { ...transfer, on: v } }));
+    const hint = { fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 };
+    const head = { padding: '10px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg-panel)', fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--text-muted)', textTransform: 'uppercase', flexShrink: 0 };
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 620, gap: 12 }}>
+        <WorkspaceHeader badge={which === 'end_call' ? iconAt(Icons.phoneOff, 16) : iconAt(Icons.phoneForward, 16)} mono name={which}
+          subtitle={which === 'end_call'
+            ? L('Built-in tool · voice and phone calls · hangs up once the goodbye is heard', 'טול מובנה · שיחות קוליות וטלפון · מנתק אחרי שהפרידה נשמעת')
+            : L('Built-in tool · phone calls · passes the call to another number or extension', 'טול מובנה · שיחות טלפון · מעביר את השיחה למספר או לשלוחה אחרים')} />
+        <div style={{ ...WORKSPACE_PANEL, flex: 1, minWidth: 0, maxWidth: 760, overflowY: 'auto' }}>
+          <div style={head}>Configuration</div>
+          <div style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottom: '1px solid var(--border)' }}>
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{L('Available to the AI Agent', 'זמין ל-AI Agent')}</div>
+              <div style={{ ...hint, fontSize: 11, marginTop: 2 }}>{which === 'end_call'
+                ? L('On voice calls in the editor and on phone calls', 'בשיחות קוליות בעורך ובשיחות טלפון')
+                : L('On phone calls; a voice call in the editor shows where it would go and ends', 'בשיחות טלפון; בשיחה קולית בעורך רואים לאן היא הייתה עוברת, והשיחה מסתיימת')}</div>
+            </div>
+            <JvToggle on={on} onChange={toggle} label={which} />
+          </div>
+          {which === 'end_call' ? (
+            <div style={{ padding: '12px 16px', ...hint }}>
+              {L('When the conversation is over, the agent says a short goodbye and calls end_call; the line drops once the goodbye has been heard. Off: only the caller hangs up.',
+                 'כשהשיחה נגמרת, הסוכן נפרד במשפט קצר וקורא ל-end_call, והשיחה מתנתקת אחרי שהפרידה נשמעת. כבוי: רק המתקשר מנתק.')}
+            </div>
+          ) : (
+            <>
+              <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{L('Destinations', 'יעדים')}</div>
+                <div style={{ ...hint, marginBottom: 12 }}>{L('The agent picks one by its description. It says it is transferring them, and then the line goes there.',
+                  'הסוכן בוחר יעד לפי התיאור שלו. הוא אומר שהוא מעביר, ואז השיחה עוברת לשם.')}</div>
+                <TransferTargetsEditor targets={transfer.targets} onChange={(targets) => setVoice({ transfer: { ...transfer, targets } })} />
+              </div>
+              <div style={{ padding: '12px 16px', ...hint }}>
+                {L('The caller hears it ring, and the other end sees the caller\'s number. With an extension, the keys are pressed a second after it answers. If nobody answers within 25 seconds, or the line is busy, the call comes back to the agent, which says so and carries on.',
+                   'המתקשר שומע צלצול, והצד השני רואה את המספר של המתקשר. עם שלוחה, המקשים נלחצים שנייה אחרי שעונים. אם אין מענה תוך 25 שניות או שהקו תפוס, השיחה חוזרת לסוכן, שאומר את זה וממשיך.')}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   function ToolsTab({ agent, onUpdate, onRailList }) {
     const tools = agent.tools || [];
-    // { kind: 'builtin' } | { kind: 'tool', id } | { kind: 'new' }
-    const [target, setTarget] = useState(() => (tools.length ? { kind: 'tool', id: tools[0].id } : { kind: 'builtin' }));
+    const org = useOrgTools();
+    const orgList = org.list || [];
+    const orgOff = new Set(agent.orgToolsOff || []);
+    // { kind: 'builtin', id: 'send_email' | 'end_call' | 'transfer_call' } | { kind: 'tool', id } | { kind: 'org', id }
+    const first = () => (tools.length ? { kind: 'tool', id: tools[0].id } : { kind: 'builtin', id: 'send_email' });
+    const [target, setTarget] = useState(first);
     const [panelTab, setPanelTab] = useState('config');   // config | secrets | assistant
     const [lastRun, setLastRun] = useState(null);         // shared with the assistant
 
     const isBuiltIn = target.kind === 'builtin';
-    const selected = isBuiltIn ? null : tools.find(t => t.id === target.id) || null;
+    const builtinId = isBuiltIn ? (target.id || 'send_email') : null;
+    const selected = target.kind === 'tool' ? tools.find(t => t.id === target.id) || null : null;
+    /* One of the organization's shared tools, open in the same editor. */
+    const selectedOrg = target.kind === 'org' ? orgList.find(t => t.id === target.id) || null : null;
 
     // A run result belongs to the tool it ran on.
     useEffect(() => { setLastRun(null); }, [target.kind, target.id]);
 
     // The open tool can disappear (deleted here or elsewhere) — pick another.
     useEffect(() => {
-      if (target.kind === 'tool' && !selected) {
-        setTarget(tools.length ? { kind: 'tool', id: tools[0].id } : { kind: 'builtin' });
-      }
-    }, [target.kind, !!selected, tools.length]);
+      if ((target.kind === 'tool' && !selected) || (target.kind === 'org' && org.list && !selectedOrg)) setTarget(first());
+    }, [target.kind, !!selected, !!selectedOrg, tools.length, !!org.list]);
 
     /* The tools are listed in the editor's rail, under Tools, so the code gets
        the width. Handlers go through a ref — a click must never write an
@@ -4119,20 +4317,29 @@ function markSvgString(color, size = 30) {
     railRef.current = {
       select: t => setTarget(t),
       add: addTool,
+      addShared: addShared,
     };
-    const railSig = tools.map(t => `${t.id}:${t.name}`).join('|');
-    const activeKey = isBuiltIn ? 'builtin' : target.id;
+    const voice = agent.voice || {};
+    const hangUpOn = voice.hangUp !== false;
+    const transferOn = !!(voice.transfer && voice.transfer.on);
+    const onOff = (on) => (on ? 'on' : 'off');
+    const railSig = [
+      tools.map(t => `${t.id}:${t.name}`).join('|'),
+      orgList.map(t => `${t.id}:${t.name}:${orgOff.has(t.id)}`).join('|'),
+      agent.emailEnabled, hangUpOn, transferOn, org.canEdit, !!org.list,
+    ].join('/');
+    const activeKey = isBuiltIn ? `builtin:${builtinId}` : target.kind === 'org' ? `org:${target.id}` : target.id;
     useEffect(() => {
       if (!onRailList) return;
+      const builtin = (id, on) => ({
+        key: `builtin:${id}`, label: id, mono: true, active: activeKey === `builtin:${id}`, note: onOff(on),
+        onClick: () => railRef.current.select({ kind: 'builtin', id }),
+      });
       onRailList({
         sections: [
           {
             label: 'Built-in',
-            items: [{
-              key: 'builtin', label: 'send_email', mono: true, active: activeKey === 'builtin',
-              note: agent.emailEnabled ? 'on' : 'off',
-              onClick: () => railRef.current.select({ kind: 'builtin' }),
-            }],
+            items: [builtin('send_email', agent.emailEnabled), builtin('end_call', hangUpOn), builtin('transfer_call', transferOn)],
           },
           {
             label: 'Python tools',
@@ -4141,12 +4348,23 @@ function markSvgString(color, size = 30) {
               onClick: () => railRef.current.select({ kind: 'tool', id: t.id }),
             })),
           },
+          {
+            label: L('Organization (shared)', 'של הארגון (משותפים)'),
+            items: [
+              ...orgList.map(t => ({
+                key: `org:${t.id}`, label: t.name || 'untitled', mono: true, active: activeKey === `org:${t.id}`,
+                note: onOff(!orgOff.has(t.id)),
+                onClick: () => railRef.current.select({ kind: 'org', id: t.id }),
+              })),
+              ...(org.canEdit ? [{ key: 'org:new', label: L('＋ New shared tool', '＋ טול משותף חדש'), onClick: () => railRef.current.addShared() }] : []),
+            ],
+          },
         ],
         newLabel: '＋ New tool',
         onNew: () => railRef.current.add(),
       });
       return () => onRailList(null);
-    }, [onRailList, railSig, activeKey, agent.emailEnabled]);
+    }, [onRailList, railSig, activeKey]);
 
     function patch(fields) {
       if (selected) onUpdate({ ...agent, tools: tools.map(t => t.id === selected.id ? { ...t, ...fields } : t) });
@@ -4169,6 +4387,23 @@ function markSvgString(color, size = 30) {
     function deleteCurrent() {
       onUpdate({ ...agent, tools: tools.filter(t => t.id !== target.id) });
     }
+
+    async function addShared() {
+      try {
+        const created = await addOrgTool([...orgList.map(t => t.name), ...tools.map(t => t.name)]);
+        setTarget({ kind: 'org', id: created.id });
+      } catch (e) {
+        window.alert(e.message);
+      }
+    }
+
+    async function deleteShared() {
+      if (!selectedOrg) return;
+      if (!window.confirm(L(`Delete the shared tool "${selectedOrg.name}"? Every agent in the organization loses it.`, `למחוק את הטול המשותף "${selectedOrg.name}"? כל הסוכנים בארגון יאבדו אותו.`))) return;
+      try { await removeOrgTool(selectedOrg.id); } catch (e) { window.alert(e.message); }
+    }
+
+    if (isBuiltIn && builtinId !== 'send_email') return <CallToolPanel agent={agent} onUpdate={onUpdate} which={builtinId} />;
 
     /* ---- the built-in tool has no code to edit, just a switch and a mailbox ---- */
     if (isBuiltIn) {
@@ -4219,26 +4454,53 @@ function markSvgString(color, size = 30) {
       );
     }
 
-    if (!selected) return null;
+    /* An agent's own tool, or one of the organization's (which only its admin and editors change). */
+    const shared = !!selectedOrg;
+    const editing = selected || selectedOrg;
+    if (!editing) return null;
+    const canChange = !shared || org.canEdit;
+    const patchTool = shared ? (fields) => patchOrgTool(selectedOrg.id, fields) : patch;
+    const shadowed = shared && tools.some(t => t.name === selectedOrg.name);
+    const sharedOn = shared && !orgOff.has(selectedOrg.id);
 
-    const fileName = `${(selected.name || 'untitled').replace(/\s+/g, '_')}.py`;
+    const fileName = `${(editing.name || 'untitled').replace(/\s+/g, '_')}.py`;
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 620, gap: 12 }}>
         <WorkspaceHeader
           badge={'</>'}
           mono
-          name={selected.name || 'untitled'}
-          subtitle={selected.description || 'No description'}
+          name={editing.name || 'untitled'}
+          subtitle={editing.description || 'No description'}
           actions={
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-              <span style={{ fontSize: 11, color: 'var(--success)' }}>saved automatically</span>
-              <IconBtn onClick={deleteCurrent} danger title="Delete tool">{Icons.trash}</IconBtn>
+              {shared && org.error
+                ? <span style={{ fontSize: 11, color: 'var(--danger)' }}>{org.error}</span>
+                : canChange && <span style={{ fontSize: 11, color: 'var(--success)' }}>saved automatically</span>}
+              {canChange && <IconBtn onClick={shared ? deleteShared : deleteCurrent} danger title="Delete tool">{Icons.trash}</IconBtn>}
             </div>
           }
         />
 
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 12 }}>
+        {shared && (
+          <div data-shared-tool style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', background: 'var(--bg-panel)', flexShrink: 0 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{L('Shared by every agent in the organization', 'משותף לכל הסוכנים בארגון')}</div>
+              <div style={{ fontSize: 12, color: shadowed ? 'var(--warning)' : 'var(--text-muted)', marginTop: 2, lineHeight: 1.5 }}>
+                {shadowed
+                  ? L(`This agent has a tool of its own called ${selectedOrg.name}, and uses that one instead.`, `לסוכן הזה יש טול משלו בשם ${selectedOrg.name}, והוא משתמש בו במקום.`)
+                  : canChange
+                    ? L('A change here applies to all of them. Switch it off for an agent that should not have it.', 'שינוי כאן חל על כולם. אפשר לכבות אותו בסוכן שלא צריך אותו.')
+                    : L('Only the organization\'s admin and editors can change it. You can switch it off for this agent.', 'רק מנהל הארגון והעורכים שלו יכולים לשנות אותו. אפשר לכבות אותו בסוכן הזה.')}
+              </div>
+            </div>
+            <span style={{ fontSize: 12, color: 'var(--text-2)', flexShrink: 0 }}>{L('On for this agent', 'פעיל בסוכן הזה')}</span>
+            <JvToggle on={sharedOn} label={L('On for this agent', 'פעיל בסוכן הזה')}
+              onChange={(v) => onUpdate({ ...agent, orgToolsOff: v ? [...orgOff].filter(x => x !== selectedOrg.id) : [...orgOff, selectedOrg.id] })} />
+          </div>
+        )}
+
+        <ReadOnlyArea on={!canChange} style={{ flex: 1, minHeight: 0, display: 'flex', gap: 12 }}>
           {/* Code + run */}
           <div style={{ ...WORKSPACE_PANEL, flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
@@ -4249,9 +4511,9 @@ function markSvgString(color, size = 30) {
               <AskAiButton on={panelTab === 'assistant'} onClick={() => setPanelTab('assistant')} title={L('Ask AI to write or change this code', 'לבקש מ-AI לכתוב או לשנות את הקוד')} />
             </div>
             <div style={{ flex: 1, minHeight: 0 }}>
-              <MonacoPython value={selected.code} onChange={v => patch({ code: v })} height="100%" bare />
+              <MonacoPython value={editing.code} onChange={v => patchTool({ code: v })} height="100%" bare />
             </div>
-            <ToolRunPanel tool={selected} agentId={agent.id} onResult={setLastRun} />
+            <ToolRunPanel tool={editing} agentId={agent.id} onResult={setLastRun} />
           </div>
 
           {/* Configuration / Secrets / Assistant */}
@@ -4269,22 +4531,22 @@ function markSvgString(color, size = 30) {
             <div style={{ display: panelTab === 'config' ? 'flex' : 'none', flexDirection: 'column', gap: 14, padding: 14, overflowY: 'auto' }}>
               <div>
                 <label style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4, display: 'block' }}>Name</label>
-                <input value={selected.name} onChange={e => patch({ name: e.target.value })} dir="auto" placeholder="e.g. fetch_weather" style={{ fontFamily: "'JetBrains Mono','Fira Code',monospace", fontSize: 13 }} />
+                <input value={editing.name} onChange={e => patchTool({ name: e.target.value })} dir="auto" placeholder="e.g. fetch_weather" style={{ fontFamily: "'JetBrains Mono','Fira Code',monospace", fontSize: 13 }} />
               </div>
               <div>
                 <label style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4, display: 'block' }}>Description</label>
-                <input value={selected.description} onChange={e => patch({ description: e.target.value })} dir="auto" placeholder="What does this tool do?" />
+                <input value={editing.description} onChange={e => patchTool({ description: e.target.value })} dir="auto" placeholder="What does this tool do?" />
               </div>
               <div style={{ background: 'var(--bg-hover)', borderRadius: 'var(--r-md)', padding: 12 }}>
-                <ParameterEditor parameters={selected.parameters || []} onChange={v => patch({ parameters: v })} />
+                <ParameterEditor parameters={editing.parameters || []} onChange={v => patchTool({ parameters: v })} />
               </div>
               <div>
                 <label style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4, display: 'block' }}>
                   Packages <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(pip, comma-separated)</span>
                 </label>
-                <input value={selected.packages || ''} onChange={e => patch({ packages: e.target.value })} placeholder="requests, httpx, beautifulsoup4" style={{ fontFamily: 'monospace', fontSize: 13 }} />
+                <input value={editing.packages || ''} onChange={e => patchTool({ packages: e.target.value })} placeholder="requests, httpx, beautifulsoup4" style={{ fontFamily: 'monospace', fontSize: 13 }} />
               </div>
-              <ToolAnnounceField value={selected.announce} onChange={v => patch({ announce: v })}
+              <ToolAnnounceField value={editing.announce} onChange={v => patchTool({ announce: v })}
                 labelStyle={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6, display: 'block' }} />
             </div>
 
@@ -4293,7 +4555,7 @@ function markSvgString(color, size = 30) {
                 Available to the code as <span style={{ fontFamily: 'monospace', color: 'var(--text-2)' }}>os.environ["KEY"]</span>. Values are never sent to the assistant.
               </div>
               <div style={{ background: 'var(--bg-hover)', borderRadius: 'var(--r-md)', padding: 12 }}>
-                <EnvVarEditor envVars={selected.envVars || []} onChange={v => patch({ envVars: v })} />
+                <EnvVarEditor envVars={editing.envVars || []} onChange={v => patchTool({ envVars: v })} />
               </div>
             </div>
 
@@ -4302,14 +4564,40 @@ function markSvgString(color, size = 30) {
               <AssistantPanel
                 agent={agent}
                 kind="tool"
-                subject={selected}
+                subject={editing}
                 targetKey={target.id}
-                onApply={patch}
+                onApply={patchTool}
                 lastRun={lastRun}
               />
             </div>
           </div>
-        </div>
+        </ReadOnlyArea>
+      </div>
+    );
+  }
+
+  /* The time zones this browser knows, each with its offset now; '' is the platform's. */
+  function TimezoneField({ value, onChange }) {
+    const zones = React.useMemo(() => {
+      let list = [];
+      try { list = Intl.supportedValuesOf('timeZone'); } catch { list = [PLATFORM_TZ, 'UTC', 'Europe/London', 'America/New_York']; }
+      const at = new Date();
+      const offset = (tz) => {
+        try { return (new Intl.DateTimeFormat('en-GB', { timeZone: tz, timeZoneName: 'shortOffset' }).formatToParts(at).find((p) => p.type === 'timeZoneName') || {}).value || ''; }
+        catch { return ''; }
+      };
+      return list.map((tz) => ({ tz, label: `${tz.replace(/_/g, ' ')} (${offset(tz)})` }));
+    }, []);
+    const tz = validZone(value) ? value : PLATFORM_TZ;
+    const now = new Intl.DateTimeFormat(uiHe() ? 'he-IL' : 'en-GB', { timeZone: tz, weekday: 'long', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+    return (
+      <div>
+        <select value={value || ''} onChange={(e) => onChange(e.target.value)} style={{ width: '100%' }} dir="ltr">
+          <option value="">{L(`Platform default: ${PLATFORM_TZ}`, `ברירת המחדל של הפלטפורמה: ${PLATFORM_TZ}`)}</option>
+          {value && !zones.some((z) => z.tz === value) && <option value={value}>{value}</option>}
+          {zones.map((z) => <option key={z.tz} value={z.tz}>{z.label}</option>)}
+        </select>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>{L(`There it is now ${now}.`, `שם עכשיו ${now}.`)}</div>
       </div>
     );
   }
@@ -4572,6 +4860,17 @@ function markSvgString(color, size = 30) {
      an agent you cannot test. Change both or neither. */
   const PLATFORM_TZ = 'Asia/Jerusalem';
 
+  function validZone(tz) {
+    if (typeof tz !== 'string' || !tz || tz.length > 64) return false;
+    try { new Intl.DateTimeFormat('en-GB', { timeZone: tz }); return true; } catch { return false; }
+  }
+
+  /* The zone an agent lives in (agent.timezone, set in Configuration), or the platform's. */
+  function zoneOf(agent) {
+    const tz = agent && agent.timezone;
+    return validZone(tz) ? tz : PLATFORM_TZ;
+  }
+
   function isoDay(date, tz) {
     return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
   }
@@ -4621,8 +4920,8 @@ function markSvgString(color, size = 30) {
     if (webChunks && webChunks.length > 0) {
       system += '\n\n## Fetched Web Pages\nThe following web pages were automatically fetched and are available for you to use. Answer questions about these URLs using the content below — do NOT say you cannot access the internet.\n\n' + webChunks.map(c => `--- ${c.title}\n${c.content}`).join('\n\n');
     }
-    // Every chatbot is told the date, whatever else it is told.
-    system += `\n\n${nowBlock()}`;
+    // Every chatbot is told the date, in its own zone, whatever else it is told.
+    system += `\n\n${nowBlock(new Date(), zoneOf(agent))}`;
     return system.trim();
   }
 
@@ -4692,7 +4991,9 @@ function markSvgString(color, size = 30) {
       }, required: ['table', 'row_id', 'fields'] } },
   ];
 
-  async function callWithTools(agent, history, onToolCall, activeSkillId = null) {
+  async function callWithTools(own, history, onToolCall, activeSkillId = null) {
+    /* The organization's shared tools, as every channel has them (api/_orgTools.js). */
+    const agent = withOrgTools(own, await loadOrgTools().catch(() => []));
 
     // RAG retrieval — inject relevant knowledge into system prompt
     let ragChunks = [];
@@ -6794,6 +7095,14 @@ function markSvgString(color, size = 30) {
       else this.setStatus('listening');
     }
 
+    /** Whether the person may cut this answer off (the Voice call tab's "The caller can cut the agent off"). */
+    canCut(r) {
+      const mode = (this.settings() || {}).interrupt || 'always';
+      if (mode === 'never') return false;
+      if (mode === 'not-opening') return !(r && r.greeting);
+      return true;
+    }
+
     /* The opening message, said out loud, as a phone call opens. */
     async greet(text) {
       const reply = { greeting: true, controller: new AbortController(), says: [{ seq: 0, text, said: false }], text, done: false, tools: [], playing: true, line: null };
@@ -6831,8 +7140,16 @@ function markSvgString(color, size = 30) {
       const on = Math.max(this.floor * (speaking ? 4.5 : 3), speaking ? 0.02 : 0.01);
       const off = Math.max(this.floor * 2, 0.006);
       const loud = rms > (this.inSpeech ? off : on);
+      /* It may not be cut off now: what is said over it is not heard at all, and listening starts again once it is done. */
+      const deaf = speaking && this.reply && this.reply.playing && !this.canCut(this.reply);
 
-      if (!this.inSpeech) {
+      if (deaf) {
+        if (this.inSpeech) { this.inSpeech = false; this.seg = []; }
+        if (this.ducked) { this.player.duck(false); this.ducked = false; }
+        this.above = 0;
+        this.quiet++;
+        this.preroll = [];
+      } else if (!this.inSpeech) {
         this.preroll.push(pcm);
         if (this.preroll.length > VOICE_PREROLL) this.preroll.shift();
         if (loud) {
@@ -6976,6 +7293,7 @@ function markSvgString(color, size = 30) {
           t.final = ev.text;
           t.tools = (ev.tools || []).map((x) => x.name);
           t.ended = !!ev.ended;
+          t.transfer = ev.transfer && typeof ev.transfer === 'object' ? ev.transfer : null;
           if (t.committed && !t.playing) this.begin(t);
           break;
         case 'error':
@@ -7029,6 +7347,14 @@ function markSvgString(color, size = 30) {
       const text = r.greeting ? r.text : (r.final || r.text);
       this.history.push({ role: 'assistant', content: text });
       if (r.line) this.edit(r.line, { text, tools: r.tools.slice() });
+      /* It passed the call on (transfer_call): here, in the browser, the call shows where it would go and ends. */
+      if (r.transfer) {
+        const x = r.transfer;
+        const where = [x.number, x.ext ? L(`extension ${x.ext}`, `שלוחה ${x.ext}`) : ''].filter(Boolean).join(', ');
+        this.line({ role: 'note', icon: 'transfer', text: L(`The agent transferred the call to ${x.name} (${where}). On a phone call the line goes there now.`, `הסוכן העביר את השיחה ל${x.name} (${where}). בשיחת טלפון השיחה עוברת לשם עכשיו.`) });
+        this.end();
+        return;
+      }
       /* The chatbot hung up, and its goodbye has now been heard. */
       if (r.ended) {
         this.line({ role: 'note', text: L('The agent ended the call', 'הסוכן סיים את השיחה') });
@@ -7195,7 +7521,8 @@ function markSvgString(color, size = 30) {
     const startCall = () => {
       voiceSampleStop();
       const c = new VoiceCall({
-        agentId: agent.id, branch, opening: agent.openingMessage || '',
+        /* "The caller speaks first": the opening message is not said. */
+        agentId: agent.id, branch, opening: settingsRef.current.skipOpening ? '' : (agent.openingMessage || ''),
         settings: () => settingsRef.current,
         onChange: () => redraw((n) => n + 1),
         onLevel: (rms) => {
@@ -7216,7 +7543,7 @@ function markSvgString(color, size = 30) {
       listening: L('Listening', 'מקשיב'),
       hearing: L('Hearing you', 'שומע אותך'),
       thinking: L('Thinking', 'חושב'),
-      speaking: L('Speaking — talk to cut in', 'מדבר — דברו כדי לקטוע'),
+      speaking: call && call.reply && !call.canCut(call.reply) ? L('Speaking', 'מדבר') : L('Speaking — talk to cut in', 'מדבר — דברו כדי לקטוע'),
       ended: L('Call ended', 'השיחה הסתיימה'),
     }[status];
     const orb = {
@@ -7277,14 +7604,14 @@ function markSvgString(color, size = 30) {
         <div className="cb-thread">
           {lines.map((l, i) => {
             const lead = i === 0 || lines[i - 1].role !== l.role;
-            if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(Icons.phoneOff, 12)}<span>{l.text}</span></div>;
+            if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(l.icon === 'transfer' ? Icons.phoneForward : Icons.phoneOff, 12)}<span>{l.text}</span></div>;
             if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={<AvatarDisplay value={agent.avatar} size={22} />}>{l.text}</ChatLine>;
             if (l.role === 'user') {
               return (
                 <ChatLine key={l.id} mine lead={lead} style={l.pending ? { opacity: 0.55 } : undefined}>{l.text}</ChatLine>
               );
             }
-            const used = (l.tools || []).filter((n) => n !== 'end_call');
+            const used = (l.tools || []).filter((n) => n !== 'end_call' && n !== 'transfer_call');
             const note = [
               used.length ? `${L('Used', 'השתמש ב')} ${used.join(', ')}` : '',
               l.cut ? L('Cut off', 'נקטע') : '',
@@ -7351,6 +7678,12 @@ function markSvgString(color, size = 30) {
       speed: saved.speed || 1,
       model: saved.model || '',
       hangUp: saved.hangUp !== false,
+      /* The caller speaks first: the opening message is not said on calls. */
+      skipOpening: saved.skipOpening === true,
+      /* When the caller may cut the agent off: any time, not while the opening is said, or never. */
+      interrupt: ['always', 'not-opening', 'never'].includes(saved.interrupt) ? saved.interrupt : 'always',
+      /* Where transfer_call may pass a call (Tools › transfer_call). */
+      transfer: saved.transfer && typeof saved.transfer === 'object' ? saved.transfer : { on: false, targets: [] },
     };
   }
 
@@ -7488,16 +7821,30 @@ function markSvgString(color, size = 30) {
           <div style={hint}>{L('Calls run on a model of their own, quick to start answering. The prompt, skills, tools and knowledge are the agent\'s.', 'שיחות רצות על מודל משלהן, שמתחיל לענות מהר. הפרומפט, הסקילים, הכלים והידע הם של הסוכן.')}</div>
         </div>
 
-        <div style={sec(false)}>
+        <div style={sec(false)} data-voice-call-rules>
           <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('On the call', 'במהלך השיחה')}</div>
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{L('The agent can hang up', 'הסוכן יכול לנתק')}</div>
-              <div style={hint}>{L('Once the conversation is over it says goodbye and calls end_call, and the line drops after the goodbye is heard.', 'כשהשיחה נגמרת הוא נפרד וקורא ל-end_call, והשיחה מתנתקת אחרי שהפרידה נשמעת.')}</div>
-            </div>
-            <JvToggle on={settings.hangUp} onChange={(v) => set({ hangUp: v })} label={L('The agent can hang up', 'הסוכן יכול לנתק')} />
-          </div>
-          <div style={{ ...hint, marginTop: 14 }}>{L('What it says while a slow tool runs is set on each tool, under Tools.', 'מה הוא אומר בזמן שטול איטי רץ מוגדר בכל טול, בטאב Tools.')}</div>
+          <label style={label}>{L('Who speaks first', 'מי מדבר ראשון')}</label>
+          <AutoSeg value={settings.skipOpening ? 'caller' : 'agent'} onChange={(v) => set({ skipOpening: v === 'caller' })}
+            options={[{ id: 'agent', label: L('The agent: its opening message', 'הסוכן: הודעת הפתיחה') }, { id: 'caller', label: L('The caller', 'המתקשר') }]} />
+          <div style={hint}>{settings.skipOpening
+            ? L('The agent says nothing until the caller speaks: for a line where they already heard a greeting before the call reached it.', 'הסוכן לא אומר כלום עד שהמתקשר מדבר. מתאים לקו שבו המתקשר כבר שמע ברכה לפני שהשיחה הגיעה לסוכן.')
+            : L('The opening message is set in Configuration.', 'הודעת הפתיחה מוגדרת ב-Configuration.')}</div>
+
+          <label style={{ ...label, marginTop: 16 }}>{L('The caller can cut the agent off', 'המתקשר יכול לקטוע את הסוכן')}</label>
+          <AutoSeg value={settings.interrupt} onChange={(v) => set({ interrupt: v })}
+            options={[
+              { id: 'always', label: L('Any time', 'בכל רגע') },
+              { id: 'not-opening', label: L('Not during the opening', 'לא בזמן הפתיחה') },
+              { id: 'never', label: L('Never', 'אף פעם') },
+            ]} />
+          <div style={hint}>{{
+            always: L('Talking over the agent stops it where they cut in, as on the phone.', 'דיבור מעל הסוכן עוצר אותו איפה שקטעו אותו, כמו בטלפון.'),
+            'not-opening': L('The opening message is always heard to the end. After it, talking over the agent stops it.', 'הודעת הפתיחה תמיד נשמעת עד הסוף. אחריה, דיבור מעל הסוכן עוצר אותו.'),
+            never: L('The agent always finishes what it is saying. What the caller says over it is not heard.', 'הסוכן תמיד מסיים את מה שהוא אומר. מה שהמתקשר אומר בזמן הזה לא נשמע.'),
+          }[settings.interrupt]}</div>
+
+          <div style={{ ...hint, marginTop: 16 }}>{L('Hanging up (end_call) and transferring the call to another number or extension (transfer_call) are built-in tools, under Tools. What it says while a slow tool runs is set on each tool.',
+            'ניתוק (end_call) והעברת השיחה למספר או לשלוחה אחרים (transfer_call) הם טולים מובנים, בטאב Tools. מה הוא אומר בזמן שטול איטי רץ מוגדר בכל טול.')}</div>
         </div>
       </div>
     );
@@ -10530,17 +10877,27 @@ npm run migrate            # run it`}</Block>
     hearing: L('The caller is talking', 'המתקשר מדבר'),
     thinking: L('Thinking', 'חושב'),
     speaking: L('Speaking', 'מדבר'),
+    transferring: L('Transferring the call', 'מעביר את השיחה'),
     ended: L('Call ended', 'השיחה הסתיימה'),
   }[s] || L('On a call', 'בשיחה'));
   const callStateColor = (s) => ({
     listening: 'var(--success)', hearing: 'var(--success)', thinking: 'var(--warning)', speaking: 'var(--primary)', starting: 'var(--text-muted)',
   }[s] || 'var(--text-muted)');
-  const callEndText = (l) => ({
-    stopped: L('The caller hung up', 'המתקשר ניתק'),
-    hangup: L('The agent ended the call', 'הסוכן סיים את השיחה'),
-    limit: L('The call reached its longest (13 minutes)', 'השיחה הגיעה לאורך המרבי (13 דקות)'),
-    error: L('The call stopped on an error', 'השיחה נעצרה בגלל שגיאה'),
-  }[l.note] || L('The call ended', 'השיחה הסתיימה')) + (l.text ? `: ${l.text}` : '');
+  const callEndText = (l) => {
+    if (l.note === 'transfer-failed') {
+      const why = { busy: L('the line was busy', 'הקו היה תפוס'), 'no-answer': L('nobody answered', 'אף אחד לא ענה') }[l.why] || L('it could not be dialled', 'לא ניתן היה לחייג');
+      return L(`The transfer${l.text ? ` to ${l.text}` : ''} did not go through (${why}): the call came back to the agent`,
+               `ההעברה${l.text ? ` ל${l.text}` : ''} לא הצליחה (${why}): השיחה חזרה לסוכן`);
+    }
+    return ({
+      stopped: L('The caller hung up', 'המתקשר ניתק'),
+      hangup: L('The agent ended the call', 'הסוכן סיים את השיחה'),
+      transfer: L('The agent transferred the call', 'הסוכן העביר את השיחה'),
+      limit: L('The call reached its longest (13 minutes)', 'השיחה הגיעה לאורך המרבי (13 דקות)'),
+      error: L('The call stopped on an error', 'השיחה נעצרה בגלל שגיאה'),
+    }[l.note] || L('The call ended', 'השיחה הסתיימה')) + (l.text ? `: ${l.text}` : '');
+  };
+  const callNoteIcon = (l) => (l.note === 'transfer' || l.note === 'transfer-failed' ? Icons.phoneForward : Icons.phoneOff);
 
   /** A dot that beats while a call is on. */
   function LiveDot({ color = 'var(--danger)', size = 8 }) {
@@ -10617,10 +10974,10 @@ npm run migrate            # run it`}</Block>
             <div className="cb-thread">
               {lines.map((l, i) => {
                 const lead = i === 0 || lines[i - 1].role !== l.role;
-                if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(Icons.phoneOff, 12)}<span dir="auto">{callEndText(l)}</span></div>;
+                if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(callNoteIcon(l), 12)}<span dir="auto">{callEndText(l)}</span></div>;
                 if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={avatar}>{l.text}</ChatLine>;
                 if (l.role === 'user') return <ChatLine key={l.id} mine lead={lead} style={l.pending ? { opacity: 0.55 } : undefined}>{l.text}</ChatLine>;
-                const used = (l.tools || []).filter((n) => n !== 'end_call');
+                const used = (l.tools || []).filter((n) => n !== 'end_call' && n !== 'transfer_call');
                 const note = [
                   used.length ? `${L('Used', 'השתמש ב')} ${used.join(', ')}` : '',
                   l.cut ? L('Cut off by the caller', 'המתקשר קטע אותו') : '',
@@ -17476,6 +17833,7 @@ npm run migrate            # run it`}</Block>
       case 'greeting': return [L('The opening message started playing', 'הודעת הפתיחה התחילה להתנגן'), ''];
       case 'sound':
         if (e.kept) return [L('The caller spoke', 'המתקשר דיבר'), `${callAt(e.from, true)}–${callAt(e.to, true)} (${fmtSecs(e.to - e.from)})`];
+        if (e.why === 'no-cut') return [L('The caller spoke while the agent could not be cut off: not heard', 'המתקשר דיבר כשאי אפשר היה לקטוע את הסוכן: לא נשמע'), fmtSecs(e.voiced)];
         return e.why === 'over-answer'
           ? [L('A sound while the agent spoke, too short to cut in', 'קול בזמן שהסוכן דיבר, קצר מכדי לקטוע'), fmtSecs(e.voiced)]
           : [L('A short sound, not taken as words', 'רעש קצר, לא נחשב לדיבור'), fmtSecs(e.voiced)];
@@ -17489,6 +17847,8 @@ npm run migrate            # run it`}</Block>
       case 'cut': return [L('The caller cut in: the agent was stopped', 'המתקשר קטע: הסוכן הופסק'), e.heard ? `${L('heard up to', 'נשמע עד')} “${e.heard}”` : L('before a word of the answer was heard', 'לפני שנשמעה מילה מהתשובה')];
       case 'error': return [L('Error', 'שגיאה'), e.message || ''];
       case 'key': return [L('The caller pressed a key', 'המתקשר לחץ על מקש'), e.digit];
+      case 'transfer': return [L(`The agent transferred the call to ${e.to}`, `הסוכן העביר את השיחה ל${e.to}`), ''];
+      case 'transfer-back': return [L('The transfer did not go through: back with the agent', 'ההעברה לא הצליחה: השיחה חזרה לסוכן'), [e.to, { busy: L('busy', 'תפוס'), 'no-answer': L('no answer', 'אין מענה'), failed: L('could not be dialled', 'לא ניתן היה לחייג') }[e.why] || e.why].filter(Boolean).join(' · ')];
       case 'stop': return [L('Twilio ended the stream', 'Twilio סגר את השמע'), ''];
       case 'end': return [L('The call ended', 'השיחה הסתיימה'), callEndText({ note: e.reason, text: e.message })];
       default: return [e.kind, ''];
@@ -17574,7 +17934,7 @@ npm run migrate            # run it`}</Block>
     const slowest = answers.length ? Math.max(...answers.map((l) => l.ms)) : null;
     const cuts = lines.filter((l) => l.role === 'assistant' && l.cut).length;
     const tools = lines.reduce((n, l) => n + ((l.calls || l.tools || []).filter((t) => (t.name || t) !== 'end_call').length), 0);
-    const endLine = lines.find((l) => l.role === 'note');
+    const endLine = [...lines].reverse().find((l) => l.role === 'note');
     const stat = (label, value, title) => (
       <div title={title} style={{ minWidth: 0, textAlign: L('left', 'right') }}>
         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{label}</div>
@@ -17612,7 +17972,7 @@ npm run migrate            # run it`}</Block>
             </div>
           )}
           <CallTimeline spans={spans} sounds={sounds} total={total} playMs={playMs} onSeek={(ms) => { if (canPlay) seek(ms); else setPlayMs(ms); }} />
-          {endLine && <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>{iconAt(Icons.phoneOff, 12)}<span dir="auto">{callEndText(endLine)}</span></div>}
+          {endLine && <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>{iconAt(callNoteIcon(endLine), 12)}<span dir="auto">{callEndText(endLine)}</span></div>}
         </div>
 
         <SegTabs value={tab} onChange={setTab} style={{ alignSelf: 'flex-start' }}
@@ -17626,7 +17986,7 @@ npm run migrate            # run it`}</Block>
           <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '18px 16px' }}>
             <div className="cb-thread" data-call-thread>
               {lines.map((l, i) => {
-                if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(Icons.phoneOff, 12)}<span dir="auto">{callEndText(l)}</span></div>;
+                if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(callNoteIcon(l), 12)}<span dir="auto">{callEndText(l)}</span></div>;
                 const lead = i === 0 || lines[i - 1].role !== l.role;
                 if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={avatar}>{l.text}</ChatLine>;
                 const startMs = Number.isFinite(l.start) ? l.start : l.at;

@@ -15,7 +15,7 @@ const ok = (cond, label, detail = '') => {
   else { console.log(`✗ ${label}${detail ? ` — ${detail}` : ''}`); failed++; }
 };
 
-const { nowBlock, PLATFORM_TZ } = await import(new URL('../api/_now.js', import.meta.url).href);
+const { nowBlock, PLATFORM_TZ, zoneOf, validZone } = await import(new URL('../api/_now.js', import.meta.url).href);
 
 ok(PLATFORM_TZ === 'Asia/Jerusalem', 'the platform has one fixed zone, not the machine\'s', PLATFORM_TZ);
 
@@ -39,13 +39,24 @@ const past = nowBlock(new Date('2026-09-20T21:30:00Z'));
 ok(past.includes('Today is 2026-09-21') && past.includes('Monday'),
    'an instant that is tomorrow here is reported as tomorrow', past.split('\n')[2]);
 
+/* ── an agent in a zone of its own ── */
+ok(zoneOf({ timezone: 'Europe/London' }) === 'Europe/London', 'an agent set to London lives in London');
+ok(zoneOf({}) === PLATFORM_TZ && zoneOf(null) === PLATFORM_TZ, 'one with no zone set lives in the platform\'s');
+ok(zoneOf({ timezone: 'Mars/Olympus' }) === PLATFORM_TZ && !validZone('Mars/Olympus'), 'and so does one set to a zone that does not exist');
+const london = nowBlock(new Date('2026-09-20T21:30:00Z'), zoneOf({ timezone: 'Europe/London' }));
+ok(london.includes('22:30') && london.includes('Today is 2026-09-20') && london.includes('Europe/London'),
+   'the same instant is still the 20th in London, at 22:30', london.split('\n')[1]);
+
 /* ── the browser says the same words ── */
 const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url), 'utf8');
 const a = src.indexOf("  const PLATFORM_TZ = 'Asia/Jerusalem';");
 const b = src.indexOf('\n  function buildSystemPrompt(agent, ragChunks = [], webChunks = []) {', a);
 ok(a > 0 && b > a, 'the browser carries its own copy');
-const browser = new Function(`${src.slice(a, b)}\nreturn { nowBlock, PLATFORM_TZ };`)();
+const browser = new Function(`${src.slice(a, b)}\nreturn { nowBlock, PLATFORM_TZ, zoneOf };`)();
 ok(browser.PLATFORM_TZ === PLATFORM_TZ, 'in the same zone');
+for (const tz of ['Europe/London', 'America/New_York', 'Mars/Olympus', undefined]) {
+  ok(browser.zoneOf({ timezone: tz }) === zoneOf({ timezone: tz }), `and picks the same zone for an agent set to ${tz}`);
+}
 for (const when of ['2026-09-20T19:41:00Z', '2026-01-15T12:00:00Z', '2026-09-20T21:30:00Z', '2026-03-27T00:30:00Z']) {
   const same = browser.nowBlock(new Date(when)) === nowBlock(new Date(when));
   ok(same, `and word for word at ${when}`, browser.nowBlock(new Date(when)));
@@ -55,9 +66,10 @@ for (const when of ['2026-09-20T19:41:00Z', '2026-01-15T12:00:00Z', '2026-09-20T
 const runner = fs.readFileSync(new URL('../api/_agentRunner.js', import.meta.url), 'utf8');
 /* Last, after the parts that never change, so a provider's prompt cache still
    matches the prefix from one minute to the next. */
-ok(/system \+= `\\n\\n\$\{nowBlock\([^)]*\)\}`/.test(runner),
+ok(runner.includes('system += `\\n\\n${nowBlock(at, zoneOf(agent))}`;'),
    'the widget and WhatsApp prompt carries it, at the end');
-ok(src.includes('system += `\\n\\n${nowBlock()}`;'), 'the test chat prompt carries it too, at the end like the server');
+ok(src.includes('system += `\\n\\n${nowBlock(new Date(), zoneOf(agent))}`;'), 'the test chat prompt carries it too, in the agent\'s zone, at the end like the server');
+ok(runner.includes('nowBlock(at, zoneOf(agent))'), 'the server\'s, in the agent\'s zone');
 ok(/nowBlock\(\),\n      '',\n      PLATFORM_REFERENCE/.test(src),
    'and so does the platform assistant, which writes dates into tables');
 ok(!/table_|tool/i.test(String(nowBlock)) , 'it is not a tool a model has to remember to call');

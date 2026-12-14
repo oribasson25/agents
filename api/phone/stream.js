@@ -2,8 +2,8 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { waitUntil } from '@vercel/functions';
 import { PhoneCall } from '../_phoneCall.js';
-import { liveCall } from '../_phoneLive.js';
-import { twilioAccount, checkPass, startRecording } from '../_twilio.js';
+import { liveCall, callSoFar } from '../_phoneLive.js';
+import { twilioAccount, checkPass, redirectCall, transferTwiml, transferActionUrl, startRecording } from '../_twilio.js';
 import { numberById, callSetup, callSessionId } from '../_phoneNumbers.js';
 import { appBaseUrl } from '../_agentRunner.js';
 import { logError } from '../_errorLog.js';
@@ -78,23 +78,35 @@ wss.on('connection', (ws, req) => {
       if (ws.readyState !== ws.OPEN) return;
       const sessionId = callSessionId(s.callSid, from);
       const log = (msg) => console.log(`[phone ${String(s.callSid || '').slice(-8)}] ${msg}`);
+      /* Back from a transfer that did not go through (api/phone/transfer.js): the same call goes on. */
+      const resume = typeof params.resume === 'string' ? params.resume.slice(0, 20) : '';
+      const before = resume ? await callSoFar(sessionId) : { history: [], restore: null };
+      const base = appBaseUrl(req);
       /* Written as it goes, for the Phone numbers page to show live (api/phone/calls.js). */
       live = liveCall({ id: sessionId, orgId: number.org_id, numberId, agentId: setup.agentId, number: number.number, caller: from, callSid: s.callSid });
       call = new PhoneCall({
         ...setup,
-        baseUrl: appBaseUrl(req),
+        ...(resume ? { opening: '', history: before.history, restore: before.restore } : {}),
+        baseUrl: base,
         sessionId,
         info: { callSid: s.callSid || '', from, to: number.number },
         send,
         hangUp: () => { if (ws.readyState === ws.OPEN) ws.close(1000, 'done'); },
+        /* transfer_call: the call is given a Dial to follow, which ends this stream. */
+        transfer: (target) => redirectCall(account, s.callSid, transferTwiml({
+          number: target.number, ext: target.ext,
+          action: transferActionUrl(base, { to: target.name, number: target.number, ext: target.ext, n: 1 }),
+        })),
         log,
         onChange: () => { if (call) { if (call.status === 'ended') live.end(call); else live.changed(call); } },
       });
       clearTimeout(timer);
-      call.note('stream', { streamSid, tracks: s.tracks || [], format: s.mediaFormat || null });
-      call.start();
+      call.note('stream', { streamSid, tracks: s.tracks || [], format: s.mediaFormat || null, ...(resume ? { resume } : {}) });
+      if (resume) call.resumeAfter(resume, typeof params.target === 'string' ? params.target.slice(0, 60) : '');
+      else call.start();
       for (const payload of early.splice(0)) call.media(payload);
-      record(account, s.callSid);
+      /* A call back from a transfer is still being recorded from its start. */
+      if (!(call.recording && call.recording.sid)) record(account, s.callSid);
     } catch (err) {
       console.error('[phone] a call could not start:', err.message);
       waitUntil(logError({ source: 'phone', message: `A call could not start: ${err.message}`, context: { number: numberId } }));

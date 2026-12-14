@@ -515,4 +515,165 @@ await check('the tab can stop the chatbot hanging up; it may by default', async 
   assert.equal(cleanSettings({ hangUp: false }).hangUp, false);
 });
 
+/* ── who speaks first, cutting in, and passing the call on ── */
+const TARGETS = {
+  on: true,
+  targets: [
+    { id: 'sales', name: 'מכירות', number: '03-123 4567', ext: '12', description: 'Buying, prices, quotes.' },
+    { id: 'x', name: 'Support', number: '+97231111111', ext: '', description: 'Something broke.' },
+  ],
+};
+
+await check('a call\'s opening, cutting-in and transfer settings are checked, and fall back to today\'s ways', async () => {
+  const d = cleanSettings({});
+  assert.equal(d.skipOpening, false);
+  assert.equal(d.interrupt, 'always');
+  assert.deepEqual(d.transfer, { on: false, targets: [] });
+  assert.equal(cleanSettings({ skipOpening: true }).skipOpening, true);
+  assert.equal(cleanSettings({ skipOpening: 'yes' }).skipOpening, false);
+  for (const m of ['always', 'not-opening', 'never']) assert.equal(cleanSettings({ interrupt: m }).interrupt, m);
+  assert.equal(cleanSettings({ interrupt: 'sometimes' }).interrupt, 'always');
+  assert.equal(cleanSettings({}, { interrupt: 'never' }).interrupt, 'never', 'the saved one fills the gap');
+});
+
+await check('a destination that cannot be dialled is left out; the rest are kept clean', async () => {
+  const t = voice.cleanTransfer({
+    on: true,
+    targets: [
+      ...TARGETS.targets,
+      { name: 'No number', number: '' },
+      { name: 'Letters', number: '03-CALL-NOW' },
+      { name: '', number: '031234567' },
+      { name: 'מכירות', number: '031234567' },                     // the same name again
+      { name: 'Bad keys', number: '031234567', ext: '12;rm' },
+      'not an object',
+    ],
+  });
+  assert.equal(t.on, true);
+  assert.deepEqual(t.targets.map((x) => x.name), ['מכירות', 'Support']);
+  assert.equal(t.targets[0].number, '031234567', 'spaces and dashes go');
+  assert.equal(t.targets[0].ext, '12');
+  assert.equal(voice.cleanTransfer(null).on, false);
+  assert.equal(voice.cleanTransfer({ on: 'true', targets: TARGETS.targets }).on, false, 'only a real switch turns it on');
+});
+
+await check('transfer_call is offered only when it is on and has somewhere to go, with each destination\'s description', async () => {
+  assert.equal(voice.transferTool({ on: false, targets: TARGETS.targets }), null);
+  assert.equal(voice.transferTool({ on: true, targets: [] }), null);
+  const tool = voice.transferTool(TARGETS);
+  assert.equal(tool.name, 'transfer_call');
+  assert.deepEqual(tool.parameters.properties.to.enum, ['מכירות', 'Support']);
+  assert.match(tool.description, /"מכירות": Buying, prices, quotes\./);
+  assert.ok(!/03|9723|12/.test(tool.description.replace(/"[^"]*"/g, '')), 'no number reaches the model');
+  assert.equal(voice.transferTarget(TARGETS, 'support').id, 'x', 'by name, whatever the case');
+  assert.equal(voice.transferTarget(TARGETS, 'nobody'), null);
+  const told = voice.callInstructions('he', { hangUp: true, transfer: true });
+  assert.match(told, /call transfer_call/);
+  assert.match(told, /other than end_call and transfer_call/);
+  assert.match(told, /Never say a phone number/);
+  assert.ok(!/transfer_call/.test(voice.callInstructions('he', { hangUp: true })));
+});
+
+await check('when a transfer fails, the agent says so in the call\'s language and its gender', () => {
+  assert.match(voice.transferFailedLine({ language: 'he', gender: 'female' }), /^מצטערת, לא הצלחתי/);
+  assert.match(voice.transferFailedLine({ language: 'he', gender: 'male', why: 'busy' }), /^מצטער, הקו תפוס/);
+  assert.match(voice.transferFailedLine({ language: 'en', why: 'no-answer' }), /could not get through/);
+  assert.match(voice.transferFailedLine({ language: '', sample: 'Can I speak to sales?' }), /^Sorry/, 'either language: the one they spoke');
+  assert.match(voice.transferFailedLine({ language: '', sample: 'אפשר מכירות?' }), /^מצטערת/);
+});
+
+/* A fake model whose tool calls carry arguments. */
+function modelCalls(rounds, bodies) {
+  return async (url, opts = {}) => {
+    const c = catalogFetch(String(url)); if (c) return c;
+    if (!/chat\/completions/.test(String(url))) return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+    bodies.push(JSON.parse(opts.body));
+    const r = rounds[bodies.length - 1] || { text: '' };
+    const events = [];
+    if (r.text) events.push({ id: 'g', choices: [{ delta: { content: r.text } }] });
+    (r.calls || []).forEach(([name, args], i) => events.push({ id: 'g', choices: [{ delta: { tool_calls: [{ index: i, id: `t${i}`, type: 'function', function: { name, arguments: JSON.stringify(args || {}) } }] } }] }));
+    events.push({ id: 'g', choices: [{ delta: {}, finish_reason: r.calls ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.000001 } });
+    return { ok: true, status: 200, headers: headers({}), body: chunks(sse(events)) };
+  };
+}
+
+await check('the agent says it is transferring and calls transfer_call: the turn ends at once, with where the call goes', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelCalls([{ text: 'אני מעבירה אותך למכירות.', calls: [['transfer_call', { to: 'מכירות' }]] }], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'אני רוצה לקנות' }],
+      baseUrl: 'http://x', meta: META, hangUp: true, transfer: TARGETS,
+      extraPrompt: voice.callInstructions('he', { hangUp: true, transfer: true }),
+    });
+    assert.equal(bodies.length, 1);
+    assert.ok(bodies[0].tools.some((t) => t.function.name === 'transfer_call'));
+    assert.equal(out.ended, true);
+    assert.equal(out.transfer.id, 'sales');
+    assert.equal(out.transfer.number, '031234567');
+    assert.equal(out.text, 'אני מעבירה אותך למכירות.');
+    assert.deepEqual(out.tools.map((t) => t.name), ['transfer_call']);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('one that transfers without a word is asked to say so first; a destination that does not exist is answered with the list', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelCalls([
+    { calls: [['transfer_call', { to: 'Billing' }]] },
+    { calls: [['transfer_call', { to: 'Support' }]] },
+    { text: 'Transferring you to support now.' },
+  ], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'it broke' }],
+      baseUrl: 'http://x', meta: META, transfer: TARGETS,
+    });
+    assert.match(bodies[1].messages.at(-1).content, /no destination called "Billing".*"מכירות", "Support"/);
+    assert.match(bodies[2].messages.at(-1).content, /passed to Support right after your next words/);
+    assert.equal(out.transfer.name, 'Support');
+    assert.equal(out.text, 'Transferring you to support now.');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('switched off, or with nowhere to go, the agent has no transfer_call', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelCalls([{ text: 'שלום' }], bodies);
+  try {
+    await runner.runVoiceTurn({ agent: { basePrompt: 'B', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'x' }], baseUrl: 'http://x', meta: META, transfer: { ...TARGETS, on: false } });
+    assert.ok(!(bodies[0].tools || []).some((t) => t.function.name === 'transfer_call'));
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('a voice turn hands the destination on when it is done', async () => {
+  const events = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = audioFetch([]);
+  try {
+    const { voiceTurn } = await import('../api/_voiceCall.js');
+    await voiceTurn({
+      agent: { tools: [] }, agentId: 'a1', settings: { ...cleanSettings({ transfer: TARGETS }), language: 'he' }, history: [], prior: 'מכירות בבקשה',
+      cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal, emit: (e) => events.push(e),
+      runTurn: async ({ onText, transfer, extraPrompt }) => {
+        assert.equal(transfer.on, true);
+        assert.match(extraPrompt, /transfer_call/);
+        onText('מעבירה אותך.');
+        return { text: 'מעבירה אותך.', tools: [{ name: 'transfer_call', input: { to: 'מכירות' }, result: 'ok' }], ended: true, transfer: TARGETS.targets[0] };
+      },
+    });
+    const done = events.find((e) => e.t === 'done');
+    assert.ok(done, JSON.stringify(events.map((e) => e.t)));
+    assert.equal(done.ended, true);
+    assert.equal(done.transfer.name, 'מכירות');
+  } finally { globalThis.fetch = realFetch; }
+});
+
 console.log(`voice-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

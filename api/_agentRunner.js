@@ -1,5 +1,5 @@
 import { sql } from './_db.js';
-import { nowBlock } from './_now.js';
+import { nowBlock, zoneOf } from './_now.js';
 import { searchDocuments } from './_knowledge.js';
 import { sendGmail } from './_gmail.js';
 import { logError } from './_errorLog.js';
@@ -9,6 +9,8 @@ import { internalSecret } from './_auth.js';
 import { llmFetch, llmStream, replyText } from './_llm.js';
 import { configUsable } from './_settings.js';
 import { runToolCode } from './_toolRunner.js';
+import { transferTool, transferTarget } from './_voice.js';
+import { withOrgTools } from './_orgTools.js';
 
 /* This runs server-side with no logged-in user, so it proves it is the
    platform to the scraper with the internal secret instead of a session
@@ -135,7 +137,8 @@ export function genderLine(agent) {
  * Ordered from what never changes to what changes every turn, so a provider's
  * prompt cache can keep the long, fixed start (the prompt and the skills)
  * from one turn and one tool round to the next. Every chatbot is told the
- * date, whatever else it is told — last, because it changes every minute.
+ * date, in its own time zone (agent.timezone), whatever else it is told —
+ * last, because it changes every minute.
  */
 export function buildSystemPrompt(agent, ragChunks = [], at = new Date(), extra = '') {
   let system = String(agent.basePrompt || '');
@@ -154,7 +157,7 @@ export function buildSystemPrompt(agent, ragChunks = [], at = new Date(), extra 
   if (ragChunks.length > 0) {
     system += '\n\n## Relevant Context\n' + ragChunks.map(c => `--- ${c.title}\n${c.content}`).join('\n\n');
   }
-  system += `\n\n${nowBlock(at)}`;
+  system += `\n\n${nowBlock(at, zoneOf(agent))}`;
   return system.trim();
 }
 
@@ -229,6 +232,10 @@ const END_CONVERSATION_TOOL = {
   name: 'end_conversation',
   description: 'End this conversation. Call it when the person asks to end, stop or close the conversation, or says goodbye with nothing left open. Then reply with a short goodbye: their next message starts a new conversation that does not remember this one.',
 };
+
+/* On a voice call: the chatbot passes the call on (api/_voice.js transferTool builds it from agent.voice.transfer). */
+const TRANSFER_CALL = 'transfer_call';
+const cleanNames = (transfer) => ((transfer && Array.isArray(transfer.targets)) ? transfer.targets : []).map((x) => `"${x.name}"`).join(', ');
 
 /* On a voice call: the chatbot hangs up (api/_voiceCall.js ends the call once the goodbye has been heard). */
 export const END_CALL_TOOL = {
@@ -403,7 +410,9 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId) {
  * Throws on failure; throws with `err.code === 'NO_API_KEY'` when the agent
  * has no key configured (and isn't using Ollama).
  */
-export async function runAgentTurn({ agent, agentId, messages, baseUrl, audience = 'public' }) {
+export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, audience = 'public' }) {
+  /* The organization's own tools, which every agent of it has unless switched off. */
+  const agent = await withOrgTools(own, agentId);
   /* Whatever a channel passes, a turn reads only the person's and the
      agent's own text: a `system` or `tool` message in a stored or sent
      history would be the platform speaking, and it is not. */
@@ -479,15 +488,20 @@ export async function runAgentTurn({ agent, agentId, messages, baseUrl, audience
  * chatbot runs (a call says something if it runs long). With `hangUp`, the
  * chatbot is given end_call: once it calls it, the turn ends after its
  * goodbye (one more round to write one if it said nothing first) and
- * `ended` is true.
+ * `ended` is true. With `transfer` (agent.voice.transfer, switched on and
+ * with somewhere to go), it is given transfer_call, which ends the turn the
+ * same way, after it says it is transferring them, and `transfer` is the
+ * destination the call goes on to.
  *
  * `extraTools` are `{ definition, run(inputs) }` pairs the caller adds for
  * this turn only: the model sees `definition`, and `run` answers it.
  *
- * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, knowledge }`,
+ * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, transfer, knowledge }`,
  * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
-export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, extraPrompt = '', signal, hangUp = false, extraTools = [], onText = () => {}, onTool = () => {}, onToolDone = () => {} }) {
+export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', signal, hangUp = false, transfer = null, extraTools = [], onText = () => {}, onTool = () => {}, onToolDone = () => {} }) {
+  /* The organization's own tools, which every agent of it has unless switched off. */
+  const agent = await withOrgTools(own, agentId);
   const history = turnHistory(messages);
   const lastUserMsg = [...history].reverse().find(m => m.role === 'user')?.content || '';
   const cfg = agent.apiConfig || {};
@@ -506,6 +520,10 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
   const callAgent = { ...agent, canEndConversation: false };
   const openAITools = buildOpenAITools(callAgent);
   if (hangUp) openAITools.push({ type: 'function', function: { ...END_CALL_TOOL, parameters: { type: 'object', properties: {} } } });
+  const passOn = transferTool(transfer);
+  if (passOn) openAITools.push({ type: 'function', function: passOn });
+  /* end_call and transfer_call end the turn once what was said with them is heard; they say nothing while they run. */
+  const closing = (name) => (name === END_CALL_TOOL.name && hangUp) || (name === TRANSFER_CALL && !!passOn);
   /* Tools the caller of this turn runs itself, on the server (the voice demo's save_lead). */
   const ownTools = new Map(extraTools.map((t) => [t.definition.name, t]));
   for (const t of extraTools) openAITools.push({ type: 'function', function: t.definition });
@@ -514,6 +532,7 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
   let text = '';
   let msgs = [system, ...safeMessages];
   let hangingUp = false;
+  let passingTo = null;
   for (let round = 0; round < 10; round++) {
     /* No thinking before it speaks: by default Claude Haiku thinks for ~170
        tokens first, a second of silence on a call (measured 2026-12-13). */
@@ -530,16 +549,21 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
 
     const message = out.data.choices[0].message;
     const calls = message.tool_calls || [];
-    /* The goodbye written after end_call: whatever else it asked for, the call is over. */
-    if (hangingUp) return { text, safeMessages, tools, aborted: false, ended: true, knowledge };
-    if (!calls.length) return { text, safeMessages, tools, aborted: false, ended: false, knowledge };
+    /* The goodbye (or "transferring you now") written after end_call or transfer_call: whatever else it asked for, the call is over. */
+    if (hangingUp) return { text, safeMessages, tools, aborted: false, ended: true, transfer: passingTo, knowledge };
+    if (!calls.length) return { text, safeMessages, tools, aborted: false, ended: false, transfer: null, knowledge };
 
-    const ending = hangUp && calls.some((tc) => tc.function.name === END_CALL_TOOL.name);
-    const others = calls.filter((tc) => tc.function.name !== END_CALL_TOOL.name);
-    /* It said goodbye and hung up: nothing more to ask the model. */
+    const argsOf = (tc) => { try { return JSON.parse(tc.function.arguments || '{}') || {}; } catch { return {}; } };
+    const passCall = passOn ? calls.find((tc) => tc.function.name === TRANSFER_CALL) : null;
+    const target = passCall ? transferTarget(transfer, argsOf(passCall).to) : null;
+    const ending = (hangUp && calls.some((tc) => tc.function.name === END_CALL_TOOL.name)) || !!target;
+    const others = calls.filter((tc) => !closing(tc.function.name));
+    /* It said goodbye and hung up, or said it is transferring them: nothing more to ask the model. */
     if (ending && !others.length && said.trim()) {
-      tools.push({ name: END_CALL_TOOL.name, input: {}, result: 'OK' });
-      return { text, safeMessages, tools, aborted: false, ended: true, knowledge };
+      tools.push(target
+        ? { name: TRANSFER_CALL, input: argsOf(passCall), result: `Transferring to ${target.name}.` }
+        : { name: END_CALL_TOOL.name, input: {}, result: 'OK' });
+      return { text, safeMessages, tools, aborted: false, ended: true, transfer: target, knowledge };
     }
 
     /* Between what it said before the tool and what it says after, a pause in the voice. */
@@ -550,7 +574,14 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
       const name = tc.function.name;
       let result;
       if (name === END_CALL_TOOL.name && hangUp) {
-        result = 'The call ends after your next words: say a short goodbye now, and nothing else.';
+        result = target
+          ? 'The call is being transferred instead; see transfer_call.'
+          : 'The call ends after your next words: say a short goodbye now, and nothing else.';
+      } else if (name === TRANSFER_CALL && passOn) {
+        const to = transferTarget(transfer, inputs.to);
+        result = to
+          ? `The call is passed to ${to.name} right after your next words: tell the caller now, in a few words, that you are transferring them, and say nothing else.`
+          : `There is no destination called "${String(inputs.to || '')}". Choose one of: ${cleanNames(transfer)}.`;
       } else {
         onTool(name, tc.id);
         try {
@@ -564,6 +595,7 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
     }));
     if (signal && signal.aborted) return { text, safeMessages, tools, aborted: true };
     if (ending) hangingUp = true;
+    if (target) passingTo = target;
     msgs = [...msgs, { role: 'assistant', content: message.content || '', tool_calls: calls }, ...results];
   }
   throw new Error('Too many tool call rounds (max 10)');
