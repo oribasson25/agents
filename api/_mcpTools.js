@@ -31,6 +31,11 @@ import { cleanTransfer, INTERRUPT } from './_voice.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
 import { avatarSvg, markColor } from './_mark.js';
 import { kvKeysOf, KV_KEY_LIMITS } from './_sessionMeta.js';
+import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
+import { safeFetch } from './_netGuard.js';
+import { internalSecret } from './_auth.js';
+import { llmFetch, replyText } from './_llm.js';
+import { getUserSettings, resolveApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 
 export class ToolError extends Error {}
 
@@ -506,6 +511,7 @@ async function describeChatbot(ctx, data) {
   const transfer = cleanTransfer(voice.transfer);
   const shared = await sharedToolsOf(ctx).catch(() => []);
   const off = new Set(Array.isArray(safe.orgToolsOff) ? safe.orgToolsOff : []);
+  const gmail = data.id ? await ctx.call('GET', 'gmail/status', { query: { agentId: data.id } }).catch(() => null) : null;
   return {
     id: data.id,
     name: safe.name,
@@ -531,6 +537,7 @@ async function describeChatbot(ctx, data) {
     tables: (safe.tables || []).map(id => ({ id, name: nameOf(tables, id) })),
     automations: (safe.automations || []).map(id => ({ id, name: nameOf(autos, id) })),
     email_enabled: !!safe.emailEnabled,
+    gmail: gmail ? (gmail.connected ? `connected: ${gmail.email || 'a Gmail account'}` : 'not connected (the person connects it on the chatbot\'s Tools tab)') : undefined,
     kv: {
       personal_details: safe.saveDetails !== false,
       keys: kvKeysOf(safe).map(k => ({ key: k.key, description: k.description })),
@@ -638,7 +645,9 @@ def('list_connections', 'List connections', R,
   async (ctx) => {
     const d = await ctx.call('GET', 'connections');
     const list = (d.connections || []).map(c => drop({ id: c.id, name: c.name, kind: c.kind, account: c.account, shared: c.shared }));
-    return list.length ? json(list) : 'The organization has no connections yet. Its admin adds them in 8Legs under Connections.';
+    const free = (d.numbers || []).filter(n => n.linked && !n.connected).map(n => drop({ number_id: n.id, label: n.label || undefined, phone: n.phone ? `+${n.phone}` : undefined }));
+    const extra = free.length ? `\n\nLinked WhatsApp numbers not yet connected for automations (add_whatsapp_connection):\n${json(free)}` : '';
+    return (list.length ? json(list) : 'The organization has no connections yet. Its admin adds them in 8Legs under Connections.') + extra;
   });
 
 def('get_platform_guide', 'Read a platform guide', R,
@@ -1010,6 +1019,7 @@ def('list_knowledge', 'List a chatbot\'s knowledge', R,
     return json(docs.map(d => drop({
       id: d.id, title: d.title, skill: d.skill_id ? skillName(d.skill_id) || d.skill_id : undefined,
       source: d.source_type || 'manual', url: d.source_url || undefined, chunks: d.chunks, chars: (d.content || '').length,
+      rewritten_by_model: d.normalized || undefined, original_kept: d.has_original || undefined,
     })));
   });
 
@@ -1505,6 +1515,11 @@ def('list_conversations', 'List conversations', R,
     search: S('Only conversations containing this text'),
     since: S('From this date, YYYY-MM-DD'),
     until: S('Up to this date, YYYY-MM-DD'),
+    min_seconds: I('Only conversations at least this long, in seconds'),
+    max_seconds: I('Only conversations at most this long, in seconds'),
+    min_messages: I('Only conversations with at least this many messages'),
+    sort: S('started (the default), duration, messages or updated', { enum: ['started', 'duration', 'messages', 'updated'] }),
+    order: S('desc (the default: newest, longest, most first) or asc', { enum: ['desc', 'asc'] }),
     limit: I('How many (default 20, max 100)'),
     offset: I('Skip this many, to page'),
   }),
@@ -1513,6 +1528,7 @@ def('list_conversations', 'List conversations', R,
     const tagId = a.tag ? (await findTag(ctx, a.tag)).id : undefined;
     const d = await ctx.call('GET', 'chat-sessions', { query: {
       preview: '1', agentId, tagId, source: a.channel, q: a.search, from: a.since, to: a.until,
+      minSeconds: a.min_seconds, maxSeconds: a.max_seconds, minMessages: a.min_messages, sort: a.sort, dir: a.order,
       limit: clamp(a.limit, 1, 100, 20), offset: Math.max(parseInt(a.offset, 10) || 0, 0),
     } });
     const rows = (d.sessions || []).map(s => drop({
@@ -2182,7 +2198,7 @@ def('get_phone_call', 'Read a phone call', R,
       id: c.id, caller: c.caller, number: c.number, chatbot: c.agentName, live: c.live || undefined,
       started: c.startedAt, ended: c.endedAt || undefined,
       twilio: c.twilio ? drop({ status: c.twilio.status, billed_seconds: c.twilio.duration, price: c.twilio.price, currency: c.twilio.priceUnit }) : undefined,
-      recording: c.recording && c.recording.url ? 'yes: it plays in 8Legs, Interactions › the call' : undefined,
+      recording: c.recording && c.recording.url ? `${absolute(ctx, c.recording.url)} (both sides, MP3; the link works for 6 hours)` : c.recording && c.recording.error ? `none: ${c.recording.error}` : undefined,
     });
     return `${json(head)}\n\n` + untrusted('phone call transcript', lines || '(nothing said yet)') + (log ? `\n\n` + untrusted('call log', log) : '');
   });
@@ -2484,6 +2500,211 @@ def('delete_personal_memory', 'Delete a note or fact', D,
   async (ctx, a) => {
     await ctx.call('DELETE', 'psa/memory', { query: { id: String(a.memory) } });
     return `Removed memory ${a.memory}.`;
+  });
+
+/* ── knowledge: files, crawled sites, the model's rewrite ── */
+
+/** What reads a file for add_knowledge_file; a probe puts its own in. */
+export const fileReading = { io: null };
+
+/** The way into a file's text: a link (public internet only), its own text layer, or the organization's model. */
+function fileIo(ctx, bot) {
+  if (fileReading.io) return fileReading.io;
+  return {
+    whatsappFile: async () => { throw new ToolError('Only a link or the file itself can be read here.'); },
+    mailAttachment: async () => { throw new ToolError('Only a link or the file itself can be read here.'); },
+    download: async (url) => {
+      let response;
+      try {
+        response = await safeFetch(url, { timeoutMs: 60_000, maxBytes: OCR_LIMITS.bytes });
+      } catch (err) {
+        if (err.code === 'TOO_LARGE') throw new ToolError(`The file at the link is larger than ${OCR_LIMITS.bytes / 1048576} MB.`);
+        throw new ToolError(`The link could not be read: ${err.message}`);
+      }
+      if (!response.ok) throw new ToolError(`The link answered ${response.status}, not with the file.`);
+      return {
+        bytes: Buffer.from(await response.arrayBuffer()),
+        name: nameFromDisposition(response.headers.get('content-disposition')),
+        mime: String(response.headers.get('content-type') || '').split(';')[0].trim(),
+      };
+    },
+    textLayer: async ({ bytes, name }) => {
+      const res = await fetch(`${String(ctx.baseUrl).replace(/\/+$/, '')}/api/extract-file`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': internalSecret() },
+        body: JSON.stringify({ filename: name, content_b64: bytes.toString('base64') }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!data || typeof data !== 'object') throw new Error(`the text reader answered ${res.status}`);
+      if (data.error) throw new Error(String(data.error));
+      return { text: String(data.text || ''), pages: Number(data.pages) || null };
+    },
+    model: async ({ parts }) => {
+      const cfg = resolveApiConfig(await getUserSettings(ctx.user.userId), {});
+      if (!configUsable(cfg)) throw new ToolError(NOT_SET_UP_MESSAGE);
+      const meta = { orgId: cfg.orgId || null, ownerId: ctx.user.userId, source: 'knowledge', itemType: 'agent', itemId: bot.id };
+      const { ok, status, data: d } = await llmFetch({ cfg, meta, body: { max_tokens: OCR_LIMITS.answerTokens, messages: [{ role: 'user', content: parts }] } });
+      if (!ok) throw new ToolError(`The model could not read the file: ${providerReason(d, status)}`);
+      const choice = d && d.choices && d.choices[0];
+      return { text: replyText(d), cut: !!choice && choice.finish_reason === 'length' };
+    },
+  };
+}
+
+def('add_knowledge_file', 'Add a file to knowledge', OUT,
+  'Adds a PDF, a Word file (.docx) or a picture of a document (a scan, a photo) to an AI Chatbot\'s knowledge, as uploading it on its Knowledge tab does: from a link on the public internet, or the file itself in base64. A PDF with its own text is read as written; a scan or a picture is read by the organization\'s model (charged like any model call). Up to 10 MB. Then, as with add_knowledge, the platform rewrites it into sections and indexes it.',
+  input({
+    chatbot: CHATBOT,
+    url: S('A link to the file, e.g. https://example.com/price-list.pdf'),
+    file_base64: S('Or the file itself, in base64 (with filename)'),
+    filename: S('The file\'s name with its extension, e.g. menu.pdf: needed with file_base64'),
+    title: S('Document title; leave out for the file\'s name'),
+    skill: S('File it under this skill (name or id); leave out for the whole chatbot'),
+    read_with_model: Bo('true: read every page with the model, also a PDF that has its own text (for a PDF whose text comes out garbled)'),
+  }, ['chatbot']),
+  async (ctx, a) => {
+    const { bot, data } = await editable(ctx, a.chatbot);
+    if (data._access && data._access !== 'edit') throw new ToolError(`You can view "${bot.name}" but not change its knowledge.`);
+    const url = String(a.url || '').trim();
+    if (!url && !a.file_base64) throw new ToolError('Give the file: url, or file_base64 with filename.');
+    if (url && !/^https?:\/\//i.test(url)) throw new ToolError('url is a link that starts with https://.');
+    if (a.file_base64 && !a.filename) throw new ToolError('With file_base64, give filename too (e.g. menu.pdf), so the platform knows what kind of file it is.');
+    let skillId;
+    if (a.skill) skillId = pick(data.skills || [], a.skill, `skill of "${bot.name}"`).id;
+    const value = url || { data: String(a.file_base64).replace(/\s+/g, ''), name: String(a.filename) };
+    let read;
+    try {
+      read = await readDocuments(value, { name: String(a.filename || ''), mode: a.read_with_model ? 'ai' : 'auto', io: fileIo(ctx, bot) });
+    } catch (err) {
+      if (err instanceof ToolError) throw err;
+      throw new ToolError(`The file could not be read: ${err.message}`);
+    }
+    const text = String((read && read.text) || '').trim();
+    if (!text) throw new ToolError('No text was found in the file.');
+    const fromUrl = url ? decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || '') : '';
+    const title = String(a.title || (read && read.name) || a.filename || fromUrl || 'Document').slice(0, 200);
+    const stored = await ctx.call('POST', `agents/${seg(bot.id)}/documents`, { body: { docId: newId(), skillId, title, content: text } });
+    const how = read.method === 'text' ? 'its own text' : 'the model, which read it';
+    return `Added "${title}" to "${bot.name}"${stored && stored.id ? ` (document ${stored.id})` : ''}: ${text.length} characters, by ${how}${read.pages ? `, ${read.pages} page(s)` : ''}`
+      + (stored && stored.normalized ? '; rewritten into sections' : '') + '. Check what a question finds with search_knowledge.';
+  });
+
+def('reorganize_knowledge', 'Rewrite a document, or put its original back', W,
+  'For one knowledge document, as its Knowledge tab does: "reorganize" has the model rewrite it again from the original into short titled sections with keyword lines (a model call, charged), and "restore" puts back the text as it was added, undoing the model\'s rewrite. Live at once. list_knowledge says which documents were rewritten and still have their original.',
+  input({ chatbot: CHATBOT, document_id: S('The document id from list_knowledge'), action: S('"reorganize" or "restore"', { enum: ['reorganize', 'restore'] }) }, ['chatbot', 'document_id', 'action']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const doc = (await documentsOf(ctx, bot)).find(d => d.id === a.document_id);
+    if (!doc) throw new ToolError(`"${bot.name}" has no document ${a.document_id}. See list_knowledge.`);
+    if (a.action !== 'reorganize' && a.action !== 'restore') throw new ToolError('action is "reorganize" or "restore".');
+    const out = await ctx.call('POST', `documents/${seg(doc.id)}`, { body: { action: a.action === 'restore' ? 'restore' : 'normalize' } });
+    const chunks = out && (Array.isArray(out.chunks) ? out.chunks.length : out.chunks);
+    return a.action === 'restore'
+      ? `Put back the original text of "${doc.title}"${chunks ? `, indexed as ${chunks} chunk(s)` : ''}.`
+      : `Rewrote "${doc.title}" into sections${chunks ? `, indexed as ${chunks} chunk(s)` : ''}. Read it with read_knowledge.`;
+  });
+
+def('remove_crawled_site', 'Remove a crawled site', D,
+  'Takes a site off an AI Chatbot\'s crawled sites (get_chatbot lists them), so it is no longer read again, and deletes its pages from the knowledge. Ask the person first.',
+  input({ chatbot: CHATBOT, url: S('The site\'s address, as get_chatbot lists it under crawled_sites') }, ['chatbot', 'url']),
+  async (ctx, a) => {
+    const { bot, data } = await editable(ctx, a.chatbot);
+    const sites = (data.crawlConfig && data.crawlConfig.urls) || [];
+    const want = String(a.url || '').trim();
+    const norm = (u) => String(u || '').split('?')[0].split('#')[0].replace(/\/$/, '').toLowerCase();
+    const site = sites.find(u => u === want) || sites.find(u => norm(u) === norm(want));
+    if (!site) throw new ToolError(`"${bot.name}" has no crawled site "${want}". ${sites.length ? `It has: ${sites.join(', ')}.` : 'It has none.'}`);
+    await ctx.call('DELETE', `agents/${seg(bot.id)}/crawl`, { body: { url: site } });
+    return `Removed ${site} from "${bot.name}": it is not crawled again, and its pages are out of the knowledge.`;
+  });
+
+def('disconnect_chatbot_gmail', 'Disconnect a chatbot\'s Gmail', D,
+  'Forgets the Gmail account an AI Chatbot sends email from (get_chatbot shows it): its send_email stops working until the person connects one again, on the chatbot\'s Tools tab. Ask the person first.',
+  input({ chatbot: CHATBOT }, ['chatbot']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const st = await ctx.call('GET', 'gmail/status', { query: { agentId: bot.id } });
+    if (!st || !st.connected) return `"${bot.name}" has no Gmail connected.`;
+    await ctx.call('DELETE', 'gmail/disconnect', { query: { agentId: bot.id } });
+    return `Disconnected ${st.email || 'its Gmail'} from "${bot.name}".`;
+  });
+
+/* ── automations: one step, a run that should stop ── */
+
+def('test_automation_step', 'Test one step of an automation', OUT,
+  'Runs one step of an automation\'s draft on its own, for real, with what the earlier steps and the trigger last gave (from the last test): to see a step\'s output while building it. An HTTP step sends its request, a message step sends its message. A wait is not waited out; a loop shows its list. Ask before testing a step that contacts people.',
+  input({ automation: AUTOMATION, step: S('The step: its id or its name (get_automation lists them)') }, ['automation', 'step']),
+  async (ctx, a) => {
+    const hit = await findAutomation(ctx, a.automation);
+    const auto = await ctx.call('GET', `automations/${seg(hit.id)}`);
+    const steps = (auto && auto.steps) || [];
+    const step = pick(steps.map(s => ({ ...s, name: s.name || s.id })), a.step, `step of "${hit.name}"`);
+    const r = await ctx.call('POST', `automations/${seg(hit.id)}/test-step`, { body: { stepId: step.id } });
+    return json(drop({
+      step: step.name, status: r.status, port: r.port || undefined, ms: r.ms,
+      error: r.error || undefined, printed: r.printed || undefined,
+    })) + '\n\n' + untrusted(`what step "${step.name}" got and gave`, json({ input: r.input, output: r.output }));
+  });
+
+def('stop_automation_run', 'Stop a run', D,
+  'Stops a run of an automation that is still going (one waiting on a reply or an approval, or a long one): the steps after it do not run. get_automation_runs gives run ids.',
+  input({ run_id: S('The run\'s id') }, ['run_id']),
+  async (ctx, a) => {
+    const done = await ctx.call('DELETE', `automation-runs/${seg(a.run_id)}`);
+    return `Stopped run ${a.run_id}${done && done.status ? ` (${done.status})` : ''}.`;
+  });
+
+/* ── WhatsApp numbers for automations ── */
+
+def('add_whatsapp_connection', 'Let automations send from a WhatsApp number', W,
+  'For the organization\'s admin: makes one of its linked WhatsApp numbers a connection that automations send from (list_connections shows the numbers not connected yet). It starts unshared: share it with update_connection. Linking a new number is done by the person in 8Legs.',
+  input({ number: S('The number: its number_id, its label or the phone number'), name: S('The connection\'s name; leave out for the number\'s label') }, ['number']),
+  async (ctx, a) => {
+    const d = await ctx.call('GET', 'connections');
+    if (!d.canManage) throw new ToolError('Only the organization\'s admin adds connections.');
+    const digits = (v) => String(v || '').replace(/[^\d]/g, '');
+    const numbers = (d.numbers || []).filter(n => n.linked).map(n => ({ ...n, id: String(n.id), name: n.label || (n.phone ? `+${n.phone}` : n.id) }));
+    const r = String(a.number || '').trim();
+    const byPhone = digits(r).length >= 6 ? numbers.filter(n => digits(n.phone).endsWith(digits(r).replace(/^0/, ''))) : [];
+    const n = byPhone.length === 1 ? byPhone[0] : pick(numbers, r, 'linked WhatsApp number');
+    if (n.connected) throw new ToolError(`${n.name} is already connected for automations.`);
+    await ctx.call('POST', 'connections', { body: drop({ kind: 'whatsapp', numberId: n.id, name: a.name }) });
+    return `Automations can now send from ${n.name}${a.name ? ` (as "${a.name}")` : ''}. It is kept to you and the admins: share it with update_connection.`;
+  });
+
+/* ── the person's conversations with the 8Legs assistants ── */
+
+def('list_assistant_conversations', 'Conversations with the 8Legs assistant', R,
+  'What this person asked the assistants inside 8Legs (the Assistant tab: the platform assistant, and the ones that write a tool or a skill), newest first; with conversation_id, one of them in full.',
+  input({
+    conversation_id: S('One conversation, in full'),
+    chatbot: S('Only those about this AI Chatbot (id or name)'),
+    search: S('Only those containing this text'),
+    limit: I('How many (default 20, max 100)'),
+  }),
+  async (ctx, a) => {
+    const agentId = a.chatbot ? (await findChatbot(ctx, a.chatbot)).id : undefined;
+    const { sessions = [] } = await ctx.call('GET', 'assistant-sessions', { query: { agentId, q: a.search, limit: a.conversation_id ? 100 : clamp(a.limit, 1, 100, 20) } });
+    if (a.conversation_id) {
+      const s = sessions.find(x => x.id === a.conversation_id);
+      if (!s) throw new ToolError(`No assistant conversation ${a.conversation_id} among your latest. See list_assistant_conversations.`);
+      const text = (s.messages || []).map(m => `${m.role === 'user' ? 'You' : 'Assistant'}: ${clip(typeof m.content === 'string' ? m.content : json(m.content), 4000)}`).join('\n\n');
+      return json(drop({ id: s.id, kind: s.kind, chatbot: s.agent_name || undefined, title: s.title || undefined, started: s.started_at, updated: s.updated_at }))
+        + '\n\n' + untrusted('assistant conversation', text);
+    }
+    if (!sessions.length) return 'No conversations with the assistant yet.';
+    return untrusted('assistant conversations', json(sessions.map(s => drop({
+      id: s.id, kind: s.kind, chatbot: s.agent_name || undefined, title: s.title || undefined, messages: s.message_count, updated: s.updated_at,
+    }))));
+  });
+
+def('delete_assistant_conversation', 'Delete a conversation with the assistant', D,
+  'Deletes one of this person\'s conversations with the 8Legs assistant from the Assistant tab.',
+  input({ conversation_id: S('From list_assistant_conversations') }, ['conversation_id']),
+  async (ctx, a) => {
+    await ctx.call('DELETE', 'assistant-sessions', { query: { id: String(a.conversation_id) } });
+    return `Deleted the assistant conversation ${a.conversation_id}.`;
   });
 
 /** The personal-agent tools: never handed to a personal agent itself (api/_psaReach.js). */

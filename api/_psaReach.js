@@ -271,6 +271,7 @@ const NEEDS_OK = new Set([
   'duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch',
   'set_whatsapp_enabled', 'set_phone_number', 'update_connection',
   'set_spending_limit', 'set_interface_language',
+  'reorganize_knowledge', 'add_whatsapp_connection',
 ]);
 
 /** Whether a platform tool always waits for the person's OK. (write_table_rows may too: see usePlatform.) */
