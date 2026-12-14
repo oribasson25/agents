@@ -141,6 +141,61 @@ export async function pointNumber(account, numberSid, voiceUrl, { fetchImpl } = 
   });
 }
 
+/* ─────────────────── a call's recording and record ─────────────────── */
+
+const CALL_SID = /^CA[0-9a-f]{32}$/i;
+const RECORDING_SID = /^RE[0-9a-f]{32}$/i;
+
+/**
+ * Starts recording a call that is on, both sides in two channels (the caller
+ * on one, what they heard on the other). Returns `{ sid, status }`.
+ */
+export async function startRecording(account, callSid, { fetchImpl } = {}) {
+  if (!CALL_SID.test(callSid || '')) throw new Error('Not a Twilio call id.');
+  const r = await rest(account, `/Calls/${callSid}/Recordings.json`, {
+    method: 'POST', fetchImpl, form: { RecordingChannels: 'dual', RecordingTrack: 'both' },
+  });
+  return { sid: r.sid, status: r.status || '' };
+}
+
+/** What Twilio knows of a call once it is over: how long it was billed, its price, its status. */
+export async function callRecord(account, callSid, { fetchImpl } = {}) {
+  if (!CALL_SID.test(callSid || '')) return null;
+  const c = await rest(account, `/Calls/${callSid}.json`, { fetchImpl });
+  return {
+    status: c.status || '', direction: c.direction || '',
+    from: c.from_formatted || c.from || '', to: c.to_formatted || c.to || '',
+    startTime: c.start_time || null, endTime: c.end_time || null,
+    duration: c.duration !== null && c.duration !== undefined ? Number(c.duration) : null,
+    price: c.price !== null && c.price !== undefined ? Math.abs(Number(c.price)) : null, priceUnit: c.price_unit || '',
+    callerName: c.caller_name || '', forwardedFrom: c.forwarded_from || '',
+  };
+}
+
+/**
+ * A recording's audio, as Twilio serves it (an MP3, both channels), for
+ * passing on to a browser: `range` is the browser's Range header. Twilio may
+ * answer with the audio or with a redirect to where it is kept; a redirect is
+ * not followed, so the caller can send the browser there.
+ */
+export async function recordingAudio(account, recordingSid, { range = '', fetchImpl = fetch } = {}) {
+  if (!RECORDING_SID.test(recordingSid || '')) throw new Error('Not a Twilio recording id.');
+  return fetchImpl(`${API}/Accounts/${account.sid}/Recordings/${recordingSid}.mp3`, {
+    redirect: 'manual',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${account.sid}:${account.token}`).toString('base64')}`,
+      ...(range ? { Range: range } : {}),
+    },
+    signal: AbortSignal.timeout(20000),
+  });
+}
+
+/** The CallSid a call's conversation id ends with (`call:<from>:<CallSid>`). */
+export function callSidOf(sessionId) {
+  const m = /:(CA[0-9a-f]{32})$/i.exec(String(sessionId || ''));
+  return m ? m[1] : '';
+}
+
 /* ─────────────────── the audio on a phone line ─────────────────── */
 
 export const LINE_RATE = 8000;

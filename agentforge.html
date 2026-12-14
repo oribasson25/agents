@@ -429,6 +429,15 @@
       font-size: 11.5px; color: var(--text-muted); margin: 5px 0; text-align: center;
     }
     .cb-sys code { font-family: 'JetBrains Mono', monospace; font-size: 11px; }
+    /* A tool a call ran: what it was given and gave back, opened on a click. */
+    .cb-run { margin: 6px 0 2px; padding-inline-start: 38px; font-size: 12px; color: var(--text-2); }
+    .cb-run summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
+    .cb-run summary::-webkit-details-marker { display: none; }
+    .cb-run summary code { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-2); }
+    .cb-run[open] summary { color: var(--text-2); }
+    .cb-run-k { font-size: 10.5px; color: var(--text-muted); margin: 8px 0 3px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .cb-run pre { margin: 0; padding: 8px 10px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; font-family: 'JetBrains Mono', monospace; font-size: 11px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; color: var(--text-2); }
+    .conv-resize:hover, .conv-resize:active { background: linear-gradient(to right, transparent 3px, var(--primary) 3px, var(--primary) 5px, transparent 5px); }
     .cb-tools {
       position: absolute; top: -15px; inset-inline-end: 10px; z-index: 2; display: none; gap: 1px; padding: 3px;
       background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow);
@@ -17202,6 +17211,333 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /* ─────────── a phone call's page: its recording, its timing, its log ─────────── */
+
+  const CUT_MARK_RE = /\s*\[the person interrupted here\]\s*$/;
+  /** A stored voice message: its words, and whether the person cut it off (the mark the model is shown). */
+  function voiceText(text) {
+    const t = String(text || '');
+    return CUT_MARK_RE.test(t) ? { text: t.replace(CUT_MARK_RE, '').replace(/…$/, '').trim(), cut: true } : { text: t, cut: false };
+  }
+  const fmtSecs = (ms) => (ms === null || ms === undefined || !Number.isFinite(ms) ? '–' : `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)}${L('s', ' שנ׳')}`);
+  /** ms into the call, as m:ss (and tenths, `fine`). */
+  function callAt(ms, fine) {
+    if (ms === null || ms === undefined || !Number.isFinite(ms)) return '';
+    const s = Math.max(0, ms) / 1000;
+    const m = Math.floor(s / 60);
+    const rest = s - m * 60;
+    return fine ? `${m}:${rest.toFixed(1).padStart(4, '0')}` : `${m}:${String(Math.floor(rest)).padStart(2, '0')}`;
+  }
+  const LAT_PARTS = () => [
+    ['pause', L('end of speech', 'זיהוי סוף דיבור')],
+    ['stt', L('transcription', 'תמלול')],
+    ['llm', L('model', 'מודל')],
+    ['tts', L('voice', 'קול')],
+    ['hold', L('waiting', 'המתנה')],
+  ];
+  const latText = (lat) => LAT_PARTS().filter(([k]) => lat && lat[k] !== null && lat[k] !== undefined && !(k === 'hold' && !lat[k])).map(([k, label]) => `${label} ${fmtSecs(lat[k])}`).join(' · ');
+
+  /** One phone call's record (api/phone/calls.js), followed while it is on; `missing` for a call from before calls were recorded. */
+  function usePhoneCallRecord(id, on) {
+    const [state, setState] = useState({ call: null, missing: false, error: '' });
+    const load = useCallback(() => {
+      if (!on || !id) return Promise.resolve();
+      return apiPhoneCall(id)
+        .then((d) => setState({ call: d.call, missing: false, error: '' }))
+        .catch((err) => setState((s) => ({ ...s, missing: err.status === 404, error: err.status === 404 ? '' : err.message })));
+    }, [id, on]);
+    useEffect(() => { setState({ call: null, missing: false, error: '' }); load(); }, [load]);
+    usePoll(load, state.call && state.call.live ? 2000 : 0);
+    return state;
+  }
+
+  /* Which stored message each line of a call is: the call writes down its place in the conversation. */
+  function callMessageIndex(lines, messages) {
+    const idx = new Map();
+    const msgs = messages || [];
+    const placed = lines.filter((l) => Number.isInteger(l.mi));
+    if (placed.length) {
+      const off = msgs.length - 1 - Math.max(...placed.map((l) => l.mi));
+      if (off >= 0 && off <= 1) {
+        for (const l of placed) { const k = l.mi + off; if (msgs[k] && msgs[k].role === l.role) idx.set(l.id, k); }
+      }
+      return idx;
+    }
+    let k = 0;
+    for (const l of lines) {
+      if (l.role !== 'user' && l.role !== 'assistant') continue;
+      while (k < msgs.length && msgs[k].role !== l.role) k++;
+      if (k < msgs.length) idx.set(l.id, k++);
+    }
+    return idx;
+  }
+
+  /* When a line ends: its own end, or where the next one starts. */
+  function lineSpans(lines, total) {
+    const spoken = lines.filter((l) => (l.role === 'user' || l.role === 'assistant') && Number.isFinite(l.start ?? l.at));
+    return spoken.map((l, i) => {
+      const start = l.start ?? l.at;
+      const next = spoken.slice(i + 1).find((x) => x.role === l.role);
+      const end = Number.isFinite(l.end) ? l.end : Math.min(total, next ? (next.start ?? next.at) : total, start + Math.max(1500, (l.text || '').length * 70));
+      return { line: l, start, end: Math.max(start + 200, end) };
+    });
+  }
+
+  /**
+   * The call on one strip: when the caller talked (and the sounds that were
+   * not words), when the agent did, and where it was cut off. Clicking plays
+   * the recording from there.
+   */
+  function CallTimeline({ spans, sounds, total, playMs, onSeek }) {
+    if (!total) return null;
+    const pct = (ms) => `${Math.max(0, Math.min(100, (ms / total) * 100))}%`;
+    const lane = (who, label) => (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ width: 54, fontSize: 11, color: 'var(--text-muted)', flexShrink: 0 }}>{label}</span>
+        <div style={{ position: 'relative', flex: 1, height: 12, borderRadius: 4, background: 'var(--bg-input)' }}>
+          {who === 'user' && sounds.map((e, i) => (
+            <span key={`s${i}`} title={L('A sound that was not taken as words', 'רעש שלא נחשב לדיבור')}
+              style={{ position: 'absolute', top: 4, height: 4, insetInlineStart: pct(e.from), width: `max(2px, ${pct(e.to - e.from)})`, background: 'var(--text-muted)', opacity: 0.45, borderRadius: 2 }} />
+          ))}
+          {spans.filter((s) => s.line.role === who).map((s) => (
+            <span key={s.line.id} title={`${callAt(s.start)} ${s.line.text || ''}`.slice(0, 120)}
+              style={{ position: 'absolute', top: 0, bottom: 0, insetInlineStart: pct(s.start), width: `max(3px, ${pct(s.end - s.start)})`, borderRadius: 3,
+                background: who === 'user' ? 'var(--sel)' : 'var(--primary)', opacity: who === 'user' ? 0.8 : 0.85,
+                boxShadow: s.line.cut ? 'inset -3px 0 0 var(--danger)' : 'none' }} />
+          ))}
+        </div>
+      </div>
+    );
+    return (
+      <div onClick={(e) => {
+        const bar = e.currentTarget.querySelector('[data-lane-box]');
+        const r = (bar || e.currentTarget).getBoundingClientRect();
+        const x = document.documentElement.dir === 'rtl' || getComputedStyle(e.currentTarget).direction === 'rtl' ? r.right - e.clientX : e.clientX - r.left;
+        onSeek(Math.max(0, Math.min(1, x / r.width)) * total);
+      }} style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 5, cursor: 'pointer', userSelect: 'none' }} data-call-timeline>
+        {lane('user', L('Caller', 'מתקשר'))}
+        {lane('assistant', L('Agent', 'סוכן'))}
+        <div data-lane-box style={{ position: 'absolute', insetInlineStart: 62, insetInlineEnd: 0, top: -3, bottom: -3, pointerEvents: 'none' }}>
+          {playMs !== null && <span style={{ position: 'absolute', top: 0, bottom: 0, width: 2, borderRadius: 1, background: 'var(--text)', insetInlineStart: pct(playMs) }} />}
+        </div>
+      </div>
+    );
+  }
+
+  /* The call's log, a line per entry, in words. */
+  function callLogText(e) {
+    const turn = e.turn ? ` #${e.turn}` : '';
+    switch (e.kind) {
+      case 'stream': return [L('Twilio connected the call\'s audio', 'Twilio חיבר את השמע של השיחה'), e.format ? `${e.format.encoding || ''} ${e.format.sampleRate || ''} Hz`.trim() : ''];
+      case 'start': return [L('The agent picked up', 'הסוכן ענה'), [e.model, e.stt, [e.tts, e.voice].filter(Boolean).join(' · ')].filter(Boolean).join(' / ')];
+      case 'recording': return e.error ? [L('Recording failed', 'ההקלטה נכשלה'), e.error] : [L('Recording started', 'ההקלטה התחילה'), e.sid];
+      case 'greeting': return [L('The opening message started playing', 'הודעת הפתיחה התחילה להתנגן'), ''];
+      case 'sound':
+        if (e.kept) return [L('The caller spoke', 'המתקשר דיבר'), `${callAt(e.from, true)}–${callAt(e.to, true)} (${fmtSecs(e.to - e.from)})`];
+        return e.why === 'over-answer'
+          ? [L('A sound while the agent spoke, too short to cut in', 'קול בזמן שהסוכן דיבר, קצר מכדי לקטוע'), fmtSecs(e.voiced)]
+          : [L('A short sound, not taken as words', 'רעש קצר, לא נחשב לדיבור'), fmtSecs(e.voiced)];
+      case 'sent': return [L(`Turn${turn} sent to transcription`, `תור${turn} נשלח לתמלול`), `${fmtSecs(e.audio)} ${L('of audio', 'של שמע')}${e.prior ? ` · ${L('with what was heard before', 'יחד עם מה שנשמע קודם')}` : ''}`];
+      case 'heard': return [L(`Transcribed in ${fmtSecs(e.ms)}`, `תומלל תוך ${fmtSecs(e.ms)}`), `“${e.text}”`];
+      case 'empty': return [L(`No words in turn${turn}`, `לא היו מילים בתור${turn}`), fmtSecs(e.ms)];
+      case 'dropped': return [L(`Turn${turn} dropped: the caller went on talking`, `תור${turn} בוטל: המתקשר המשיך לדבר`), e.heard ? `“${e.heard}”` : ''];
+      case 'tool': return [L(`Tool ${e.name} started`, `הכלי ${e.name} התחיל`), ''];
+      case 'tool-done': return [L(`Tool ${e.name} finished`, `הכלי ${e.name} הסתיים`), e.ms !== undefined ? fmtSecs(e.ms) : ''];
+      case 'answer': return [L(`Answer${turn} started playing, ${fmtSecs(e.ms)} after the caller stopped`, `תשובה${turn} התחילה להתנגן, ${fmtSecs(e.ms)} אחרי שהמתקשר סיים`), latText(e.lat)];
+      case 'cut': return [L('The caller cut in: the agent was stopped', 'המתקשר קטע: הסוכן הופסק'), e.heard ? `${L('heard up to', 'נשמע עד')} “${e.heard}”` : L('before a word of the answer was heard', 'לפני שנשמעה מילה מהתשובה')];
+      case 'error': return [L('Error', 'שגיאה'), e.message || ''];
+      case 'key': return [L('The caller pressed a key', 'המתקשר לחץ על מקש'), e.digit];
+      case 'stop': return [L('Twilio ended the stream', 'Twilio סגר את השמע'), ''];
+      case 'end': return [L('The call ended', 'השיחה הסתיימה'), callEndText({ note: e.reason, text: e.message })];
+      default: return [e.kind, ''];
+    }
+  }
+
+  function PhoneCallLog({ events, onSeek, canSeek }) {
+    if (!events.length) {
+      return <div style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.6 }}>{L('This call was taken before calls kept a log.', 'השיחה הזאת התקבלה לפני ששיחות שמרו יומן.')}</div>;
+    }
+    return (
+      <div data-call-log style={{ display: 'flex', flexDirection: 'column' }}>
+        {events.map((e, i) => {
+          const [what, detail] = callLogText(e);
+          const bad = e.kind === 'error' || e.kind === 'cut' || (e.kind === 'recording' && e.error);
+          const quiet = e.kind === 'sound' && !e.kept;
+          return (
+            <div key={i} onClick={canSeek ? () => onSeek(e.from ?? e.at) : undefined}
+              style={{ display: 'flex', gap: 12, alignItems: 'baseline', padding: '6px 4px', borderTop: i ? '1px solid var(--border)' : 'none', cursor: canSeek ? 'pointer' : 'default', opacity: quiet ? 0.7 : 1 }}>
+              <span dir="ltr" style={{ fontFamily: MONO, fontSize: 11.5, color: 'var(--text-muted)', width: 52, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{callAt(e.at, true)}</span>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: bad ? 'var(--danger)' : 'var(--text)' }}>{what}</div>
+                {detail && <div dir="auto" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 1, lineHeight: 1.45, wordBreak: 'break-word' }}>{detail}</div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  /* A tool the agent ran on the call: what it was given and what came back, opened on a click. */
+  function CallToolRun({ run }) {
+    let input = run.input;
+    try { input = JSON.stringify(JSON.parse(run.input), null, 2); } catch { /* keep it as it came */ }
+    return (
+      <details className="cb-run">
+        <summary>{iconAt(Icons.tool, 12)}<code>{run.name}</code>{run.ms !== undefined && <span>· {fmtSecs(run.ms)}</span>}</summary>
+        <div className="cb-run-k">{L('Given', 'קיבל')}</div>
+        <pre dir="ltr">{input || '{}'}</pre>
+        <div className="cb-run-k">{L('Returned', 'החזיר')}</div>
+        <pre dir="auto">{run.result || ''}</pre>
+      </details>
+    );
+  }
+
+  /**
+   * A phone call in Interactions: its recording, a strip of who spoke when,
+   * the conversation with the second each line was said and how long each
+   * answer took (and where that time went), the tools it ran and what it read,
+   * and the call's log. A click on a time plays the recording from there.
+   */
+  function PhoneCallBody({ call, messages, avatar, issues = [], onFlag, onOpenIssue }) {
+    const [tab, setTab] = useState('talk');
+    const audioRef = useRef(null);
+    const [playMs, setPlayMs] = useState(null);
+    const [audioState, setAudioState] = useState('');      // '' | 'error'
+    const rec = call.recording;
+    const recAt = (rec && rec.at) || 0;
+    const canPlay = !!(rec && rec.url) && !call.live && audioState !== 'error';
+    const lines = call.lines || [];
+    const events = call.events || [];
+    const total = Math.max(callLength(call), ...lines.map((l) => l.end || l.start || l.at || 0));
+    const spans = lineSpans(lines, total);
+    const sounds = events.filter((e) => e.kind === 'sound' && !e.kept && Number.isFinite(e.from));
+    const index = callMessageIndex(lines, messages);
+    const byIndex = new Map();
+    for (const i of issues) {
+      if (i.messageIndex === null || i.messageIndex === undefined) continue;
+      if (!byIndex.has(i.messageIndex)) byIndex.set(i.messageIndex, []);
+      byIndex.get(i.messageIndex).push(i);
+    }
+    const seek = (ms) => {
+      const a = audioRef.current;
+      if (!a || !canPlay || !Number.isFinite(ms)) return;
+      a.currentTime = Math.max(0, (ms - recAt) / 1000);
+      a.play().catch(() => {});
+    };
+    const activeId = playMs === null ? null : ((spans.filter((s) => s.start <= playMs + 50 && playMs < s.end).pop() || {}).line || {}).id;
+
+    const answers = lines.filter((l) => l.role === 'assistant' && Number.isFinite(l.ms));
+    const avg = answers.length ? answers.reduce((n, l) => n + l.ms, 0) / answers.length : null;
+    const slowest = answers.length ? Math.max(...answers.map((l) => l.ms)) : null;
+    const cuts = lines.filter((l) => l.role === 'assistant' && l.cut).length;
+    const tools = lines.reduce((n, l) => n + ((l.calls || l.tools || []).filter((t) => (t.name || t) !== 'end_call').length), 0);
+    const endLine = lines.find((l) => l.role === 'note');
+    const stat = (label, value, title) => (
+      <div title={title} style={{ minWidth: 0, textAlign: L('left', 'right') }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{label}</div>
+        <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{value}</div>
+      </div>
+    );
+
+    let recNote = '';
+    if (call.live) recNote = L('The call is still on. Its recording is here a minute or two after it ends.', 'השיחה עדיין מתנהלת. ההקלטה תופיע כאן דקה-שתיים אחרי שתסתיים.');
+    else if (rec && rec.error) recNote = L(`Twilio did not record this call: ${rec.error}`, `Twilio לא הקליט את השיחה: ${rec.error}`);
+    else if (!rec) recNote = L('This call has no recording: calls are recorded from December 14, 2026.', 'אין הקלטה לשיחה הזאת: שיחות מוקלטות מ-14 בדצמבר 2026.');
+    else if (audioState === 'error') recNote = L('The recording is not ready yet. Twilio finishes it a minute or two after the call ends.', 'ההקלטה עוד לא מוכנה. Twilio מסיים אותה דקה-שתיים אחרי שהשיחה מסתיימת.');
+
+    return (
+      <div data-phone-call-body style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(78px, 1fr))', gap: 12 }}>
+            {stat(L('Length', 'משך'), callAt(callLength(call)))}
+            {stat(L('Answers', 'תשובות'), answers.length)}
+            {stat(L('Avg. reply', 'זמן תגובה ממוצע'), fmtSecs(avg), L('From the moment the caller stopped to the first sound of the answer', 'מהרגע שהמתקשר סיים ועד הצליל הראשון של התשובה'))}
+            {stat(L('Slowest', 'האיטית ביותר'), fmtSecs(slowest))}
+            {stat(L('Cut off', 'נקטע'), cuts, L('Answers the caller talked over', 'תשובות שהמתקשר דיבר עליהן'))}
+            {stat(L('Tools', 'כלים'), tools)}
+          </div>
+          {canPlay || (rec && rec.url && !call.live) ? (
+            <audio ref={audioRef} controls preload="metadata" src={rec.url} data-call-audio
+              onTimeUpdate={(e) => setPlayMs(e.currentTarget.currentTime * 1000 + recAt)}
+              onError={() => setAudioState('error')}
+              style={{ width: '100%', height: 36, display: audioState === 'error' ? 'none' : 'block' }} />
+          ) : null}
+          {recNote && (
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span>{recNote}</span>
+              {audioState === 'error' && <Btn size="sm" onClick={() => { setAudioState(''); setTimeout(() => audioRef.current && audioRef.current.load(), 0); }}>{L('Try again', 'לנסות שוב')}</Btn>}
+            </div>
+          )}
+          <CallTimeline spans={spans} sounds={sounds} total={total} playMs={playMs} onSeek={(ms) => { if (canPlay) seek(ms); else setPlayMs(ms); }} />
+          {endLine && <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>{iconAt(Icons.phoneOff, 12)}<span dir="auto">{callEndText(endLine)}</span></div>}
+        </div>
+
+        <SegTabs value={tab} onChange={setTab} style={{ alignSelf: 'flex-start' }}
+          items={[{ id: 'talk', label: L('Conversation', 'שיחה') }, { id: 'log', label: L(`Call log (${events.length})`, `יומן שיחה (${events.length})`) }]} />
+
+        {tab === 'log' ? (
+          <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '8px 14px' }}>
+            <PhoneCallLog events={events} onSeek={seek} canSeek={canPlay} />
+          </div>
+        ) : (
+          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '18px 16px' }}>
+            <div className="cb-thread" data-call-thread>
+              {lines.map((l, i) => {
+                if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(Icons.phoneOff, 12)}<span dir="auto">{callEndText(l)}</span></div>;
+                const lead = i === 0 || lines[i - 1].role !== l.role;
+                if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={avatar}>{l.text}</ChatLine>;
+                const startMs = Number.isFinite(l.start) ? l.start : l.at;
+                const time = Number.isFinite(startMs)
+                  ? (canPlay ? <button type="button" onClick={() => seek(startMs)} title={L('Play from here', 'לנגן מכאן')} style={{ background: 'transparent', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted' }}>{callAt(startMs)}</button> : callAt(startMs))
+                  : null;
+                const k = index.get(l.id);
+                const about = k === undefined ? [] : (byIndex.get(k) || []);
+                const open = about.filter((x) => x.status === 'open' || x.status === 'in_progress');
+                const actions = [copyAction(l.text || '')];
+                if (canPlay && Number.isFinite(startMs)) actions.push({ key: 'play', title: L('Play from here', 'לנגן מכאן'), icon: iconAt(Icons.play, 12), label: callAt(startMs), onClick: () => seek(startMs) });
+                if (onFlag && k !== undefined) actions.push({ key: 'flag', title: L('Open an issue about this message', 'פתיחת בעיה על ההודעה הזאת'), icon: iconAt(Icons.flag, 13), label: L('Issue', 'בעיה'), onClick: () => onFlag(k, l.text || '') });
+                const playing = activeId === l.id;
+                const rowStyle = { ...(l.pending ? { opacity: 0.55 } : {}), ...(playing ? { background: 'var(--primary-dim)', borderRadius: 14, boxShadow: '0 0 0 6px var(--primary-dim)' } : {}) };
+                const issueNote = open.length > 0 && open.map((x) => (
+                  <button key={x.id} type="button" onClick={() => onOpenIssue && onOpenIssue(x)}>
+                    <span style={{ fontFamily: MONO }}>{x.key}</span> · {severityWord(x.severity)} · {x.title}
+                  </button>
+                ));
+                if (l.role === 'user') {
+                  return (
+                    <ChatLine key={l.id} mine lead={lead} time={time} actions={actions} flagged={open.length > 0} note={issueNote} style={rowStyle}
+                      under={Number.isFinite(l.end) && Number.isFinite(l.start) ? <span dir="ltr">{callAt(l.start, true)}–{callAt(l.end, true)}</span> : undefined}>
+                      {l.text}
+                    </ChatLine>
+                  );
+                }
+                const runs = (l.calls && l.calls.length ? l.calls : (l.tools || []).map((name) => ({ name }))).filter((t) => t.name !== 'end_call');
+                const under = [
+                  Number.isFinite(l.ms) ? <span key="ms" style={{ fontWeight: 600, color: l.ms > 2500 ? 'var(--warning)' : 'var(--text-2)' }}>{L(`Answered in ${fmtSecs(l.ms)}`, `ענה תוך ${fmtSecs(l.ms)}`)}</span> : null,
+                  l.lat ? <span key="lat">{latText(l.lat)}</span> : null,
+                  l.cut ? <span key="cut" style={{ color: 'var(--danger)' }}>{l.text ? L('Cut off by the caller', 'המתקשר קטע אותו') : L('Cut off before a word was heard', 'נקטע לפני שנשמעה מילה')}</span> : null,
+                  (l.calls || []).some((t) => t.name === 'end_call') ? <span key="end">{L('Hung up after this', 'ניתק אחרי זה')}</span> : null,
+                ].filter(Boolean);
+                return (
+                  <React.Fragment key={l.id}>
+                    {runs.map((t, j) => (t.input !== undefined ? <CallToolRun key={`t${j}`} run={t} /> : <ChatNote key={`t${j}`} icon={Icons.tool}><code>{t.name}</code></ChatNote>))}
+                    {(l.knowledge || []).length > 0 && <ChatNote icon={Icons.docs}>{L('Read from knowledge:', 'קרא מהידע:')} {l.knowledge.join(', ')}</ChatNote>}
+                    <ChatLine lead={lead || runs.length > 0} avatar={avatar} time={time} actions={actions} flagged={open.length > 0} note={issueNote} style={rowStyle}
+                      under={under.length ? under : undefined}>
+                      {l.text || (l.cut ? '…' : <span className="cb-typing"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></span>)}
+                    </ChatLine>
+                  </React.Fragment>
+                );
+              })}
+              {!lines.length && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Nothing was said.', 'לא נאמר כלום.')}</div>}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   /**
    * A stored conversation, in the platform's chat look: the customer on the
    * far side, the chatbot beside its mark, its tools and skills as quiet
@@ -17226,7 +17562,9 @@ npm run migrate            # run it`}</Block>
       const mine = m.role === 'user';
       const lead = prev !== m.role;
       prev = m.role;
-      const text = contentText(m.content);
+      /* A voice answer the person talked over ends with the mark the model is shown: here, a word under it. */
+      const said = m.role === 'assistant' ? voiceText(contentText(m.content)) : { text: contentText(m.content), cut: false };
+      const text = said.text;
       const about = byIndex.get(i) || [];
       const open = about.filter((x) => x.status === 'open' || x.status === 'in_progress');
       const done = about.filter((x) => x.status === 'resolved' || x.status === 'closed');
@@ -17241,8 +17579,11 @@ npm run migrate            # run it`}</Block>
               <span style={{ fontFamily: MONO }}>{x.key}</span> · {severityWord(x.severity)} · {x.title}
             </button>
           ))}
-          under={done.length > 0 && done.map((x) => <span key={x.id}><span style={{ fontFamily: MONO }}>{x.key}</span> · {statusWord(x.status)}</span>)}>
-          {text}
+          under={(said.cut || done.length > 0) ? [
+            ...(said.cut ? [<span key="cut" style={{ color: 'var(--danger)' }}>{text ? L('Cut off by the caller', 'המתקשר קטע אותו') : L('Cut off before a word was heard', 'נקטע לפני שנשמעה מילה')}</span>] : []),
+            ...done.map((x) => <span key={x.id}><span style={{ fontFamily: MONO }}>{x.key}</span> · {statusWord(x.status)}</span>),
+          ] : undefined}>
+          {text || (said.cut ? '…' : '')}
         </ChatLine>
       );
     });
@@ -17363,52 +17704,181 @@ npm run migrate            # run it`}</Block>
   /**
    * One conversation from Interactions: the transcript, and beside it what it
    * was tagged, the issues about it and its summary. Hovering a message
-   * offers to open an issue about exactly that message.
+   * offers to open an issue about exactly that message. A phone call also
+   * shows its recording, when each line was said, how long each answer took,
+   * the tools it ran and its log (PhoneCallBody).
+   *
+   * `panel`: shown in the side panel beside the list (a header with a close
+   * button, the body scrolling under it; the details go under the transcript
+   * unless the panel is wide). Otherwise the whole page, with Back.
    */
-  function ConversationView({ session, onBack, onOpenAgent, onReload, stacked }) {
+  function ConversationView({ session, onBack, onClose, onOpenAgent, onReload, stacked, panel, panelWidth = 0 }) {
     const [issueFor, setIssueFor] = useState(null);
     const loading = session.messages === null;
     const msgs = session.messages || [];
     const issues = Array.isArray(session.issues) ? session.issues : [];
     const shown = msgs.filter((m) => m.role === 'user' || m.role === 'assistant').length;
+    const isPhone = session.source === 'phone';
+    const { call, missing, error: callError } = usePhoneCallRecord(session.id, isPhone);
     useCrumb(session.agent_name ? `${session.agent_name} · ${new Date(session.started_at).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : null);
     const avatar = <AvatarDisplay value={session.agent_avatar} size={22} />;
+    const ltr = (v) => <bdi dir="ltr">{v}</bdi>;
+    const info = call && call.info;
+    const tw = call && call.twilio;
     const facts = [
       [L('Channel', 'ערוץ'), SOURCE_LABELS[session.source] || session.source],
-      [L('Started', 'התחילה'), new Date(session.started_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })],
+      [L('Started', 'התחילה'), new Date(session.started_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })],
       [L('Length', 'משך'), fmtSessionDuration(session.duration_seconds)],
       [L('Messages', 'הודעות'), loading ? (session.message_count ?? '…') : shown],
+      ...(call ? [
+        [L('Caller', 'מתקשר'), call.caller ? ltr(call.caller) : L('hidden', 'חסוי')],
+        [L('Number called', 'המספר שחויג'), ltr(call.number)],
+        ...(info && info.model ? [[L('Model', 'מודל'), info.model]] : []),
+        ...(info && info.stt ? [[L('Transcription', 'תמלול'), info.stt]] : []),
+        ...(info && info.tts ? [[L('Voice', 'קול'), [info.tts, info.voice].filter(Boolean).join(' · ')]] : []),
+        ...(tw ? [
+          [L('Twilio status', 'סטטוס ב-Twilio'), tw.status || '–'],
+          [L('Billed length', 'משך לחיוב'), Number.isFinite(tw.duration) ? `${tw.duration}${L('s', ' שנ׳')}` : '–'],
+          [L('Twilio price', 'מחיר ב-Twilio'), Number.isFinite(tw.price) ? `${tw.price.toFixed(4)} ${tw.priceUnit || ''}`.trim() : L('not yet', 'עוד לא')],
+        ] : []),
+        ...(call.callSid ? [['Call SID', <span style={{ fontFamily: MONO, fontSize: 10.5 }}>{call.callSid}</span>]] : []),
+      ] : []),
     ];
+    const onFlag = (i, text) => setIssueFor({ conversationId: session.id, messageIndex: i, quote: text });
+    const phoneLoading = isPhone && !call && !missing && !callError;
+    const side = stacked || (panel && panelWidth < 900);
+
+    const body = (
+      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexDirection: side ? 'column' : 'row' }}>
+        <div style={{ flex: 1, minWidth: 0, width: '100%' }}>
+          {isPhone && call ? (
+            <PhoneCallBody call={call} messages={msgs} avatar={avatar} issues={issues} onFlag={onFlag} onOpenIssue={(x) => goToIssue(x.id)} />
+          ) : (
+            <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
+              {(loading || phoneLoading) && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading the conversation…', 'טוען את השיחה…')}</div>}
+              {session.loadError && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{session.loadError}</div>}
+              {callError && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{callError}</div>}
+              {!phoneLoading && (
+                <TranscriptThread messages={msgs} avatar={avatar} issues={issues} onFlag={onFlag} onOpenIssue={(x) => goToIssue(x.id)} />
+              )}
+            </div>
+          )}
+        </div>
+        <MonitorPanel itemType="conversation" itemId={session.id} tags={session.tags || []} issues={issues}
+          summary={session.summary} facts={facts} onChanged={onReload} stacked={side}
+          onNewIssue={() => setIssueFor({ conversationId: session.id })} />
+      </div>
+    );
+    const title = (
+      <div style={{ minWidth: 0, flex: panel ? 1 : 'none' }}>
+        <div dir="auto" style={{ fontWeight: 700, fontSize: panel ? 15.5 : 17, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{session.agent_name}</div>
+        <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>
+          {SOURCE_LABELS[session.source] || session.source} · {new Date(session.started_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+        </div>
+      </div>
+    );
+
+    if (panel) {
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }} data-conversation={session.id}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px 12px 18px', borderBottom: '1px solid var(--border)', background: 'var(--bg-card)' }}>
+            <AvatarDisplay value={session.agent_avatar} size={28} />
+            {title}
+            <IconBtn onClick={() => setIssueFor({ conversationId: session.id })} title={L('Open an issue about this conversation', 'פתיחת בעיה על השיחה')} style={{ display: 'flex' }}>{iconAt(Icons.flag, 15)}</IconBtn>
+            {onOpenAgent && <Btn size="sm" onClick={() => onOpenAgent(session.agent_id)}>{L('Open AI Agent', 'פתיחת ה-AI Agent')}</Btn>}
+            <IconBtn onClick={onClose} title={L('Close', 'סגירה')}>✕</IconBtn>
+          </div>
+          {(session.tags || []).length > 0 && <div style={{ padding: '8px 18px 0' }}><TagChips tags={session.tags} max={4} /></div>}
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 18px 24px' }}>{body}</div>
+          {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => onReload && onReload()} />}
+        </div>
+      );
+    }
     return (
       <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
           <Btn size="sm" icon={Icons.back} onClick={onBack}>{L('Back', 'חזרה')}</Btn>
           <AvatarDisplay value={session.agent_avatar} size={30} />
-          <div style={{ minWidth: 0 }}>
-            <div dir="auto" style={{ fontWeight: 700, fontSize: 17 }}>{session.agent_name}</div>
-            <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>
-              {SOURCE_LABELS[session.source] || session.source} · {new Date(session.started_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
-            </div>
-          </div>
+          {title}
           {(session.tags || []).length > 0 && <div style={{ marginInlineStart: 6 }}><TagChips tags={session.tags} max={4} /></div>}
           <div style={{ marginInlineStart: 'auto', display: 'flex', gap: 8 }}>
             <Btn size="sm" icon={iconAt(Icons.flag, 13)} onClick={() => setIssueFor({ conversationId: session.id })}>{L('Open issue', 'פתיחת בעיה')}</Btn>
             {onOpenAgent && <Btn size="sm" onClick={() => onOpenAgent(session.agent_id)}>{L('Open AI Agent', 'פתיחת ה-AI Agent')}</Btn>}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexDirection: stacked ? 'column' : 'row' }}>
-          <div style={{ flex: 1, minWidth: 0, width: '100%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
-            {loading && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading the conversation…', 'טוען את השיחה…')}</div>}
-            {session.loadError && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{session.loadError}</div>}
-            <TranscriptThread messages={msgs} avatar={avatar} issues={issues}
-              onFlag={(i, text) => setIssueFor({ conversationId: session.id, messageIndex: i, quote: text })}
-              onOpenIssue={(x) => goToIssue(x.id)} />
-          </div>
-          <MonitorPanel itemType="conversation" itemId={session.id} tags={session.tags || []} issues={issues}
-            summary={session.summary} facts={facts} onChanged={onReload} stacked={stacked}
-            onNewIssue={() => setIssueFor({ conversationId: session.id })} />
-        </div>
+        {body}
         {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => onReload && onReload()} />}
+      </div>
+    );
+  }
+
+  const CONV_PANEL_KEY = '8legs_conversation_panel_width';
+  const CONV_PANEL_DEFAULT = 640;
+
+  /**
+   * The side panel a conversation opens in, beside the Interactions list: as
+   * tall as the window lets it be, staying put while the list scrolls, and as
+   * wide as its edge is dragged (kept for next time; a double-click puts it
+   * back). Escape closes it.
+   */
+  function ConversationDrawer({ width, onWidth, onClose, children }) {
+    const ref = useRef(null);
+    const [h, setH] = useState(null);
+    const [room, setRoom] = useState(0);   // the row it shares with the list
+    useEffect(() => {
+      const row = ref.current && ref.current.parentElement;
+      let p = row;
+      while (p && !/(auto|scroll)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+      const fit = () => { if (p) setH(p.clientHeight); if (row) setRoom(row.offsetWidth); };
+      fit();
+      const ro = new ResizeObserver(fit);
+      if (p) ro.observe(p);
+      if (row) ro.observe(row);
+      return () => ro.disconnect();
+    }, []);
+    /* A width saved on a wider window still leaves the list room. */
+    const shown = room ? Math.min(width, Math.max(380, room - 360)) : width;
+    useEffect(() => {
+      const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.m-scrim')) onClose(); };
+      document.addEventListener('keydown', onKey);
+      return () => document.removeEventListener('keydown', onKey);
+    }, [onClose]);
+    const drag = (e) => {
+      e.preventDefault();
+      const el = ref.current;
+      const startX = e.clientX;
+      const rtl = getComputedStyle(el).direction === 'rtl';
+      /* The pointer moves in screen pixels and the width is in the page's own,
+         which the body's zoom shrinks: turn one into the other. */
+      const r = el.getBoundingClientRect();
+      const s = r.width ? el.offsetWidth / r.width : 1;
+      const room = el.parentElement.getBoundingClientRect().width * s;
+      const max = Math.max(420, room - 360);
+      let w = shown;
+      const move = (ev) => { w = Math.round(Math.min(max, Math.max(380, shown + (rtl ? ev.clientX - startX : startX - ev.clientX) * s))); onWidth(w); };
+      const up = () => {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        try { localStorage.setItem(CONV_PANEL_KEY, String(w)); } catch (_) { /* private mode */ }
+      };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+    };
+    return (
+      <div ref={ref} data-conversation-panel style={{
+        position: 'sticky', top: 12, width: shown, flexShrink: 0, height: h ? Math.max(360, h - 56) : '78vh', marginInlineStart: 16,
+        display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', border: '1px solid var(--border)',
+        borderRadius: 'var(--r-lg)', boxShadow: 'var(--shadow-lg)', overflow: 'hidden',
+      }}>
+        <div className="conv-resize" role="separator" aria-orientation="vertical" aria-label={L('Panel width', 'רוחב החלונית')}
+          title={L('Drag to make it wider or narrower', 'גררו כדי להרחיב או להצר')} onMouseDown={drag}
+          onDoubleClick={() => { onWidth(CONV_PANEL_DEFAULT); try { localStorage.removeItem(CONV_PANEL_KEY); } catch (_) { /* private mode */ } }}
+          style={{ position: 'absolute', insetInlineStart: 0, top: 0, bottom: 0, width: 8, cursor: 'col-resize', zIndex: 3 }} />
+        {children(shown)}
       </div>
     );
   }
@@ -18650,6 +19120,13 @@ npm run migrate            # run it`}</Block>
     const { tags: orgTags } = useOrgTags();
     const [filtersOpen, setFiltersOpen] = useState(false);   // the phone's filter sheet
     const [moreOpen, setMoreOpen] = useState(false);         // the exact filters, on desktop
+    /* On a computer a conversation opens in a panel beside the list, as wide as it was last dragged. */
+    const [panelW, setPanelW] = useState(() => {
+      let v = 0;
+      try { v = Number(localStorage.getItem(CONV_PANEL_KEY)); } catch (_) { /* private mode */ }
+      return v >= 380 ? v : CONV_PANEL_DEFAULT;
+    });
+    const closeOpen = useCallback(() => setOpenSession(null), [setOpenSession]);
 
     const set = (key, val) => { setFilters(f => ({ ...f, [key]: val })); setOffset(0); };
     const activeFilters = Object.keys(EMPTY_FILTERS).filter(k => filters[k] !== '').length;
@@ -18671,10 +19148,12 @@ npm run migrate            # run it`}</Block>
       return () => { live = false; clearTimeout(t); };
     }, [filters, sort, offset, scopeAll]);
 
-    /* ---- one conversation ---- */
-    if (openSession) {
+    /* ---- one conversation, on a phone: the whole screen ---- */
+    if (openSession && stacked) {
       return <ConversationView session={openSession} onBack={() => setOpenSession(null)} onOpenAgent={onOpenAgent} onReload={reloadOpen} stacked={stacked} />;
     }
+    const openId = openSession ? openSession.id : null;
+    const narrow = !!openSession;   // the list beside the panel drops its widest columns
 
     /* ---- list ---- */
     const sessions = data?.sessions || [];
@@ -18885,7 +19364,7 @@ npm run migrate            # run it`}</Block>
       );
     };
 
-    return (
+    const list = (
       <div>
         <PageHeader
           eyebrow="Transcripts"
@@ -18947,17 +19426,17 @@ npm run migrate            # run it`}</Block>
         ) : (
           <React.Fragment>
             <div data-tour="interactions-list" style={{ background: 'var(--bg-card)', borderRadius: 'var(--r-lg)', border: '1px solid var(--border)', overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 900 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: narrow ? 520 : 900 }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border)' }}>
                     <th style={{ ...th, paddingTop: 15 }}><Eyebrow>AI Agent</Eyebrow></th>
-                    {scopeAll && <th style={{ ...th, paddingTop: 15 }}><Eyebrow>Owner</Eyebrow></th>}
+                    {scopeAll && !narrow && <th style={{ ...th, paddingTop: 15 }}><Eyebrow>Owner</Eyebrow></th>}
                     <th style={{ ...th, paddingTop: 15 }}><Eyebrow>Channel</Eyebrow></th>
                     {colHead('started', 'Started')}
                     {colHead('duration', 'Duration')}
                     {colHead('messages', 'Messages')}
-                    <th style={{ ...th, paddingTop: 15 }}><Eyebrow>Opening message</Eyebrow></th>
-                    <th style={{ ...th, paddingTop: 15 }}><Eyebrow>{L('Tags', 'תגיות')}</Eyebrow></th>
+                    {!narrow && <th style={{ ...th, paddingTop: 15 }}><Eyebrow>Opening message</Eyebrow></th>}
+                    {!narrow && <th style={{ ...th, paddingTop: 15 }}><Eyebrow>{L('Tags', 'תגיות')}</Eyebrow></th>}
                     <th style={{ ...th, paddingTop: 15, width: 34 }} />
                   </tr>
                 </thead>
@@ -18974,11 +19453,11 @@ npm run migrate            # run it`}</Block>
                     const preview = firstUserText(sx) || '—';
                     const started = new Date(sx.started_at);
                     return (
-                      <tr key={sx.id}
+                      <tr key={sx.id} data-session-row={sx.id}
                         onClick={() => setOpenSession(sx)}
-                        style={{ borderTop: '1px solid var(--border)', cursor: 'pointer' }}
+                        style={{ borderTop: '1px solid var(--border)', cursor: 'pointer', background: sx.id === openId ? 'var(--bg-hover)' : 'transparent', boxShadow: sx.id === openId ? 'inset 3px 0 0 var(--primary)' : 'none' }}
                         onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
-                        onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                        onMouseLeave={e => e.currentTarget.style.background = sx.id === openId ? 'var(--bg-hover)' : 'transparent'}
                       >
                         <td style={td}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -18986,7 +19465,7 @@ npm run migrate            # run it`}</Block>
                             <span dir="auto" style={{ fontWeight: 650 }}>{sx.agent_name || '—'}</span>
                           </div>
                         </td>
-                        {scopeAll && <td style={{ ...td, color: 'var(--text-2)' }}>{sx.owner_username || '—'}</td>}
+                        {scopeAll && !narrow && <td style={{ ...td, color: 'var(--text-2)' }}>{sx.owner_username || '—'}</td>}
                         <td style={td}>
                           <Chip tone={sx.source === 'whatsapp' ? 'live' : 'neutral'}>{SOURCE_LABELS[sx.source] || sx.source}</Chip>
                         </td>
@@ -18996,10 +19475,12 @@ npm run migrate            # run it`}</Block>
                         </td>
                         <td style={{ ...td, color: 'var(--text-2)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtSessionDuration(sx.duration_seconds)}</td>
                         <td style={{ ...td, color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums' }}>{sx.message_count}</td>
-                        <td style={{ ...td, maxWidth: 320 }}>
-                          <div dir="auto" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-2)' }}>{preview}</div>
-                        </td>
-                        <td style={{ ...td, maxWidth: 260 }}><TagChips tags={sx.tags} max={2} /></td>
+                        {!narrow && (
+                          <td style={{ ...td, maxWidth: 320 }}>
+                            <div dir="auto" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-2)' }}>{preview}</div>
+                          </td>
+                        )}
+                        {!narrow && <td style={{ ...td, maxWidth: 260 }}><TagChips tags={sx.tags} max={2} /></td>}
                         <td style={{ ...td, color: sx.open_issues ? 'var(--danger)' : 'var(--text-muted)', textAlign: 'end', whiteSpace: 'nowrap' }}>
                           {sx.open_issues > 0 && <span title={L(`${sx.open_issues} open issue(s)`, `${sx.open_issues} בעיות פתוחות`)} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginInlineEnd: 8, fontSize: 12, fontWeight: 650 }}>{iconAt(Icons.flag, 13)}{sx.open_issues}</span>}
                           <span style={{ color: 'var(--text-muted)' }}>›</span>
@@ -19020,6 +19501,15 @@ npm run migrate            # run it`}</Block>
             )}
           </React.Fragment>
         )}
+      </div>
+    );
+    if (!openSession) return list;
+    return (
+      <div style={{ display: 'flex', alignItems: 'flex-start' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>{list}</div>
+        <ConversationDrawer width={panelW} onWidth={setPanelW} onClose={closeOpen}>
+          {(w) => <ConversationView key={openSession.id} session={openSession} panel panelWidth={w} onClose={closeOpen} onOpenAgent={onOpenAgent} onReload={reloadOpen} />}
+        </ConversationDrawer>
       </div>
     );
   }

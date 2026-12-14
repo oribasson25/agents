@@ -325,7 +325,7 @@ async function turn(req, res, call, demo) {
       /* Which tools ran, and what they were given, stays on the server. */
       const out = ev.t === 'audio' ? { ...ev, data: ev.data.toString('base64') }
         : ev.t === 'done' ? { t: 'done', text: ev.text, ended: ev.ended }
-        : ev.t === 'tool' ? null
+        : ev.t === 'tool' || ev.t === 'tool-done' ? null
         : ev.t === 'error' ? { t: 'error', code: ev.code || '', seq: ev.seq, message: 'error' }
         : ev;
       if (out) res.write(`data: ${JSON.stringify(out)}\n\n`);

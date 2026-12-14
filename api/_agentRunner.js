@@ -484,7 +484,8 @@ export async function runAgentTurn({ agent, agentId, messages, baseUrl, audience
  * `extraTools` are `{ definition, run(inputs) }` pairs the caller adds for
  * this turn only: the model sees `definition`, and `run` answers it.
  *
- * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended }`.
+ * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, knowledge }`,
+ * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
 export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, extraPrompt = '', signal, hangUp = false, extraTools = [], onText = () => {}, onTool = () => {}, onToolDone = () => {} }) {
   const history = turnHistory(messages);
@@ -498,6 +499,7 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
     throw err;
   }
   const ragChunks = lastUserMsg.trim() ? await retrieveRagChunks(agentId, lastUserMsg) : [];
+  const knowledge = [...new Set(ragChunks.map((c) => c.title).filter(Boolean))];
   const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), extraPrompt) };
 
   /* The WhatsApp end_conversation tool is not a call's: a call has end_call. */
@@ -529,15 +531,15 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
     const message = out.data.choices[0].message;
     const calls = message.tool_calls || [];
     /* The goodbye written after end_call: whatever else it asked for, the call is over. */
-    if (hangingUp) return { text, safeMessages, tools, aborted: false, ended: true };
-    if (!calls.length) return { text, safeMessages, tools, aborted: false, ended: false };
+    if (hangingUp) return { text, safeMessages, tools, aborted: false, ended: true, knowledge };
+    if (!calls.length) return { text, safeMessages, tools, aborted: false, ended: false, knowledge };
 
     const ending = hangUp && calls.some((tc) => tc.function.name === END_CALL_TOOL.name);
     const others = calls.filter((tc) => tc.function.name !== END_CALL_TOOL.name);
     /* It said goodbye and hung up: nothing more to ask the model. */
     if (ending && !others.length && said.trim()) {
       tools.push({ name: END_CALL_TOOL.name, input: {}, result: 'OK' });
-      return { text, safeMessages, tools, aborted: false, ended: true };
+      return { text, safeMessages, tools, aborted: false, ended: true, knowledge };
     }
 
     /* Between what it said before the tool and what it says after, a pause in the voice. */

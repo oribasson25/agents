@@ -30,7 +30,10 @@ const MAX_FRAMES = 50 * 50;         // a stretch goes after 50 s whatever happen
 const SLACK_MS = 300;               // the line and Twilio's buffer: audio is heard a little after we reckon
 const MARK_WAIT_MS = 4000;          // an answer whose marks never come back is taken as heard after this
 const CHUNK_BYTES = 4000;           // half a second of μ-law per message to Twilio
+const MAX_EVENTS = 1500;            // the call's log keeps this many entries
 export const CUT_MARK = '[the person interrupted here]';
+
+const clip = (v, n) => { const t = typeof v === 'string' ? v : JSON.stringify(v === undefined ? null : v); return t.length > n ? `${t.slice(0, n)}…` : t; };
 
 /** Error codes after which a call cannot go on. */
 const FATAL = ['VOICE_NEEDS_TOKENS', 'NOT_SET_UP', 'PLATFORM_OFF', 'NO_PLATFORM_KEY', 'NO_MODEL', 'PROVIDER_REFUSED', 'BUDGET', 'ORG_CAP', 'ITEM_LIMIT', 'MEMBER_LIMIT', 'BILLING_UNAVAILABLE'];
@@ -57,10 +60,17 @@ export class PhoneCall {
    * `hangUp()` closes the stream, which ends the call. `onChange()` is told
    * when `lines` or `state` change, for whoever watches the call live.
    * `turnExtras` go to every turn as they are (the demo chatbot's sayAs and
-   * save_lead); `sayAs` rewrites the opening for the voice only.
+   * save_lead); `sayAs` rewrites the opening for the voice only. `info` is
+   * the call as Twilio named it (callSid, from, to), kept with its record.
    * `turn`, `say`, `save` and `now` stand in for the real ones in probes.
+   *
+   * Besides `lines` (what was said, each with when it started and ended, ms
+   * into the call; an answer also with how long it took and where that time
+   * went, and the tools it ran with what they were given and gave back),
+   * `events` is the call's log: every stretch of sound and what became of it,
+   * each turn sent, heard, dropped or answered, tools, cut-offs, errors.
    */
-  constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp,
+  constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp, info = {},
     turnExtras = {}, sayAs = (t) => t, turn = voiceTurn, say = speak, save = saveSession, now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
     Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, turnExtras, sayAs, sendMsg: send, hangUpFn: hangUp, turnFn: turn, sayFn: say, saveFn: save, now, maxMs, log, onChange });
     this.status = 'starting';
@@ -70,8 +80,14 @@ export class PhoneCall {
     this.lineN = 0;
     this.state = 'starting';
     this.userLine = null;
+    /* What the call's page shows afterwards. */
+    this.events = [];
+    this.recording = null;
+    const st = settings || {};
+    this.info = { ...info, model: (cfg && cfg.model) || st.model || '', stt: st.stt || '', tts: st.tts || '', voice: st.voice || '', language: st.language || '' };
+    this.speechAt = 0;
     this.history = [];
-    this.pending = { prior: '', segments: [] };
+    this.pending = { prior: '', segments: [], start: null };
     this.turn = null;
     this.reply = null;
     this.replies = 0;
@@ -99,6 +115,13 @@ export class PhoneCall {
   line(l) { const x = { id: ++this.lineN, at: this.now() - this.startedAt, ...l }; this.lines.push(x); this.changed(); return x; }
   edit(x, patch) { if (x) { Object.assign(x, patch); this.changed(); } }
   drop(x) { if (x) { this.lines = this.lines.filter((l) => l !== x); this.changed(); } }
+  /** ms into the call. */
+  rel(t) { return t ? Math.max(0, Math.round(t - this.startedAt)) : null; }
+  /** An entry in the call's log. */
+  note(kind, data = {}) {
+    if (this.events.length >= MAX_EVENTS) return;
+    this.events.push({ at: this.rel(this.now()), kind, ...data });
+  }
 
   /* ─────────── the line, out ─────────── */
 
@@ -203,6 +226,7 @@ export class PhoneCall {
 
   speechStarts() {
     this.inSpeech = true;
+    this.speechAt = this.now() - this.above * 20;
     this.seg = this.preroll;
     this.preroll = [];
     this.voiced = this.above;
@@ -215,12 +239,16 @@ export class PhoneCall {
     this.inSpeech = false;
     const seg = this.seg;
     this.seg = [];
+    const heard = { from: this.rel(this.speechAt), to: this.rel(this.lastVoice), voiced: this.voiced * 20 };
     /* Not enough to stop the answer, or to be words at all: a cough, a click, the line. */
     if ((this.reply && this.reply.playing) || this.voiced < MIN_VOICED) {
+      this.note('sound', { ...heard, kept: false, why: this.reply && this.reply.playing ? 'over-answer' : 'short' });
       if (!this.reply && !this.turn) this.setState('listening');
       else if (this.turn && !this.turn.playing) this.setState('thinking');
       return;
     }
+    this.note('sound', { ...heard, kept: true });
+    if (this.pending.start === null || this.pending.start === undefined) this.pending.start = this.speechAt;
     this.pending.segments.push(seg);
     this.send();
   }
@@ -229,13 +257,14 @@ export class PhoneCall {
 
   start() {
     this.status = 'live';
+    this.note('start', { model: this.info.model, stt: this.info.stt, tts: this.info.tts, voice: this.info.voice });
     if (this.opening && this.opening.trim()) this.greet(this.opening.trim());
     else this.setState('listening');
   }
 
   newReply(extra) {
     return { id: ++this.replies, controller: new AbortController(), says: [], text: '', done: false, tools: [], playing: false,
-      committed: false, queue: [], heard: null, marksOut: 0, res: new Map(), ...extra };
+      committed: false, queue: [], heard: null, marksOut: 0, res: new Map(), runs: [], calls: [], knowledge: [], ...extra };
   }
 
   /* The opening message, said as the call is picked up. */
@@ -249,11 +278,20 @@ export class PhoneCall {
     try {
       await this.sayFn({
         cfg: this.cfg, meta: this.meta, model: s.tts, voice: s.voice, text: this.sayAs(text), speed: s.speed, signal: r.controller.signal,
-        onAudio: (buf, rate) => { if (this.reply === r) this.play(0, this.toLine(r, 0, buf, rate)); },
+        onAudio: (buf, rate) => {
+          if (this.reply !== r) return;
+          const at = this.play(0, this.toLine(r, 0, buf, rate));
+          if (at !== null && !r.firstAudio) {
+            r.firstAudio = at;
+            this.edit(r.line, { start: this.rel(at) });
+            this.note('greeting', { ms: this.rel(at) });
+          }
+        },
       });
     } catch (e) {
       if (r.controller.signal.aborted) return;
       this.log(`the opening could not be said: ${e.message}`);
+      this.note('error', { message: `The opening could not be said: ${e.message}`, code: e.code || '' });
       if (FATAL.includes(e.code)) { this.end('error'); return; }
     }
     if (this.reply !== r) return;
@@ -280,8 +318,9 @@ export class PhoneCall {
     const { prior, segments } = this.pending;
     const gap = Array.from({ length: 6 }, () => new Int16Array(FRAME));
     const frames = segments.flatMap((seg, i) => (i ? [...gap, ...seg] : seg));
-    const t = this.newReply({ endedAt: this.lastVoice });
+    const t = this.newReply({ endedAt: this.lastVoice, sentAt: this.now(), speechFrom: this.pending.start || this.speechAt });
     this.turn = t;
+    this.note('sent', { turn: t.id, audio: frames.length * 20, ...(prior ? { prior } : {}) });
     this.setState('thinking');
     const signal = t.controller.signal;
     Promise.resolve()
@@ -301,14 +340,19 @@ export class PhoneCall {
   event(t, ev) {
     if (this.turn !== t && this.reply !== t) return;
     switch (ev.t) {
-      case 'heard':
+      case 'heard': {
         t.heard = ev.text;
-        if (this.userLine) this.edit(this.userLine, { text: ev.text, pending: true });
-        else this.userLine = this.line({ role: 'user', text: ev.text, pending: true });
+        t.heardAt = this.now();
+        this.note('heard', { turn: t.id, text: ev.text, ms: Math.round(t.heardAt - t.sentAt) });
+        const span = { start: this.rel(t.speechFrom), end: this.rel(t.endedAt) };
+        if (this.userLine) this.edit(this.userLine, { text: ev.text, pending: true, ...span });
+        else this.userLine = this.line({ role: 'user', text: ev.text, pending: true, ...span });
         break;
+      }
       case 'empty':
+        this.note('empty', { turn: t.id, ms: Math.round(this.now() - t.sentAt) });
         this.turn = null;
-        this.pending = { prior: '', segments: [] };
+        this.pending = { prior: '', segments: [], start: null };
         this.drop(this.userLine);
         this.userLine = null;
         if (!this.inSpeech) this.setState('listening');
@@ -317,10 +361,12 @@ export class PhoneCall {
         t.says.push({ seq: ev.seq, text: ev.text, said: false });
         break;
       case 'text':
+        if (!t.textAt) t.textAt = this.now();
         t.text += ev.d;
         if (t.line) this.edit(t.line, { text: t.text });
         break;
       case 'audio': {
+        if (!t.audioAt) t.audioAt = this.now();
         const pcm = this.toLine(t, ev.seq, ev.data, ev.rate);
         if (t.committed) this.playPart(t, ev.seq, pcm); else t.queue.push({ seq: ev.seq, pcm });
         break;
@@ -333,22 +379,41 @@ export class PhoneCall {
       }
       case 'tool':
         t.tools.push(ev.name);
+        t.runs.push({ name: ev.name, id: ev.id, from: this.now() });
+        this.note('tool', { turn: t.id, name: ev.name });
         if (t.line) this.edit(t.line, { tools: t.tools.slice() });
         break;
-      case 'done':
+      case 'tool-done': {
+        const run = t.runs.find((x) => x.id === ev.id && x.ms === undefined) || t.runs.find((x) => x.name === ev.name && x.ms === undefined);
+        if (run) run.ms = Math.round(this.now() - run.from);
+        this.note('tool-done', { turn: t.id, name: ev.name, ...(run ? { ms: run.ms } : {}) });
+        break;
+      }
+      case 'done': {
         t.done = true;
         t.final = ev.text;
         t.tools = (ev.tools || []).map((x) => x.name);
+        /* What each tool was given and gave back, with how long it took. */
+        const used = new Set();
+        t.calls = (ev.tools || []).map((x) => {
+          const run = t.runs.find((r) => r.name === x.name && !used.has(r));
+          if (run) used.add(run);
+          return { name: x.name, input: clip(x.input, 2000), result: clip(x.result, 1200), ...(run && run.ms !== undefined ? { ms: run.ms } : {}) };
+        });
+        t.knowledge = Array.isArray(ev.knowledge) ? ev.knowledge.slice(0, 12) : [];
         t.ended = !!ev.ended;
+        if (t.line) this.edit(t.line, { calls: t.calls, knowledge: t.knowledge });
         if (t.committed && !t.playing) this.begin(t);
         break;
+      }
       case 'error':
-        if (ev.seq !== undefined) break;   // one clause could not be voiced; the rest still is
+        if (ev.seq !== undefined) { this.note('error', { turn: t.id, message: `A sentence could not be voiced: ${ev.message}`, code: ev.code || '' }); break; }
         this.log(`a turn failed: ${ev.message}`);
+        this.note('error', { turn: t.id, message: ev.message, code: ev.code || '' });
         if (FATAL.includes(ev.code)) { this.end('error', ev.message); return; }
         if (t.playing) { t.done = true; t.final = t.text; break; }
         this.turn = null;
-        this.pending = { prior: '', segments: [] };
+        this.pending = { prior: '', segments: [], start: null };
         if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
         this.line({ role: 'error', text: ev.message });
         if (!this.inSpeech) this.setState('listening');
@@ -382,12 +447,21 @@ export class PhoneCall {
   begin(t) {
     t.playing = true;
     this.reply = t;
+    if (this.userLine) { this.edit(this.userLine, { pending: false, mi: this.history.length }); this.userLine = null; }
     this.history.push({ role: 'user', content: t.heard || '' });
-    this.pending = { prior: '', segments: [] };
-    if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
+    this.pending = { prior: '', segments: [], start: null };
     const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
     if (ms !== null) this.log(`answered ${ms} ms after they stopped talking`);
-    t.line = this.line({ role: 'assistant', text: t.text, ms, tools: t.tools.slice() });
+    /* Where the time went, from the end of what they said to the first sound of the answer:
+       hearing that they stopped, transcribing, the model's first words, their voice, and
+       waiting to be sure they were done. Together they make `ms`. */
+    const gap = (a, b) => (a && b ? Math.max(0, Math.round(b - a)) : null);
+    const lat = ms === null ? null : {
+      pause: gap(t.endedAt, t.sentAt), stt: gap(t.sentAt, t.heardAt), llm: gap(t.heardAt, t.textAt),
+      tts: gap(t.textAt, t.audioAt), hold: gap(t.audioAt, t.firstAudio),
+    };
+    this.note('answer', { turn: t.id, ms, ...(lat ? { lat } : {}) });
+    t.line = this.line({ role: 'assistant', text: t.text, ms, lat, tools: t.tools.slice(), calls: t.calls, knowledge: t.knowledge, start: this.rel(t.firstAudio) });
     this.setState('speaking');
   }
 
@@ -396,8 +470,8 @@ export class PhoneCall {
     this.reply = null;
     if (this.turn === r) this.turn = null;
     const text = r.greeting ? r.text : (r.final || r.text);
+    this.edit(r.line, { text, tools: r.tools.slice(), calls: r.calls, knowledge: r.knowledge, end: this.rel(Math.min(this.now(), this.playEnd || this.now())), mi: this.history.length });
     this.history.push({ role: 'assistant', content: text });
-    this.edit(r.line, { text, tools: r.tools.slice() });
     if (r.ended) { this.log('the chatbot hung up'); this.end('hangup'); return; }
     this.save();
     this.setState(this.inSpeech ? 'hearing' : this.turn ? 'thinking' : 'listening');
@@ -411,8 +485,9 @@ export class PhoneCall {
     this.reply = null;
     if (this.turn === r) this.turn = null;
     const part = heardPart(r.says, spans, now);
+    this.note('cut', { turn: r.id, heard: part, from: this.rel(this.speechAt) });
+    this.edit(r.line, { text: part ? `${part}…` : '', cut: true, end: this.rel(now), mi: this.history.length });
     this.history.push({ role: 'assistant', content: part ? `${part}… ${CUT_MARK}` : CUT_MARK });
-    this.edit(r.line, { text: part ? `${part}…` : '', cut: true });
     this.save();
     this.setState('hearing');
   }
@@ -421,7 +496,8 @@ export class PhoneCall {
     const t = this.turn;
     this.turn = null;
     t.controller.abort();
-    if (t.heard !== null) this.pending = { prior: t.heard, segments: [] };
+    this.note('dropped', { turn: t.id, ...(t.heard !== null ? { heard: t.heard } : {}) });
+    if (t.heard !== null) this.pending = { prior: t.heard, segments: [], start: this.pending.start };
   }
 
   save() {
@@ -443,6 +519,7 @@ export class PhoneCall {
     this.turn = null;
     this.reply = null;
     if (this.userLine && this.userLine.pending) this.edit(this.userLine, { pending: false });
+    this.note('end', { reason, ...(message ? { message } : {}) });
     this.line({ role: 'note', note: reason, ...(message ? { text: message } : {}) });
     this.state = 'ended';
     this.status = 'ended';

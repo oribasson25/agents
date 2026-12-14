@@ -12,11 +12,14 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  *   { t: 'heard', text }            what the person said this turn (prior + the audio, transcribed)
  *   { t: 'empty' }                  the audio had no words; nothing more follows
  *   { t: 'text', d }                the answer, as it is written
- *   { t: 'tool', name }             a tool started (and if it runs long, a line about it is said)
+ *   { t: 'tool', name, id }         a tool started (and if it runs long, a line about it is said)
+ *   { t: 'tool-done', name, id }    it finished
  *   { t: 'say', seq, text }         a clause that will be spoken
  *   { t: 'audio', seq, rate, data } its audio: a Buffer of 16-bit mono PCM, in order
  *   { t: 'said', seq }              its audio is complete
- *   { t: 'done', text, tools, ended }  the turn is over; `ended`: the chatbot hung up, after this
+ *   { t: 'done', text, tools, ended, knowledge }  the turn is over; `ended`: the chatbot hung up,
+ *                                   after this; `tools`: [{ name, input, result }]; `knowledge`: the
+ *                                   titles of what was read from its knowledge for this answer
  *   { t: 'error', message, code }
  *
  * Hearing is one call on a finished stretch of speech (`wav`), with `prior`
@@ -114,7 +117,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     /* A tool that runs long says something, once, after the time set on it. */
     const waits = new Map();
     const toolStarts = (name, id) => {
-      send({ t: 'tool', name });
+      send({ t: 'tool', name, id });
       cut(true);   // what it said before the tool is spoken now, not after it
       const tool = (agent.tools || []).find((x) => x && x.name === name);
       const a = announceOf(tool);
@@ -139,6 +142,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       waits.set(id, w);
     };
     const toolEnds = (name, id) => {
+      send({ t: 'tool-done', name, id });
       const w = waits.get(id);
       if (!w) return;
       w.running = false;
@@ -162,7 +166,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     }
     await outbox;
     if (out.aborted || signal.aborted) return;
-    send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended });
+    send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [] });
   } catch (err) {
     writing = false;
     news.ring();

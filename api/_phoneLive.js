@@ -9,20 +9,24 @@ const EVERY_MS = 400;          // at most this often while it changes
 const BEAT_MS = 15_000;        // and this often while nothing does
 export const STALE_SECONDS = 45;
 const MAX_LINES = 300;
+const EVENTS_MS = 5000;        // the call's log is written this often while it goes, and at the end
 
 /**
  * Starts the call's record and returns `{ changed(call), end(call) }`:
  * `changed` writes the call's lines and state soon (writes are in order, never
  * two at once), `end` writes them one last time as ended. A failed write is
  * logged and the next one tries again; the call itself never waits on these.
+ * The call's log, its recording and what it ran on go along every few seconds
+ * and at the end.
  */
-export function liveCall({ id, orgId, numberId, agentId, number, caller }, { db = sql, now = Date.now, log = console.warn, every = EVERY_MS, beatMs = BEAT_MS } = {}) {
+export function liveCall({ id, orgId, numberId, agentId, number, caller, callSid = '' }, { db = sql, now = Date.now, log = console.warn, every = EVERY_MS, beatMs = BEAT_MS, eventsMs = EVENTS_MS } = {}) {
   let chain = Promise.resolve().then(() => db`
-    insert into phone_calls (id, org_id, number_id, agent_id, number, caller)
-    values (${id}, ${orgId}, ${numberId || null}, ${agentId || null}, ${number || ''}, ${caller || ''})
+    insert into phone_calls (id, org_id, number_id, agent_id, number, caller, call_sid)
+    values (${id}, ${orgId}, ${numberId || null}, ${agentId || null}, ${number || ''}, ${caller || ''}, ${callSid || null})
     on conflict (id) do nothing
   `).catch((err) => log('[phone] could not start the call\'s record:', err.message));
   let last = -Infinity;
+  let lastEvents = -Infinity;
   let timer = null;
   let closed = null;
   let latest = null;
@@ -30,9 +34,17 @@ export function liveCall({ id, orgId, numberId, agentId, number, caller }, { db 
   const write = (call, final) => {
     const lines = JSON.stringify((call.lines || []).slice(-MAX_LINES));
     const state = final ? 'ended' : String(call.state || '');
+    /* The log only every so often: it grows, and nobody watches it live. */
+    const withLog = final || now() - lastEvents >= eventsMs;
+    if (withLog) lastEvents = now();
+    const events = withLog ? JSON.stringify(call.events || []) : null;
+    const recording = withLog && call.recording ? JSON.stringify(call.recording) : null;
+    const info = withLog && call.info ? JSON.stringify(call.info) : null;
     chain = chain.then(() => db`
       update phone_calls
       set lines = ${lines}::jsonb, state = ${state}, status = ${final ? 'ended' : 'live'},
+          events = coalesce(${events}::jsonb, events), recording = coalesce(${recording}::jsonb, recording),
+          info = coalesce(${info}::jsonb, info),
           updated_at = now(), ended_at = ${final ? new Date(now()).toISOString() : null}
       where id = ${id}
     `).catch((err) => log('[phone] could not write the call live:', err.message));

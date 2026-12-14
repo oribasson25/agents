@@ -3,7 +3,7 @@ import { WebSocketServer } from 'ws';
 import { waitUntil } from '@vercel/functions';
 import { PhoneCall } from '../_phoneCall.js';
 import { liveCall } from '../_phoneLive.js';
-import { twilioAccount, checkPass } from '../_twilio.js';
+import { twilioAccount, checkPass, startRecording } from '../_twilio.js';
 import { numberById, callSetup, callSessionId } from '../_phoneNumbers.js';
 import { appBaseUrl } from '../_agentRunner.js';
 import { logError } from '../_errorLog.js';
@@ -43,6 +43,24 @@ wss.on('connection', (ws, req) => {
   /* The call is over: its conversation is saved, and its live record says so. */
   const over = () => Promise.all([call.end('stopped'), live.end(call)]);
 
+  /* Both sides of the call, recorded by Twilio, for its page (api/phone/calls.js). When it
+     started is reckoned from the middle of the request that started it. */
+  async function record(account, callSid) {
+    const asked = Date.now();
+    try {
+      const r = await startRecording(account, callSid);
+      if (!call) return;
+      call.recording = { sid: r.sid, at: call.rel((asked + Date.now()) / 2), status: r.status || 'in-progress' };
+      call.note('recording', { sid: r.sid });
+    } catch (err) {
+      console.warn('[phone] the call could not be recorded:', err.message);
+      if (call) {
+        call.recording = { error: err.message };
+        call.note('recording', { error: err.message });
+      }
+    }
+  }
+
   async function start(m) {
     const s = m.start || {};
     streamSid = String(m.streamSid || s.streamSid || '');
@@ -61,19 +79,22 @@ wss.on('connection', (ws, req) => {
       const sessionId = callSessionId(s.callSid, from);
       const log = (msg) => console.log(`[phone ${String(s.callSid || '').slice(-8)}] ${msg}`);
       /* Written as it goes, for the Phone numbers page to show live (api/phone/calls.js). */
-      live = liveCall({ id: sessionId, orgId: number.org_id, numberId, agentId: setup.agentId, number: number.number, caller: from });
+      live = liveCall({ id: sessionId, orgId: number.org_id, numberId, agentId: setup.agentId, number: number.number, caller: from, callSid: s.callSid });
       call = new PhoneCall({
         ...setup,
         baseUrl: appBaseUrl(req),
         sessionId,
+        info: { callSid: s.callSid || '', from, to: number.number },
         send,
         hangUp: () => { if (ws.readyState === ws.OPEN) ws.close(1000, 'done'); },
         log,
         onChange: () => { if (call) { if (call.status === 'ended') live.end(call); else live.changed(call); } },
       });
       clearTimeout(timer);
+      call.note('stream', { streamSid, tracks: s.tracks || [], format: s.mediaFormat || null });
       call.start();
       for (const payload of early.splice(0)) call.media(payload);
+      record(account, s.callSid);
     } catch (err) {
       console.error('[phone] a call could not start:', err.message);
       waitUntil(logError({ source: 'phone', message: `A call could not start: ${err.message}`, context: { number: numberId } }));
@@ -99,8 +120,11 @@ wss.on('connection', (ws, req) => {
       case 'mark':
         if (call && m.mark) call.marked(String(m.mark.name || ''));
         break;
+      case 'dtmf':
+        if (call && m.dtmf) call.note('key', { digit: String(m.dtmf.digit || '').slice(0, 2) });
+        break;
       case 'stop':
-        if (call) waitUntil(over());
+        if (call) { call.note('stop'); waitUntil(over()); }
         break;
       default:
     }

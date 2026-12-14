@@ -135,7 +135,7 @@ const QUIET = tw.toUlaw(new Int16Array(160)).toString('base64');
 const pcm24 = (seconds) => { const b = Buffer.alloc(Math.round(24000 * seconds) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 7)), i * 2); return b; };
 const tick = () => new Promise((r) => setImmediate(r));
 
-function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false } = {}) {
+function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false } = {}) {
   const out = [];
   const turns = [];
   const saves = [];
@@ -151,13 +151,18 @@ function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, sl
       turns.push({ wav, prior, history, signal });
       await tick();
       if (signal.aborted) return;
+      clock.t += 400;                                           // transcribing
       emit({ t: 'heard', text: [prior, 'שלום'].filter(Boolean).join(' ') });
       if (slow) await new Promise((r) => setTimeout(r, 5));
+      if (tool) { emit({ t: 'tool', name: 'check_slots', id: 'c1' }); clock.t += 300; emit({ t: 'tool-done', name: 'check_slots', id: 'c1' }); }
+      clock.t += 500;                                           // the model's first words
       emit({ t: 'say', seq: 0, text: reply });
       emit({ t: 'text', d: reply });
+      clock.t += 250;                                           // their voice
       emit({ t: 'audio', seq: 0, rate: 24000, data: pcm24(1) });
       emit({ t: 'said', seq: 0 });
-      emit({ t: 'done', text: reply, tools: [], ended });
+      emit({ t: 'done', text: reply, ended, knowledge: tool ? ['Opening hours'] : [],
+        tools: tool ? [{ name: 'check_slots', input: { day: 'tomorrow' }, result: '10:00 is free' }] : [] });
     },
     save: async (...a) => { saves.push(a); return true; },
   });
@@ -352,6 +357,92 @@ await check('a live call is written at most every so often, in order, and once m
   assert.equal(ups().length, 3, 'nothing after the end');
 });
 
+/* ── what the call's page shows afterwards ── */
+await check('each line says when it was said, and an answer how long it took and where the time went', async () => {
+  const r = rig({ tool: true });
+  r.call.start();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 20);
+  await r.feed(QUIET, 14);
+  r.markBack();
+  await r.feed(QUIET, 80);
+  const user = r.call.lines.find((l) => l.role === 'user');
+  const said = r.call.lines.find((l) => l.role === 'assistant');
+  assert.ok(user.start >= 200 && user.start <= 260, `speech began about 200 ms in, not ${user.start}`);
+  assert.ok(user.end > user.start && user.end <= 820, JSON.stringify(user));
+  assert.equal(user.mi, 0);
+  assert.ok(said.start > user.end, JSON.stringify(said));
+  assert.ok(said.end > said.start);
+  assert.equal(said.mi, 1);
+  const { pause, stt, llm, tts, hold } = said.lat;
+  assert.equal(pause + stt + llm + tts + hold, said.ms, JSON.stringify(said.lat));
+  assert.ok(stt >= 400 && stt <= 480, `transcribing took ${stt}`);      // the line went on while it waited
+  assert.equal(llm, 800, 'the model, with the tool it ran');
+  assert.equal(tts, 250);
+  assert.deepEqual(said.calls, [{ name: 'check_slots', input: '{"day":"tomorrow"}', result: '10:00 is free', ms: 300 }]);
+  assert.deepEqual(said.knowledge, ['Opening hours']);
+  const kinds = r.call.events.map((e) => e.kind);
+  for (const k of ['start', 'sound', 'sent', 'heard', 'tool', 'tool-done', 'answer']) assert.ok(kinds.includes(k), `${k} in ${kinds}`);
+  assert.equal(r.call.events.find((e) => e.kind === 'heard').ms, stt);
+  assert.ok(r.call.events.every((e, i, a) => !i || e.at >= a[i - 1].at), 'the log is in order');
+});
+
+await check('the log says what became of each sound: too short, talked over the answer and cut it, or dropped as they went on', async () => {
+  const r = rig({ reply: 'אחת שתיים שלוש ארבע חמש שש שבע שמונה' });
+  r.call.start();
+  await r.feed(LOUD, 5);                                       // a click
+  await r.feed(QUIET, 20);
+  const click = r.call.events.find((e) => e.kind === 'sound');
+  assert.equal(click.kept, false);
+  assert.equal(click.why, 'short');
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 34);
+  await r.feed(QUIET, 5);
+  await r.feed(LOUD, 14);
+  const cut = r.call.events.find((e) => e.kind === 'cut');
+  assert.ok(cut, JSON.stringify(r.call.events.map((e) => e.kind)));
+  const said = r.call.lines.find((l) => l.role === 'assistant');
+  assert.ok(said.end >= said.start, JSON.stringify(said));
+
+  const d = rig();
+  d.call.start();
+  await d.feed(LOUD, 30);
+  await d.feed(QUIET, 20);
+  await d.feed(LOUD, 15);
+  await d.feed(QUIET, 20);
+  assert.ok(d.call.events.some((e) => e.kind === 'dropped'));
+  const end = (await d.call.end('stopped'), d.call.events[d.call.events.length - 1]);
+  assert.deepEqual([end.kind, end.reason], ['end', 'stopped']);
+});
+
+await check('a voice turn says when each tool started and finished, and what it read', async () => {
+  const { voiceTurn } = await import('../api/_voiceCall.js');
+  const got = [];
+  await voiceTurn({
+    agent: { tools: [] }, agentId: 'agent-1', settings: { language: 'he' }, history: [], prior: 'מה השעות?', cfg: {}, meta: {}, baseUrl: 'x',
+    signal: new AbortController().signal, emit: (ev) => got.push(ev),
+    runTurn: async ({ onTool, onToolDone }) => { onTool('lookup', 'c9'); onToolDone('lookup', 'c9'); return { text: '', tools: [{ name: 'lookup', input: {}, result: 'ok' }], knowledge: ['Prices'] }; },
+  });
+  assert.deepEqual(got.filter((e) => e.t.startsWith('tool')), [{ t: 'tool', name: 'lookup', id: 'c9' }, { t: 'tool-done', name: 'lookup', id: 'c9' }]);
+  assert.deepEqual(got.find((e) => e.t === 'done').knowledge, ['Prices']);
+});
+
+await check('a recording plays from a signed address that only this call opens, and only for a while', async () => {
+  const { audioUrl, audioAllowed, default: handler } = await import('../api/phone/calls.js');
+  const id = `call:+972501234567:CA${'1'.repeat(32)}`;
+  const q = Object.fromEntries(new URL(audioUrl(id), 'https://x').searchParams);
+  assert.equal(q.audio, id);
+  assert.ok(audioAllowed(id, q.exp, q.sig));
+  assert.ok(!audioAllowed(`call:+972500000000:CA${'1'.repeat(32)}`, q.exp, q.sig), 'another call');
+  assert.ok(!audioAllowed(id, String(Number(q.exp) + 1), q.sig), 'a later expiry');
+  assert.ok(!audioAllowed(id, q.exp, q.sig, (Number(q.exp) + 1) * 1000), 'expired');
+  const res = { code: 0, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, setHeader() {}, end() { return this; } };
+  await handler({ method: 'GET', query: { ...q, sig: q.sig.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')) }, headers: {} }, res);
+  assert.equal(res.code, 403);
+  assert.equal(tw.callSidOf(id), `CA${'1'.repeat(32)}`);
+});
+
 await check('what of an answer was heard: whole clauses, then the words of the one cut short', () => {
   const says = [{ seq: 0, text: 'one two', said: true }, { seq: 1, text: 'three four five six', said: true }];
   const spans = new Map([[0, { start: 0, end: 1000, secs: 1 }], [1, { start: 1000, end: 3000, secs: 2 }]]);
@@ -433,10 +524,20 @@ await check('a call with a good pass is written live, and as ended when the call
   const opening = AGENT.data.openingMessage;
   AGENT.data.openingMessage = '';                               // nothing to say, so nothing goes out to a voice
   globalThis.__db = (text, params) => { if (/phone_calls/.test(text)) seen.push({ text, params }); return before(text, params); };
+  /* Twilio, for the recording: only that request goes out. */
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    if (String(url).startsWith('https://api.twilio.com/')) {
+      asked.push({ url: String(url), method: opts.method, body: String(opts.body || ''), auth: (opts.headers || {}).Authorization });
+      return new Response(JSON.stringify({ sid: `RE${'5'.repeat(32)}`, status: 'in-progress' }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
+    return realFetch(url, opts);
+  };
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   try {
-    const callSid = 'CA42';
+    const callSid = `CA${'4'.repeat(32)}`;
     const from = '+972501234567';
     const pass = tw.streamPass(TOKEN, { callSid, numberId: 'num-1', from });
     await new Promise((resolve, reject) => {
@@ -453,7 +554,21 @@ await check('a call with a good pass is written live, and as ended when the call
     assert.ok(last, 'the call was written');
     assert.equal(last.params[2], 'ended');
     assert.equal(JSON.parse(last.params[0]).pop().note, 'stopped');
+    /* Both sides recorded, from the moment the call connected. */
+    assert.equal(asked.length, 1, JSON.stringify(asked));
+    assert.equal(asked[0].url, `https://api.twilio.com/2010-04-01/Accounts/${SID}/Calls/${callSid}/Recordings.json`);
+    assert.equal(asked[0].method, 'POST');
+    assert.match(asked[0].body, /RecordingChannels=dual/);
+    assert.equal(asked[0].auth, `Basic ${Buffer.from(`${SID}:${TOKEN}`).toString('base64')}`);
+    const rec = JSON.parse(last.params[4]);
+    assert.equal(rec.sid, `RE${'5'.repeat(32)}`);
+    assert.ok(Number.isFinite(rec.at) && rec.at >= 0);
+    const log = JSON.parse(last.params[3]).map((e) => e.kind);
+    for (const k of ['stream', 'start', 'recording', 'stop', 'end']) assert.ok(log.includes(k), `${k} in ${log}`);
+    const info = JSON.parse(last.params[5]);
+    assert.deepEqual([info.callSid, info.from, info.to], [callSid, from, NUMBER.number]);
   } finally {
+    globalThis.fetch = realFetch;
     globalThis.__db = before;
     AGENT.data.openingMessage = opening;
     await new Promise((r) => server.close(r));
