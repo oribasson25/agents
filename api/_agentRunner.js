@@ -481,9 +481,12 @@ export async function runAgentTurn({ agent, agentId, messages, baseUrl, audience
  * goodbye (one more round to write one if it said nothing first) and
  * `ended` is true.
  *
+ * `extraTools` are `{ definition, run(inputs) }` pairs the caller adds for
+ * this turn only: the model sees `definition`, and `run` answers it.
+ *
  * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended }`.
  */
-export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, extraPrompt = '', signal, hangUp = false, onText = () => {}, onTool = () => {}, onToolDone = () => {} }) {
+export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, extraPrompt = '', signal, hangUp = false, extraTools = [], onText = () => {}, onTool = () => {}, onToolDone = () => {} }) {
   const history = turnHistory(messages);
   const lastUserMsg = [...history].reverse().find(m => m.role === 'user')?.content || '';
   const cfg = agent.apiConfig || {};
@@ -501,6 +504,9 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
   const callAgent = { ...agent, canEndConversation: false };
   const openAITools = buildOpenAITools(callAgent);
   if (hangUp) openAITools.push({ type: 'function', function: { ...END_CALL_TOOL, parameters: { type: 'object', properties: {} } } });
+  /* Tools the caller of this turn runs itself, on the server (the voice demo's save_lead). */
+  const ownTools = new Map(extraTools.map((t) => [t.definition.name, t]));
+  for (const t of extraTools) openAITools.push({ type: 'function', function: t.definition });
 
   const tools = [];
   let text = '';
@@ -545,7 +551,11 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
         result = 'The call ends after your next words: say a short goodbye now, and nothing else.';
       } else {
         onTool(name, tc.id);
-        try { result = String(await executeTool(name, inputs, callAgent, baseUrl, agentId)); } finally { onToolDone(name, tc.id); }
+        try {
+          result = ownTools.has(name)
+            ? String(await ownTools.get(name).run(inputs))
+            : String(await executeTool(name, inputs, callAgent, baseUrl, agentId));
+        } finally { onToolDone(name, tc.id); }
       }
       tools.push({ name, input: inputs, result: result.slice(0, 2000) });
       return { role: 'tool', tool_call_id: tc.id, content: result };

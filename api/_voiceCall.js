@@ -30,7 +30,7 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  * remembered stay as written. `firstClause` is how long the first spoken piece
  * must be before it is cut at a comma.
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12 }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [] }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -148,7 +148,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     let out;
     try {
       out = await runTurn({
-        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp,
+        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, extraTools,
         extraPrompt: callInstructions(settings.language, { hangUp: settings.hangUp }),
         onText: (d) => { buffer += d; sayText(d); cut(false); },
         onTool: toolStarts,

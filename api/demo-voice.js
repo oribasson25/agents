@@ -6,6 +6,7 @@ import { appBaseUrl, saveSession } from './_agentRunner.js';
 import { rateLimit, clientIp } from './_throttle.js';
 import { speak, VOICE_DEFAULTS } from './_voice.js';
 import { voiceTurn } from './_voiceCall.js';
+import { getTable, addRow } from './_tables.js';
 import { cleanSettings, cleanHistory } from './voice.js';
 
 /**
@@ -21,8 +22,12 @@ import { cleanSettings, cleanHistory } from './voice.js';
  *
  * What a stranger cannot change:
  *  - which chatbot answers (VOICE_DEMO_AGENT_ID, or the one below), and that
- *    it runs with no tools, tables, automations or email: it can only talk,
- *    from its prompt and its knowledge, and reaches no one's data;
+ *    it runs with no tools, tables, automations or email of its own: it talks
+ *    from its prompt and its knowledge, and reaches no one's data. The one
+ *    thing it can do is save_lead, defined here: it adds a visitor's details
+ *    as a row to one fixed table (DEMO_LEADS_TABLE_ID), whose own automation
+ *    emails the team. It cannot read that table, choose another one, or say
+ *    where anything is sent, and it is limited per call, address and day;
  *  - the models and the voice (the fastest that speak Hebrew, api/_voice.js);
  *  - how long a call lasts (CALL_SECONDS, in a signed token) and how many
  *    turns it has;
@@ -34,7 +39,12 @@ import { cleanSettings, cleanHistory } from './voice.js';
  * Each call is kept as a conversation (source 'demo') under the chatbot.
  */
 
-const DEMO_AGENT_ID = process.env.VOICE_DEMO_AGENT_ID || '047d7888-932c-4929-80ec-0a9ab62b02cd';
+const DEMO_AGENT_ID = process.env.VOICE_DEMO_AGENT_ID || '7c43a4d8-be0c-4292-a819-7e7a94659712';
+/* "Demo voice leads", in the demo chatbot's organization; a new row there emails the team. */
+const LEADS_TABLE_ID = process.env.DEMO_LEADS_TABLE_ID || '495f2713-a197-45d7-a5b3-a4bd86420fec';
+const LEADS_PER_CALL = 3;               // one, and room to correct it
+const LEADS_PER_IP_DAY = 4;
+const LEADS_PER_DAY = 50;
 
 export const CALL_SECONDS = 180;        // a demo call: three minutes
 const GRACE_SECONDS = 20;               // the last answer may finish after the clock runs out
@@ -144,6 +154,68 @@ async function demoAgent() {
   return { agent, userId: row.user_id || null, orgId: row.org_id || null };
 }
 
+/* ─────────────────── leaving details ─────────────────── */
+
+const SAVE_LEAD = {
+  name: 'save_lead',
+  description: 'Pass the visitor\'s details to the 8Legs team so the team gets back to them. Call it once, after the visitor agreed and confirmed their details. Needs a name and a phone number or an email.',
+  parameters: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'The visitor\'s name' },
+      phone: { type: 'string', description: 'Phone number, digits only, if they gave one' },
+      email: { type: 'string', description: 'Email address, if they gave one' },
+      business: { type: 'string', description: 'Their business, in a few words' },
+      need: { type: 'string', description: 'What they need, in one short sentence' },
+    },
+    required: ['name'],
+  },
+};
+
+/* One line of plain text, no longer than `max`: what a stranger says goes into an email. */
+function field(v, max) {
+  return String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function leadTool(call, ip, demo) {
+  return {
+    definition: SAVE_LEAD,
+    run: async (inputs) => {
+      const name = field(inputs.name, 80);
+      const phoneRaw = field(inputs.phone, 30);
+      const phone = /^[+\d][\d\s\-()]{5,24}$/.test(phoneRaw) && phoneRaw.replace(/\D/g, '').length >= 7 ? phoneRaw : '';
+      const emailRaw = field(inputs.email, 120).toLowerCase();
+      const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw) ? emailRaw : '';
+      if (!name) return 'Not saved: ask for their name first.';
+      if (!phone && !email) return 'Not saved: ask for a phone number or an email address, and repeat it back to check it.';
+      const lead = (await rateLimit(`demo-lead-call:${call.id}`, LEADS_PER_CALL, 900))
+        && (await rateLimit(`demo-lead-ip-day:${ip}`, LEADS_PER_IP_DAY, 86400))
+        && (await rateLimit('demo-lead-day', LEADS_PER_DAY, 86400));
+      if (!lead) {
+        console.info(`[voice demo] lead refused: limit call=${call.id.slice(0, 8)}`);
+        return 'Not saved: no more details can be taken from this call right now. Tell the visitor kindly that the details are already with the team if they gave them earlier in this call; otherwise suggest they start at 8legs.world.';
+      }
+      try {
+        const table = await getTable(LEADS_TABLE_ID, demo.userId);
+        if (!table) throw new Error('no leads table');
+        await addRow(table, {
+          name, phone, email,
+          business: field(inputs.business, 120),
+          need: field(inputs.need, 300),
+          language: call.lang,
+          call: call.id.slice(0, 8),
+          left_at: new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' }),
+        }, 'demo-voice');
+        console.info(`[voice demo] lead saved call=${call.id.slice(0, 8)}`);
+        return 'Saved. The 8Legs team will get back to them. Thank them by name.';
+      } catch (err) {
+        console.error('[voice demo] lead not saved:', err.message);
+        return 'Not saved because of a technical problem. Apologize briefly and suggest they start at 8legs.world.';
+      }
+    },
+  };
+}
+
 /* ─────────────────── checks every request passes ─────────────────── */
 
 /* The page that calls this is the platform's own: a browser on another site is turned away. */
@@ -240,13 +312,14 @@ async function turn(req, res, call, demo) {
     agent, agentId: DEMO_AGENT_ID, settings, history, prior, wav, cfg, meta,
     baseUrl: appBaseUrl(req), signal: controller.signal,
     sayAs: brandSaid(call.lang), firstClause: 40,
+    extraTools: [leadTool(call, ip, demo)],
     emit: (ev) => {
       if (ev.t === 'heard') heard = ev.text;
       if (ev.t === 'done') answer = ev.text;
       if (ev.t === 'error') failed = ev.code || 'error';
       if (ev.t === 'say') spoken++;
       if (res.writableEnded) return;
-      /* Which tools ran is the chatbot's business; a demo has none anyway. */
+      /* Which tools ran, and what they were given, stays on the server. */
       const out = ev.t === 'audio' ? { ...ev, data: ev.data.toString('base64') }
         : ev.t === 'done' ? { t: 'done', text: ev.text, ended: ev.ended }
         : ev.t === 'tool' ? null
