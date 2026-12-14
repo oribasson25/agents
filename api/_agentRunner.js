@@ -498,6 +498,9 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
   };
 
   let msgs = [{ role: 'system', content: systemPrompt }, ...safeMessages];
+  /* What it wrote alongside its tool calls (it may answer while it saves a detail, and then add nothing): part of the answer. */
+  const said = [];
+  let nudged = false;
 
   for (let round = 0; round < 10; round++) {
     const body = { messages: msgs, max_tokens: 2048 };
@@ -512,9 +515,18 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
     const choice = d.choices[0];
     const calls = (choice.message && choice.message.tool_calls) || [];
     if (!calls.length) {
+      const text = [...said, replyText(d)].filter(Boolean).join('\n\n');
+      /* It ran tools (often only saving a detail) and then wrote nothing: asked once to answer. */
+      if (!text && round > 0 && !nudged && !ended) {
+        nudged = true;
+        msgs = [...msgs, { role: 'system', content: 'Now write your reply to the person.' }];
+        continue;
+      }
       // A refusal or an empty answer: the callers turn '' into their own apology.
-      return { text: replyText(d), safeMessages, ended, details: store ? store.change() : null };
+      return { text, safeMessages, ended, details: store ? store.change() : null };
     }
+    const alongside = replyText(d);
+    if (alongside) said.push(alongside);
 
     const toolResultMsgs = await Promise.all(calls.map(async tc => {
       let inputs = {};

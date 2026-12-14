@@ -5458,6 +5458,9 @@ function markSvgString(color, size = 30) {
     const meta = { source: 'test-chat', itemType: 'agent', itemId: agent.id, model: agent.model || '' };
 
     let msgs = [{ role: 'system', content: systemPrompt }, ...dlpMessages(history, dlp)];
+    /* What it wrote alongside its tool calls is part of the answer (as on the server, api/_agentRunner.js). */
+    const said = [];
+    let nudged = false;
 
     for (let round = 0; round < 10; round++) {
       const body = { messages: msgs, max_tokens: 2048 };
@@ -5469,7 +5472,14 @@ function markSvgString(color, size = 30) {
       if (!r.ok) throw new Error(d.error?.message || JSON.stringify(d));
 
       const choice = d.choices[0];
-      if (!(choice.message.tool_calls || []).length) return chatReplyText(d);
+      if (!(choice.message.tool_calls || []).length) {
+        const text = [...said, chatReplyText(d)].filter(x => x && String(x).trim()).join('\n\n');
+        /* It ran tools (often only saving a detail) and then wrote nothing: asked once to answer, as on the server. */
+        if (!text && round > 0 && !nudged) { nudged = true; msgs = [...msgs, { role: 'system', content: 'Now write your reply to the person.' }]; continue; }
+        return text;
+      }
+      const alongside = chatReplyText(d);
+      if (alongside && String(alongside).trim()) said.push(alongside);
 
       // Execute all tool_calls (may be multiple)
       const toolResultMsgs = await Promise.all((choice.message.tool_calls || []).map(async tc => {
