@@ -45,7 +45,7 @@ export const STEPS = {
   email:        { label: 'Send email',      ports: ['out'] },
   email_search: { label: 'Find emails',     ports: ['out'] },
   table:        { label: 'Table',           ports: ['out'] },
-  agent:        { label: 'Ask AI Chatbot',  ports: ['out'] },
+  agent:        { label: 'Ask AI Agent',  ports: ['out'] },
   ai:           { label: 'AI',              ports: ['out'] },
   ocr:          { label: 'Read document',   ports: ['out'] },
 };
@@ -525,7 +525,7 @@ function configProblems(step) {
     }
     case 'agent': {
       const out = [];
-      if (!c.agentId) out.push('pick the AI Chatbot to ask');
+      if (!c.agentId) out.push('pick the AI Agent to ask');
       if (!String(c.message || '').trim()) out.push('needs what to ask');
       return out;
     }

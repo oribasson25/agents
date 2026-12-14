@@ -70,8 +70,8 @@ export async function snapshotAgent({ agentId, admin, starterId = null }) {
     left join users u on u.id = a.user_id
     where a.id = ${agentId}
   `;
-  if (!row) return { error: 'No such AI Chatbot.' };
-  if (!row.owner_is_admin) return { error: 'Only an admin-owned AI Chatbot can be a starter.' };
+  if (!row) return { error: 'No such AI Agent.' };
+  if (!row.owner_is_admin) return { error: 'Only an admin-owned AI Agent can be a starter.' };
 
   const docs = await sql`
     select skill_id, title, content, normalized, source_type, source_url
@@ -100,7 +100,7 @@ export async function snapshotAgent({ agentId, admin, starterId = null }) {
   const [existing] = await sql`
     select id from starter_agents where source_agent_id = ${agentId} limit 1
   `;
-  if (existing) return { error: 'That AI Chatbot is already a starter.' };
+  if (existing) return { error: 'That AI Agent is already a starter.' };
 
   const id = crypto.randomUUID();
   const [{ next }] = await sql`
@@ -123,7 +123,7 @@ async function copyStarter(userId, starter) {
   delete agent._seededFrom;
 
   /* Which starter this came from, kept as a plain field so it survives every
-     save. Without it nothing can tell a chatbot the account was handed from
+     save. Without it nothing can tell an agent the account was handed from
      one its owner actually built — and the second tour, which explains the
      editor, is only worth showing once they have built one. */
   agent.seededFrom = starter.id;
@@ -167,7 +167,7 @@ export async function seedDefaultAgents(userId) {
     return [];
   }
   if (starters.length === 0) {
-    console.warn('[seed] no starter AI Chatbots are marked; the new account starts empty');
+    console.warn('[seed] no starter AI Agents are marked; the new account starts empty');
     return [];
   }
 

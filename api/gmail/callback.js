@@ -31,15 +31,15 @@ async function connect(req, res) {
 
   /* Signed here for this flow, under ten minutes old, started in this
      browser (the nonce cookie), and by someone who may still edit the
-     chatbot — otherwise a consent link someone else started could put your
-     mailbox behind their chatbot. */
+     agent — otherwise a consent link someone else started could put your
+     mailbox behind their agent. */
   const stateData = readState(state, 'gmail-agent');
   if (stateData) res.setHeader('Set-Cookie', clearNonce(stateData));
   if (!stateData) {
     return res.redirect(302, `${appUrl}/app?gmail_error=invalid_state`);
   }
   if (!nonceMatches(req, stateData)) {
-    return res.redirect(302, `${appUrl}/app?gmail_error=${encodeURIComponent('The sign-in did not start in this browser. Start it again from the chatbot.')}`);
+    return res.redirect(302, `${appUrl}/app?gmail_error=${encodeURIComponent('The sign-in did not start in this browser. Start it again from the agent.')}`);
   }
 
   const { agentId } = stateData;
@@ -47,7 +47,7 @@ async function connect(req, res) {
     return res.redirect(302, `${appUrl}/app?gmail_error=missing_agent`);
   }
   if (!(await userOwnsAgent(agentId, { userId: stateData.userId }, 'edit'))) {
-    return res.redirect(302, `${appUrl}/app?gmail_error=${encodeURIComponent('You can no longer change this chatbot.')}`);
+    return res.redirect(302, `${appUrl}/app?gmail_error=${encodeURIComponent('You can no longer change this agent.')}`);
   }
   const redirectUri = `${appUrl}/api/gmail/callback`;
 

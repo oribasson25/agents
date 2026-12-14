@@ -31,7 +31,7 @@ export async function resolveSpeaker(number, group) {
     select id, data, user_id from agents
     where id = ${agentId} and org_id = (select org_id from users where id = ${number.owner_user_id})
   ` : [];
-  if (!agentRow) return { error: 'No AI Chatbot of this number\'s organization is set for this group or this number.' };
+  if (!agentRow) return { error: 'No AI Agent of this number\'s organization is set for this group or this number.' };
   const apiConfig = await resolveAgentApiConfig(agentRow);
   if (!configUsable(apiConfig)) return { error: NOT_SET_UP_MESSAGE };
   return { agentRow, apiConfig };

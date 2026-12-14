@@ -34,7 +34,7 @@ export default async function handler(req, res) {
     if (patch.agentId) {
       // Only the owner's own AI Chatbots: their key pays for the group.
       const [agent] = await sql`select id from agents where id = ${patch.agentId} and org_id = (select org_id from users where id = ${number.owner_user_id})`;
-      if (!agent) return res.status(400).json({ error: 'That AI Chatbot does not belong to this number’s account.' });
+      if (!agent) return res.status(400).json({ error: 'That AI Agent does not belong to this number’s account.' });
     }
     let proactive = group.proactive || {};
     if (req.body?.proactive !== undefined) {

@@ -247,14 +247,14 @@ export async function linkProblems(app, ownerId, editor = null, previous = null)
   const problems = [];
   /* Whoever saves the app must be able to reach what it links, as far as the
      link reaches: an app is a way to use its links, and publishing one by
-     link hands that use to anyone. View is enough for a chatbot and for a
+     link hands that use to anyone. View is enough for an agent and for a
      read-only table; a table the app may write, and an automation it may
      run, need edit. The platform itself (a git push) and the owner's own
      check below are not narrowed here. */
   if (editor && !(editor.system)) {
     const me = await member(editor);
     const need = (kind, target) => (kind === 'table' && !(target && target.readonly)) || kind === 'automation' ? 'edit' : 'view';
-    const groups = [['agent', app.agents, 'AI Chatbot'], ['table', app.tables, 'Table'], ['automation', app.automations, 'automation']];
+    const groups = [['agent', app.agents, 'AI Agent'], ['table', app.tables, 'Table'], ['automation', app.automations, 'automation']];
     for (const [kind, links, label] of groups) {
       const before = (previous && previous[kind === 'agent' ? 'agents' : kind === 'table' ? 'tables' : 'automations']) || {};
       for (const [alias, target] of Object.entries(links || {})) {
@@ -279,7 +279,7 @@ export async function linkProblems(app, ownerId, editor = null, previous = null)
     const rows = await sql`select id from agents where org_id = (select org_id from users where id = ${ownerId}) and id = any(${agentIds})`;
     const mine = new Set(rows.map(r => r.id));
     for (const [alias, target] of Object.entries(app.agents)) {
-      if (!mine.has(linkId(target))) problems.push(`app.json: agents.${alias} is not one of your AI Chatbots`);
+      if (!mine.has(linkId(target))) problems.push(`app.json: agents.${alias} is not one of your AI Agents`);
     }
   }
   if (tableIds.length) {

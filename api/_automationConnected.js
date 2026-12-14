@@ -155,7 +155,7 @@ async function table(config, ctx) {
 
 async function agent(config, ctx) {
   const [row] = await sql`select id, data, user_id from agents where id = ${String(config.agentId || '')} and org_id = ${ctx.orgId}`;
-  if (!row) throw new Error('the AI Chatbot no longer exists, or is not this organization\'s');
+  if (!row) throw new Error('the AI Agent no longer exists, or is not this organization\'s');
   const message = String(config.message ?? '').trim();
   if (!message) throw new Error('has nothing to ask');
   const bot = { ...row.data, apiConfig: await resolveAgentApiConfig(row) };

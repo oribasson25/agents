@@ -210,7 +210,7 @@ step by it, so renaming one means updating every \`{{id.…}}\` that reads it.
 | \`manual\` | \`fields: [{ key, value }]\` — the inputs, with example values | \`{{trigger.<key>}}\` |
 | \`webhook\` | \`respond\`: \`"now"\` or \`"wait"\` (answer with the Output); \`secret\`: a secret's name to require in \`X-Hook-Secret\` | \`{{trigger.body}}\`, \`.query\`, \`.headers\`, \`.method\` |
 | \`schedule\` | \`mode: "every"\` + \`every\`, \`unit\` (minutes/hours/days) · \`mode: "daily"\` + \`time\` ("09:00"), \`days\` (0=Sunday) · \`mode: "cron"\` + \`cron\`. Israel time. | \`{{trigger.scheduledFor}}\` |
-| \`whatsapp\` | \`connection\`: a WhatsApp connection's name; \`match\`: \`"any"\`, \`"contains"\` or \`"starts"\` + \`text\`; \`from\`: phone numbers to listen to (empty = everyone); \`alsoChatbot\`: true to let the number's chatbot answer too | \`{{trigger.from}}\`, \`.name\`, \`.text\`, \`.kind\`; \`.file\` — the photo or document sent, when the automation has an \`ocr\` step |
+| \`whatsapp\` | \`connection\`: a WhatsApp connection's name; \`match\`: \`"any"\`, \`"contains"\` or \`"starts"\` + \`text\`; \`from\`: phone numbers to listen to (empty = everyone); \`alsoChatbot\`: true to let the number's agent answer too | \`{{trigger.from}}\`, \`.name\`, \`.text\`, \`.kind\`; \`.file\` — the photo or document sent, when the automation has an \`ocr\` step |
 | \`email\` | \`connection\`: a Gmail or Microsoft 365 connection's name; \`query\`: only mail matching this search | \`{{trigger.from}}\`, \`.subject\`, \`.text\`, \`.id\`, \`.attachments\` |
 | \`table\` | \`table\`: a Table's id — fires for each row added to it | \`{{trigger.row.<column>}}\`, \`{{trigger.rowId}}\` |
 
@@ -233,7 +233,7 @@ step by it, so renaming one means updating every \`{{id.…}}\` that reads it.
 | \`email\` | \`connection\`, \`to\`, \`subject\`, \`body\`, \`cc\` | out | \`id\` |
 | \`email_search\` | \`connection\`, \`query\`, \`limit\` | out | \`messages\` (from, subject, text, id, attachments) |
 | \`table\` | \`table\` (id), \`action\`: \`find\` (\`q\`, \`limit\`), \`add\` (\`fields\`), \`update\` (\`rowId\`, \`fields\`) | out | \`rows\` / \`row\` |
-| \`agent\` | \`agentId\`, \`message\` — asks one of your AI Chatbots | out | \`text\` |
+| \`agent\` | \`agentId\`, \`message\` — asks one of your AI Agents | out | \`text\` |
 | \`ai\` | \`prompt\`, \`json\` (true to get an object back), \`model\` (optional) | out | \`text\`, or the object |
 | \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` (not files it reads), \`failed\` (\`name\`, \`error\`) |
 

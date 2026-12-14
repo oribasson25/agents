@@ -31,7 +31,7 @@ export default async function handler(req, res) {
     /* The organization's agents this person may see, each saying how far. */
     const shown = await visible(me, 'agent', rows);
     /* The id is always the row's own, whatever the stored JSON says; and
-       someone who may only look does not get the chatbot's credentials. */
+       someone who may only look does not get the agent's credentials. */
     const shape = (data, level) => (level === 'edit' ? data : redactAgentSecrets(data));
     return res.json(shown.map(({ row: r, level }) => (r.draft
       ? { ...shape(r.draft, level), id: r.id, _branch: 'draft', _access: level }
@@ -40,14 +40,14 @@ export default async function handler(req, res) {
 
   if (req.method === 'POST') {
     if (!canCreate(me)) {
-      return res.status(403).json({ error: 'Only the organization\'s admin, or a member who can edit everything, can add an AI Chatbot.', code: 'READ_ONLY' });
+      return res.status(403).json({ error: 'Only the organization\'s admin, or a member who can edit everything, can add an AI Agent.', code: 'READ_ONLY' });
     }
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
-    if (!body) return res.status(400).json({ error: 'An AI Chatbot is sent as a JSON object.' });
+    if (!body) return res.status(400).json({ error: 'An AI Agent is sent as a JSON object.' });
     /* The interface names a new chatbot with crypto.randomUUID(). Anything
        else is refused rather than stored: the id ends up in request paths. */
     const id = body.id === undefined || body.id === null || body.id === '' ? crypto.randomUUID() : String(body.id);
-    if (!UUID.test(id)) return res.status(400).json({ error: 'An AI Chatbot\'s id must be a UUID.' });
+    if (!UUID.test(id)) return res.status(400).json({ error: 'An AI Agent\'s id must be a UUID.' });
     const agent = { ...body, id };
 
     if (await findPhoneNumberConflict(agent?.whatsapp?.phoneNumberId, id)) {
@@ -60,7 +60,7 @@ export default async function handler(req, res) {
       on conflict (id) do nothing
       returning id
     `;
-    if (!made) return res.status(409).json({ error: 'An AI Chatbot with this id already exists.' });
+    if (!made) return res.status(409).json({ error: 'An AI Agent with this id already exists.' });
     return res.status(201).json(agent);
   }
 

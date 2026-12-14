@@ -81,7 +81,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'DELETE') {
       const { level } = await accessTo(user, 'agent', id);
-      if (!allows(level, 'edit')) return refuse(res, level, 'this AI Chatbot');
+      if (!allows(level, 'edit')) return refuse(res, level, 'this AI Agent');
       /* agent_branches cascades from agents, so the branches go too. */
       await sql`delete from agents where id = ${id}`;
       return res.status(204).end();

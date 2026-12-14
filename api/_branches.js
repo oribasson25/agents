@@ -29,7 +29,7 @@ const isMain = (ref) => !ref || ref === MAIN;
 async function ownedAgent(agentId, user, need = 'view') {
   const { level } = await accessTo(user, 'agent', agentId);
   if (!allows(level, 'view')) return null;
-  if (need === 'edit' && !allows(level, 'edit')) throw new ReadOnlyError('this AI Chatbot');
+  if (need === 'edit' && !allows(level, 'edit')) throw new ReadOnlyError('this AI Agent');
   const [row] = await sql`select data, user_id from agents where id = ${agentId}`;
   return row ? { ...row, level } : null;
 }
