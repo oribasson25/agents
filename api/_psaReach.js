@@ -265,6 +265,12 @@ const NEEDS_OK = new Set([
   'create_app', 'write_app_files', 'update_app', 'rollback_app',
   'publish_chatbot', 'publish_automation', 'set_automation_enabled', 'set_automation_secrets', 'rollback_automation',
   'save_shared_tool',
+  /* Real users meet the change at once: a copy goes live, a branch takes
+     conversations or becomes main, a number answers or stops, a phone number
+     reaches another chatbot, a connection is shared, a limit moves. */
+  'duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch',
+  'set_whatsapp_enabled', 'set_phone_number', 'update_connection',
+  'set_spending_limit', 'set_interface_language',
 ]);
 
 /** Whether a platform tool always waits for the person's OK. (write_table_rows may too: see usePlatform.) */
@@ -275,9 +281,14 @@ export function platformNeedsApproval(tool) {
 }
 
 let toolsLoaded = null;
-/** The MCP server's tools: name, title, description, inputSchema, annotations, readOnly, run. */
+/**
+ * The MCP server's tools: name, title, description, inputSchema, annotations,
+ * readOnly, run. Not the ones that manage the personal agents themselves: an
+ * agent that could answer its own cards, or rewrite what it may do, would
+ * have no person standing between it and what it reaches.
+ */
 export async function platformTools() {
-  if (!toolsLoaded) toolsLoaded = import('./_mcpTools.js').then((m) => m.MCP_TOOLS);
+  if (!toolsLoaded) toolsLoaded = import('./_mcpTools.js').then((m) => m.MCP_TOOLS.filter((t) => !m.PERSONAL_TOOLS.has(t.name)));
   return toolsLoaded;
 }
 
@@ -324,8 +335,8 @@ export async function startsAutomations(tableId, orgId) {
 /** One platform tool, as the person: their access, their organization. */
 export async function runPlatformTool({ userId, person, req, name, args }) {
   if (psaTesting.platform) return psaTesting.platform(name, args);
-  const [{ toolByName, toolContext, ToolError }, { platformApi }] = await Promise.all([import('./_mcpTools.js'), import('./_mcpDispatch.js')]);
-  const tool = toolByName.get(name);
+  const [{ toolByName, toolContext, ToolError, PERSONAL_TOOLS }, { platformApi }] = await Promise.all([import('./_mcpTools.js'), import('./_mcpDispatch.js')]);
+  const tool = PERSONAL_TOOLS.has(name) ? null : toolByName.get(name);
   if (!tool) return { error: `There is no platform tool "${name}".` };
   for (const key of (tool.inputSchema && tool.inputSchema.required) || []) {
     if (args[key] === undefined || args[key] === null || args[key] === '') return { error: `${name} needs ${key}. Read platform_help for its arguments.` };
@@ -367,6 +378,9 @@ export async function usePlatform(ctx, args) {
 
   const key = Object.keys(TARGETS).find((k) => typeof input[k] === 'string' && input[k].trim());
   let needs = platformNeedsApproval(tool);
+  /* A named branch may be taking a share of real conversations: a change to it is live at once. */
+  const toBranch = tool.name === 'update_chatbot' && typeof input.branch === 'string' && !!input.branch.trim();
+  if (toBranch) needs = true;
   let target = null;
   if (key && (needs || tool.name === 'write_table_rows')) {
     target = await resolveTarget(ctx.userId, key, input[key]);
@@ -377,7 +391,8 @@ export async function usePlatform(ctx, args) {
   const summary = `${tool.title}${subject ? `: ${subject}` : ''}`;
   if (needs) {
     const pinned = target ? { ...input, [key]: target.id } : input;
-    const why = tool.name === 'write_table_rows' ? 'rows added to this table start a live automation' : '';
+    const why = tool.name === 'write_table_rows' ? 'rows added to this table start a live automation'
+      : toBranch ? 'a branch may be taking a share of real conversations' : '';
     return askApproval(ctx, 'platform', summary, { tool: tool.name, title: tool.title, args: pinned, target: target ? { kind: key, id: target.id, name: target.name } : null }, { why });
   }
   const line = await ctx.io.record(ctx.agent.id, 'activity', summary, { kind: 'platform', tool: tool.name, write: !tool.readOnly, status: 'working' });

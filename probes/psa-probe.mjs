@@ -681,6 +681,26 @@ await check('what waits for approval: everything destructive, outward or live at
   }
 });
 
+await check('a change to a named branch of a chatbot waits too: the branch may be taking real conversations', async () => {
+  reset();
+  await runTool(reachCtx('chief'), 'platform', { tool: 'update_chatbot', arguments: { chatbot: 'bobi', base_prompt: 'x' } });
+  assert.equal(db.approvals.length, 0, 'the draft is changed without a card');
+  const out = await runTool(reachCtx('chief'), 'platform', { tool: 'update_chatbot', arguments: { chatbot: 'bobi', branch: 'shorter', base_prompt: 'x' } });
+  assert.equal(db.approvals.length, 1, 'a branch waits on a card');
+  assert.match(out.ok, /share of real conversations/, 'and the agent is told why');
+});
+
+await check('the agents are never handed the tools that manage the personal agents themselves', async () => {
+  const tools = await platformTools();
+  for (const name of ['answer_personal_agent_card', 'save_personal_agent', 'talk_to_personal_agent', 'delete_personal_agent', 'save_personal_schedule']) {
+    assert.ok(!tools.some((t) => t.name === name), `${name} is not offered`);
+  }
+  reset();
+  const out = await runTool(reachCtx('chief'), 'platform', { tool: 'answer_personal_agent_card', arguments: { agent: 'chief', card: 'x', decision: 'approve' } });
+  assert.match(out.error, /no platform tool/);
+  assert.equal(db.approvals.length, 0);
+});
+
 await check('abilities: off means no tools, a refusal and the old words; on means the sections and the tools', async () => {
   reset();
   const off = { ...db.agents[1], abilities: { team: false, messages: false, platform: false } };

@@ -54,6 +54,16 @@ import issues from './issues.js';
 import issueOne from './issues/[id].js';
 import dashboards from './dashboards.js';
 import dashboardOne from './dashboards/[id].js';
+import agentWhatsapp from './agents/[id]/whatsapp.js';
+import voice from './voice.js';
+import phoneNumbers from './phone/numbers.js';
+import phoneCalls from './phone/calls.js';
+import connectionOne from './connections/[id].js';
+import psa from './psa/index.js';
+import psaTasks from './psa/tasks.js';
+import psaMemory from './psa/memory.js';
+import psaOne from './psa/[id]/index.js';
+import psaAction from './psa/[id]/[action].js';
 
 /** Path pattern → handler. `:name` is a path parameter, as Vercel fills req.query. */
 const ROUTES = [
@@ -63,6 +73,7 @@ const ROUTES = [
   ['agents/:id/documents', agentDocuments],
   ['agents/:id/crawl', agentCrawl],
   ['agents/:id/retrieve', agentRetrieve],
+  ['agents/:id/whatsapp', agentWhatsapp],
   ['documents/:docId', documentOne],
   ['tool-run', toolRun],
   ['chat-sessions', chatSessions],
@@ -71,6 +82,10 @@ const ROUTES = [
   ['me', me],
   ['settings', settings],
   ['connections', connections],
+  ['connections/:id', connectionOne],
+  ['voice', voice],
+  ['phone/numbers', phoneNumbers],
+  ['phone/calls', phoneCalls],
   ['org/members', orgMembers],
   ['org/billing', orgBilling],
   ['org/tools', orgTools],
@@ -91,6 +106,12 @@ const ROUTES = [
   ['issues/:id', issueOne],
   ['dashboards', dashboards],
   ['dashboards/:id', dashboardOne],
+  /* The person's own personal agents. Before psa/:id, which would take "tasks" for an id. */
+  ['psa', psa],
+  ['psa/tasks', psaTasks],
+  ['psa/memory', psaMemory],
+  ['psa/:id', psaOne],
+  ['psa/:id/:action', psaAction],
 ].map(([pattern, handler]) => ({ parts: pattern.split('/'), handler }));
 
 /** The handler for a path, and its parameters. Ids are matched as one segment each. */
@@ -173,6 +194,11 @@ export function platformApi({ userId, req, via = 'mcp' }) {
   return async function api(method, path, { query, body } = {}) {
     const found = route(path);
     if (!found) throw new Error(`No endpoint at ${path}`);
+    /* A personal agent never manages the group it belongs to: it could
+       answer its own cards or widen what it may do (api/_psaReach.js). */
+    if (via === 'psa' && /^\/*psa(\/|$)/.test(String(path))) {
+      return { status: 403, data: { error: 'A personal agent cannot change the personal agents.' } };
+    }
     const fake = {
       method,
       url: `/api/${path}`,

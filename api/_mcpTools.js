@@ -29,6 +29,7 @@ import { appToFiles } from './_appFiles.js';
 import { redactAgentSecrets } from './_agentFiles.js';
 import { cleanTransfer, INTERRUPT } from './_voice.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
+import { avatarSvg, markColor } from './_mark.js';
 
 export class ToolError extends Error {}
 
@@ -149,6 +150,13 @@ const CALL_FIELDS = {
   transfer_enabled: Bo('Its transfer_call tool: on phone calls it may pass the call to one of transfer_destinations'),
   transfer_destinations: Arr(DESTINATION_ITEM, 'The complete list of where it may transfer a phone call. It picks one by its description and tells the caller first. If nobody answers or the line is busy, the caller comes back to it.'),
   shared_tools_off: Arr(S('A shared tool\'s name or id'), 'The complete list of the organization\'s shared tools (list_shared_tools) this chatbot does NOT get. [] gives it all of them.'),
+  call_gender: S('On calls it speaks as a woman or a man (in Hebrew it also speaks of itself in that form, in chats too)', { enum: ['female', 'male'] }),
+  call_voice: S('The voice it speaks with: a voice id of call_speech_model, from list_voices; "" for that model\'s first voice of call_gender'),
+  call_speech_model: S('The text-to-speech model, from list_voices; "" for the platform\'s default'),
+  call_transcription_model: S('The speech-to-text model, from list_voices; "" for the platform\'s default'),
+  call_language: S('The language of its calls: "he", "en", or "" for either (it follows the caller)', { enum: ['he', 'en', ''] }),
+  call_speed: { type: 'number', description: 'How fast it speaks, 0.5 to 2 (1 is normal)' },
+  call_model: S('The model it answers with on calls (a model id from get_account): calls run on a model of their own, quick to start answering; "" for the platform\'s default for calls'),
 };
 
 /* ─────────────────── the context every tool gets ─────────────────── */
@@ -204,11 +212,13 @@ const appsOf = (ctx) => ctx.call('GET', 'apps');
 const findApp = async (ctx, ref) => pick(await appsOf(ctx), ref, 'app', a => a.name, a => [a.slug]);
 
 /** The chatbot as the editor holds it: its draft when it has one. */
-async function editable(ctx, ref) {
+async function editable(ctx, ref, branch) {
   const bot = await findChatbot(ctx, ref);
-  const data = await ctx.call('GET', `agents/${seg(bot.id)}`);
+  const data = await ctx.call('GET', `agents/${seg(bot.id)}`, branch ? { query: { branch: String(branch) } } : {});
   return { bot, data };
 }
+
+const BRANCH = S('A branch of it (list_chatbot_branches) instead of its draft: its name');
 
 const stripUi = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([k]) => !k.startsWith('_')));
 
@@ -405,6 +415,52 @@ async function applyCallFields(ctx, a, cur, next, touched) {
     if (on && !targets.length) notes.push('transfer_call is on but has no destinations, so it cannot transfer yet: pass transfer_destinations.');
     if (!on && targets.length && a.transfer_destinations !== undefined) notes.push('The destinations are kept, but transfer_call is off: pass transfer_enabled true to use them.');
   }
+  const VOICE_KEYS = ['call_gender', 'call_voice', 'call_speech_model', 'call_transcription_model', 'call_language', 'call_speed', 'call_model'];
+  if (VOICE_KEYS.some(k => a[k] !== undefined)) {
+    const cat = await ctx.call('GET', 'voice', { query: { op: 'models' } }).catch(() => null);
+    const tts = (cat && cat.tts) || [];
+    const stt = (cat && cat.stt) || [];
+    if (a.call_gender !== undefined) {
+      if (a.call_gender !== 'female' && a.call_gender !== 'male') throw new ToolError('call_gender is "female" or "male".');
+      voice.gender = a.call_gender; touched.push('voice gender');
+    }
+    if (a.call_speech_model !== undefined) {
+      const id = String(a.call_speech_model || '');
+      if (id && tts.length && !tts.some(m => m.id === id)) throw new ToolError(`No speech model "${id}". There is: ${tts.map(m => m.id).join(', ')}.`);
+      if (id) voice.tts = id; else delete voice.tts;
+      if (a.call_voice === undefined) delete voice.voice;   // a voice belongs to its model
+      touched.push('speech model');
+    }
+    if (a.call_voice !== undefined) {
+      const id = String(a.call_voice || '');
+      const model = tts.find(m => m.id === (voice.tts || (cat && cat.defaults && cat.defaults.tts)));
+      if (id && model && Array.isArray(model.voices) && model.voices.length && !model.voices.some(v => v.id === id)) {
+        throw new ToolError(`"${model.id}" has no voice "${id}". It has: ${model.voices.map(v => v.id).join(', ')}.`);
+      }
+      if (id) voice.voice = id; else delete voice.voice;
+      touched.push('voice');
+    }
+    if (a.call_transcription_model !== undefined) {
+      const id = String(a.call_transcription_model || '');
+      if (id && stt.length && !stt.some(m => m.id === id)) throw new ToolError(`No speech-to-text model "${id}". There is: ${stt.map(m => m.id).join(', ')}.`);
+      if (id) voice.stt = id; else delete voice.stt;
+      touched.push('speech-to-text model');
+    }
+    if (a.call_language !== undefined) {
+      if (!['he', 'en', ''].includes(a.call_language)) throw new ToolError('call_language is "he", "en" or "".');
+      voice.language = a.call_language; touched.push('call language');
+    }
+    if (a.call_speed !== undefined) {
+      const sp = Number(a.call_speed);
+      if (!(Number.isFinite(sp) && sp >= 0.5 && sp <= 2)) throw new ToolError('call_speed is between 0.5 and 2.');
+      voice.speed = sp; touched.push('speaking speed');
+    }
+    if (a.call_model !== undefined) {
+      if (a.call_model === '' || a.call_model === null) delete voice.model; else voice.model = await checkModel(ctx, a.call_model);
+      touched.push('model on calls');
+    }
+    voiceTouched = true;
+  }
   if (voiceTouched) next.voice = voice;
   if (a.shared_tools_off !== undefined) {
     if (!Array.isArray(a.shared_tools_off)) throw new ToolError('shared_tools_off is a list of shared tool names or ids.');
@@ -462,6 +518,13 @@ async function describeChatbot(ctx, data) {
       keypad_end_key: voice.keypadEnd === '#' ? '#' : '*',
       transfer_enabled: transfer.on,
       transfer_destinations: transfer.targets.map(t => drop({ name: t.name, number: t.number, extension: t.ext || undefined, description: t.description })),
+      speaks_as: voice.gender === 'male' ? 'male' : 'female',
+      voice: voice.voice || '(the speech model\'s default voice)',
+      speech_model: voice.tts || '(the platform\'s default)',
+      transcription_model: voice.stt || '(the platform\'s default)',
+      language: voice.language === 'he' || voice.language === 'en' ? voice.language : 'either (follows the caller)',
+      speed: Number(voice.speed) || 1,
+      model: voice.model || '(the platform\'s default for calls)',
     },
     shared_tools: shared.map(t => ({ name: t.name, on: !off.has(t.id) })),
   };
@@ -545,7 +608,7 @@ def('list_connections', 'List connections', R,
   input(),
   async (ctx) => {
     const d = await ctx.call('GET', 'connections');
-    const list = (d.connections || []).map(c => drop({ name: c.name, kind: c.kind, account: c.account, shared: c.shared }));
+    const list = (d.connections || []).map(c => drop({ id: c.id, name: c.name, kind: c.kind, account: c.account, shared: c.shared }));
     return list.length ? json(list) : 'The organization has no connections yet. Its admin adds them in 8Legs under Connections.';
   });
 
@@ -582,11 +645,14 @@ def('list_chatbots', 'List AI Chatbots', R,
 
 def('get_chatbot', 'Read an AI Chatbot', R,
   'One AI Chatbot in full: base prompt, opening message, skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and its destinations) and which of the organization\'s shared tools it has. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
-  input({ chatbot: CHATBOT, version: S('"draft" (the default: what is being edited) or "live" (what users talk to)', { enum: ['draft', 'live'] }) }, ['chatbot']),
+  input({ chatbot: CHATBOT, version: S('"draft" (the default: what is being edited) or "live" (what users talk to)', { enum: ['draft', 'live'] }), branch: BRANCH }, ['chatbot']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
-    const data = await ctx.call('GET', `agents/${seg(bot.id)}`, a.version === 'live' ? { query: { branch: 'main' } } : {});
-    return json(await describeChatbot(ctx, { ...data, id: bot.id }));
+    const branch = a.branch ? String(a.branch) : a.version === 'live' ? 'main' : '';
+    const data = await ctx.call('GET', `agents/${seg(bot.id)}`, branch ? { query: { branch } } : {});
+    const out = await describeChatbot(ctx, { ...data, id: bot.id });
+    if (a.branch) out.version = `branch ${a.branch}`;
+    return json(out);
   });
 
 def('create_chatbot', 'Create an AI Chatbot', W,
@@ -647,9 +713,12 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     dlp_credit_card: Bo('Mask credit card numbers'),
     dlp_israeli_id: Bo('Mask Israeli ID numbers'),
     ...CALL_FIELDS,
+    branch: S('Change this branch of it (list_chatbot_branches) instead of its draft: its name'),
   }, ['chatbot']),
   async (ctx, a) => {
-    const { bot, data } = await editable(ctx, a.chatbot);
+    /* main is what users talk to: it changes through publish_chatbot or merge_chatbot_branch, never by a save. */
+    if (lower(a.branch) === 'main') throw new ToolError('main is what users talk to, and is not saved to directly: change the draft (leave branch out) and publish_chatbot, or change a branch and merge_chatbot_branch.');
+    const { bot, data } = await editable(ctx, a.chatbot, a.branch);
     if (data._access && data._access !== 'edit') throw new ToolError(`You can view "${bot.name}" but not change it.`);
     const cur = stripUi(data);
     const next = { ...cur, id: bot.id };
@@ -679,10 +748,10 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     }
     const notes = await applyCallFields(ctx, a, cur, next, touched);
     if (!touched.length) return 'Nothing to change: pass at least one field.';
-    await ctx.call('PUT', `agents/${seg(bot.id)}`, { body: next });
+    await ctx.call('PUT', `agents/${seg(bot.id)}`, { body: next, ...(a.branch ? { query: { branch: String(a.branch) } } : {}) });
     const dropped = (cur.skills || []).filter(s => !(next.skills || []).some(n => n.id === s.id)).map(s => s.name);
     const droppedTools = (cur.tools || []).filter(t => !(next.tools || []).some(n => n.id === t.id)).map(t => t.name);
-    return `Saved to the draft of "${next.name}": ${touched.join(', ')}.`
+    return `Saved to ${a.branch ? `the branch "${a.branch}"` : 'the draft'} of "${next.name}": ${touched.join(', ')}.`
       + (dropped.length ? ` Removed skill(s): ${dropped.join(', ')}.` : '')
       + (droppedTools.length ? ` Removed tool(s): ${droppedTools.join(', ')}.` : '')
       + (notes.length ? ` ${notes.join(' ')}` : '')
@@ -726,9 +795,10 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     chatbot: CHATBOT,
     message: S('What the user says'),
     conversation_id: S('To continue a test conversation: the id from the previous reply'),
+    branch: S('Talk to this branch of it (list_chatbot_branches) instead of its draft: its name'),
   }, ['chatbot', 'message']),
   async (ctx, a) => {
-    const { bot, data } = await editable(ctx, a.chatbot);
+    const { bot, data } = await editable(ctx, a.chatbot, a.branch);
     const message = String(a.message || '').trim();
     if (!message) throw new ToolError('Say what to send.');
 
@@ -760,15 +830,15 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     await ctx.call('PUT', 'chat-sessions', {
       body: { id: conversationId, agentId: bot.id, messages: [...messages, { role: 'assistant', content: reply }] },
     }).catch(() => {});
-    return `Testing the ${data._branch === 'draft' ? 'draft' : 'live version'} of "${bot.name}". conversation_id: ${conversationId}\n\n`
+    return `Testing the ${a.branch ? `branch "${a.branch}"` : data._branch === 'draft' ? 'draft' : 'live version'} of "${bot.name}". conversation_id: ${conversationId}\n\n`
       + untrusted('chatbot reply', reply);
   });
 
 def('run_chatbot_tool', 'Run a chatbot\'s tool', OUT,
   'Runs one of an AI Chatbot\'s Python tools (the draft\'s code), or one of the organization\'s shared tools it has, with the inputs you give, and returns its output — to check a tool works. It really runs: requests go out.',
-  input({ chatbot: CHATBOT, tool: S('The tool\'s name'), inputs: Obj('Values for its parameters') }, ['chatbot', 'tool']),
+  input({ chatbot: CHATBOT, tool: S('The tool\'s name'), inputs: Obj('Values for its parameters'), branch: S('Run the tool as this branch of it has it (list_chatbot_branches), instead of its draft') }, ['chatbot', 'tool']),
   async (ctx, a) => {
-    const { bot, data } = await editable(ctx, a.chatbot);
+    const { bot, data } = await editable(ctx, a.chatbot, a.branch);
     const tool = (data.tools || []).find(t => t.name === a.tool);
     if (!tool) {
       /* One of the organization's shared tools: it runs as it is kept. */
@@ -1754,6 +1824,608 @@ def('delete_dashboard', 'Delete a dashboard', D,
   });
 
 /* ─────────────────── the catalogue ─────────────────── */
+
+/* ── a chatbot's branches and experiments ── */
+
+def('list_chatbot_branches', 'List a chatbot\'s branches', R,
+  'An AI Chatbot\'s versions: main (what users get), its draft, and any named branches, with the share of new conversations each one takes. A branch is a second version to try out, or to run as an experiment beside main.',
+  input({ chatbot: CHATBOT }, ['chatbot']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const { branches = [] } = await ctx.call('GET', `agents/${seg(bot.id)}/branches`);
+    return json(branches.map(b => drop({
+      name: b.name, kind: b.kind,
+      share_of_conversations: `${Number(b.traffic_weight) || 0}%`,
+      updated: b.updated_at || undefined,
+    })));
+  });
+
+def('compare_chatbot_branch', 'Compare a branch with what is live', R,
+  'What a branch (or the draft: "draft") changes against the live version, field by field, skill by skill and tool by tool.',
+  input({ chatbot: CHATBOT, branch: S('The branch\'s name, or "draft"') }, ['chatbot', 'branch']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const { branches = [] } = await ctx.call('GET', `agents/${seg(bot.id)}/branches`);
+    if (lower(a.branch) === 'draft' && !branches.some(b => b.kind === 'draft')) return `"${bot.name}" has no draft: nothing differs from what is live.`;
+    const ref = lower(a.branch) === 'draft' ? 'draft' : pick(branches.filter(b => b.kind === 'branch'), a.branch, 'branch').name;
+    const { diff } = await ctx.call('GET', `agents/${seg(bot.id)}/branches`, { query: { diff: ref } });
+    const d = diff || { fields: [], skills: [], tools: [] };
+    if (!d.fields.length && !d.skills.length && !d.tools.length) return `"${a.branch}" is the same as what is live.`;
+    return json({
+      fields: d.fields.map(f => ({ field: f.key, live: clip(typeof f.main === 'string' ? f.main : json(f.main), 1500), branch: clip(typeof f.branch === 'string' ? f.branch : json(f.branch), 1500) })),
+      skills: d.skills.map(x => `${x.change}: ${x.name}`),
+      tools: d.tools.map(x => `${x.change}: ${x.name}`),
+    });
+  });
+
+def('create_chatbot_branch', 'Open a branch of a chatbot', W,
+  'Opens a named branch of an AI Chatbot, a copy of main (or of another branch, or "draft"), to change and test without touching what users get (update_chatbot, test_chatbot and get_chatbot take branch). It takes no conversations until set_branch_traffic gives it a share.',
+  input({ chatbot: CHATBOT, name: S('The branch\'s name (not "main" or "draft")'), from: S('What it starts as: "main" (the default), "draft", or another branch\'s name') }, ['chatbot', 'name']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const from = String(a.from || 'main').trim() || 'main';
+    const made = await ctx.call('POST', `agents/${seg(bot.id)}/branches`, { body: { name: String(a.name || '').trim(), from } });
+    return `Opened the branch "${(made && made.name) || a.name}" of "${bot.name}". Change it with update_chatbot branch "${(made && made.name) || a.name}", try it with test_chatbot, and give it a share of conversations with set_branch_traffic or apply it with merge_chatbot_branch.`;
+  });
+
+def('set_branch_traffic', 'Split conversations between versions', W,
+  'Runs an experiment: the share of new conversations a branch of an AI Chatbot takes (0–100%; main gets the rest). Real users start talking to it at once, so ask the person first. stop_all sends every conversation back to main.',
+  input({
+    chatbot: CHATBOT,
+    branch: S('The branch\'s name'),
+    percent: I('Its share of new conversations, 0 to 100'),
+    stop_all: Bo('true: every branch to 0%, all conversations back to main'),
+  }, ['chatbot']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    if (a.stop_all) {
+      await ctx.call('PUT', `agents/${seg(bot.id)}/branches`, { body: { action: 'stop' } });
+      return `Every conversation with "${bot.name}" goes to main again.`;
+    }
+    if (!a.branch) throw new ToolError('Say which branch, or pass stop_all.');
+    const pct = Number(a.percent);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new ToolError('percent is 0 to 100.');
+    const set = await ctx.call('PUT', `agents/${seg(bot.id)}/branches`, { body: { branch: String(a.branch), weight: Math.round(pct) } });
+    return `"${set.branch}" now takes ${set.traffic_weight}% of new conversations with "${bot.name}"; main takes ${set.main}%.`;
+  });
+
+def('merge_chatbot_branch', 'Apply a branch to what is live', W,
+  'Applies a branch of an AI Chatbot to main, so every user gets it, and closes the branch. Ask the person first. (For the draft, use publish_chatbot.)',
+  input({ chatbot: CHATBOT, branch: S('The branch\'s name') }, ['chatbot', 'branch']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    await ctx.call('POST', `agents/${seg(bot.id)}/branches`, { body: { action: 'merge', branch: String(a.branch) } });
+    return `Applied "${a.branch}" to "${bot.name}". Every user now gets it, and the branch is closed.`;
+  });
+
+def('delete_chatbot_branch', 'Delete a branch', D,
+  'Throws away a branch of an AI Chatbot. What is live is not touched. Ask the person first.',
+  input({ chatbot: CHATBOT, branch: S('The branch\'s name') }, ['chatbot', 'branch']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    await ctx.call('DELETE', `agents/${seg(bot.id)}/branches`, { query: { branch: String(a.branch) } });
+    return `Deleted the branch "${a.branch}" of "${bot.name}".`;
+  });
+
+/* ── more on a chatbot: a copy, its widget, WhatsApp, its voices ── */
+
+def('duplicate_chatbot', 'Duplicate an AI Chatbot', W,
+  'Makes a copy of an AI Chatbot as it is being edited (its draft when it has one): prompt, skills, tools with their variables, tables, automations, settings. Live at once, as a new chatbot. Its knowledge and conversations are not copied, and its WhatsApp number stays on the original.',
+  input({ chatbot: CHATBOT, name: S('The copy\'s name; leave out for "<name> (Copy)"') }, ['chatbot']),
+  async (ctx, a) => {
+    const { bot, data } = await editable(ctx, a.chatbot);
+    const copy = {
+      ...stripUi(JSON.parse(JSON.stringify(data))),
+      id: newId(),
+      name: a.name ? String(a.name).trim() : `${data.name || bot.name} (Copy)`,
+      whatsapp: { enabled: false, phoneNumberId: '', accessToken: '', appSecret: '', verifyToken: '' },
+      createdAt: new Date().toISOString(),
+    };
+    delete copy.apiConfig;
+    await ctx.call('POST', 'agents', { body: copy });
+    return `Made "${copy.name}" (id ${copy.id}), a copy of "${bot.name}". It is live. Its knowledge was not copied: add it with add_knowledge or crawl_website.`;
+  });
+
+def('get_widget_code', 'Website widget code', R,
+  'The code that puts an AI Chatbot on a website (its Export tab): an inline iframe, or a floating chat button for the corner of every page. Its look can be set here.',
+  input({
+    chatbot: CHATBOT,
+    title: S('The title on the chat\'s header; leave out for the chatbot\'s name'),
+    accent: S('The header and button colour, as #rrggbb (default #6c63ff)'),
+    title_color: S('The title\'s colour, as #rrggbb (default #ffffff)'),
+    placeholder: S('The text in the empty message box'),
+    height: I('Height in pixels, 200–2000 (default 500)'),
+    radius: I('Corner rounding in pixels, 0–64 (default 16)'),
+  }, ['chatbot']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const hex = (v, d) => (/^#[0-9a-fA-F]{3,8}$/.test(String(v || '')) ? String(v) : d);
+    const accent = hex(a.accent, '#6c63ff');
+    const height = Math.max(200, Math.min(2000, Number(a.height) || 500));
+    const radius = Math.max(0, Math.min(64, a.radius === undefined ? 16 : Number(a.radius) || 0));
+    const params = new URLSearchParams({
+      title: a.title ? String(a.title) : bot.name, accent, titleColor: hex(a.title_color, '#ffffff'),
+      placeholder: a.placeholder ? String(a.placeholder) : 'Type a message…', height: String(height),
+    });
+    const base = String(ctx.baseUrl || '').replace(/['"<>\\\s`]/g, '');
+    const agentPath = encodeURIComponent(String(bot.id));
+    const url = `${base}/api/widget/${agentPath}?${params}`;
+    const commentName = String(bot.name || '').replace(/[\r\n]+/g, ' ').replace(/-{2,}/g, '-').replace(/[<>]/g, '');
+    const icon = avatarSvg(markColor(bot.avatar), 32);
+    const iframe = `<iframe src="${url}" width="100%" height="${height}px" frameborder="0" style="border-radius:${radius}px;border:none;" sandbox="allow-scripts allow-forms"></iframe>`;
+    const floating = `<!-- ${commentName} Chat Widget -->
+<style>
+  #_agentbtn{position:fixed;bottom:24px;right:24px;width:56px;height:56px;border-radius:50%;background:${accent};border:none;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.25);font-size:26px;display:flex;align-items:center;justify-content:center;z-index:9998;transition:transform .2s}
+  #_agentbtn:hover{transform:scale(1.08)}
+  #_agentpanel{position:fixed;bottom:92px;right:24px;width:380px;height:${height}px;border-radius:${radius}px;box-shadow:0 8px 32px rgba(0,0,0,0.22);overflow:hidden;z-index:9997;display:none;border:none}
+  #_agentpanel iframe{width:100%;height:100%;border:none;display:block}
+  @media(max-width:440px){#_agentpanel{width:calc(100vw - 32px);right:16px;bottom:84px}}
+</style>
+<button id="_agentbtn" onclick="_agentToggle()" title="Chat with us">
+  <span id="_agentbtnicon">${icon}</span>
+</button>
+<div id="_agentpanel"></div>
+<script>
+  var _agentOpen=false,_agentLoaded=false,_agentIcon='${icon.replace(/'/g, "\\'")}',_baseUrl='${base}';
+  fetch(_baseUrl+'/api/widget/${agentPath}/meta?_t='+Date.now()).then(function(r){return r.json()}).then(function(d){if(d.avatarHtml){_agentIcon=d.avatarHtml;if(!_agentOpen)document.getElementById('_agentbtnicon').innerHTML=d.avatarHtml}}).catch(function(){});
+  function _agentToggle(){
+    _agentOpen=!_agentOpen;
+    var p=document.getElementById('_agentpanel');
+    var i=document.getElementById('_agentbtnicon');
+    if(_agentOpen){
+      if(!_agentLoaded){p.innerHTML='<iframe src="${url}" allow="microphone" sandbox="allow-scripts allow-forms"></iframe>';_agentLoaded=true}
+      p.style.display='block';i.innerHTML='✕';
+    }else{p.style.display='none';i.innerHTML=_agentIcon}
+  }
+</script>`;
+    return `The widget talks to the live version of "${bot.name}".\n\nPage address: ${url}\n\nInline, where it should appear on the page:\n${iframe}\n\nA floating button, pasted before </body> on every page:\n${floating}`;
+  });
+
+def('get_whatsapp_status', 'WhatsApp number of a chatbot', R,
+  'Whether an AI Chatbot has a WhatsApp number, which one, whether it answers on it, and the webhook address Meta calls. check: true also asks Meta whether the number still answers to its token. Connecting a number is done by the person in 8Legs (the chatbot\'s WhatsApp tab).',
+  input({ chatbot: CHATBOT, check: Bo('Also ask Meta whether the number still works') }, ['chatbot']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const w = await ctx.call('GET', `agents/${seg(bot.id)}/whatsapp`, a.check ? { query: { check: '1' } } : {});
+    if (!w.connected) return `"${bot.name}" has no WhatsApp number. The person connects one in 8Legs: the chatbot's WhatsApp tab (Continue with Facebook, or details from Meta).`;
+    return json(drop({
+      number: w.displayPhoneNumber || undefined, name_on_whatsapp: w.verifiedName || undefined, phone_number_id: w.phoneNumberId,
+      answering: !!w.enabled, connected_with: w.via === 'meta' ? 'a Meta account' : 'details from Meta', connected_at: w.connectedAt || undefined,
+      webhook: w.webhookUrl, health: w.health || undefined,
+    }));
+  });
+
+def('set_whatsapp_enabled', 'Pause or resume WhatsApp', W,
+  'Makes an AI Chatbot answer on its WhatsApp number, or stop answering (the number stays connected). Real people are affected at once, so ask the person first.',
+  input({ chatbot: CHATBOT, enabled: Bo('true: it answers; false: it stops') }, ['chatbot', 'enabled']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const w = await ctx.call('POST', `agents/${seg(bot.id)}/whatsapp`, { body: { action: 'enabled', enabled: !!a.enabled } });
+    return `"${bot.name}" ${w.enabled ? 'answers' : 'no longer answers'} on WhatsApp${w.displayPhoneNumber ? ` (${w.displayPhoneNumber})` : ''}.`;
+  });
+
+def('disconnect_whatsapp', 'Disconnect a WhatsApp number', D,
+  'Forgets an AI Chatbot\'s WhatsApp number and its Meta details: it stops answering there, and connecting it again is done by the person in 8Legs. Ask the person first.',
+  input({ chatbot: CHATBOT }, ['chatbot']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    await ctx.call('DELETE', `agents/${seg(bot.id)}/whatsapp`);
+    return `Disconnected WhatsApp from "${bot.name}".`;
+  });
+
+def('list_voices', 'Voices and speech models', R,
+  'What voice and phone calls can sound like: the speech models with their voices (and which speak Hebrew), the speech-to-text models, what each costs, and the defaults. Use the ids in update_chatbot (call_speech_model, call_voice, call_transcription_model).',
+  input(),
+  async (ctx) => {
+    const c = await ctx.call('GET', 'voice', { query: { op: 'models' } });
+    return json(drop({
+      calls_available: c.ready ? true : `no: ${c.why || 'voice calls are not available for this organization yet'}`,
+      defaults: c.defaults,
+      speech_models: (c.tts || []).map(m => drop({ id: m.id, name: m.name, about: m.about || undefined, hebrew: m.he || undefined, first_audio_ms: m.ms ?? undefined,
+        usd_per_1000_characters: m.per1k ?? undefined, voices: (m.voices || []).map(v => `${v.id}${v.gender ? ` (${v.gender})` : ''}`) })),
+      transcription_models: (c.stt || []).map(m => drop({ id: m.id, name: m.name, about: m.about || undefined, hebrew: m.he || undefined, ms: m.ms ?? undefined, usd_per_minute: m.perMin ?? undefined })),
+    }));
+  });
+
+def('delete_conversation', 'Delete a conversation', D,
+  'Deletes one conversation (a real user\'s or a test one) for good: its transcript, tags and summary. Needs edit access to its chatbot. Ask the person first.',
+  input({ conversation_id: S('The conversation\'s id (list_conversations, list_test_conversations)') }, ['conversation_id']),
+  async (ctx, a) => {
+    await ctx.call('DELETE', 'chat-sessions', { query: { id: String(a.conversation_id) } });
+    return `Deleted the conversation ${a.conversation_id}.`;
+  });
+
+/* ── phone numbers and calls ── */
+
+const phoneNumbersOf = (ctx) => ctx.call('GET', 'phone/numbers');
+const findPhoneNumber = async (ctx, ref) => {
+  const numbers = ((await phoneNumbersOf(ctx)).numbers || []).map(n => ({ ...n, id: String(n.id) }));
+  const digits = (v) => String(v || '').replace(/[^\d]/g, '');
+  const r = String(ref == null ? '' : ref).trim();
+  const byDigits = digits(r).length >= 6 ? numbers.filter(n => digits(n.number).endsWith(digits(r).replace(/^0/, ''))) : [];
+  if (byDigits.length === 1) return byDigits[0];
+  return pick(numbers, r, 'phone number', n => n.label || n.number, n => [n.number]);
+};
+
+def('list_phone_numbers', 'List phone numbers', R,
+  'The organization\'s phone numbers and which AI Chatbot answers each. Numbers are added by the platform; the organization\'s admin picks the chatbot.',
+  input(),
+  async (ctx) => {
+    const d = await phoneNumbersOf(ctx);
+    if (!(d.numbers || []).length) return 'The organization has no phone numbers yet. 8Legs adds them; ask the platform\'s team.';
+    return json({
+      you_can_change_them: !!d.canManage,
+      numbers: d.numbers.map(n => drop({ id: n.id, number: n.number, label: n.label || undefined, answered_by: n.agentName || '(nobody: calls are turned away)' })),
+    });
+  });
+
+def('set_phone_number', 'Choose who answers a phone number', W,
+  'Sets which AI Chatbot answers one of the organization\'s phone numbers (its live version), or "" for none (calls are turned away), and/or its label. Callers reach the new chatbot at once, so ask the person first. The organization\'s admin only.',
+  input({
+    number: S('The number (as dialled, or its last digits), its label, or its id'),
+    chatbot: S('The AI Chatbot that answers it (id or name), or "" for none'),
+    label: S('A short label, e.g. "Haifa branch"'),
+  }, ['number']),
+  async (ctx, a) => {
+    const n = await findPhoneNumber(ctx, a.number);
+    const done = [];
+    if (a.chatbot !== undefined) {
+      const agentId = a.chatbot === '' || a.chatbot === null ? null : (await findChatbot(ctx, a.chatbot)).id;
+      await ctx.call('POST', 'phone/numbers', { body: { op: 'assign', id: n.id, agentId } });
+      done.push(agentId ? `answered by "${(await findChatbot(ctx, agentId)).name}"` : 'answered by nobody (calls are turned away)');
+    }
+    if (a.label !== undefined) {
+      await ctx.call('POST', 'phone/numbers', { body: { op: 'rename', id: n.id, label: String(a.label) } });
+      done.push(`labelled "${a.label}"`);
+    }
+    if (!done.length) return 'Nothing to change: pass chatbot or label.';
+    return `${n.number} is now ${done.join(' and ')}.`;
+  });
+
+def('list_phone_calls', 'Recent phone calls', R,
+  'The organization\'s phone calls going on now and the last few, with who called, which number and chatbot, and how long. get_phone_call opens one.',
+  input(),
+  async (ctx) => {
+    const { calls = [] } = await ctx.call('GET', 'phone/calls');
+    if (!calls.length) return 'No phone calls yet.';
+    const secs = (c) => (c.startedAt ? Math.round(((c.endedAt ? new Date(c.endedAt) : new Date()) - new Date(c.startedAt)) / 1000) : null);
+    return json(calls.map(c => drop({
+      id: c.id, live: c.live || undefined, state: c.live ? c.state : undefined, caller: c.caller, number: c.number,
+      chatbot: c.agentName || undefined, started: c.startedAt, seconds: secs(c) ?? undefined,
+    })));
+  });
+
+def('get_phone_call', 'Read a phone call', R,
+  'One phone call in detail: what was said by whom and when, how long each answer took, the tools it ran, the knowledge it read, its log (interruptions, transfers, keypad), and what Twilio billed. For why a call went wrong or felt slow.',
+  input({ call_id: S('The call\'s id (list_phone_calls, or a phone conversation\'s id)') }, ['call_id']),
+  async (ctx, a) => {
+    const { call: c } = await ctx.call('GET', 'phone/calls', { query: { id: String(a.call_id) } });
+    if (!c) throw new ToolError('No such call.');
+    const sec = (ms) => (Number.isFinite(Number(ms)) ? `${(Number(ms) / 1000).toFixed(1)}s` : '');
+    const lines = (c.lines || []).map((l) => {
+      if (l.role === 'note') return `[${sec(l.at)}] — ${l.note || 'note'}${l.text ? `: ${l.text}` : ''}${l.why ? ` (${l.why})` : ''}`;
+      if (l.role === 'error') return `[${sec(l.at)}] — error: ${l.text || ''}`;
+      const who = l.role === 'user' ? (l.keys ? 'Caller (keypad)' : 'Caller') : 'Chatbot';
+      const extra = [
+        l.ms ? `answered in ${sec(l.ms)}` : '',
+        l.lat && typeof l.lat === 'object' ? Object.entries(l.lat).filter(([, v]) => Number(v) > 0).map(([k, v]) => `${k} ${sec(v)}`).join(', ') : '',
+        Array.isArray(l.tools) && l.tools.length ? `tools: ${l.tools.map(t => (typeof t === 'string' ? t : t && t.name)).filter(Boolean).join(', ')}` : '',
+        Array.isArray(l.knowledge) && l.knowledge.length ? `read: ${l.knowledge.map(k => (typeof k === 'string' ? k : k && (k.title || k.name || k.id))).filter(Boolean).join(', ')}` : '',
+        l.cut ? 'cut off by the caller' : '',
+      ].filter(Boolean).join('; ');
+      return `[${sec(l.at ?? l.start)}] ${who}: ${l.text || ''}${extra ? `\n    (${extra})` : ''}`;
+    }).join('\n');
+    const log = (c.events || []).slice(-80).map(({ at, kind, ...rest }) => `${sec(at)} ${kind}${Object.keys(rest).length ? ` ${clip(JSON.stringify(rest), 200)}` : ''}`).join('\n');
+    const head = drop({
+      id: c.id, caller: c.caller, number: c.number, chatbot: c.agentName, live: c.live || undefined,
+      started: c.startedAt, ended: c.endedAt || undefined,
+      twilio: c.twilio ? drop({ status: c.twilio.status, billed_seconds: c.twilio.duration, price: c.twilio.price, currency: c.twilio.priceUnit }) : undefined,
+      recording: c.recording && c.recording.url ? 'yes: it plays in 8Legs, Interactions › the call' : undefined,
+    });
+    return `${json(head)}\n\n` + untrusted('phone call transcript', lines || '(nothing said yet)') + (log ? `\n\n` + untrusted('call log', log) : '');
+  });
+
+/* ── connections, language, spending limits ── */
+
+const findConnection = async (ctx, ref) => pick((await ctx.call('GET', 'connections')).connections || [], ref, 'connection');
+
+def('update_connection', 'Rename or share a connection', W,
+  'Renames one of the organization\'s connections (Gmail, Microsoft 365, WhatsApp), or sets whether everyone who builds automations may use it (shared) or only whoever added it and the admins. The organization\'s admin only.',
+  input({ connection: S('The connection: its name or id'), name: S('A new name'), shared: Bo('true: everyone who builds automations may use it') }, ['connection']),
+  async (ctx, a) => {
+    const c = await findConnection(ctx, a.connection);
+    const done = [];
+    if (a.name !== undefined) { await ctx.call('PUT', `connections/${seg(c.id)}`, { body: { name: String(a.name) } }); done.push(`renamed "${a.name}"`); }
+    if (a.shared !== undefined) { await ctx.call('PUT', `connections/${seg(c.id)}`, { body: { shared: !!a.shared } }); done.push(a.shared ? 'shared with everyone who builds automations' : 'kept to whoever added it and the admins'); }
+    if (!done.length) return 'Nothing to change: pass name or shared.';
+    return `The connection "${c.name}" is ${done.join(' and ')}.`;
+  });
+
+def('delete_connection', 'Remove a connection', D,
+  'Removes one of the organization\'s connections. Automations that send through it stop working until another is chosen. The organization\'s admin only. Ask the person first, naming it.',
+  input({ connection: S('The connection: its name or id') }, ['connection']),
+  async (ctx, a) => {
+    const c = await findConnection(ctx, a.connection);
+    await ctx.call('DELETE', `connections/${seg(c.id)}`);
+    return `Removed the connection "${c.name}".`;
+  });
+
+def('set_interface_language', 'Set the interface language', W,
+  'The language 8Legs speaks to this person in: its screens and its assistant.',
+  input({ language: S('"he" or "en"', { enum: ['he', 'en'] }) }, ['language']),
+  async (ctx, a) => {
+    await ctx.call('PUT', 'settings', { body: { assistantLanguage: a.language } });
+    return `8Legs now speaks ${a.language === 'he' ? 'Hebrew' : 'English'} to you.`;
+  });
+
+const LIMIT_KINDS = { chatbot: 'agent', app: 'app', automation: 'automation', whatsapp_number: 'number', member: 'member' };
+
+def('set_spending_limit', 'Set a monthly spending limit', W,
+  'For the organization\'s admin: the most a chatbot, app, automation, WhatsApp number or member may spend on models in a month, in US dollars; once it is reached it stops until the month ends. monthly_usd null removes the limit. get_organization shows this month\'s spend and the limits set. Ask the person first.',
+  input({
+    kind: S('What the limit is on', { enum: Object.keys(LIMIT_KINDS) }),
+    target: S('Which one: its name or id (a member: their username)'),
+    monthly_usd: { type: ['number', 'null'], description: 'The monthly limit in US dollars, or null to remove it' },
+  }, ['kind', 'target']),
+  async (ctx, a) => {
+    const kind = LIMIT_KINDS[a.kind];
+    if (!kind) throw new ToolError(`kind is one of ${Object.keys(LIMIT_KINDS).join(', ')}.`);
+    const usd = a.monthly_usd === null || a.monthly_usd === undefined || a.monthly_usd === '' ? null : Number(a.monthly_usd);
+    if (usd !== null && !(Number.isFinite(usd) && usd >= 0)) throw new ToolError('monthly_usd is a number of dollars, 0 or more, or null.');
+    const { month = {} } = await ctx.call('GET', 'org/billing');
+    const options = kind === 'member'
+      ? (month.members || []).map(m => ({ id: m.id, name: m.username }))
+      : (month.items || []).filter(i => i.kind === kind && i.name !== '(deleted)').map(i => ({ id: i.id, name: i.name }));
+    const target = pick(options, a.target, a.kind.replace('_', ' '));
+    await ctx.call('PUT', 'org/billing', { body: { kind, targetId: target.id, monthlyUsd: usd } });
+    const what = `${a.kind.replace('_', ' ')} "${target.name}"`;
+    return usd === null ? `Removed the monthly limit on ${what}.` : `${what} may spend up to $${usd.toFixed(2)} a month on models.`;
+  });
+
+/* ── personal agents ──
+   The person's own group of agents (8Legs › Personal agents): a chief and the
+   agents under it, their schedules and what they remember. Only the person
+   reaches it. These tools are not given to the personal agents themselves
+   (api/_psaReach.js), so one cannot rewrite itself or answer its own cards. */
+
+const ABILITY_NAMES = ['web', 'schedule', 'memory', 'team', 'messages', 'platform'];
+const ABILITIES_ARG = {
+  type: 'object',
+  description: 'What it may do, each true or false: web (search and read pages), schedule (put work on a schedule), memory (keep facts), team (hand work to the agents under it), messages (email and WhatsApp, each send approved by the person unless trusted), platform (use 8Legs as the person: chatbots, tables, automations…). Leave one out to keep it.',
+  properties: Object.fromEntries(ABILITY_NAMES.map(k => [k, { type: 'boolean' }])),
+};
+const personalGroup = (ctx) => ctx.call('GET', 'psa');
+const findPersonal = async (ctx, ref) => {
+  const g = await personalGroup(ctx);
+  if (!(g.agents || []).length) throw new ToolError('There are no personal agents yet. Set them up with set_up_personal_agents.');
+  return pick(g.agents, ref, 'personal agent');
+};
+const PERSONAL = S('The personal agent: its name or id');
+
+function personalThread(messages) {
+  return (messages || []).map((m) => {
+    const meta = m.meta || {};
+    if (meta.kind === 'approval') return `[card ${meta.approvalId} · ${meta.status || 'pending'}] ${m.content}`;
+    const who = m.role === 'user' ? 'You' : m.role === 'assistant' ? 'Agent' : m.role;
+    return `${who}: ${clip(m.content, 1500)}`;
+  }).join('\n');
+}
+
+def('list_personal_agents', 'List personal agents', R,
+  'The person\'s own group of personal agents: each agent (who it reports to, its role, model, what it may do, unread answers, cards waiting for an answer) and the group\'s schedules. Only the person sees it.',
+  input(),
+  async (ctx) => {
+    const g = await personalGroup(ctx);
+    if (!(g.agents || []).length) return 'There are no personal agents yet. Set them up with set_up_personal_agents.';
+    const nameOf = (id) => ((g.agents || []).find(x => x.id === id) || {}).name || id;
+    return json(drop({
+      models_ready: g.ready === false ? 'no: the organization has no model set up' : undefined,
+      agents: g.agents.map(x => drop({
+        id: x.id, name: x.name, role: x.role || undefined, reports_to: x.parentId ? nameOf(x.parentId) : '(the chief)',
+        model: x.model || undefined, may: ABILITY_NAMES.filter(k => x.abilities && x.abilities[k]),
+        unread: x.unread || undefined, busy: x.busy || undefined,
+      })),
+      schedules: (g.tasks || []).map(t => drop({
+        id: t.id, title: t.title, agent: nameOf(t.agentId), schedule: t.schedule, enabled: t.enabled,
+        next_run: t.nextRunAt || undefined, last_run: t.lastRunAt || undefined, last_status: t.lastStatus || undefined,
+      })),
+      limits: g.limits,
+    }));
+  });
+
+def('set_up_personal_agents', 'Set up personal agents', W,
+  'The first time: makes the person\'s group of personal agents, a chief (who they talk to) and, if chosen, starter agents under it: researcher, briefer, writer, organizer.',
+  input({
+    chief_name: S('The chief\'s name'),
+    about: S('A few words about the person, which every agent reads'),
+    starters: Arr(S('A starter agent', { enum: ['researcher', 'briefer', 'writer', 'organizer'] }), 'Starter agents to add under the chief'),
+    language: S('"he" or "en": the language the starters are written in', { enum: ['he', 'en'] }),
+  }, ['chief_name']),
+  async (ctx, a) => {
+    await ctx.call('POST', 'psa', { body: { setup: true, chiefName: String(a.chief_name), about: a.about ? String(a.about) : '', starters: Array.isArray(a.starters) ? a.starters : [], lang: a.language === 'he' ? 'he' : 'en' } });
+    const g = await personalGroup(ctx);
+    return `Set up: ${(g.agents || []).map(x => x.name).join(', ')}. Talk to them with talk_to_personal_agent.`;
+  });
+
+def('get_personal_agent', 'Read a personal agent', R,
+  'One personal agent: its instructions and abilities, and the end of its conversation with the person, including cards waiting for an answer (answer_personal_agent_card).',
+  input({ agent: PERSONAL, messages: I('How many of the last messages (default 30, max 200)') }, ['agent']),
+  async (ctx, a) => {
+    const p = await findPersonal(ctx, a.agent);
+    const d = await ctx.call('GET', `psa/${seg(p.id)}`);
+    const x = d.agent || p;
+    const msgs = (d.messages || []).slice(-clamp(a.messages, 1, 200, 30));
+    return json(drop({ id: x.id, name: x.name, role: x.role || undefined, instructions: x.instructions || undefined, model: x.model || undefined,
+      may: ABILITY_NAMES.filter(k => x.abilities && x.abilities[k]) }))
+      + '\n\n' + untrusted(`conversation with ${x.name}`, personalThread(msgs) || '(nothing yet)');
+  });
+
+def('talk_to_personal_agent', 'Talk to a personal agent', OUT,
+  'Sends the person\'s message to one of their personal agents and returns its answer. It works on it first: it may search the web, hand work to its team, schedule work and use 8Legs as the person. A message it wants to send, or a change it wants to make, waits on a card for the person\'s answer.',
+  input({ agent: PERSONAL, message: S('What the person says') }, ['agent', 'message']),
+  async (ctx, a) => {
+    const p = await findPersonal(ctx, a.agent);
+    const text = String(a.message || '').trim();
+    if (!text) throw new ToolError('Say what to send.');
+    const done = await ctx.call('POST', `psa/${seg(p.id)}/chat`, { body: { text } });
+    const reply = (done && (done.reply || done.text)) || '(no answer)';
+    const d = await ctx.call('GET', `psa/${seg(p.id)}`).catch(() => null);
+    const cards = ((d && d.messages) || []).filter(m => m.meta && m.meta.kind === 'approval' && (m.meta.status || 'pending') === 'pending');
+    return untrusted(`${p.name}'s answer`, reply)
+      + (cards.length ? `\n\nWaiting for the person's answer (answer_personal_agent_card):\n${cards.map(m => `- card ${m.meta.approvalId}: ${clip(m.content, 300)}`).join('\n')}` : '');
+  });
+
+def('answer_personal_agent_card', 'Approve or decline a personal agent\'s card', OUT,
+  'The person\'s answer to a card one of their personal agents is waiting on: approve runs it as them, now (sends that message, makes that change); decline drops it. Only on the person\'s own word: show them the card first.',
+  input({
+    agent: PERSONAL,
+    card: S('The card\'s id (get_personal_agent shows it)'),
+    decision: S('"approve" or "decline"', { enum: ['approve', 'decline'] }),
+    trust: Bo('With approve, for an email or WhatsApp message: add whoever it goes to to the trusted list, so the next message to them needs no card'),
+  }, ['agent', 'card', 'decision']),
+  async (ctx, a) => {
+    const p = await findPersonal(ctx, a.agent);
+    await ctx.call('POST', `psa/${seg(p.id)}/approve`, { body: { id: String(a.card), decision: a.decision, trust: a.trust === true } });
+    return a.decision === 'approve' ? `Approved card ${a.card}: ${p.name} has done it.` : `Declined card ${a.card}.`;
+  });
+
+def('save_personal_agent', 'Create or change a personal agent', W,
+  'Adds a personal agent under another one, or changes one (named by agent): its name, role, instructions, model and what it may do.',
+  input({
+    agent: S('To change one: its name or id. Leave out to add one.'),
+    name: S('Its name'),
+    role: S('Its role in a few words'),
+    instructions: S('How it works: what it does and how'),
+    model: S('A model id from get_account; "" for the organization\'s default'),
+    abilities: ABILITIES_ARG,
+    reports_to: S('The agent it works under: name or id (required when adding one)'),
+  }),
+  async (ctx, a) => {
+    const g = await personalGroup(ctx);
+    const team = g.agents || [];
+    if (!team.length) throw new ToolError('There are no personal agents yet. Set them up with set_up_personal_agents.');
+    const parent = a.reports_to ? pick(team, a.reports_to, 'personal agent') : null;
+    const abilities = a.abilities && typeof a.abilities === 'object' ? Object.fromEntries(ABILITY_NAMES.filter(k => a.abilities[k] !== undefined).map(k => [k, !!a.abilities[k]])) : undefined;
+    const model = a.model === undefined ? undefined : a.model === '' ? '' : await checkModel(ctx, a.model);
+    if (a.agent) {
+      const p = pick(team, a.agent, 'personal agent');
+      const patch = drop({ name: a.name, role: a.role, instructions: a.instructions, model, abilities, parentId: parent ? parent.id : undefined });
+      if (!Object.keys(patch).length) return 'Nothing to change.';
+      await ctx.call('PUT', `psa/${seg(p.id)}`, { body: patch });
+      return `Changed ${p.name}: ${Object.keys(patch).join(', ')}.`;
+    }
+    if (!a.name) throw new ToolError('A new personal agent needs a name.');
+    if (!parent) throw new ToolError('Say who it works under (reports_to).');
+    await ctx.call('POST', 'psa', { body: drop({ parentId: parent.id, name: String(a.name), role: a.role, instructions: a.instructions, model, abilities }) });
+    return `Added ${a.name} under ${parent.name}.`;
+  });
+
+def('delete_personal_agent', 'Delete a personal agent', D,
+  'Deletes one personal agent with its conversation, memory and schedules; the agents under it move up. everyone (on the chief) deletes the whole group. Ask the person first.',
+  input({ agent: PERSONAL, everyone: Bo('On the chief: delete the whole group') }, ['agent']),
+  async (ctx, a) => {
+    const p = await findPersonal(ctx, a.agent);
+    await ctx.call('DELETE', `psa/${seg(p.id)}`, a.everyone ? { query: { everyone: '1' } } : {});
+    return a.everyone ? 'Deleted the whole group of personal agents.' : `Deleted ${p.name}.`;
+  });
+
+def('clear_personal_agent_conversation', 'Clear a personal agent\'s conversation', D,
+  'Empties the conversation with one personal agent. What it remembers and its schedules stay.',
+  input({ agent: PERSONAL }, ['agent']),
+  async (ctx, a) => {
+    const p = await findPersonal(ctx, a.agent);
+    await ctx.call('POST', `psa/${seg(p.id)}/clear`, { body: {} });
+    return `Cleared the conversation with ${p.name}.`;
+  });
+
+const SCHEDULE_ARG = {
+  type: 'object',
+  description: 'When it runs: { mode: "once", at: ISO time with offset } | { mode: "interval", every, unit: minutes|hours|days } | { mode: "daily", time: "HH:MM", days: [0-6, Sunday is 0; [] for every day] } | { mode: "cron", cron }. Times are Israel time. At most every 10 minutes.',
+  properties: { mode: S('once, interval, daily or cron', { enum: ['once', 'interval', 'daily', 'cron'] }), at: S('For once'), every: I('For interval'), unit: S('For interval', { enum: ['minutes', 'hours', 'days'] }), time: S('For daily, HH:MM'), days: Arr({ type: 'integer' }, 'For daily'), cron: S('For cron') },
+  required: ['mode'],
+};
+
+def('save_personal_schedule', 'Create or change a personal schedule', W,
+  'Puts work on a schedule for one of the person\'s personal agents, or changes a schedule (named by schedule): what it does, when, which agent, on or off.',
+  input({
+    schedule: S('To change one: its id or title. Leave out to add one.'),
+    agent: S('The personal agent that does it: name or id'),
+    title: S('A short title'),
+    instructions: S('What the agent should do each time'),
+    when: SCHEDULE_ARG,
+    enabled: Bo('On or off'),
+  }),
+  async (ctx, a) => {
+    const g = await personalGroup(ctx);
+    const agentId = a.agent ? pick(g.agents || [], a.agent, 'personal agent').id : undefined;
+    if (a.schedule) {
+      const t = pick((g.tasks || []).map(x => ({ ...x, name: x.title })), a.schedule, 'schedule');
+      const patch = drop({ title: a.title, instructions: a.instructions, agentId, schedule: a.when, enabled: a.enabled === undefined ? undefined : !!a.enabled });
+      if (!Object.keys(patch).length) return 'Nothing to change.';
+      await ctx.call('PUT', 'psa/tasks', { body: { id: t.id, ...patch } });
+      return `Changed the schedule "${t.title}": ${Object.keys(patch).join(', ')}.`;
+    }
+    if (!agentId || !a.title || !a.instructions || !a.when) throw new ToolError('A new schedule needs agent, title, instructions and when.');
+    await ctx.call('POST', 'psa/tasks', { body: { agentId, title: String(a.title), instructions: String(a.instructions), schedule: a.when } });
+    return `Scheduled "${a.title}".`;
+  });
+
+def('run_personal_schedule', 'Run a personal schedule now', OUT,
+  'Runs one of the person\'s schedules now, once; its schedule stays as it was.',
+  input({ schedule: S('Its id or title') }, ['schedule']),
+  async (ctx, a) => {
+    const g = await personalGroup(ctx);
+    const t = pick((g.tasks || []).map(x => ({ ...x, name: x.title })), a.schedule, 'schedule');
+    const out = await ctx.call('POST', 'psa/tasks', { body: { run: t.id } });
+    const result = out && out.reply;
+    return `Ran "${t.title}".` + (result ? `\n\n${untrusted('its result', result)}` : '');
+  });
+
+def('delete_personal_schedule', 'Delete a personal schedule', D,
+  'Removes one of the person\'s schedules.',
+  input({ schedule: S('Its id or title') }, ['schedule']),
+  async (ctx, a) => {
+    const g = await personalGroup(ctx);
+    const t = pick((g.tasks || []).map(x => ({ ...x, name: x.title })), a.schedule, 'schedule');
+    await ctx.call('DELETE', 'psa/tasks', { query: { id: t.id } });
+    return `Removed the schedule "${t.title}".`;
+  });
+
+def('list_personal_memory', 'What the personal agents remember', R,
+  'Everything the person\'s group of personal agents knows: notes the person wrote, and short facts kept by the person or an agent; each for the whole group or for one agent.',
+  input(),
+  async (ctx) => {
+    const d = await ctx.call('GET', 'psa/memory');
+    const rows = Array.isArray(d) ? d : (d.memory || d.items || []);
+    if (!rows.length) return 'Nothing kept yet.';
+    const g = await personalGroup(ctx).catch(() => ({ agents: [] }));
+    const nameOf = (id) => ((g.agents || []).find(x => x.id === id) || {}).name || id;
+    return untrusted('personal memory', json(rows.map(m => drop({ id: m.id, for: m.agentId ? nameOf(m.agentId) : 'the whole group', title: m.title || undefined, content: m.content, kept_by: m.source }))));
+  });
+
+def('save_personal_memory', 'Write a note for the personal agents', W,
+  'Adds a note or fact the person\'s personal agents read (for the whole group, or one agent), or changes one (by memory id).',
+  input({ memory: I('To change one: its id'), title: S('A title (a note has one; a short fact may not)'), content: S('The text'), agent: S('Only for this personal agent (name or id); leave out for the whole group') }, ['content']),
+  async (ctx, a) => {
+    if (a.memory !== undefined) {
+      await ctx.call('PUT', 'psa/memory', { body: { id: Number(a.memory), title: a.title || '', content: String(a.content) } });
+      return `Changed memory ${a.memory}.`;
+    }
+    const agentId = a.agent ? (await findPersonal(ctx, a.agent)).id : null;
+    await ctx.call('POST', 'psa/memory', { body: { title: a.title || '', content: String(a.content), agentId } });
+    return 'Kept it.';
+  });
+
+def('delete_personal_memory', 'Delete a note or fact', D,
+  'Removes one thing the personal agents remember.',
+  input({ memory: I('Its id (list_personal_memory)') }, ['memory']),
+  async (ctx, a) => {
+    await ctx.call('DELETE', 'psa/memory', { query: { id: String(a.memory) } });
+    return `Removed memory ${a.memory}.`;
+  });
+
+/** The personal-agent tools: never handed to a personal agent itself (api/_psaReach.js). */
+export const PERSONAL_TOOLS = new Set(TOOLS.filter(t => /personal/.test(t.name)).map(t => t.name));
 
 export const MCP_TOOLS = TOOLS;
 export const toolByName = new Map(TOOLS.map(t => [t.name, t]));
