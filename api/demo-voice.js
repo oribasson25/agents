@@ -39,7 +39,7 @@ import { cleanSettings, cleanHistory } from './voice.js';
  * Each call is kept as a conversation (source 'demo') under the chatbot.
  */
 
-const DEMO_AGENT_ID = process.env.VOICE_DEMO_AGENT_ID || '7c43a4d8-be0c-4292-a819-7e7a94659712';
+export const DEMO_AGENT_ID = process.env.VOICE_DEMO_AGENT_ID || '7c43a4d8-be0c-4292-a819-7e7a94659712';
 /* "Demo voice leads", in the demo chatbot's organization; a new row there emails the team. */
 const LEADS_TABLE_ID = process.env.DEMO_LEADS_TABLE_ID || '495f2713-a197-45d7-a5b3-a4bd86420fec';
 const LEADS_PER_CALL = 3;               // one, and room to correct it
@@ -177,19 +177,27 @@ function field(v, max) {
   return String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-function leadTool(call, ip, demo) {
+/*
+ * `call` is `{ id, lang }`, `who` keys the limits (an address, or a caller's
+ * number), `demo.userId` owns the leads table. On a phone call `callerNumber`
+ * is who is calling: an empty phone in the lead means that number.
+ */
+export function leadTool(call, who, demo, callerNumber = '') {
+  const definition = callerNumber
+    ? { ...SAVE_LEAD, parameters: { ...SAVE_LEAD.parameters, properties: { ...SAVE_LEAD.parameters.properties, phone: { type: 'string', description: 'Leave empty to use the number they are calling from (ask if that is the number to call back); otherwise the other number they gave, digits only' } } } }
+    : SAVE_LEAD;
   return {
-    definition: SAVE_LEAD,
+    definition,
     run: async (inputs) => {
       const name = field(inputs.name, 80);
-      const phoneRaw = field(inputs.phone, 30);
+      const phoneRaw = field(inputs.phone, 30) || field(callerNumber, 30);
       const phone = /^[+\d][\d\s\-()]{5,24}$/.test(phoneRaw) && phoneRaw.replace(/\D/g, '').length >= 7 ? phoneRaw : '';
       const emailRaw = field(inputs.email, 120).toLowerCase();
       const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw) ? emailRaw : '';
       if (!name) return 'Not saved: ask for their name first.';
       if (!phone && !email) return 'Not saved: ask for a phone number or an email address, and repeat it back to check it.';
       const lead = (await rateLimit(`demo-lead-call:${call.id}`, LEADS_PER_CALL, 900))
-        && (await rateLimit(`demo-lead-ip-day:${ip}`, LEADS_PER_IP_DAY, 86400))
+        && (await rateLimit(`demo-lead-ip-day:${who}`, LEADS_PER_IP_DAY, 86400))
         && (await rateLimit('demo-lead-day', LEADS_PER_DAY, 86400));
       if (!lead) {
         console.info(`[voice demo] lead refused: limit call=${call.id.slice(0, 8)}`);

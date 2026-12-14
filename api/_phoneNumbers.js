@@ -29,7 +29,7 @@ export async function numberById(id) {
  * counted to its organization as a public conversation. Null when the number
  * answers with nothing.
  */
-export async function callSetup(row) {
+export async function callSetup(row, call = null) {
   if (!row || !row.agent_id) return null;
   const [a] = await sql`select data, user_id, org_id from agents where id = ${row.agent_id}`;
   /* Only a chatbot of the organization the number was given to. */
@@ -38,8 +38,12 @@ export async function callSetup(row) {
   const chosen = (branchId && await loadForConversation(row.agent_id, branchId)) || { agent: a.data, branchId: null };
   const base = chosen.agent || a.data || {};
   const settings = cleanSettings(null, base.voice);
+  /* A voice that needs one named (ElevenLabs) says nothing without it: the default for the chatbot's gender. */
+  if (!settings.voice) settings.voice = VOICE_DEFAULTS.voice[settings.gender || 'female'];
   const cfg = resolveApiConfig(a.user_id ? await getUserSettings(a.user_id) : null, { model: settings.model || VOICE_DEFAULTS.model });
+  const demo = call ? await demoExtras(row.agent_id, a.user_id, call, settings) : {};
   return {
+    ...demo,
     agent: { ...base, voice: { ...(base.voice || {}), ...settings }, apiConfig: cfg },
     agentId: row.agent_id,
     agentName: base.name || '',
@@ -49,6 +53,21 @@ export async function callSetup(row) {
     branchId: chosen.branchId || null,
     opening: typeof base.openingMessage === 'string' ? base.openingMessage : '',
   };
+}
+
+/*
+ * The front page's demo chatbot on the phone: it says the brand as it is said
+ * and can pass on a caller's details with save_lead, as on the website
+ * (api/demo-voice.js). Every other chatbot gets nothing extra.
+ */
+async function demoExtras(agentId, ownerId, call, settings) {
+  const { DEMO_AGENT_ID, brandSaid, leadTool } = await import('./demo-voice.js');
+  if (agentId !== DEMO_AGENT_ID) return {};
+  const sayAs = (t) => brandSaid(/[\u0590-\u05FF]/.test(t) ? 'he' : 'en')(t);
+  const from = String(call.from || '').replace(/[^0-9+]/g, '').slice(0, 20);
+  const id = String(call.callSid || '').replace(/[^A-Za-z0-9]/g, '').slice(-16) || 'phonecall';
+  const lead = leadTool({ id, lang: settings.language || 'he' }, `phone:${from || 'unknown'}`, { userId: ownerId }, from);
+  return { sayAs, turnExtras: { sayAs, extraTools: [lead] } };
 }
 
 /** The id a call's conversation is kept under: who called, and the call. */

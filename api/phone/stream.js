@@ -55,7 +55,7 @@ wss.on('connection', (ws, req) => {
     if (!numberId) { ws.close(1008, 'forbidden'); return; }
     try {
       const number = await numberById(numberId);
-      const setup = await callSetup(number);
+      const setup = await callSetup(number, { callSid: s.callSid, from });
       if (!setup) { ws.close(1011, 'no chatbot'); return; }
       if (ws.readyState !== ws.OPEN) return;
       const sessionId = callSessionId(s.callSid, from);

@@ -56,11 +56,13 @@ export class PhoneCall {
    * `send(msg)` hands Twilio a message (media, mark, clear) for this stream;
    * `hangUp()` closes the stream, which ends the call. `onChange()` is told
    * when `lines` or `state` change, for whoever watches the call live.
+   * `turnExtras` go to every turn as they are (the demo chatbot's sayAs and
+   * save_lead); `sayAs` rewrites the opening for the voice only.
    * `turn`, `say`, `save` and `now` stand in for the real ones in probes.
    */
   constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp,
-    turn = voiceTurn, say = speak, save = saveSession, now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
-    Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, sendMsg: send, hangUpFn: hangUp, turnFn: turn, sayFn: say, saveFn: save, now, maxMs, log, onChange });
+    turnExtras = {}, sayAs = (t) => t, turn = voiceTurn, say = speak, save = saveSession, now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
+    Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, turnExtras, sayAs, sendMsg: send, hangUpFn: hangUp, turnFn: turn, sayFn: say, saveFn: save, now, maxMs, log, onChange });
     this.status = 'starting';
     this.startedAt = now();
     /* What a live view shows: the call as it goes (VoiceCall's lines and status, in the browser). */
@@ -246,7 +248,7 @@ export class PhoneCall {
     const s = this.settings;
     try {
       await this.sayFn({
-        cfg: this.cfg, meta: this.meta, model: s.tts, voice: s.voice, text, speed: s.speed, signal: r.controller.signal,
+        cfg: this.cfg, meta: this.meta, model: s.tts, voice: s.voice, text: this.sayAs(text), speed: s.speed, signal: r.controller.signal,
         onAudio: (buf, rate) => { if (this.reply === r) this.play(0, this.toLine(r, 0, buf, rate)); },
       });
     } catch (e) {
@@ -287,6 +289,7 @@ export class PhoneCall {
         agent: this.agent, agentId: this.agentId, settings: this.settings, history: this.history.slice(-40), prior,
         wav: frames.length ? wavOf(frames) : null, cfg: this.cfg, meta: this.meta, baseUrl: this.baseUrl, signal,
         emit: (ev) => this.event(t, ev),
+        ...this.turnExtras,
       }))
       .catch((e) => { if (!signal.aborted) this.event(t, { t: 'error', message: e.message, code: e.code || '' }); })
       .then(() => {
