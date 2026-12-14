@@ -121,6 +121,10 @@
       "maxDuration": 120,
       "supportsCancellation": true
     },
+    "api/demo-voice.js": {
+      "maxDuration": 60,
+      "supportsCancellation": true
+    },
     "api/phone/stream.js": {
       "maxDuration": 800
     },

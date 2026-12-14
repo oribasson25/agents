@@ -327,6 +327,35 @@
       .call-state i, .wave b { animation: none; }
     }
 
+
+    /* ── the voice demo, right under the headline ──
+       Talk out loud with the 8Legs demo agent (mobile/voice-demo.js,
+       api/demo-voice.js). The waves are the sound: amber while the agent
+       speaks, ink while the visitor does, grey and breathing when idle. The
+       call button is plain text with an icon, like every button here, and
+       the conversation's language sits at its side. */
+    .vdemo { margin-top: 22px; max-width: 520px; }
+    .vdemo-wave { display: block; width: 100%; height: 56px; }
+    .vdemo-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 4px; }
+    .vdemo-call { font-size: 17px; }
+    .vdemo-call .vd-live { display: none; align-items: center; gap: 10px; }
+    .vdemo-call .vd-idle { display: inline-flex; align-items: center; gap: 8px; }
+    .vdemo.live .vdemo-call .vd-idle { display: none; }
+    .vdemo.live .vdemo-call .vd-live { display: inline-flex; }
+    .vdemo-call .vd-idle svg { width: 19px; height: 19px; color: var(--primary-text); }
+    .vdemo-call .rec { width: 10px; height: 10px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 4px rgba(220,38,38,0.14); animation: vd-pulse 1.4s ease-in-out infinite; }
+    .vdemo-call:disabled { opacity: 0.45; cursor: default; }
+    .vdemo-lang { display: flex; align-items: center; gap: 14px; font-size: 14px; font-weight: 600; color: var(--text-muted); }
+    .vdemo-lang button { height: 44px; padding: 0 2px; }
+    .vdemo-lang button.on { color: var(--text); text-decoration: underline; text-decoration-color: var(--primary); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+    .vdemo-lang button:disabled { cursor: default; }
+    .vdemo-lang button:disabled:not(.on) { opacity: 0.5; }
+    .vdemo-status { font-size: 13px; line-height: 1.5; color: var(--text-2); }
+    .vd-clock { font-family: var(--mono); font-weight: 600; color: var(--primary-text); margin-inline-start: 6px; }
+    .vdemo-caption { margin-top: 6px; font-size: 15px; line-height: 1.5; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .vdemo-caption:empty { display: none; }
+    @keyframes vd-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    @media (prefers-reduced-motion: reduce) { .vdemo-call .rec { animation: none; } }
   </style>
 </head>
 <body>
@@ -357,6 +386,7 @@
       <symbol id="i-share" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></g></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></g></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/><path d="M8 22h8"/></g></symbol>
     </defs>
   </svg>
 
@@ -381,6 +411,22 @@
           <span class="en">Bring AI into your organization. <em>Simply, and fast.</em></span>
           <span class="he">מכניסים AI לארגון. <em>פשוט ומהר.</em></span>
         </h1>
+        <!-- The voice demo: talk with the 8Legs demo agent (mobile/voice-demo.js). -->
+        <div class="vdemo" data-voice-demo>
+          <canvas class="vdemo-wave" aria-hidden="true"></canvas>
+          <div class="vdemo-bar">
+            <button class="btn btn-primary vdemo-call" type="button" data-vd="call">
+              <span class="vd-idle"><svg aria-hidden="true"><use href="#i-mic"/></svg><span class="en">Talk to our AI agent</span><span class="he">דברו עם סוכן ה-AI שלנו</span></span>
+              <span class="vd-live"><i class="rec" aria-hidden="true"></i><span class="en">End call</span><span class="he">סיום שיחה</span></span>
+            </button>
+            <div class="vdemo-lang" role="group" aria-label="Language of the call / שפת השיחה">
+              <button type="button" data-vd-lang="en" lang="en">English</button>
+              <button type="button" data-vd-lang="he" lang="he">עברית</button>
+            </div>
+          </div>
+          <p class="vdemo-status" aria-live="polite"></p>
+          <p class="vdemo-caption" aria-live="polite"></p>
+        </div>
         <p class="lead">
           <span class="en">8Legs is one platform for AI agents, automations, apps and personal assistants. Your agents answer phone calls, WhatsApp and your website, and dashboards show what happens in every conversation. Say what you need and it gets built. No code.</span>
           <span class="he">8Legs היא פלטפורמה אחת לסוכני AI, אוטומציות, אפליקציות ועוזרים אישיים. הסוכנים עונים לשיחות טלפון, בוואטסאפ ובאתר, ודשבורדים מראים מה קורה בכל שיחה. אומרים מה צריך וזה נבנה. בלי קוד.</span>
@@ -826,5 +872,6 @@
   </script>
   <!-- The spider peeking in from the side (see the file). -->
   <script src="/mobile/peek.js" defer></script>
+  <script src="/mobile/voice-demo.js" defer></script>
 </body>
 </html>
