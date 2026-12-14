@@ -30,9 +30,10 @@ import { cleanSettings, cleanHistory } from './voice.js';
  *    where anything is sent, and it is limited per call, address and day;
  *  - the models and the voice (the fastest that speak Hebrew, api/_voice.js);
  *  - how long a call lasts (CALL_SECONDS, in a signed token) and how many
- *    turns it has;
- *  - how many calls an address may start in a day and how many calls
- *    the whole demo takes a day (DAY_CALLS).
+ *    turns it has.
+ * How many calls may start is not limited (the owner's choice, 2026-12-14):
+ * the org's public cap and a limit on the chatbot in Team › Usage & limits
+ * are what bound the cost.
  * Every call is charged to the chatbot's organization as a public call (the
  * org's public cap applies) and counted to the chatbot, so a monthly limit set
  * on it in Team › Usage & limits holds too. VOICE_DEMO_OFF=1 turns it off.
@@ -49,8 +50,6 @@ const LEADS_PER_DAY = 50;
 export const CALL_SECONDS = 180;        // a demo call: three minutes
 const GRACE_SECONDS = 20;               // the last answer may finish after the clock runs out
 const TURNS_PER_CALL = 60;              // a pause sends a turn; three minutes of talk needs far fewer
-const CALLS_PER_IP_DAY = 6;
-export const DAY_CALLS = 100;           // all visitors together, a rolling day
 const TURNS_PER_IP_MINUTE = 60;      // a pause sends a turn, and talking on resends it; past this a turn is skipped, the call goes on
 const MAX_AUDIO_BYTES = 1_000_000;      // ~30 s of 16 kHz speech
 const MAX_HISTORY = 16;
@@ -251,10 +250,6 @@ function onGone(req, res, controller) {
 
 async function start(req, res) {
   const lang = (req.body || {}).lang === 'he' ? 'he' : 'en';
-  const ip = clientIp(req);
-  /* One address first, so somebody repeating themselves does not use up everyone's day. */
-  if (!(await rateLimit(`demo-start-ip-day:${ip}`, CALLS_PER_IP_DAY, 86400))) return busy(res, 'too many calls from here today', 'DEMO_LIMIT');
-  if (!(await rateLimit('demo-start-day', DAY_CALLS, 86400))) return busy(res, 'the demo is full for today');
   const id = crypto.randomBytes(12).toString('hex');
   const exp = Date.now() + CALL_SECONDS * 1000;
   return res.json({ token: signCall({ id, lang, exp }), seconds: CALL_SECONDS, greeting: GREETING[lang] });
