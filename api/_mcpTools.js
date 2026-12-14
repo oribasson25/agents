@@ -126,6 +126,8 @@ const CALL_FIELDS = {
   caller_speaks_first: Bo('On voice and phone calls: true = the caller speaks first and the opening message is not said; false = it opens with its opening message'),
   caller_can_interrupt: S('On calls, when the caller can cut it off by speaking: "always"; "not-opening" (the opening message is always heard to the end); "never" (what the caller says over it is ignored)', { enum: INTERRUPT }),
   end_call_enabled: Bo('Its end_call tool: on calls it may hang up once the goodbye is said'),
+  keypad_enabled: Bo('On phone calls the caller can type on the keypad (an ID number, an order number): what they type reaches it as "[typed on the keypad: …]" once they press keypad_end_key, and it knows it can ask for numbers this way. Say in the prompt or a skill when to ask.'),
+  keypad_end_key: S('The key the caller presses after typing: "*" (the default) or "#"', { enum: ['*', '#'] }),
   transfer_enabled: Bo('Its transfer_call tool: on phone calls it may pass the call to one of transfer_destinations'),
   transfer_destinations: Arr(DESTINATION_ITEM, 'The complete list of where it may transfer a phone call. It picks one by its description and tells the caller first. If nobody answers or the line is busy, the caller comes back to it.'),
   shared_tools_off: Arr(S('A shared tool\'s name or id'), 'The complete list of the organization\'s shared tools (list_shared_tools) this chatbot does NOT get. [] gives it all of them.'),
@@ -350,6 +352,11 @@ async function applyCallFields(ctx, a, cur, next, touched) {
     voice.interrupt = a.caller_can_interrupt; voiceTouched = true; touched.push('when the caller can cut in');
   }
   if (a.end_call_enabled !== undefined) { voice.hangUp = !!a.end_call_enabled; voiceTouched = true; touched.push('end_call'); }
+  if (a.keypad_enabled !== undefined) { voice.keypad = !!a.keypad_enabled; voiceTouched = true; touched.push('typing on the keypad'); }
+  if (a.keypad_end_key !== undefined) {
+    if (a.keypad_end_key !== '*' && a.keypad_end_key !== '#') throw new ToolError('keypad_end_key is "*" or "#".');
+    voice.keypadEnd = a.keypad_end_key; voiceTouched = true; touched.push('the keypad\'s end key');
+  }
   if (a.transfer_enabled !== undefined || a.transfer_destinations !== undefined) {
     const was = cleanTransfer(voice.transfer);
     const targets = a.transfer_destinations !== undefined ? shapeDestinations(a.transfer_destinations) : was.targets;
@@ -408,6 +415,8 @@ async function describeChatbot(ctx, data) {
       who_speaks_first: voice.skipOpening === true ? 'the caller (the opening message is not said)' : 'the chatbot, with its opening message',
       caller_can_interrupt: INTERRUPT.includes(voice.interrupt) ? voice.interrupt : 'always',
       end_call_enabled: voice.hangUp !== false,
+      keypad_enabled: voice.keypad === true,
+      keypad_end_key: voice.keypadEnd === '#' ? '#' : '*',
       transfer_enabled: transfer.on,
       transfer_destinations: transfer.targets.map(t => drop({ name: t.name, number: t.number, extension: t.ext || undefined, description: t.description })),
     },
@@ -529,7 +538,7 @@ def('list_chatbots', 'List AI Chatbots', R,
   });
 
 def('get_chatbot', 'Read an AI Chatbot', R,
-  'One AI Chatbot in full: base prompt, opening message, skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, end_call, transfer_call and its destinations) and which of the organization\'s shared tools it has. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
+  'One AI Chatbot in full: base prompt, opening message, skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and its destinations) and which of the organization\'s shared tools it has. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
   input({ chatbot: CHATBOT, version: S('"draft" (the default: what is being edited) or "live" (what users talk to)', { enum: ['draft', 'live'] }) }, ['chatbot']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
@@ -579,7 +588,7 @@ def('create_chatbot', 'Create an AI Chatbot', W,
   });
 
 def('update_chatbot', 'Change an AI Chatbot', W,
-  'Changes an AI Chatbot\'s draft; only the fields you pass are touched. skills and tools are the complete list in order — for one you keep as it is, pass just its name (its prompt or code stays). Also its time zone, how it behaves on voice and phone calls (who speaks first, when the caller can cut in, end_call, transfer_call and where it transfers to) and which shared tools it does not get. Users keep the published version until publish_chatbot.',
+  'Changes an AI Chatbot\'s draft; only the fields you pass are touched. skills and tools are the complete list in order — for one you keep as it is, pass just its name (its prompt or code stays). Also its time zone, how it behaves on voice and phone calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and where it transfers to) and which shared tools it does not get. Users keep the published version until publish_chatbot.',
   input({
     chatbot: CHATBOT,
     name: S('New name'),

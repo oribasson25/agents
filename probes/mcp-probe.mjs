@@ -554,16 +554,21 @@ db.users[0].must_change_password = false;
   o = await run('update_chatbot', { chatbot: 'b1', caller_can_interrupt: 'never' });
   check('a later change keeps the rest of the call settings', last().voice.interrupt === 'never' && last().voice.transfer.targets.length === 2 && last().voice.skipOpening === true);
 
+  o = await run('update_chatbot', { chatbot: 'b1', keypad_enabled: true, keypad_end_key: '#' });
+  check('update_chatbot lets callers type on the keypad, with its end key', o.isError === false && last().voice.keypad === true && last().voice.keypadEnd === '#' && last().voice.interrupt === 'never', o.text);
+
   o = await run('get_chatbot', { chatbot: 'b1' });
   check('get_chatbot shows the time zone, the call settings and the destinations',
     /"time_zone": "Europe\/London"/.test(o.text) && /"caller_can_interrupt": "never"/.test(o.text) && /the caller \(the opening message is not said\)/.test(o.text)
-    && /"name": "Sales"/.test(o.text) && /"extension": "12"/.test(o.text) && /"end_call_enabled": false/.test(o.text), o.text);
+    && /"name": "Sales"/.test(o.text) && /"extension": "12"/.test(o.text) && /"end_call_enabled": false/.test(o.text)
+    && /"keypad_enabled": true/.test(o.text) && /"keypad_end_key": "#"/.test(o.text), o.text);
   check('and which shared tools it has', /"name": "crm_lookup",\s*"on": false/.test(o.text) && /"name": "weather",\s*"on": true/.test(o.text), o.text);
 
   const puts = fake.puts.length;
   for (const [args, re, label] of [
     [{ time_zone: 'Mars/Olympus' }, /not a time zone/, 'an unknown time zone'],
     [{ caller_can_interrupt: 'sometimes' }, /one of always, not-opening, never/, 'an unknown interrupt mode'],
+    [{ keypad_end_key: '5' }, /keypad_end_key is "\*" or "#"/, 'an end key other than * or #'],
     [{ transfer_destinations: [{ name: 'X', number: 'call me', description: 'd' }] }, /not a number that can be dialled/, 'a number that cannot be dialled'],
     [{ transfer_destinations: [{ name: 'X', number: '+97231234567', extension: '12; drop', description: 'd' }] }, /extension of "X"/, 'an extension with other characters'],
     [{ transfer_destinations: [{ name: 'X', number: '+97231234567', description: 'a' }, { name: 'x', number: '+97231234568', description: 'b' }] }, /Two transfer destinations/, 'two destinations of one name'],

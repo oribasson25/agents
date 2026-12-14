@@ -164,6 +164,10 @@ update_chatbot sets how it behaves there:
 - \`caller_can_interrupt\`: \`always\`, \`not-opening\` (the opening is heard to
   the end) or \`never\` (what the caller says over it is ignored).
 - \`end_call_enabled\`: it may hang up after saying goodbye (on by default).
+- \`keypad_enabled\` (+ \`keypad_end_key\`, \`*\` or \`#\`): on phone calls the
+  caller can type numbers on the keypad, such as an ID number, and press the end
+  key; the chatbot gets exactly what was typed and knows it can ask for it. Say
+  in the prompt or a skill what to ask for this way.
 - \`transfer_enabled\` + \`transfer_destinations\`: on phone calls it may pass
   the call to a number, with an extension dialled once it answers. Give each
   destination a short name and a description of who belongs there: the chatbot
