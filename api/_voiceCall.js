@@ -25,9 +25,12 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  *
  * `signal` cancels everything: the model stops and the speech stops, and what
  * they used so far is counted. Nothing is emitted after it fires. `runTurn`
- * stands in for the chatbot's turn in probes.
+ * stands in for the chatbot's turn in probes. `sayAs` rewrites a clause as the
+ * voice should read it (a brand said a set way), while the words shown and
+ * remembered stay as written. `firstClause` is how long the first spoken piece
+ * must be before it is cut at a comma.
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12 }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -61,7 +64,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
         const job = waiting.shift();
         inFlight++;
         speak({
-          cfg, meta, model: settings.tts, voice: settings.voice, text: job.text, speed: settings.speed, signal,
+          cfg, meta, model: settings.tts, voice: settings.voice, text: sayAs(job.text), speed: settings.speed, signal,
           onAudio: (buf, rate) => { job.rate = rate; job.chunks.push(buf); news.ring(); },
         }).catch((err) => { job.error = err; })
           .finally(() => { job.done = true; inFlight--; startNext(); news.ring(); });
@@ -76,7 +79,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     };
     const cut = (final) => {
       let c;
-      while ((c = nextClause(buffer, { first, final }))) {
+      while ((c = nextClause(buffer, { first, final, firstMin: firstClause }))) {
         buffer = c.rest;
         if (c.clause) { say(c.clause); first = false; }
       }

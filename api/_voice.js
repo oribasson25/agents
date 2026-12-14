@@ -394,7 +394,7 @@ const CLAUSE_END = /[,;:،—–]\s/g;
  * `{ clause, rest }`. `first` is whether nothing was spoken yet. With `final`,
  * whatever is left is the last piece.
  */
-export function nextClause(buffer, { first = false, final = false } = {}) {
+export function nextClause(buffer, { first = false, final = false, firstMin = 12 } = {}) {
   const text = String(buffer || '');
   if (!text.trim()) return null;
   const cut = (at) => {
@@ -407,7 +407,7 @@ export function nextClause(buffer, { first = false, final = false } = {}) {
     const at = m.index + m[0].length;
     if (speakable(text.slice(0, at)).length >= 2) return cut(at);
   }
-  const minClause = first ? 12 : 70;
+  const minClause = first ? firstMin : 70;
   CLAUSE_END.lastIndex = 0;
   while ((m = CLAUSE_END.exec(text))) {
     const at = m.index + m[0].length;

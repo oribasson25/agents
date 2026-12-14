@@ -52,6 +52,37 @@ export const GREETING = {
   en: "Hi, I'm the 8Legs agent. Ask me anything about the platform, and why it's a good fit for your business.",
 };
 
+/*
+ * How the voice reads the brand. Written "8Legs", a voice reads the 8 in the
+ * call's language ("shmone legs") and, in a Hebrew sentence, switches to
+ * English for the Latin letters, which also changes how the voice sounds. So
+ * the voice is handed the name as it is said, in the call's own script: in
+ * English "Eight Legs", in Hebrew the English words written in Hebrew letters.
+ * Only the speech changes; the caption and the conversation keep "8Legs".
+ */
+const BRAND_SAID = {
+  en: { name: 'Eight Legs', world: 'Eight Legs dot world', ai: 'Eight Legs A.I.' },
+  he: { name: 'אייט לגס', world: 'אייט לגס דוט וורלד', ai: 'אייט לגס איי איי' },
+};
+const BRAND = /(?:8|eight|שמונה|אייט)[\s\-]*(?:legs|לגס|לגז|רגליים)(?:\.(world|ai)\b)?/gi;
+/* In a Hebrew call, the few Latin words the agent says most, for the same reason. */
+const HE_TERMS = [
+  [/\bAI\b/g, 'איי איי'],
+  [/\bWhats\s?App\b/gi, 'וואטסאפ'],
+  [/\bMCP\b/g, 'אם סי פי'],
+  [/\bChat\s?GPT\b/gi, "צ'אט ג'י פי טי"],
+  [/\bClaude\b/g, 'קלוד'],
+];
+export function brandSaid(lang) {
+  const he = lang === 'he';
+  const w = BRAND_SAID[he ? 'he' : 'en'];
+  return (text) => {
+    let out = String(text || '').replace(BRAND, (_, tld) => (tld ? w[tld.toLowerCase()] : w.name));
+    if (he) for (const [re, said] of HE_TERMS) out = out.replace(re, said);
+    return out;
+  };
+}
+
 /* The voice every demo call speaks in: fixed here, never taken from the request. */
 function demoSettings(lang) {
   return cleanSettings({
@@ -160,7 +191,7 @@ async function greet(req, res, call, demo) {
   let started = false;
   try {
     await speak({
-      cfg, meta, model: s.tts, voice: s.voice, text: GREETING[call.lang], speed: s.speed, signal: controller.signal,
+      cfg, meta, model: s.tts, voice: s.voice, text: brandSaid(call.lang)(GREETING[call.lang]), speed: s.speed, signal: controller.signal,
       onAudio: (buf, rate) => {
         if (!started) {
           started = true;
@@ -206,6 +237,7 @@ async function turn(req, res, call, demo) {
   await voiceTurn({
     agent, agentId: DEMO_AGENT_ID, settings, history, prior, wav, cfg, meta,
     baseUrl: appBaseUrl(req), signal: controller.signal,
+    sayAs: brandSaid(call.lang), firstClause: 40,
     emit: (ev) => {
       if (ev.t === 'heard') heard = ev.text;
       if (ev.t === 'done') answer = ev.text;
