@@ -55,29 +55,82 @@ export function fromTwilio(token, signature, urls, params) {
   return tries.some((u) => same(twilioSignature(token, u, params), signature));
 }
 
+/* ─────────────────── calls that come in over SIP ─────────────────── */
+
+/*
+ * A call sent to the account's SIP Domain (a PBX or contact centre passing a
+ * call on) comes to the same webhook as a call to a number, with To and From
+ * as SIP addresses and, as `SipHeader_<name>` fields, the INVITE's X- headers
+ * and its User-to-User header. Twilio drops custom headers on BYOC trunks.
+ */
+
+const MAX_SIP_HEADERS = 20;
+const MAX_SIP_NAME = 64;
+const MAX_SIP_VALUE = 512;
+
+/** The user part of a SIP address ('sip:+97243767977@x.sip.twilio.com;transport=tls' → '+97243767977'); anything else as it is. */
+export function sipUser(address) {
+  const s = String(address || '').trim();
+  const m = /^sips?:([^@;?]*)@/i.exec(s);
+  if (!m) return s;
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+}
+
+const MAX_SIP_TOTAL = 2000;     // all of them together: they ride in the call's TwiML
+
+/**
+ * SIP headers by name, kept only as a header can be: a plain name, each value
+ * on one line and cut to length, at most 20 of them and 2000 characters in all.
+ */
+export function cleanSipHeaders(headers) {
+  const out = {};
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return out;
+  let total = 0;
+  for (const [name, raw] of Object.entries(headers)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(name) || name.length > MAX_SIP_NAME) continue;
+    if (Object.keys(out).length >= MAX_SIP_HEADERS) break;
+    const value = String(raw ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, MAX_SIP_VALUE);
+    total += name.length + value.length;
+    if (total > MAX_SIP_TOTAL) break;
+    out[name] = value;
+  }
+  return out;
+}
+
+/** The SIP headers in a webhook's fields (`SipHeader_X-Customer-Id=123`), by name: `{ 'X-Customer-Id': '123' }`. */
+export function sipHeaders(fields = {}) {
+  const named = Object.entries(fields || {})
+    .filter(([key]) => key.startsWith('SipHeader_'))
+    .map(([key, value]) => [key.slice('SipHeader_'.length), value]);
+  return cleanSipHeaders(Object.fromEntries(named));
+}
+
 /* ─────────────────── a call's pass to its stream ─────────────────── */
 
 const passKey = (token) => crypto.createHash('sha256').update(`8legs-phone-stream:${token}`).digest();
 const passSig = (token, fields) => crypto.createHmac('sha256', passKey(token)).update(fields.join('|')).digest('base64url');
+/* What the pass vouches for; `sip` (the call's SIP headers as sent on to the stream) only when there are any. */
+const passFields = (callSid, numberId, from, exp, sip) => [callSid, numberId, from, exp, ...(sip ? [sip] : [])];
 
 /**
  * The pass api/phone/twilio.js puts in a call's TwiML, and the stream checks
- * before it answers: which number was called, by whom, for this call only, and
- * only for `ttl` seconds. Nobody but Twilio sees the TwiML.
+ * before it answers: which number was called, by whom, with which SIP headers,
+ * for this call only, and only for `ttl` seconds. Nobody but Twilio sees the
+ * TwiML.
  */
-export function streamPass(token, { callSid, numberId, from = '' }, ttl = 120, now = Date.now()) {
+export function streamPass(token, { callSid, numberId, from = '', sip = '' }, ttl = 120, now = Date.now()) {
   const exp = Math.floor(now / 1000) + ttl;
-  return `${numberId}.${exp}.${passSig(token, [callSid, numberId, from, exp])}`;
+  return `${numberId}.${exp}.${passSig(token, passFields(callSid, numberId, from, exp, sip))}`;
 }
 
-/** The number id a pass is for, when it is good for this call (and this caller); otherwise null. */
-export function checkPass(token, pass, { callSid, from = '' }, now = Date.now()) {
+/** The number id a pass is for, when it is good for this call (this caller, these SIP headers); otherwise null. */
+export function checkPass(token, pass, { callSid, from = '', sip = '' }, now = Date.now()) {
   if (!token || typeof pass !== 'string' || !callSid) return null;
   const m = /^([\w-]{1,80})\.(\d{1,12})\.([\w-]{20,})$/.exec(pass);
   if (!m) return null;
   const [, numberId, exp, sig] = m;
   if (Number(exp) * 1000 < now) return null;
-  return same(passSig(token, [callSid, numberId, from, Number(exp)]), sig) ? numberId : null;
+  return same(passSig(token, passFields(callSid, numberId, from, Number(exp), sip)), sig) ? numberId : null;
 }
 
 /* ─────────────────── TwiML ─────────────────── */

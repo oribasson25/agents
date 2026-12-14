@@ -1,9 +1,9 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { waitUntil } from '@vercel/functions';
-import { PhoneCall } from '../_phoneCall.js';
+import { PhoneCall, sipPrompt } from '../_phoneCall.js';
 import { liveCall, callSoFar } from '../_phoneLive.js';
-import { twilioAccount, checkPass, redirectCall, transferTwiml, transferActionUrl, startRecording } from '../_twilio.js';
+import { twilioAccount, checkPass, redirectCall, transferTwiml, transferActionUrl, startRecording, cleanSipHeaders } from '../_twilio.js';
 import { numberById, callSetup, callSessionId } from '../_phoneNumbers.js';
 import { appBaseUrl } from '../_agentRunner.js';
 import { logError } from '../_errorLog.js';
@@ -15,7 +15,8 @@ import { logError } from '../_errorLog.js';
  * little before it, in api/_phoneCall.js).
  *
  * Twilio sends JSON messages: `connected`, then `start` (the call, and the
- * parameters the TwiML gave it: the pass and who called), then `media` every
+ * parameters the TwiML gave it: the pass, who called, and the SIP headers of a
+ * call that came in over SIP), then `media` every
  * 20 ms (8 kHz μ-law, base64), `mark` when a mark we sent has been played, and
  * `stop` when the call is over. Nothing is heard or said before the pass in
  * `start` checks out.
@@ -67,10 +68,14 @@ wss.on('connection', (ws, req) => {
     const params = s.customParameters || {};
     const account = twilioAccount();
     const from = typeof params.from === 'string' ? params.from : '';
+    /* The call's SIP headers, as the webhook passed them on: the pass vouches for them too. */
+    const sip = typeof params.sip === 'string' ? params.sip : '';
     const numberId = account && s.accountSid === account.sid
-      ? checkPass(account.token, params.pass, { callSid: s.callSid, from })
+      ? checkPass(account.token, params.pass, { callSid: s.callSid, from, sip })
       : null;
     if (!numberId) { ws.close(1008, 'forbidden'); return; }
+    let headers = {};
+    try { headers = sip ? cleanSipHeaders(JSON.parse(sip)) : {}; } catch { headers = {}; }
     try {
       const number = await numberById(numberId);
       const setup = await callSetup(number, { callSid: s.callSid, from });
@@ -81,15 +86,20 @@ wss.on('connection', (ws, req) => {
       /* Back from a transfer that did not go through (api/phone/transfer.js): the same call goes on. */
       const resume = typeof params.resume === 'string' ? params.resume.slice(0, 20) : '';
       const before = resume ? await callSoFar(sessionId) : { history: [], restore: null };
+      /* A call back from a transfer keeps the SIP headers it came in with. */
+      if (resume && !sip) headers = cleanSipHeaders(before.sip);
+      const hasSip = Object.keys(headers).length > 0;
       const base = appBaseUrl(req);
       /* Written as it goes, for the Phone numbers page to show live (api/phone/calls.js). */
       live = liveCall({ id: sessionId, orgId: number.org_id, numberId, agentId: setup.agentId, number: number.number, caller: from, callSid: s.callSid });
       call = new PhoneCall({
         ...setup,
         ...(resume ? { opening: '', history: before.history, restore: before.restore } : {}),
+        /* The chatbot is told the SIP headers on every turn. */
+        turnExtras: hasSip ? { ...(setup.turnExtras || {}), context: sipPrompt(headers) } : setup.turnExtras,
         baseUrl: base,
         sessionId,
-        info: { callSid: s.callSid || '', from, to: number.number },
+        info: { callSid: s.callSid || '', from, to: number.number, ...(hasSip ? { sip: headers } : {}) },
         send,
         hangUp: () => { if (ws.readyState === ws.OPEN) ws.close(1000, 'done'); },
         /* transfer_call: the call is given a Dial to follow, which ends this stream. */
@@ -102,6 +112,7 @@ wss.on('connection', (ws, req) => {
       });
       clearTimeout(timer);
       call.note('stream', { streamSid, tracks: s.tracks || [], format: s.mediaFormat || null, ...(resume ? { resume } : {}) });
+      if (hasSip && !resume) call.note('sip', { headers });
       if (resume) call.resumeAfter(resume, typeof params.target === 'string' ? params.target.slice(0, 60) : '');
       else call.start();
       for (const payload of early.splice(0)) call.media(payload);

@@ -33,9 +33,11 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  * stands in for the chatbot's turn in probes. `sayAs` rewrites a clause as the
  * voice should read it (a brand said a set way), while the words shown and
  * remembered stay as written. `firstClause` is how long the first spoken piece
- * must be before it is cut at a comma.
+ * must be before it is cut at a comma. `context` is what the chatbot is told
+ * about the call itself, after the call's instructions (a phone call's SIP
+ * headers).
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [] }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '' }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -155,7 +157,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     try {
       out = await runTurn({
         agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools,
-        extraPrompt: callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer) }),
+        extraPrompt: [callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer) }), context].filter(Boolean).join('\n\n'),
         onText: (d) => { buffer += d; sayText(d); cut(false); },
         onTool: toolStarts,
         onToolDone: toolEnds,

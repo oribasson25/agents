@@ -1,7 +1,7 @@
 import { appBaseUrl } from '../_agentRunner.js';
 import { voiceReady } from '../_llm.js';
 import { logError } from '../_errorLog.js';
-import { twilioAccount, fromTwilio, streamPass, streamTwiml, rejectTwiml, e164 } from '../_twilio.js';
+import { twilioAccount, fromTwilio, streamPass, streamTwiml, rejectTwiml, e164, sipUser, sipHeaders } from '../_twilio.js';
 import { numberByE164, callSetup } from '../_phoneNumbers.js';
 
 /**
@@ -12,6 +12,11 @@ import { numberByE164, callSetup } from '../_phoneNumbers.js';
  *     → TwiML: connect the call's audio to api/phone/stream.js, with a pass
  *       good for this call only; or turn it away (busy) when the number points
  *       at no chatbot, or the chatbot's organization cannot pay for calls.
+ *
+ * A call to the account's SIP Domain comes here too (its Voice URL is set to
+ * this address in Twilio): the number is the user part of its SIP address
+ * (sip:+97243767977@….sip.twilio.com), and its X- and User-to-User headers
+ * go on to the stream, and from there to the chatbot.
  */
 
 function fields(req) {
@@ -42,9 +47,12 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: 'forbidden' });
   }
 
-  const to = e164(p.To);
+  /* Over SIP, To and From are SIP addresses: the number is the part before the @. */
+  const to = e164(sipUser(p.To));
   const callSid = String(p.CallSid || '');
-  const from = String(p.From || '').slice(0, 32);
+  const from = sipUser(p.From).slice(0, 32);
+  const headers = sipHeaders(p);
+  const sip = Object.keys(headers).length ? JSON.stringify(headers) : '';
   try {
     const row = to ? await numberByE164(to) : null;
     const setup = await callSetup(row);
@@ -58,7 +66,8 @@ export default async function handler(req, res) {
       return xml(res, rejectTwiml());
     }
     const stream = `${base.replace(/^http/, 'ws')}/api/phone/stream`;
-    return xml(res, streamTwiml(stream, { pass: streamPass(account.token, { callSid, numberId: row.id, from }), from }));
+    const pass = streamPass(account.token, { callSid, numberId: row.id, from, sip });
+    return xml(res, streamTwiml(stream, { pass, from, ...(sip ? { sip } : {}) }));
   } catch (err) {
     console.error('[phone] an incoming call failed:', err.message);
     await logError({ source: 'phone', message: `An incoming call to ${to || p.To} failed: ${err.message}` });

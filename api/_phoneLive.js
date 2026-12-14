@@ -74,7 +74,8 @@ export function liveCall({ id, orgId, numberId, agentId, number, caller, callSid
 /**
  * A call that comes back to its agent after a transfer that did not go
  * through: the conversation so far and its record so far, so the call goes on
- * where it was. `{ history, restore: { lines, events, recording, startedAt } }`.
+ * where it was. `{ history, restore: { lines, events, recording, startedAt }, sip }`,
+ * `sip` being the SIP headers it came in with, if any.
  */
 export async function callSoFar(id, { db = sql } = {}) {
   const [[session], [row]] = await Promise.all([
@@ -85,6 +86,7 @@ export async function callSoFar(id, { db = sql } = {}) {
   if (!row) return { history, restore: null };
   return {
     history,
+    sip: row.info && row.info.sip && typeof row.info.sip === 'object' ? row.info.sip : null,
     restore: {
       lines: Array.isArray(row.lines) ? row.lines : [],
       events: Array.isArray(row.events) ? row.events : [],

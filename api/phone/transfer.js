@@ -1,7 +1,7 @@
 import { appBaseUrl } from '../_agentRunner.js';
 import { logError } from '../_errorLog.js';
 import {
-  twilioAccount, fromTwilio, streamPass, streamTwiml, transferTwiml, transferActionUrl, hangupTwiml, e164,
+  twilioAccount, fromTwilio, streamPass, streamTwiml, transferTwiml, transferActionUrl, hangupTwiml, e164, sipUser,
 } from '../_twilio.js';
 import { numberByE164 } from '../_phoneNumbers.js';
 
@@ -54,8 +54,9 @@ export default async function handler(req, res) {
   const q = new URL(req.url, 'http://x').searchParams;
   const status = String(p.DialCallStatus || '');
   const callSid = String(p.CallSid || '');
-  const from = String(p.From || '').slice(0, 32);
-  const to = e164(p.To);
+  /* As api/phone/twilio.js reads them: a call that came in over SIP has SIP addresses here. */
+  const from = sipUser(p.From).slice(0, 32);
+  const to = e164(sipUser(p.To));
   const name = String(q.get('to') || '').slice(0, 60);
 
   /* They spoke and it is over, or the caller is gone: nothing more to do. */

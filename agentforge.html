@@ -18182,6 +18182,7 @@ npm run migrate            # run it`}</Block>
     const turn = e.turn ? ` #${e.turn}` : '';
     switch (e.kind) {
       case 'stream': return [L('Twilio connected the call\'s audio', 'Twilio חיבר את השמע של השיחה'), e.format ? `${e.format.encoding || ''} ${e.format.sampleRate || ''} Hz`.trim() : ''];
+      case 'sip': return [L('SIP headers given to the agent', 'כותרות SIP שהועברו לסוכן'), Object.entries(e.headers || {}).map(([k, v]) => `${k}: ${v}`).join(' · ')];
       case 'start': return [L('The agent picked up', 'הסוכן ענה'), [e.model, e.stt, [e.tts, e.voice].filter(Boolean).join(' · ')].filter(Boolean).join(' / ')];
       case 'recording': return e.error ? [L('Recording failed', 'ההקלטה נכשלה'), e.error] : [L('Recording started', 'ההקלטה התחילה'), e.sid];
       case 'greeting': return [L('The opening message started playing', 'הודעת הפתיחה התחילה להתנגן'), ''];
@@ -18589,6 +18590,7 @@ npm run migrate            # run it`}</Block>
       ...(call ? [
         [L('Caller', 'מתקשר'), call.caller ? ltr(call.caller) : L('hidden', 'חסוי')],
         [L('Number called', 'המספר שחויג'), ltr(call.number)],
+        ...(info && info.sip && typeof info.sip === 'object' ? Object.entries(info.sip).map(([k, v]) => [`SIP ${k}`, ltr(String(v))]) : []),
         ...(info && info.model ? [[L('Model', 'מודל'), info.model]] : []),
         ...(info && info.stt ? [[L('Transcription', 'תמלול'), info.stt]] : []),
         ...(info && info.tts ? [[L('Voice', 'קול'), [info.tts, info.voice].filter(Boolean).join(' · ')]] : []),
