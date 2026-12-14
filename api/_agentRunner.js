@@ -33,9 +33,9 @@ export function appBaseUrl(req) {
 /* ─────────────────── what a stranger may send ─────────────────── */
 
 /* The widget, apps and WhatsApp are open to anyone, and every turn is paid
-   for by the chatbot's organization. A turn reads the last PUBLIC_TURNS
+   for by the agent's organization. A turn reads the last PUBLIC_TURNS
    messages; a person's message may be up to PUBLIC_USER_CHARS long, and the
-   chatbot's own earlier answers are cut at PUBLIC_ASSISTANT_CHARS. */
+   agent's own earlier answers are cut at PUBLIC_ASSISTANT_CHARS. */
 export const PUBLIC_TURNS = 20;
 export const PUBLIC_USER_CHARS = 4000;
 export const PUBLIC_ASSISTANT_CHARS = 8000;
@@ -405,7 +405,7 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId) {
  */
 export async function runAgentTurn({ agent, agentId, messages, baseUrl, audience = 'public' }) {
   /* Whatever a channel passes, a turn reads only the person's and the
-     chatbot's own text: a `system` or `tool` message in a stored or sent
+     agent's own text: a `system` or `tool` message in a stored or sent
      history would be the platform speaking, and it is not. */
   const history = turnHistory(messages);
   const lastUserMsg = [...history].reverse().find(m => m.role === 'user')?.content || '';
@@ -414,7 +414,7 @@ export async function runAgentTurn({ agent, agentId, messages, baseUrl, audience
   const safeMessages = dlpMessages(history, dlp);
 
   if (!configUsable(cfg)) {
-    const err = new Error('The platform has not set up a model for this AI Chatbot\'s organization yet.');
+    const err = new Error('The platform has not set up a model for this AI Agent\'s organization yet.');
     err.code = 'NO_API_KEY';
     throw err;
   }
@@ -490,7 +490,7 @@ export async function runVoiceTurn({ agent, agentId, messages, baseUrl, meta, ex
   const dlp = agent.dlp || {};
   const safeMessages = dlpMessages(history, dlp);
   if (!configUsable(cfg)) {
-    const err = new Error('The platform has not set up a model for this AI Chatbot\'s organization yet.');
+    const err = new Error('The platform has not set up a model for this AI Agent\'s organization yet.');
     err.code = 'NO_API_KEY';
     throw err;
   }

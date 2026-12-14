@@ -31,7 +31,7 @@ export default async function handler(req, res) {
   // crawl on someone else's agent and write documents into it.
   const { level } = await accessTo(user, 'agent', id);
   if (!allows(level, 'view')) return res.status(404).json({ error: 'Agent not found' });
-  if (req.method !== 'GET' && !allows(level, 'edit')) return refuse(res, level, 'this AI Chatbot');
+  if (req.method !== 'GET' && !allows(level, 'edit')) return refuse(res, level, 'this AI Agent');
 
   if (req.method === 'GET') {
     const rows = await sql`SELECT data FROM agents WHERE id = ${id}`;

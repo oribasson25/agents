@@ -226,8 +226,8 @@ async function saveTestSession(req, res, user) {
   if (clean.length === 0) return res.status(400).json({ error: 'nothing worth storing' });
 
   /* The id is the browser's to choose, so a conversation already stored
-     under it is only replaced when it is this chatbot's own test: never
-     somebody's widget or WhatsApp conversation, never another chatbot's. */
+     under it is only replaced when it is this agent's own test: never
+     somebody's widget or WhatsApp conversation, never another agent's. */
   if (!validSessionId(id)) return res.status(400).json({ error: 'id must be up to 120 letters, digits or _ . : + -, and may not start with wa_ or wal_' });
   const written = await sql`
     insert into chat_sessions (id, agent_id, source, messages)
@@ -249,7 +249,7 @@ async function deleteSession(req, res, user) {
   const [found] = await sql`select agent_id from chat_sessions where id = ${id}`;
   if (!found) return res.status(404).json({ error: 'Not found' });
   const { level } = await accessTo(user, 'agent', found.agent_id);
-  if (!allows(level, 'edit')) return refuse(res, level, 'this AI Chatbot');
+  if (!allows(level, 'edit')) return refuse(res, level, 'this AI Agent');
   const rows = await sql`delete from chat_sessions where id = ${id} returning id`;
   if (rows.length === 0) return res.status(404).json({ error: 'Not found' });
   return res.json({ ok: true, id });

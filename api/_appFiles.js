@@ -189,7 +189,7 @@ export function starterFiles(name) {
     <h1>${title}</h1>
     <p id="status">Loading…</p>
     <form id="ask" hidden>
-      <input id="question" placeholder="Ask the AI Chatbot…" autocomplete="off">
+      <input id="question" placeholder="Ask the AI Agent…" autocomplete="off">
       <button>Send</button>
     </form>
     <div id="thread"></div>
@@ -199,7 +199,7 @@ export function starterFiles(name) {
 </html>
 `,
     'app.js': `/* \`legs\` is the platform's handle, injected into every app page.
-   Link an AI Chatbot or a Table in app.json, then reach it by the name you gave it:
+   Link an AI Agent or a Table in app.json, then reach it by the name you gave it:
 
      legs.agent('support').chat().send('hello')     -> the reply text
      legs.table('leads').rows()                     -> { rows, total, columns }
@@ -218,7 +218,7 @@ const say = (who, text) => {
 };
 
 if (!legs.agents.length) {
-  status.textContent = 'This app is live. Link an AI Chatbot in app.json to talk to it from here.';
+  status.textContent = 'This app is live. Link an AI Agent in app.json to talk to it from here.';
 } else {
   const chat = legs.agent(legs.agents[0]).chat();
   status.textContent = 'Connected to "' + legs.agents[0] + '".';
@@ -262,7 +262,7 @@ once and kept as a version you can go back to.
 | The page that opens | \`index.html\` (or whatever \`entry\` names in \`app.json\`) |
 | Scripts, styles, data | any other file; reference them with relative paths |
 | Name and description | \`app.json\` |
-| Which AI Chatbots and Tables the app may reach | \`agents\` and \`tables\` in \`app.json\` |
+| Which AI Agents and Tables the app may reach | \`agents\` and \`tables\` in \`app.json\` |
 
 ## The files are served as they are
 

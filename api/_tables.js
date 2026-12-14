@@ -417,7 +417,7 @@ function trouble(table, result) {
 /** A tool's answer to the model is text, including when it went wrong. */
 export async function runAgentTableTool({ toolName, inputs = {}, agent, ownerId, writtenBy = 'agent' }) {
   const tables = await tablesForAgent(agent, ownerId, { withCounts: toolName === 'table_list' });
-  if (!tables.length) return 'No tables are enabled for this AI Chatbot.';
+  if (!tables.length) return 'No tables are enabled for this AI Agent.';
 
   if (toolName === 'table_list') {
     return JSON.stringify(tables.map(t => ({

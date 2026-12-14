@@ -18,7 +18,7 @@ export default async function handler(req, res) {
   const { id } = req.query;
   const level = await agentLevel(id, user);
   if (!allows(level, 'view')) return res.status(404).json({ error: 'Agent not found' });
-  if (req.method !== 'GET' && !allows(level, 'edit')) return refuse(res, level, 'this AI Chatbot');
+  if (req.method !== 'GET' && !allows(level, 'edit')) return refuse(res, level, 'this AI Agent');
 
   if (req.method === 'GET') {
     // Chunks are a search detail; the list shows documents.

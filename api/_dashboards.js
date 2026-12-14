@@ -589,7 +589,7 @@ export const OVERVIEW = {
       { id: 'open', type: 'number', title: 'Open issues', source: 'issues', measure: 'count', filters: [{ field: 'status', op: 'is', value: ['open', 'in_progress'] }], size: 1 },
       { id: 'daily', type: 'line', title: 'Conversations per day', source: 'conversations', measure: 'count', groupBy: 'day', size: 2 },
       { id: 'tags', type: 'bar', title: 'Conversations by tag', source: 'conversations', measure: 'count', groupBy: 'tag', size: 1 },
-      { id: 'bots', type: 'pie', title: 'By chatbot', source: 'conversations', measure: 'count', groupBy: 'chatbot', size: 1 },
+      { id: 'bots', type: 'pie', title: 'By agent', source: 'conversations', measure: 'count', groupBy: 'chatbot', size: 1 },
       { id: 'runstat', type: 'bar', title: 'Runs by status', source: 'runs', measure: 'count', groupBy: 'status', size: 1 },
       { id: 'sev', type: 'bar', title: 'Issues by severity', source: 'issues', measure: 'count', groupBy: 'severity', splitBy: 'status', size: 1 },
       { id: 'recent', type: 'table', title: 'Latest issues', source: 'issues', measure: 'count', filters: [{ field: 'status', op: 'is_not', value: ['closed'] }], limit: 8, size: 3 },

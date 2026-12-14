@@ -18,7 +18,7 @@ export const DEFAULT_APP_NAME = 'Chat';
 /* The first version's message. It is how a re-run of the backfill tells an
    account that already has this app from one that does not. */
 export const SEEDED_MESSAGE = 'Created with the account';
-const DESCRIPTION = 'A page of your own for talking to your AI Chatbots. Edit it here, or pull it with 8legs pull --app.';
+const DESCRIPTION = 'A page of your own for talking to your AI Agents. Edit it here, or pull it with 8legs pull --app.';
 
 /** A name a page's code can use: `legs.agent('support')`. */
 function aliasFor(name, index, taken) {
@@ -50,7 +50,7 @@ export async function seedDefaultApp(userId) {
       user: { userId }, name: DEFAULT_APP_NAME, description: DESCRIPTION,
       files: defaultAppFiles(), agents, uniqueSlug: true, message: SEEDED_MESSAGE,
     });
-    console.log(`[seed] user=${userId} got the default app (${rows.length} AI Chatbot(s) linked)`);
+    console.log(`[seed] user=${userId} got the default app (${rows.length} AI Agent(s) linked)`);
     return app.id;
   } catch (err) {
     console.error('[seed] could not create the default app:', err.message);
@@ -81,7 +81,7 @@ const INDEX_HTML = `<!doctype html>
         <span class="mark" aria-hidden="true"></span>
         <span id="title">Chat</span>
       </div>
-      <nav id="bots" class="bots" aria-label="AI Chatbots"></nav>
+      <nav id="bots" class="bots" aria-label="AI Agents"></nav>
     </header>
 
     <main id="thread" class="thread" aria-live="polite"></main>
@@ -115,15 +115,15 @@ const APP_JS = `/*
 const HE = /^he|^iw/i.test(navigator.language || '');
 const T = HE ? {
   dir: 'rtl', title: 'צ׳אט', placeholder: 'כתבו הודעה…', send: 'שליחה',
-  emptyTitle: 'עוד אין כאן AI Chatbot',
-  emptyText: 'קשרו AI Chatbot לאפליקציה בלשונית "AI Chatbots & Tables" שלה, והוא יופיע כאן.',
-  gone: 'לא ניתן לטעון את ה-AI Chatbots של האפליקציה.',
+  emptyTitle: 'עוד אין כאן AI Agent',
+  emptyText: 'קשרו AI Agent לאפליקציה בלשונית "AI Agents & Tables" שלה, והוא יופיע כאן.',
+  gone: 'לא ניתן לטעון את ה-AI Agents של האפליקציה.',
   hello: 'שלום! במה אפשר לעזור?',
 } : {
   dir: 'ltr', title: 'Chat', placeholder: 'Write a message…', send: 'Send',
-  emptyTitle: 'No AI Chatbot here yet',
-  emptyText: 'Link one to this app on its "AI Chatbots & Tables" tab, and it shows up here.',
-  gone: 'The AI Chatbots of this app could not be loaded.',
+  emptyTitle: 'No AI Agent here yet',
+  emptyText: 'Link one to this app on its "AI Agents & Tables" tab, and it shows up here.',
+  gone: 'The AI Agents of this app could not be loaded.',
   hello: 'Hi! How can I help?',
 };
 

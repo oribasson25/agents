@@ -69,9 +69,9 @@ async function assign(me, b) {
   const row = await ownNumber(me, b.id);
   let agentId = null;
   if (b.agentId !== null && b.agentId !== undefined && b.agentId !== '') {
-    if (typeof b.agentId !== 'string') throw fail(400, 'agentId must be a chatbot\'s id, or null.');
+    if (typeof b.agentId !== 'string') throw fail(400, 'agentId must be an agent\'s id, or null.');
     const [a] = await sql`select id, org_id from agents where id = ${b.agentId.slice(0, 80)}`;
-    if (!a || a.org_id !== me.orgId) throw fail(404, 'No such chatbot in this organization.');
+    if (!a || a.org_id !== me.orgId) throw fail(404, 'No such agent in this organization.');
     agentId = a.id;
   }
   await sql`update phone_numbers set agent_id = ${agentId}, updated_at = now() where id = ${row.id}`;
@@ -112,7 +112,7 @@ export default async function handler(req, res) {
       return res.json(b.op === 'add' ? await add(req, me, b) : await remove(me, b));
     }
     if (b.op === 'assign' || b.op === 'rename') {
-      if (!admin) return res.status(403).json({ error: 'Only the organization\'s admin chooses which chatbot answers a number.' });
+      if (!admin) return res.status(403).json({ error: 'Only the organization\'s admin chooses which agent answers a number.' });
       return res.json(b.op === 'assign' ? await assign(me, b) : await rename(me, b));
     }
     return res.status(400).json({ error: 'op must be add, assign, rename or remove' });

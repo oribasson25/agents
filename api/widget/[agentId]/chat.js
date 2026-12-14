@@ -7,7 +7,7 @@ import { branchForSession, loadForConversation } from '../../_branches.js';
 import { rateLimit, clientIp } from '../../_throttle.js';
 
 /* How often one visitor may write. A person types far slower than this; a
-   script does not, and every turn is paid for by the chatbot's organization. */
+   script does not, and every turn is paid for by the agent's organization. */
 const PER_IP_PER_MINUTE = 20;
 const PER_SESSION_PER_MINUTE = 10;
 
@@ -50,7 +50,7 @@ export default async function handler(req, res) {
     if (!row) return res.status(404).json({ error: 'Agent not found' });
 
     /* A conversation id the client chose is only this chatbot's to write to:
-       one already stored for another chatbot, or another channel, is not
+       one already stored for another agent, or another channel, is not
        touched, and no model is called for it. */
     const [claim, settings] = await Promise.all([
       claimSession(sessionId, agentId, 'widget'),
@@ -82,7 +82,7 @@ export default async function handler(req, res) {
     }
     if (err.code === 'NO_API_KEY') {
       await logError({ agentId, source: 'widget', message: err.message, context: { code: 'NO_API_KEY' } });
-      return res.status(503).json({ error: 'This chatbot is not available right now.' });
+      return res.status(503).json({ error: 'This agent is not available right now.' });
     }
     /* What went wrong is the owner's to read in the error log, not the visitor's. */
     console.error(`[widget chat] agentId=${agentId} error:`, err.message);

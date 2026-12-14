@@ -106,9 +106,9 @@ export default async function handler(req, res) {
 
     if (op === 'agent.info') {
       const agentId = linkId((app.agents || {})[name]);
-      if (!agentId) return res.status(404).json({ error: `This app has no AI Chatbot linked as "${name}"` });
+      if (!agentId) return res.status(404).json({ error: `This app has no AI Agent linked as "${name}"` });
       const [row] = await sql`select data from agents where id = ${agentId} and org_id = ${orgId}`;
-      if (!row) return res.status(404).json({ error: `The AI Chatbot linked as "${name}" no longer exists` });
+      if (!row) return res.status(404).json({ error: `The AI Agent linked as "${name}" no longer exists` });
       /* What a page needs to introduce the chatbot, and nothing else of it:
          not its prompt, its tools or anything its owner configured. */
       return res.json({ name: row.data.name || name, openingMessage: row.data.openingMessage || '' });
@@ -116,7 +116,7 @@ export default async function handler(req, res) {
 
     if (op === 'agent.send') {
       const agentId = linkId((app.agents || {})[name]);
-      if (!agentId) return res.status(404).json({ error: `This app has no AI Chatbot linked as "${name}"` });
+      if (!agentId) return res.status(404).json({ error: `This app has no AI Agent linked as "${name}"` });
       const history = publicHistory(body.messages);
       if (history.error) return res.status(400).json({ error: history.error });
       const sessionId = body.sessionId || null;
@@ -128,7 +128,7 @@ export default async function handler(req, res) {
         sessionId ? rateLimit(`app-send-session:${agentId}:${sessionId}`, SEND_PER_SESSION_PER_MINUTE, 60) : true,
       ])) return;
       const [row] = await sql`select data, user_id from agents where id = ${agentId} and org_id = ${orgId}`;
-      if (!row) return res.status(404).json({ error: `The AI Chatbot linked as "${name}" no longer exists` });
+      if (!row) return res.status(404).json({ error: `The AI Agent linked as "${name}" no longer exists` });
 
       /* A conversation id is only this chatbot's to write to (see claimSession). */
       const [claim, settings] = await Promise.all([
@@ -154,7 +154,7 @@ export default async function handler(req, res) {
         /* What went wrong is the owner's to read in the error log, not the visitor's. */
         await logError({ agentId, source: 'app', message: err.message, context: { appId: app.id, code: err.code || null } });
         return res.status(err.code === 'NO_API_KEY' || err.status === 503 ? 503 : 500)
-          .json({ error: 'The AI Chatbot could not answer. Please try again.', ...(err.code === 'NO_API_KEY' ? { code: err.code } : {}) });
+          .json({ error: 'The AI Agent could not answer. Please try again.', ...(err.code === 'NO_API_KEY' ? { code: err.code } : {}) });
       }
     }
 

@@ -277,7 +277,7 @@ function page({ nonce, problem, ar, client, readOnlyAsked }) {
       ${dest.known ? '' : `<p class="warn"><b>8Legs does not recognise this app.</b> Any app can call itself anything. Allow it only if you started connecting from <b>${esc(dest.label)}</b> yourself, just now.</p>`}
       <p class="lead">It will work in your 8Legs account as you — with exactly the access you have in your organization.</p>
       <ul class="can">
-        <li>Build and change AI Chatbots, Tables, Automations and Apps</li>
+        <li>Build and change AI Agents, Tables, Automations and Apps</li>
         <li>Read your conversations, test runs, errors and usage</li>
         <li>Test what it builds — which can send messages and spend model credit</li>
       </ul>

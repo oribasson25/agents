@@ -23,7 +23,7 @@ export default async function handler(req, res) {
   const doc = await ownedDoc(docId, user);
   if (!doc) return res.status(404).json({ error: 'Document not found' });
   /* Every method here changes the document. */
-  if (!allows(doc.level, 'edit')) return refuse(res, doc.level, 'this AI Chatbot');
+  if (!allows(doc.level, 'edit')) return refuse(res, doc.level, 'this AI Agent');
 
   /* An edit has to rebuild the chunks, or search keeps answering from the old text. */
   if (req.method === 'PATCH') {

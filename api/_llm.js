@@ -289,7 +289,7 @@ export async function monthSpendUsd({ fresh = false } = {}) {
 }
 
 export const BUDGET_MESSAGE = 'The platform\'s model budget for this month is used up. It starts again on the 1st.';
-export const ORG_PUBLIC_CAP_MESSAGE = 'This organization\'s chatbots reached their share of the platform\'s model budget for this month.';
+export const ORG_PUBLIC_CAP_MESSAGE = 'This organization\'s agents reached their share of the platform\'s model budget for this month.';
 export const ORG_CAP_MESSAGE = 'Your organization reached its monthly limit on 8Legs tokens. It starts again on the 1st, or ask 8Legs to raise it.';
 export const NOT_SET_UP_MESSAGE = 'Your organization has not set up AI models yet. Its admin can do it in Settings › Models.';
 export const PLATFORM_OFF_MESSAGE = 'Your organization\'s 8Legs tokens are not active. Its admin can buy tokens, or connect its own Claude or OpenAI key, in Settings › Models.';
@@ -514,7 +514,7 @@ async function reserve({ p, orgId, meta, est, own = false }) {
   if (refusal) {
     await release(hold);
     if (refusal.code === 'ORG_PUBLIC_CAP') {
-      await logError({ source: 'billing', message: `An organization's public chatbots reached their share of the platform's monthly budget`, context: { org: orgId, from: meta.source || null } });
+      await logError({ source: 'billing', message: `An organization's public agents reached their share of the platform's monthly budget`, context: { org: orgId, from: meta.source || null } });
     }
     if (refusal.code === 'ORG_CAP') {
       await logError({ source: 'billing', message: 'An organization reached its monthly cap on the platform\'s tokens', context: { org: orgId, from: meta.source || null } });

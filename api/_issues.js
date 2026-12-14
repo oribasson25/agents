@@ -138,7 +138,7 @@ async function linkFor(user, me, i) {
   const agentId = i.agentId || i.chatbotId;
   if (agentId) {
     const { level, item } = await accessTo(user, 'agent', agentId, me);
-    if (!item || !allows(level, 'view')) throw fail('That chatbot was not found.', 'NOT_FOUND', 404);
+    if (!item || !allows(level, 'view')) throw fail('That agent was not found.', 'NOT_FOUND', 404);
     return { agent_id: item.id };
   }
   if (i.automationId) {

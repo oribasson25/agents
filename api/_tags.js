@@ -102,8 +102,8 @@ export function cleanTagInput(input = {}, { partial = false } = {}) {
      cannot mean — and must not quietly become "every one" either. */
   if (has('agentIds')) {
     const ids = idList(i.agentIds);
-    if (ids === undefined) throw fail('agentIds is a list of chatbot ids, or null for every chatbot.', 'BAD_TAG');
-    if (ids && !ids.length) throw fail('Choose at least one AI Chatbot, or every AI Chatbot.', 'BAD_TAG');
+    if (ids === undefined) throw fail('agentIds is a list of agent ids, or null for every agent.', 'BAD_TAG');
+    if (ids && !ids.length) throw fail('Choose at least one AI Agent, or every AI Agent.', 'BAD_TAG');
     out.agent_ids = ids;
   }
   if (has('automationIds')) {
@@ -154,7 +154,7 @@ async function ownScope(orgId, fields) {
   if (fields.agent_ids) {
     const rows = await sql`select id from agents where org_id = ${orgId} and id = any(${fields.agent_ids}::text[])`;
     fields.agent_ids = rows.length ? rows.map((r) => r.id) : null;
-    if (!rows.length) throw fail('None of those chatbots is in your organization.', 'BAD_TAG');
+    if (!rows.length) throw fail('None of those agents is in your organization.', 'BAD_TAG');
   }
   if (fields.automation_ids) {
     const rows = await sql`select id from automations where org_id = ${orgId} and id = any(${fields.automation_ids}::text[])`;
@@ -494,7 +494,7 @@ export function runText({ name, run, steps }, maxChars = TAG_LIMITS.runChars) {
 export function tagPrompt({ itemType = 'conversation', tags, body }) {
   const what = itemType === 'run'
     ? 'one run of an organization\'s automation (a workflow the platform ran)'
-    : 'one conversation between a person and an organization\'s AI chatbot';
+    : 'one conversation between a person and an organization\'s AI agent';
   const system = [
     `You read ${what} and decide which of the organization's tags apply to it.`,
     '',

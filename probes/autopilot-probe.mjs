@@ -217,7 +217,7 @@ ok(src.includes('const agentPicker = pickable.length ? (')
    'the home screen lists the account\'s chatbots, automations and tables to pick from');
 ok(src.includes('setSubject(on ? null : { kind: a.kind, id: a.id, name: a.name });'),
    'picking one sets it as the subject, and picking it again clears it');
-ok(src.includes('L(`About the AI Chatbot "${subject.name}": ${body}`') && src.includes('L(`About ${what} "${subject.name}": ${body}`'),
+ok(src.includes('L(`About the AI Agent "${subject.name}": ${body}`') && src.includes('L(`About ${what} "${subject.name}": ${body}`'),
    'and the name rides in the message itself, so the transcript still says what it was about');
 ok(src.includes('{subjectBar}') && src.split('{subjectBar}').length === 3,
    'the subject stays on screen in both the empty state and the conversation');

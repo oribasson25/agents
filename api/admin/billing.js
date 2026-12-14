@@ -122,7 +122,7 @@ export default async function handler(req, res) {
           if (b.publicCapUsd !== null && b.publicCapUsd !== '') {
             usd = Math.round(Number(b.publicCapUsd) * 100) / 100;
             if (!Number.isFinite(usd) || usd < 0 || usd > 100000) {
-              return res.status(400).json({ error: 'The public cap is an amount in dollars, like 20 (0 stops its public chatbots), or empty for the platform\'s share.' });
+              return res.status(400).json({ error: 'The public cap is an amount in dollars, like 20 (0 stops its public agents), or empty for the platform\'s share.' });
             }
           }
           await sql`

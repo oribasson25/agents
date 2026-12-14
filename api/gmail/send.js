@@ -24,10 +24,10 @@ export default async function handler(req, res) {
   if (!to || !subject) return res.status(400).json({ error: 'to and subject are required' });
   if (!(await userOwnsAgent(agentId, user, 'view'))) return res.status(404).json({ error: 'Agent not found' });
   if (!(await userOwnsAgent(agentId, user, 'edit'))) {
-    return res.status(403).json({ error: 'You can view this AI Chatbot but not send email from it.', code: 'READ_ONLY' });
+    return res.status(403).json({ error: 'You can view this AI Agent but not send email from it.', code: 'READ_ONLY' });
   }
   if (!(await agentEmailEnabled(agentId))) {
-    return res.status(403).json({ error: 'Sending email is switched off for this AI Chatbot.', code: 'EMAIL_DISABLED' });
+    return res.status(403).json({ error: 'Sending email is switched off for this AI Agent.', code: 'EMAIL_DISABLED' });
   }
 
   try {

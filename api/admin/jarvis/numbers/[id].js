@@ -66,7 +66,7 @@ export default async function handler(req, res) {
       if (agentId) {
         // Only AI Chatbots of the owner's organization: it pays for the conversation.
         const [agent] = await sql`select id from agents where id = ${agentId} and org_id = (select org_id from users where id = ${number.owner_user_id})`;
-        if (!agent) return res.status(400).json({ error: 'That AI Chatbot does not belong to this number\'s account.' });
+        if (!agent) return res.status(400).json({ error: 'That AI Agent does not belong to this number\'s account.' });
       }
     }
     await sql`

@@ -54,7 +54,7 @@ async function refreshAccessToken(agentId, refreshToken) {
        says why — it looks like the platform lost the connection. */
     if (data.error === 'invalid_grant') {
       throw fail(
-        'Google has expired this mailbox\'s permission. Reconnect Gmail in the AI Chatbot\'s Tools tab. '
+        'Google has expired this mailbox\'s permission. Reconnect Gmail in the AI Agent\'s Tools tab. '
         + 'If this keeps happening every week, the Google Cloud project\'s OAuth consent screen is still in '
         + '"Testing", where Google expires the permission after 7 days — publishing it stops that.',
         'TOKEN_EXPIRED');
@@ -78,7 +78,7 @@ async function refreshAccessToken(agentId, refreshToken) {
  */
 export async function sendGmail({ agentId, to, subject, body }) {
   /* The recipient often comes from a model's tool call, which anyone talking
-     to the chatbot can steer: a line break in it would write headers of its
+     to the agent can steer: a line break in it would write headers of its
      own (a Bcc to anyone). Refused, not cleaned. */
   let recipients;
   try { recipients = addresses(to); }
