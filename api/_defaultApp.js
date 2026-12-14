@@ -1,15 +1,16 @@
 /**
- * The app every new account is handed: a chat page over the AI Chatbots the
- * account starts with.
+ * The app every new account is handed: a chat page over the account's AI
+ * Chatbots.
  *
- * It is given at sign-up, next to the starter chatbots, so an account opens
- * with an app that already works — linked to real chatbots of its own — rather
- * than an empty Apps screen. It is an ordinary app from then on: the owner can
- * edit it, pull it with the CLI, rename it or delete it.
+ * It is given at sign-up, so an account opens with an app rather than an empty
+ * Apps screen. A new account has no chatbots, so it starts linked to none and
+ * says so; the owner links theirs on its "AI Agents & Tables" tab. It is an
+ * ordinary app from then on: the owner can edit it, pull it with the CLI,
+ * rename it or delete it.
  *
- * Unlike the starter chatbots it is not picked by an admin. It is code, so a
- * change to it is a commit like any other, and it reaches accounts made after
- * the change; apps already handed out are theirs and are never rewritten.
+ * It is code, so a change to it is a commit like any other, and it reaches
+ * accounts made after the change; apps already handed out are theirs and are
+ * never rewritten.
  */
 import { sql } from './_db.js';
 import { createApp } from './_apps.js';
@@ -32,7 +33,7 @@ function aliasFor(name, index, taken) {
 
 /**
  * Hands the default app to a user. Links every AI Chatbot the account has at
- * this moment — at sign-up, the starters it was just given.
+ * this moment — at sign-up, none.
  *
  * Never throws: a sign-up must not fail over an app.
  */

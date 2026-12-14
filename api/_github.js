@@ -256,9 +256,9 @@ function repoStore(kind, sql) {
 /**
  * The repository for an agent or an app, made on demand.
  *
- * Called from a pull, not from creation: every sign-up is handed starter
- * agents and most are never opened in an editor, so creating a repository up
- * front would leave hundreds nobody ever clones. It also keeps creation free
+ * Called from a pull, not from creation: most agents are never opened in an
+ * editor (and older accounts were handed starter agents at sign-up), so
+ * creating a repository up front would leave hundreds nobody ever clones. It also keeps creation free
  * of any dependency on GitHub being up.
  *
  * `subject` is `{ id, name }`; the name only shapes the repository's name.

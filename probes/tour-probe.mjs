@@ -98,15 +98,12 @@ ok(editor[0].tab === 'configuration' && editor.at(-1).tab === 'manual tests',
 
 const own = lift('function ownAgents(agents) {', '\n  /* ── what each tour points at ── */');
 ok(own.includes('!a.seededFrom'),
-   'a chatbot handed over at registration does not count as one they built');
+   'a chatbot an older account was handed at registration does not count as one they built');
 ok(own.includes('known.includes(a.id)'),
    'and for accounts from before that marker, the ids held when the first tour ended do');
 ok(src.includes("if (!tourSeen() || editorTourSeen() || mine.length === 0) return;"),
    'so the editor tour waits until there is one of their own');
 
-const seed = fs.readFileSync(new URL('../api/_defaultAgent.js', import.meta.url), 'utf8');
-ok(seed.includes('agent.seededFrom = starter.id;'),
-   'the server records which starter a copy came from');
 ok(fs.readFileSync(new URL('../api/_agentFiles.js', import.meta.url), 'utf8').includes("'seededFrom'"),
    'and the marker stays out of the exported files');
 
@@ -136,7 +133,7 @@ ok(/if \(firstRunDone\.current \|\| loading \|\| !settings \|\| autopilot \|\| i
 
 /* ── the order the two wizards run in ── */
 ok(!src.includes("if (state.agents.length > 0) { firstRunDone.current = true; return; }"),
-   'Autopilot no longer waits for an empty account — registration seeds one, so that never happened');
+   'Autopilot no longer waits for an empty account');
 ok(src.includes('if (tourSeen()) return;') && src.includes("setTour('platform');"),
    'the platform tour is what opens by itself now');
 ok(src.includes('setAutopilot({ startStep: 1, resumed: null });') && src.includes("finishLabel={L('Build one of my own'"),

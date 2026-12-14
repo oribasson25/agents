@@ -1647,27 +1647,6 @@
   async function adminListUsers() { return apiJson('/api/admin/users'); }
   async function adminListUserAgents(userId) { return apiJson(`/api/admin/users/${seg(userId)}/agents`); }
   async function adminResetPassword(userId) { return apiJson(`/api/admin/users/${seg(userId)}/reset-password`, { method: 'POST' }); }
-  async function adminStarterAgent() {
-    return apiJson('/api/admin/starter-agent');
-  }
-  async function adminAddStarter(agentId) {
-    const r = await apiFetch('/api/admin/starter-agent', { method: 'POST', body: JSON.stringify({ agentId }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `Could not mark it (${r.status})`);
-    return d;
-  }
-  async function adminRefreshStarter(id, agentId) {
-    const r = await apiFetch('/api/admin/starter-agent', { method: 'PUT', body: JSON.stringify({ id, agentId }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `Could not refresh it (${r.status})`);
-    return d;
-  }
-  async function adminRemoveStarter(id) {
-    const r = await apiFetch(`/api/admin/starter-agent?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `Could not remove it (${r.status})`);
-    return d;
-  }
   async function adminDeleteUser(userId, confirmUsername) {
     const r = await apiFetch(`/api/admin/users/${seg(userId)}?confirm=${encodeURIComponent(confirmUsername)}`, { method: 'DELETE' });
     const d = await r.json().catch(() => ({}));
@@ -7891,9 +7870,9 @@ function markSvgString(color, size = 30) {
           <H3>Two tours, and the order is the point</H3>
           <P><strong>Before either of them — the language question.</strong> One screen, in both languages. The answer is saved to the account and the tour begins immediately, in that language.</P>
           <P><strong>The first — the platform, broadly.</strong> It opens on first arrival: five steps over the platform itself, a spotlight on one thing at a time, with the screen changing underneath — the Home chat → AI Agents → Tables → Interactions → Settings. The last card offers &ldquo;Build one of my own&rdquo;, which is what opens Autopilot.</P>
-          <P><strong>The second — the editing screens, and it waits.</strong> There is no point teaching how an agent is put together before somebody has built one. And every new account is handed the starter agents at registration, so &ldquo;has an agent&rdquo; is not the same question as &ldquo;built an agent&rdquo;. The second tour opens the first time the account holds an agent <strong>the user built themselves</strong>, and explains the base prompt, skills, tools, knowledge and the test chat — <strong>over their own work</strong>, by name.</P>
-          <P>How that is told apart: <Code>seededFrom</Code> is recorded on every copy at registration. For accounts opened before that marker existed, the ids present when the first tour ended are remembered instead — anything that appeared afterwards is theirs.</P>
-          <Warn>Until this changed, Autopilot opened by itself only on an account with no agents at all — a condition no real user ever met, because of the starter agents. Which is to say it opened by itself for nobody.</Warn>
+          <P><strong>The second — the editing screens, and it waits.</strong> There is no point teaching how an agent is put together before somebody has built one. Accounts opened before 2026-12-14 were handed starter agents at registration, so for them &ldquo;has an agent&rdquo; is not the same question as &ldquo;built an agent&rdquo;. The second tour opens the first time the account holds an agent <strong>the user built themselves</strong>, and explains the base prompt, skills, tools, knowledge and the test chat — <strong>over their own work</strong>, by name.</P>
+          <P>How that is told apart: <Code>seededFrom</Code> was recorded on every copy handed out at registration. For accounts opened before that marker existed, the ids present when the first tour ended are remembered instead — anything that appeared afterwards is theirs.</P>
+          <Warn>Until the tours, Autopilot opened by itself only on an account with no agents at all — a condition no real user met while every sign-up was handed the starter agents. Which is to say it opened by itself for nobody.</Warn>
           <UL>
             <li>Targets are <Code>data-tour</Code> attributes on real elements, not CSS selectors — a selector breaks silently, an attribute breaks in the probe</li>
             <li>Each step has a preferred target (the content) and a fallback (the menu item), so a thin account still gets a whole tour</li>
@@ -8848,9 +8827,6 @@ const reply = await legs.ai({ messages: [{ role: 'user', content: 'hi' }], maxTo
 
           <H3>Organizations</H3>
           <P>The first tab. It is the only way an organization gets made — there is no sign-up on the login screen. Each one is created with its first admin, who adds the rest of its people. See <strong>Organizations &amp; permissions</strong>.</P>
-
-          <H3>Starter AI Agents</H3>
-          <P>Which of your agents are copied into every new account at registration, exactly as they were when you marked them. The panel shows, per template, whether it is still there and what it carries.</P>
 
           <H3>Users</H3>
           <UL>
@@ -13413,8 +13389,9 @@ npm run migrate            # run it`}</Block>
      The second explains the editor — the base prompt, skills, tools, the
      knowledge, the test chat — and it waits. There is no sense teaching
      somebody how an agent is put together before they have one of their own,
-     and every new account is handed the starter agents at registration, so
-     "has an agent" is not the same question as "has built one". The second
+     and accounts opened before 2026-12-14 were handed starter agents at
+     registration, so "has an agent" is not the same question as "has built
+     one". The second
      tour opens on the first agent that is theirs, and explains it with
      their own work on the screen.
 
@@ -13443,8 +13420,9 @@ npm run migrate            # run it`}</Block>
   /**
    * A chatbot its owner actually made.
    *
-   * `seededFrom` is the durable answer and is written when the account is
-   * seeded. Accounts that predate it have no marker at all, so the ids the
+   * `seededFrom` is the durable answer: it was written on every starter copy
+   * handed out at registration, which stopped on 2026-12-14. Accounts older
+   * than the marker have none at all, so the ids the
    * account held when the first tour ended are remembered as well — anything
    * that appears after that was built by them, whichever way.
    */
@@ -22010,14 +21988,6 @@ npm run migrate            # run it`}</Block>
   }
 
   /* ─────────────────── ADMIN: USERS LIST ─────────────────── */
-  /**
-   * Which AI Chatbots a new account is handed.
-   *
-   * A starter is frozen when it is marked, so editing your own copy afterwards
-   * changes nothing until you refresh it here — and a copy sitting in somebody
-   * else's account can never take its place, because this list holds ids. The
-   * one thing that needs saying out loud is when the two have drifted apart.
-   */
   /** "1 skill", "2 skills" — a count reads wrong without it. */
   function plural(n, noun) { return `${n} ${noun}${n === 1 ? '' : 's'}`; }
 
@@ -23602,8 +23572,8 @@ npm run migrate            # run it`}</Block>
               </div>
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
-              {L('The organization starts with the starter AI Agents and the Chat app, like a sign-up does, on your tokens (turned on). It is charged OpenRouter\'s cost plus the markup, and stops for the month at its cap; without one, only the platform\'s monthly ceiling stops it. Its admin can switch to their own Claude or OpenAI key in Settings. Both can be changed later in Usage.',
-                 'הארגון מתחיל עם בוטי הפתיחה ואפליקציית ה-Chat, כמו בהרשמה, על הטוקנים שלך (מופעלים). הוא מחויב בעלות ב-OpenRouter ועוד התוספת, ונעצר לחודש בתקרה שלו; בלי תקרה, רק התקרה החודשית של הפלטפורמה עוצרת אותו. האדמין שלו יכול לעבור למפתח Claude או OpenAI משלו בהגדרות. אפשר לשנות את שניהם אחר כך ב-Usage.')}
+              {L('The organization starts with no AI Agents and the Chat app, like a sign-up does, on your tokens (turned on). It is charged OpenRouter\'s cost plus the markup, and stops for the month at its cap; without one, only the platform\'s monthly ceiling stops it. Its admin can switch to their own Claude or OpenAI key in Settings. Both can be changed later in Usage.',
+                 'הארגון מתחיל בלי AI Agents ועם אפליקציית ה-Chat, כמו בהרשמה, על הטוקנים שלך (מופעלים). הוא מחויב בעלות ב-OpenRouter ועוד התוספת, ונעצר לחודש בתקרה שלו; בלי תקרה, רק התקרה החודשית של הפלטפורמה עוצרת אותו. האדמין שלו יכול לעבור למפתח Claude או OpenAI משלו בהגדרות. אפשר לשנות את שניהם אחר כך ב-Usage.')}
             </div>
           </div>
         )}
@@ -23730,7 +23700,7 @@ npm run migrate            # run it`}</Block>
         {tab === 'orgs' && <OrganizationsPanel onOpenUsage={() => setTab('usage')} />}
         {tab === 'users' && <AdminUsersPanel onSelectUser={onSelectUser} />}
         {tab === 'usage' && <BillingPanel part="usage" />}
-        {tab === 'platform' && <BillingPanel part="platform"><StarterAgentsPanel /></BillingPanel>}
+        {tab === 'platform' && <BillingPanel part="platform" />}
         {tab === 'history' && <AdminChatHistoryView />}
       </div>
     );
@@ -28229,8 +28199,8 @@ npm run migrate            # run it`}</Block>
 
     /* The tour, the first time anybody arrives.
        It used to be Autopilot that opened itself here, on an account with no
-       agents — a condition that never holds, because registration seeds
-       every new account with the starter agents. So the wizard nobody could
+       agents — a condition that never held while registration seeded every
+       new account with the starter agents. So the wizard nobody could
        reach is replaced by the tour, which has real work of theirs to point
        at, and whose last card is what opens Autopilot. It waits for the
        language question: there is no point reading five cards in a language
@@ -28245,8 +28215,8 @@ npm run migrate            # run it`}</Block>
       setTour('platform');
     }, [loading, settings, autopilot, isMobile, askLanguage]);
 
-    /* The editor tour waits for a chatbot they built. Every account is handed
-       the starter agents at registration, so having one is not the same as
+    /* The editor tour waits for a chatbot they built. Older accounts were
+       handed starter agents at registration, so having one is not the same as
        having made one — and explaining the editor over somebody else's work
        is the version of this that nobody finishes. */
     /* …and one they may change: the tour is about editing. */

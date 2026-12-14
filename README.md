@@ -231,7 +231,7 @@ over a phone's nav is a different design, but this is a screen with two buttons 
 
 Anyone can sign up from the login screen: a username, a password (8 characters or more), a phone
 number and, optionally, an organization name. `api/auth/register.js` makes a new organization with
-the person as its admin, seeds the starter AI Chatbots and the Chat app, and signs them in on
+the person as its admin, gives them the Chat app (no AI Chatbots), and signs them in on
 Settings, where the first thing they meet is **AI models**. The organization has no model source
 and the platform's tokens off until its admin connects a key or the platform admin turns its tokens
 on, so nothing it does can spend the platform's money. The admin adds the rest of its people from
@@ -256,15 +256,15 @@ last card offers to build one of their own, which opens Autopilot; the useful ne
 building something, not reading more.
 
 **The editor, once they have built one.** There is no sense teaching how a chatbot is put together
-before somebody has one of their own, and every account is handed the starter chatbots at
-registration — so "has a chatbot" is not the question. `seededFrom` is written onto each copy when
-the account is seeded, and accounts from before that marker fall back to the ids the account held
+before somebody has one of their own, and accounts opened before 2026-12-14 were handed the
+starter chatbots at registration — so "has a chatbot" is not the question. `seededFrom` was written
+onto each of those copies, and accounts from before that marker fall back to the ids the account held
 when the first tour ended; anything that appears after is theirs. The second tour then opens on
 that chatbot and walks its base prompt, skills, tools, knowledge and test chat, naming it as it
 goes.
 
-That order also repairs a trigger that never fired: Autopilot opened itself only for an account
-with no chatbots, which the starter agents make impossible, so no real user had ever seen it open.
+That order also repaired a trigger that never fired: Autopilot opened itself only for an account
+with no chatbots, which the starter agents made impossible, so no real user had ever seen it open.
 
 Targets are `data-tour` attributes on real elements, never CSS selectors — a selector breaks
 silently the next time something is restyled, an attribute breaks in `probes/tour-probe.mjs`. Each
@@ -675,29 +675,15 @@ their place, so a site that is down for the afternoon does not empty the knowled
 It reads the HTML a server returns and does not run JavaScript. A site rendered in the browser
 comes back near-empty, and the screen says how many such pages there were.
 
-## Starter agents
+## Starter agents (removed)
 
-Every new account is seeded with a copy of each row in `starter_agents` (migration `018`), the
-list an admin picks by hand in the Admin tab. A starter is a **frozen copy** — the agent's
-definition and its documents as they were the moment it was marked — so editing your own agent
-afterwards changes nothing until you press Refresh, and the panel says when the two have
-drifted apart. Each copy carries the prompt, skills, tools and knowledge documents, but none of
-the owner's credentials: no LLM API key, no WhatsApp number or tokens, no Gmail connection, and
-tool secret values blanked while their names are kept as a hint.
-
-They used to be found by name — the newest admin-owned agent called `weather` or `bobi` — which
-had two ways to go wrong. Hand a starter to somebody who is also an admin, let them edit it,
-and their copy (same name, later `updated_at`) quietly became the template. And with two agents
-of yours named alike, whichever you touched last won without saying so. The list holds ids now,
-and `snapshotAgent` refuses anything an admin does not own, so neither is reachable: a copy in
-somebody else's account is a different row and can never stand in for the starter. Migration
-`018` carries today's two over, frozen as they are, so no account comes up empty on deploy.
-
-Seeding never fails a sign-up: an unreadable starter is logged and skipped, one failing does
-not stop the others, and an empty list simply means a new account starts empty — which the
-Admin tab warns about. `probes/starters-probe.mjs` holds the guarantees: the frozen copy is
-what is handed out, another admin's same-named copy is not, a refresh moves it forward, and
-nothing of the owner's travels with it.
+Until 2026-12-14 every new account was seeded with a copy of each row in `starter_agents`
+(migration `018`), a list an admin picked by hand in the Admin tab — which is how every sign-up
+got `flycard` and `weather`. Sign-up and organization creation no longer do this: a new account
+starts with no AI Chatbots, only the Chat app. The seeding code, the Admin panel and its
+`/api/admin/starter-agent` endpoint are gone. The `starter_agents` table is left in place, unread,
+and copies already handed out stay in their accounts; their `seededFrom` marker still keeps the
+editor tour from counting them as the owner's own work.
 
 ## Migrations
 

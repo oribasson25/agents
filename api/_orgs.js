@@ -18,7 +18,6 @@ import { sql } from './_db.js';
 import { hashPassword } from './_auth.js';
 import { LEVELS, KINDS } from './_access.js';
 import { logError } from './_errorLog.js';
-import { seedDefaultAgents } from './_defaultAgent.js';
 import { seedDefaultApp } from './_defaultApp.js';
 
 const PASSWORD_ALPHABET = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -108,7 +107,7 @@ export async function createMember({ orgId, username, orgRole = 'member', orgAcc
 
 /**
  * A new organization with its first admin. It starts the way a sign-up does:
- * the starter AI Chatbots and the Chat app, in the admin's name.
+ * no AI Chatbots, and the Chat app in the admin's name.
  */
 export async function createOrg({ name, adminUsername, createdBy }) {
   const orgName = String(name || '').trim().slice(0, 80);
@@ -126,7 +125,6 @@ export async function createOrg({ name, adminUsername, createdBy }) {
     await sql`delete from organizations where id = ${orgId}`.catch(() => {});
     throw err;
   }
-  await seedDefaultAgents(admin.id);
   await seedDefaultApp(admin.id);
   return { id: orgId, name: orgName, admin };
 }

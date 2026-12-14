@@ -1,7 +1,6 @@
 import { sql } from '../_db.js';
 import { sessionToken, hashPassword } from '../_auth.js';
 import { cleanUsername } from '../_orgs.js';
-import { seedDefaultAgents } from '../_defaultAgent.js';
 import { seedDefaultApp } from '../_defaultApp.js';
 import { clientIp, isLocked, recordFailure, rateLimit, LOCKED_MESSAGE } from '../_throttle.js';
 import crypto from 'crypto';
@@ -97,10 +96,8 @@ export default async function handler(req, res) {
     });
   }
 
-  // A new account starts with a copy of each starter agent. This never throws,
-  // so a missing or broken template cannot fail the sign-up.
-  await seedDefaultAgents(id);
-  // And the default app, a chat page linked to those chatbots. Never throws either.
+  // A new account starts with no AI Agents of its own, and the default app, a chat
+  // page that links the ones they make later. Never throws.
   await seedDefaultApp(id);
 
   const token = sessionToken({ id, username: name, is_admin: false, token_version: 0 });

@@ -11,7 +11,8 @@ const RUN_BUDGET_MS = 260000;
  * The nightly re-crawl of every chatbot's sites.
  *
  * Each distinct site is crawled once per run, however many chatbots list it
- * (every account handed a starter chatbot lists the starter's sites), and the
+ * (every account handed a starter chatbot, before sign-up stopped handing them
+ * out, lists the starter's sites), and the
  * pages are copied to the others. The chatbots crawled longest ago go first:
  * without an order the same few used every run's time and the rest were
  * never reached.
