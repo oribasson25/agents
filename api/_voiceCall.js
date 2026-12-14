@@ -183,6 +183,15 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       w.timers.forEach(clearTimeout);
     };
 
+    /* What was kept so far, each time it changes (a turn's runner reports it as it goes; one that does not, at its end). */
+    let toldDetails = 'null';
+    const tellDetails = (change) => {
+      const key = JSON.stringify(change || null);
+      if (key === toldDetails) return;
+      toldDetails = key;
+      emit({ t: 'details', details: change });
+    };
+
     let out;
     try {
       out = await runTurn({
@@ -193,7 +202,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
         onTool: toolStarts,
         onToolDone: toolEnds,
         /* Even after `signal` fired: what was kept before they cut in, or hung up, still counts. */
-        onDetails: (change) => emit({ t: 'details', details: change }),
+        onDetails: tellDetails,
       });
       cut(true);
     } finally {
@@ -202,7 +211,8 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       news.ring();
     }
     await outbox;
-    if (out.aborted || signal.aborted) return;
+    /* Cut off (they talked over it): what it saved still came from what they said, so it is handed on anyway. */
+    if (out.aborted || signal.aborted) { if (out && out.details) tellDetails(out.details); return; }
     send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [], transfer: out.transfer || null, details: out.details || null });
   } catch (err) {
     writing = false;

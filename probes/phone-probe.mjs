@@ -204,7 +204,7 @@ const QUIET = tw.toUlaw(new Int16Array(160)).toString('base64');
 const pcm24 = (seconds) => { const b = Buffer.alloc(Math.round(24000 * seconds) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 7)), i * 2); return b; };
 const tick = () => new Promise((r) => setImmediate(r));
 
-function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null, keypad = '', gate = null, caller = null, kept = null, known = {}, turn: own = null } = {}) {
+function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null, keypad = '', gate = null, caller = null, kept = null, known = {}, cutKept = null, turn: own = null } = {}) {
   const out = [];
   const turns = [];
   const saves = [];
@@ -234,6 +234,12 @@ function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, sl
       clock.t += 250;                                           // their voice
       emit({ t: 'audio', seq: 0, rate: 24000, data: pcm24(1) });
       emit({ t: 'said', seq: 0 });
+      /* Still working when they talk over it: what it saved comes once it is stopped. */
+      if (cutKept && turns.length === 1) {
+        while (!signal.aborted) await new Promise((r) => setTimeout(r, 1));
+        emit({ t: 'details', details: cutKept });
+        return;
+      }
       emit({ t: 'done', text: reply, ended: ended || !!transferTo, transfer: transferTo, knowledge: tool ? ['Opening hours'] : [],
         tools: tool ? [{ name: 'check_slots', input: { day: 'tomorrow' }, result: '10:00 is free' }] : [],
         details: kept && turns.length === 1 ? kept : null });
@@ -1186,9 +1192,12 @@ await check('the real RNNoise loads, and says white noise is not a voice', async
   const { VoiceGate } = await import('../api/_rnnoise.js');
   const g = await VoiceGate.create(8000);
   assert.ok(g, 'RNNoise loads in Node');
+  /* The same noise every run (a seeded generator): Math.random() made it fail now and then. */
+  let seed = 12345;
+  const rand = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 2 ** 32; };
   let sum = 0;
   for (let f = 0; f < 150; f++) {
-    const v = g.push(Int16Array.from({ length: 160 }, () => Math.round((Math.random() - 0.5) * 6000)));
+    const v = g.push(Int16Array.from({ length: 160 }, () => Math.round((rand() - 0.5) * 6000)));
     if (f >= 50) sum += v;
   }
   assert.ok(sum / 100 < 0.3, `white noise rated ${(sum / 100).toFixed(2)}`);
@@ -1299,6 +1308,31 @@ await check('a turn dropped before its answer started keeps nothing: what they s
   await r.feed(LOUD, 30);                                     // they go on talking: that turn is dropped
   await tick(); await tick();
   assert.equal(r.call.detailsOwed, null);
+  assert.deepEqual(r.call.known, {});
+});
+
+await check('what a turn saved before they talked over it is kept', async () => {
+  const r = rig({ known: {}, cutKept: { set: { budget: '5000' }, remove: [] } });
+  r.call.start();
+  await tick();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  assert.ok(r.call.reply, 'the answer is playing');
+  await r.feed(LOUD, 30);                                   // they talk over it
+  await new Promise((res) => setTimeout(res, 10));
+  assert.deepEqual(r.call.known, { budget: '5000' });
+  await r.feed(QUIET, 40);
+  assert.deepEqual(r.turns[1].details, { budget: '5000' }, 'the next turn sees it');
+  r.markBack();
+  await r.feed(QUIET, 80);
+  assert.ok(r.details.some(([, d]) => d.set && d.set.budget === '5000'), 'and it is written');
+});
+
+await check('a turn dropped before its answer started keeps nothing: its words go to the next turn, which saves again', async () => {
+  const r = rig({ known: {}, cutKept: { set: { budget: '1' }, remove: [] } });
+  const t = { playing: false, done: false };
+  r.call.event(t, { t: 'details', details: { set: { budget: '1' }, remove: [] } });
   assert.deepEqual(r.call.known, {});
 });
 

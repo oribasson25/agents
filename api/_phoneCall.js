@@ -492,8 +492,12 @@ export class PhoneCall {
   event(t, ev) {
     /* What the chatbot kept so far: taken from a turn cut off as well (keepDetails says when it counts). */
     if (ev.t === 'details') {
-      t.details = ev.details || null;
-      if (t.playing || t.closing) this.keepDetails(t);
+      if (!ev.details) return;
+      t.details = ev.details;
+      if (!t.playing && !t.closing) return;
+      this.keepDetails(t);
+      /* Late, after the call was stored (a tool that outran END_WAIT_MS): nothing else writes them. */
+      if (this.status === 'ended') Promise.resolve(this.saving).then(() => this.saveDetails()).catch(() => {});
       return;
     }
     if (this.turn !== t && this.reply !== t) return;
