@@ -275,6 +275,18 @@
       ]
     }
   ],
+  "redirects": [
+    {
+      "source": "/tool-runner",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/tool-runner/:path*",
+      "destination": "/",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/run-tool",

@@ -15,11 +15,14 @@ migrations/
 schema.sql
 seed_demo.js
 
-# Tests, the CLI (published to npm on its own) and the tool runner (its own
-# Vercel project, see tool-runner/README.md).
+# Tests and the CLI (published to npm on its own).
 probes/
 cli/
-tool-runner/
+
+# tool-runner/ is NOT listed here: it is its own Vercel project with Root
+# Directory "tool-runner", and Vercel applies this file to that project too, so
+# listing it left the runner with nothing to deploy. On the main site its files
+# are hidden by the /tool-runner redirect in vercel.json instead.
 
 # Local secrets and installs.
 .env
