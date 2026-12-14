@@ -710,6 +710,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     tables: Arr(S('Table name or id'), 'The complete list of tables it may use'),
     automations: Arr(S('Automation name or id'), 'The complete list of automations it may run'),
     email_enabled: Bo('Its send_email tool on or off'),
+    save_details: Bo('Its save_conversation_detail tool on or off: it keeps facts from each conversation in the conversation\'s details (on unless switched off)'),
     dlp_credit_card: Bo('Mask credit card numbers'),
     dlp_israeli_id: Bo('Mask Israeli ID numbers'),
     ...CALL_FIELDS,
@@ -740,6 +741,10 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     if (a.tables !== undefined) { next.tables = await tableIds(ctx, a.tables); touched.push('tables'); }
     if (a.automations !== undefined) { next.automations = await automationIds(ctx, a.automations); touched.push('automations'); }
     if (a.email_enabled !== undefined) { next.emailEnabled = !!a.email_enabled; touched.push('send_email'); }
+    if (a.save_details !== undefined) {
+      if (a.save_details) delete next.saveDetails; else next.saveDetails = false;
+      touched.push('save_conversation_detail');
+    }
     if (a.dlp_credit_card !== undefined || a.dlp_israeli_id !== undefined) {
       next.dlp = { ...(cur.dlp || {}),
         ...(a.dlp_credit_card !== undefined ? { creditCard: !!a.dlp_credit_card } : {}),

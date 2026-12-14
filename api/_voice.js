@@ -426,7 +426,9 @@ export function nextClause(buffer, { first = false, final = false, firstMin = 12
 /** Added to the chatbot's prompt for a voice call. */
 export function callInstructions(language, { hangUp = false, transfer = false, keypad = '' } = {}) {
   const he = language === 'he';
-  const quiet = ['end_call', transfer ? 'transfer_call' : ''].filter(Boolean).join(' and ');
+  /* Tools that run without a word: saving a detail is quiet, and hanging up or transferring says its own thing. */
+  const silent = [hangUp ? 'end_call' : '', transfer ? 'transfer_call' : '', 'save_conversation_detail'].filter(Boolean);
+  const quiet = silent.length > 1 ? `${silent.slice(0, -1).join(', ')} and ${silent.at(-1)}` : silent[0];
   return [
     '## Voice call',
     'You are speaking with the person on a live voice call: everything you write is read out loud by a voice, the moment you write it.',
@@ -434,9 +436,7 @@ export function callInstructions(language, { hangUp = false, transfer = false, k
     '- Write only words to be spoken: no Markdown, lists, headings, emoji, links or code.',
     '- Write numbers, dates, times and amounts the way they are said out loud.',
     '- Ask one question at a time, then stop and let the person answer.',
-    hangUp || transfer
-      ? `- Before using a tool other than ${quiet}, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.`
-      : '- Before using a tool, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.',
+    `- Before using a tool other than ${quiet}, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language.`,
     '- If a message of yours ends with "[the person interrupted here]", they cut in: do not repeat what was cut off unless they ask.',
     hangUp ? '- When the conversation is over, say a short goodbye and call end_call to hang up. Do not hang up while the person still needs something. Never say that you are hanging up or ending the call: the goodbye is the last thing they hear.' : '',
     transfer ? '- When the person should speak with someone else, or asks for a person or a department, pick the destination by the descriptions on transfer_call, tell them in a few words that you are transferring them, and call transfer_call. Never say a phone number or an extension out loud.' : '',

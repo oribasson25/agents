@@ -6,6 +6,7 @@ import { isStopped, stopMessage } from '../../_llm.js';
 import { branchForSession, loadForConversation } from '../../_branches.js';
 import { rateLimit, clientIp } from '../../_throttle.js';
 import { ensureStart, startTools, startBranch } from '../../_startTools.js';
+import { getMeta, applyDetails } from '../../_sessionMeta.js';
 
 /* How often one visitor may write. A person types far slower than this; a
    script does not, and every turn is paid for by the agent's organization. */
@@ -78,9 +79,11 @@ export default async function handler(req, res) {
 
     /* What the start tools returned: read, waited for, or run now if the page never asked. */
     const start = await ensureStart({ sessionId, agentId, source: 'widget', agent, branchId: chosen.branchId, baseUrl });
-    const { text, safeMessages } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl, start });
+    /* With a conversation id, the chatbot sees and keeps the conversation's details (api/_sessionMeta.js). */
+    const known = sessionId ? await getMeta(sessionId) : null;
+    const { text, safeMessages, details } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl, start, details: known });
     const finalMessages = storedTranscript(history, safeMessages, text, agent.dlp);
-    if (sessionId) await saveSession(sessionId, agentId, finalMessages, 'widget', chosen.branchId);
+    if (sessionId && await saveSession(sessionId, agentId, finalMessages, 'widget', chosen.branchId)) await applyDetails(sessionId, details);
     return res.json({ content: text });
 
   } catch (err) {

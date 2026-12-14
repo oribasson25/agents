@@ -339,7 +339,12 @@ shows each tag with the model's reason.
 Each conversation has its details: a small key-value store for facts taken
 from it (a name, an order number, what was asked for). get_conversation shows
 them; set_conversation_details adds, replaces or takes off keys, and leaves
-the others. A voice call keeps the caller's gender there by itself:
+the others. The chatbot keeps them too, as it talks, in every channel (the
+website widget, apps, WhatsApp, phone and web calls, and the editor's tests):
+it has a save_conversation_detail tool (a key and a value; an empty value
+removes the key) and sees what is kept so far. It is on for every chatbot;
+update_chatbot's save_details switches it off. A voice call keeps the
+caller's gender there by itself:
 \`caller_gender\` (female, male or unknown), \`caller_gender_by\` (\`voice\`, a
 guess from the pitch, or \`words\`, how they spoke of themselves in Hebrew)
 and \`caller_gender_turn\` (by which of their messages; it stops trying after

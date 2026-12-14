@@ -288,7 +288,8 @@ await check('a voice turn cut off while it waits says nothing more', async () =>
   controller.abort();
   await turn;
   assert.equal(asked, false);
-  assert.deepEqual(events.map((e) => e.t), ['heard']);
+  /* What was heard, and what is known of the caller after it (api/_callerGender.js); nothing of an answer. */
+  assert.deepEqual(events.map((e) => e.t), ['heard', 'caller']);
 });
 
 /* ── a phone call starts them beside its greeting ── */

@@ -569,7 +569,8 @@ await check('transfer_call is offered only when it is on and has somewhere to go
   assert.equal(voice.transferTarget(TARGETS, 'nobody'), null);
   const told = voice.callInstructions('he', { hangUp: true, transfer: true });
   assert.match(told, /call transfer_call/);
-  assert.match(told, /other than end_call and transfer_call/);
+  assert.match(told, /other than end_call, transfer_call and save_conversation_detail,/);
+  assert.match(voice.callInstructions('he'), /other than save_conversation_detail,/, 'saving a detail is quiet on every call');
   assert.match(told, /Never say a phone number/);
   assert.ok(!/transfer_call/.test(voice.callInstructions('he', { hangUp: true })));
 });

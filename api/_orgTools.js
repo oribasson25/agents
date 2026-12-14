@@ -17,7 +17,7 @@ const ID = /^[\w-]{1,64}$/;
 /* What a model accepts as a tool's name. */
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /* Names the platform's own tools have: a shared tool may not take them. */
-const RESERVED = new Set(['switch_skill', 'send_email', 'end_call', 'transfer_call', 'end_conversation']);
+const RESERVED = new Set(['switch_skill', 'send_email', 'end_call', 'transfer_call', 'end_conversation', 'save_conversation_detail']);
 const reserved = (name) => RESERVED.has(name) || /^(table|automation)_/.test(name);
 
 const str = (v, n) => (typeof v === 'string' ? v : '').slice(0, n);

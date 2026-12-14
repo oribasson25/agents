@@ -9,6 +9,7 @@ import { branchForSession, loadForConversation } from '../_branches.js';
 import { appendExchange, normalizeHistory, recentMessages } from '../_waHistory.js';
 import { clientIp, rateLimit } from '../_throttle.js';
 import { GRAPH, platformVerifyToken, signingSecret } from '../_waCloud.js';
+import { getMeta, applyDetails } from '../_sessionMeta.js';
 
 // A message is claimed before work starts and confirmed once the reply is out.
 // This window must stay above the function's maxDuration in vercel.json (90s)
@@ -281,8 +282,11 @@ async function respond(agentId, agent, wa, msg, baseUrl) {
   const start = await ensureStart({ sessionId, agentId, source: 'whatsapp', agent, branchId, baseUrl, facts: { phone: from }, maxAgeMs: START_MAX_AGE_MS });
 
   let reply;
+  /* What the chatbot keeps of the conversation (api/_sessionMeta.js), written once the exchange is stored. */
+  let details = null;
   try {
-    const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl, start });
+    const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl, start, details: await getMeta(sessionId) });
+    details = result.details || null;
     reply = typeof result.text === 'string' ? result.text.trim() : '';
     // Providers can legitimately return no text (OpenAI `content: null`, Claude
     // stopping on max_tokens). Never send or store an empty turn: the Graph API
@@ -309,6 +313,8 @@ async function respond(agentId, agent, wa, msg, baseUrl) {
   ];
   if (!(await appendExchange({ sessionId, agentId, branchId, exchange: turn }))) {
     await logError({ agentId, source: 'whatsapp', message: 'A conversation with this id belongs to something else; this exchange was not stored', context: { sessionId } });
+  } else {
+    await applyDetails(sessionId, details);
   }
 
   await sendText(wa, from, reply, agentId);

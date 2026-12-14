@@ -7,7 +7,7 @@ import { rateLimit, clientIp } from './_throttle.js';
 import { speak, VOICE_DEFAULTS } from './_voice.js';
 import { voiceTurn } from './_voiceCall.js';
 import { callerDetails } from './_callerGender.js';
-import { saveMeta } from './_sessionMeta.js';
+import { applyDetails, getMeta, mergeChanges } from './_sessionMeta.js';
 import { getTable, addRow } from './_tables.js';
 import { cleanSettings, cleanHistory } from './voice.js';
 
@@ -310,19 +310,22 @@ async function turn(req, res, call, demo) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
   let heard = '';
   let caller = null;
+  let change = null;
   let answer = null;
   let failed = '';
   let spoken = 0;
   const began = Date.now();
+  /* What the chatbot kept of this call so far (api/_sessionMeta.js). */
+  const known = await getMeta(`demo_${call.id}`);
   await voiceTurn({
     agent, agentId: DEMO_AGENT_ID, settings, history, prior, wav, cfg, meta,
     baseUrl: appBaseUrl(req), signal: controller.signal,
-    sayAs: brandSaid(call.lang), firstClause: 40, caller: b.caller,
+    sayAs: brandSaid(call.lang), firstClause: 40, caller: b.caller, details: known,
     extraTools: [leadTool(call, ip, demo)],
     emit: (ev) => {
       if (ev.t === 'heard') heard = ev.text;
       if (ev.t === 'caller') caller = ev.caller;
-      if (ev.t === 'done') answer = ev.text;
+      if (ev.t === 'done') { answer = ev.text; change = ev.details || null; }
       if (ev.t === 'error') failed = ev.code || 'error';
       if (ev.t === 'say') spoken++;
       if (res.writableEnded) return;
@@ -342,7 +345,7 @@ async function turn(req, res, call, demo) {
   if (heard && answer !== null) {
     const messages = [{ role: 'assistant', content: GREETING[call.lang] }, ...history.filter((m, i) => !(i === 0 && m.role === 'assistant')), { role: 'user', content: heard }, { role: 'assistant', content: answer }];
     const kept = await saveSession(`demo_${call.id}`, DEMO_AGENT_ID, messages, 'demo', null).catch(() => false);
-    if (kept && caller) await saveMeta(`demo_${call.id}`, callerDetails(caller));
+    if (kept) await applyDetails(`demo_${call.id}`, mergeChanges(change, caller ? { set: callerDetails(caller), remove: [] } : null));
   }
 }
 

@@ -20,11 +20,13 @@ import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.
  *   { t: 'say', seq, text }         a clause that will be spoken
  *   { t: 'audio', seq, rate, data } its audio: a Buffer of 16-bit mono PCM, in order
  *   { t: 'said', seq }              its audio is complete
- *   { t: 'done', text, tools, ended, knowledge, transfer }  the turn is over; `ended`: the chatbot
+ *   { t: 'done', text, tools, ended, knowledge, transfer, details }  the turn is over; `ended`: the chatbot
  *                                   hung up, after this; `transfer`: and the call goes on to this
  *                                   destination ({ id, name, number, ext }) instead; `tools`:
  *                                   [{ name, input, result }]; `knowledge`: the titles of what was
- *                                   read from its knowledge for this answer
+ *                                   read from its knowledge for this answer; `details`: what the
+ *                                   chatbot kept of the conversation this turn ({ set, remove }, or
+ *                                   null), for the transport to write once the call is stored
  *   { t: 'error', message, code }
  *
  * Hearing is one call on a finished stretch of speech (`wav`), with `prior`
@@ -44,13 +46,15 @@ import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.
  * about the call itself, after the call's instructions (a phone call's SIP
  * headers). `caller` is what the turn before learned of the person (whether
  * they are a man or a woman, for Hebrew), or null on the first turn.
+ * `details` is what is kept with the conversation so far (api/_sessionMeta.js),
+ * for a transport that stores it: the chatbot sees them and can keep more.
  *
  * `start` is what the tools run as the call started returned
  * (api/_startTools.js), or a promise of it while they still run: they run
  * beside the greeting, and a turn that comes first waits for them once the
  * person has been heard, before the chatbot is asked.
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [], caller = null }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [], caller = null, details = null }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -178,7 +182,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     let out;
     try {
       out = await runTurn({
-        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools,
+        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools, details,
         start: Array.isArray(begun) ? begun : [],
         extraPrompt: [`${callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad })}\n${callerLine(known)}`, context].filter(Boolean).join('\n\n'),
         onText: (d) => { buffer += d; sayText(d); cut(false); },
@@ -193,7 +197,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     }
     await outbox;
     if (out.aborted || signal.aborted) return;
-    send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [], transfer: out.transfer || null });
+    send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [], transfer: out.transfer || null, details: out.details || null });
   } catch (err) {
     writing = false;
     news.ring();

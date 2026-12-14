@@ -4,7 +4,7 @@ import { saveSession } from './_agentRunner.js';
 import { fromUlaw, toUlaw, samplesOf, LineResampler, wavOf, LINE_RATE } from './_twilio.js';
 import { VoiceGate } from './_rnnoise.js';
 import { callerDetails } from './_callerGender.js';
-import { saveMeta } from './_sessionMeta.js';
+import { applyDetails, getMeta, mergeChanges, withChange } from './_sessionMeta.js';
 
 /*
  * One phone call with a chatbot, on the server: the Voice call tab's engine
@@ -115,12 +115,16 @@ export class PhoneCall {
    */
   constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp, transfer = null, info = {}, start = null,
     history = [], restore = null,
-    turnExtras = {}, sayAs = (t) => t, turn = voiceTurn, say = speak, save = saveSession, details = saveMeta, gate = VoiceGate.create, caller = null,
+    turnExtras = {}, sayAs = (t) => t, turn = voiceTurn, say = speak, save = saveSession, details = applyDetails, readDetails = getMeta, gate = VoiceGate.create, caller = null,
     now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
     Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, turnExtras, sayAs, sendMsg: send, hangUpFn: hangUp, transferFn: transfer, turnFn: turn, sayFn: say, saveFn: save, detailsFn: details, now, maxMs, log, onChange });
     /* What is known of the caller (api/_callerGender.js), and whether the conversation's details have it yet. */
     this.caller = caller;
     this.callerSaved = '';
+    /* The conversation's details (api/_sessionMeta.js): what the chatbot sees, and what it kept that is not written yet. */
+    this.known = {};
+    this.detailsOwed = null;
+    Promise.resolve(readDetails ? readDetails(sessionId) : {}).then((m) => { if (m && typeof m === 'object') this.known = withChange(m, this.detailsOwed); }).catch(() => {});
     /* Until RNNoise is loaded (or if it cannot be), speech is told by loudness alone. */
     this.gate = null;
     this.voice = 1;
@@ -467,7 +471,7 @@ export class PhoneCall {
       .then(() => this.turnFn({
         agent: this.agent, agentId: this.agentId, settings: this.settings, history: this.history.slice(-40), prior, typed, keypad: this.keypad,
         wav: frames.length ? wavOf(frames) : null, cfg: this.cfg, meta: this.meta, baseUrl: this.baseUrl, signal,
-        start: this.startDone || [], caller: this.caller,
+        start: this.startDone || [], caller: this.caller, details: this.known,
         emit: (ev) => this.event(t, ev),
         ...this.turnExtras,
       }))
@@ -545,6 +549,8 @@ export class PhoneCall {
         t.knowledge = Array.isArray(ev.knowledge) ? ev.knowledge.slice(0, 12) : [];
         t.ended = !!ev.ended;
         t.transfer = ev.transfer && typeof ev.transfer === 'object' ? ev.transfer : null;
+        t.details = ev.details || null;
+        if (t.playing) this.keepDetails(t);
         if (t.line) this.edit(t.line, { calls: t.calls, knowledge: t.knowledge });
         if (t.committed && !t.playing) this.begin(t);
         break;
@@ -594,6 +600,7 @@ export class PhoneCall {
     this.history.push({ role: 'user', content: t.heard || '' });
     /* What this turn learned of the caller counts once what they said is part of the conversation. */
     if (t.caller) this.caller = t.caller;
+    if (t.done) this.keepDetails(t);
     this.pending = { prior: '', segments: [], start: null };
     const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
     if (ms !== null) this.log(`answered ${ms} ms after they stopped talking`);
@@ -756,13 +763,29 @@ export class PhoneCall {
       .catch(() => false);
   }
 
-  /* The caller's gender in the conversation's details (api/_sessionMeta.js), when it changed. */
+  /* What a turn's chatbot kept counts once its answer is part of the conversation. */
+  keepDetails(t) {
+    if (!t.details || t.detailsKept) return;
+    t.detailsKept = true;
+    this.known = withChange(this.known, t.details);
+    this.detailsOwed = mergeChanges(this.detailsOwed, t.details);
+  }
+
+  /* The conversation's details (api/_sessionMeta.js): what the chatbot kept, and the caller's gender when it changed. */
   saveDetails() {
-    if (!this.caller || !this.detailsFn) return Promise.resolve(false);
-    const d = callerDetails(this.caller);
-    const key = JSON.stringify(d);
-    if (key === this.callerSaved) return Promise.resolve(true);
-    return Promise.resolve(this.detailsFn(this.sessionId, d)).then((ok) => { if (ok) this.callerSaved = key; return ok; }).catch(() => false);
+    if (!this.detailsFn) return Promise.resolve(false);
+    const gender = this.caller ? callerDetails(this.caller) : null;
+    const key = gender ? JSON.stringify(gender) : '';
+    const change = mergeChanges(this.detailsOwed, gender && key !== this.callerSaved ? { set: gender, remove: [] } : null);
+    if (!change) return Promise.resolve(true);
+    const owed = this.detailsOwed;
+    return Promise.resolve(this.detailsFn(this.sessionId, change)).then((ok) => {
+      if (!ok) return ok;
+      if (gender) this.callerSaved = key;
+      /* What the chatbot kept while this was written waits for the next save. */
+      if (this.detailsOwed === owed) this.detailsOwed = null;
+      return ok;
+    }).catch(() => false);
   }
 
   /**

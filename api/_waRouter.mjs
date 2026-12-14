@@ -11,6 +11,7 @@ import { createGroupRouter } from './_waGroupRouter.mjs';
 import { onWhatsAppMessage } from './_automationTriggers.js';
 import { claim, markSent, markFailed, requeue, requeueStuck, retryableSendError, jidOfRecipient, SEND_GAP_MS } from './_waOutbox.js';
 import { appendExchange, normalizeHistory, likePrefix, HISTORY_TURNS } from './_waHistory.js';
+import { getMeta, applyDetails } from './_sessionMeta.js';
 
 // Messages older than this (delivered after the number was offline) never trigger a turn.
 const STALE_MS = 10 * 60 * 1000;
@@ -323,9 +324,12 @@ export function createRouter(wa, numberId, { baseUrl, deadline = null }) {
 
     let reply;
     let ended = false;
+    /* What the chatbot keeps of the conversation (api/_sessionMeta.js), written once the exchange is stored. */
+    let details = null;
     try {
-      const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl, start });
+      const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl, start, details: await getMeta(sessionId) });
       ended = !!result.ended;
+      details = result.details || null;
       reply = typeof result.text === 'string' ? result.text.trim() : '';
       if (!reply) {
         await logError({ agentId, source: 'whatsapp-linked', message: 'The provider returned an empty reply', context: { numberId } });
@@ -348,6 +352,8 @@ export function createRouter(wa, numberId, { baseUrl, deadline = null }) {
     ];
     if (!(await appendExchange({ sessionId, agentId, branchId, exchange }))) {
       await logError({ agentId, source: 'whatsapp-linked', message: 'A conversation with this id belongs to something else; this exchange was not stored', context: { numberId, sessionId } });
+    } else {
+      await applyDetails(sessionId, details);
     }
     return reply;
   }

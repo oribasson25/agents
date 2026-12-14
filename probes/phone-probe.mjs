@@ -204,7 +204,7 @@ const QUIET = tw.toUlaw(new Int16Array(160)).toString('base64');
 const pcm24 = (seconds) => { const b = Buffer.alloc(Math.round(24000 * seconds) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 7)), i * 2); return b; };
 const tick = () => new Promise((r) => setImmediate(r));
 
-function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null, keypad = '', gate = null, caller = null } = {}) {
+function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null, keypad = '', gate = null, caller = null, kept = null, known = {} } = {}) {
   const out = [];
   const turns = [];
   const saves = [];
@@ -215,12 +215,12 @@ function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, sl
     agent: {}, agentId: 'agent-1', settings: { tts: 'x/y', voice: 'sarah', speed: 1, stt: 'a/b', language: 'he', ...(keypad ? { keypad: true, keypadEnd: keypad } : {}), ...settings }, cfg: {}, meta: {},
     baseUrl: 'https://8legs.example', sessionId: 'call:+1:CA1', opening, transfer, history, restore,
     /* Loudness alone unless a check gives a gate: the engine's timing is what these checks are about. */
-    gate, details: async (id, d) => { details.push([id, d]); return true; },
+    gate, details: async (id, d) => { details.push([id, d]); return true; }, readDetails: async () => known,
     send: (m) => out.push(m), hangUp: () => { hungUp = true; },
     now: () => clock.t,
     say: async ({ onAudio, signal }) => { await tick(); if (!signal.aborted) onAudio(pcm24(0.5), 24000); },
-    turn: async ({ emit, signal, wav, prior, history, typed, keypad: end, caller: known }) => {
-      turns.push({ wav, prior, history, signal, typed, keypad: end, caller: known });
+    turn: async ({ emit, signal, wav, prior, history, typed, keypad: end, caller: was, details: had }) => {
+      turns.push({ wav, prior, history, signal, typed, keypad: end, caller: was, details: had });
       await tick();
       if (signal.aborted) return;
       clock.t += 400;                                           // transcribing
@@ -235,7 +235,8 @@ function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, sl
       emit({ t: 'audio', seq: 0, rate: 24000, data: pcm24(1) });
       emit({ t: 'said', seq: 0 });
       emit({ t: 'done', text: reply, ended: ended || !!transferTo, transfer: transferTo, knowledge: tool ? ['Opening hours'] : [],
-        tools: tool ? [{ name: 'check_slots', input: { day: 'tomorrow' }, result: '10:00 is free' }] : [] });
+        tools: tool ? [{ name: 'check_slots', input: { day: 'tomorrow' }, result: '10:00 is free' }] : [],
+        details: kept && turns.length === 1 ? kept : null });
     },
     save: async (...a) => { saves.push(a); return true; },
   });
@@ -1204,10 +1205,30 @@ await check('what a turn learns of the caller goes to the next turn, and into th
   r.markBack();
   await r.feed(QUIET, 80);
   assert.equal(r.call.caller.gender, 'female');
-  assert.deepEqual(r.details.at(-1), ['call:+1:CA1', { caller_gender: 'female', caller_gender_by: 'voice', caller_gender_turn: 1 }]);
+  assert.deepEqual(r.details.at(-1), ['call:+1:CA1', { set: { caller_gender: 'female', caller_gender_by: 'voice', caller_gender_turn: 1 }, remove: [] }]);
   await r.feed(LOUD, 30);
   await r.feed(QUIET, 20);
   assert.equal(r.turns[1].caller.gender, 'female', 'the second turn starts from it');
+});
+
+await check('what the chatbot keeps of the call is shown to the next turn, and written with the caller\'s gender once the call is stored', async () => {
+  const r = rig({ caller: { gender: 'male', by: 'words', done: true, hist: [] }, known: { order_id: '17' }, kept: { set: { customer_name: 'Dana' }, remove: ['order_id'] } });
+  r.call.start();
+  await tick();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  assert.deepEqual(r.turns[0].details, { order_id: '17' }, 'the first turn sees what was already kept');
+  r.markBack();
+  await r.feed(QUIET, 80);
+  assert.deepEqual(r.details.at(-1), ['call:+1:CA1', { set: { customer_name: 'Dana', caller_gender: 'male', caller_gender_by: 'words', caller_gender_turn: 1 }, remove: ['order_id'] }]);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 20);
+  assert.deepEqual(r.turns[1].details, { customer_name: 'Dana' }, 'the second turn sees what the first kept');
+  const writes = r.details.length;
+  r.markBack();
+  await r.feed(QUIET, 80);
+  assert.equal(r.details.length, writes, 'nothing new kept, nothing written again');
 });
 
 console.log(`${passed} phone checks passed${process.exitCode ? ', some failed' : ''}`);

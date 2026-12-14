@@ -11,6 +11,7 @@ import { configUsable } from './_settings.js';
 import { runToolCode } from './_toolRunner.js';
 import { transferTool, transferTarget } from './_voice.js';
 import { withOrgTools } from './_orgTools.js';
+import { DETAIL_TOOL, detailsOn, detailsBlock, detailCollector } from './_sessionMeta.js';
 
 /* This runs server-side with no logged-in user, so it proves it is the
    platform to the scraper with the internal secret instead of a session
@@ -442,8 +443,14 @@ export async function runPythonTool(tool, inputs, { agentId, baseUrl, timeoutMs 
  * Throws on failure; throws with `err.code === 'NO_API_KEY'` when the agent
  * has no key configured (and isn't using Ollama). `start` is what the tools
  * run as the conversation started returned (api/_startTools.js).
+ *
+ * `details` is what is kept with this conversation so far (chat_sessions.meta,
+ * api/_sessionMeta.js), for a channel that stores the conversation: with it,
+ * the chatbot sees them and is given save_conversation_detail (unless
+ * agent.saveDetails is false), and the result's `details` is the change to
+ * write once the conversation is stored (`{ set, remove }`, or null).
  */
-export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, audience = 'public', start = [] }) {
+export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, audience = 'public', start = [], details = null }) {
   /* The organization's own tools, which every agent of it has unless switched off. */
   const agent = await withOrgTools(own, agentId);
   /* Whatever a channel passes, a turn reads only the person's and the
@@ -461,7 +468,9 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
     throw err;
   }
   const ragChunks = lastUserMsg.trim() ? await retrieveRagChunks(agentId, lastUserMsg) : [];
-  const systemPrompt = buildSystemPrompt(agent, ragChunks, new Date(), startBlock(start));
+  const keeps = !!details && detailsOn(agent);
+  const kept = keeps ? detailCollector(details) : null;
+  const systemPrompt = buildSystemPrompt(agent, ragChunks, new Date(), [startBlock(start), keeps ? detailsBlock(details) : ''].filter(Boolean).join('\n\n'));
   /* `public`: a stranger set this off (widget, app, WhatsApp), so it counts
      against the organization's share of the platform's budget too. */
   const meta = { orgId: cfg.orgId || null, source: 'agents', itemType: 'agent', itemId: agentId, public: audience !== 'internal' };
@@ -472,6 +481,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
       ended = true;
       return 'Done. Now say a short goodbye.';
     }
+    if (kept && name === DETAIL_TOOL.name) return kept.run(inputs);
     return executeTool(name, inputs, agent, baseUrl, agentId);
   };
 
@@ -479,7 +489,9 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
 
   for (let round = 0; round < 10; round++) {
     const body = { messages: msgs, max_tokens: 2048 };
-    const openAITools = buildOpenAITools(agent);
+    /* The platform's save_conversation_detail stands in for any tool of the chatbot's own by that name. */
+    const openAITools = buildOpenAITools(agent).filter((t) => !kept || t.function.name !== DETAIL_TOOL.name);
+    if (kept) openAITools.push({ type: 'function', function: DETAIL_TOOL });
     if (openAITools.length > 0) body.tools = openAITools;
 
     const { ok, data: d } = await llmFetch({ cfg, body, meta });
@@ -489,7 +501,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
     const calls = (choice.message && choice.message.tool_calls) || [];
     if (!calls.length) {
       // A refusal or an empty answer: the callers turn '' into their own apology.
-      return { text: replyText(d), safeMessages, ended };
+      return { text: replyText(d), safeMessages, ended, details: kept ? kept.change() : null };
     }
 
     const toolResultMsgs = await Promise.all(calls.map(async tc => {
@@ -530,10 +542,15 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
  * this turn only: the model sees `definition`, and `run` answers it. `start`
  * is what the tools run as the call started returned (api/_startTools.js).
  *
- * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, transfer, knowledge }`,
+ * `details` works as in runAgentTurn: save_conversation_detail runs
+ * quietly (no onTool), and every result carries `details`, the change to
+ * write (null when none), aborted ones included, since what was saved
+ * before the person talked over it was still said.
+ *
+ * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, transfer, knowledge, details }`,
  * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
-export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, extraTools = [], onText = () => {}, onTool = () => {}, onToolDone = () => {} }) {
+export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, extraTools = [], details = null, onText = () => {}, onTool = () => {}, onToolDone = () => {} }) {
   /* The organization's own tools, which every agent of it has unless switched off. */
   const agent = await withOrgTools(own, agentId);
   const history = turnHistory(messages);
@@ -548,11 +565,13 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
   }
   const ragChunks = lastUserMsg.trim() ? await retrieveRagChunks(agentId, lastUserMsg) : [];
   const knowledge = [...new Set(ragChunks.map((c) => c.title).filter(Boolean))];
-  const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), [extraPrompt, startBlock(start)].filter(Boolean).join('\n\n')) };
+  const keeps = !!details && detailsOn(agent);
+  const kept = keeps ? detailCollector(details) : null;
+  const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), [extraPrompt, startBlock(start), keeps ? detailsBlock(details) : ''].filter(Boolean).join('\n\n')) };
 
   /* The WhatsApp end_conversation tool is not a call's: a call has end_call. */
   const callAgent = { ...agent, canEndConversation: false };
-  const openAITools = buildOpenAITools(callAgent);
+  const openAITools = buildOpenAITools(callAgent).filter((t) => !kept || t.function.name !== DETAIL_TOOL.name);
   if (hangUp) openAITools.push({ type: 'function', function: { ...END_CALL_TOOL, parameters: { type: 'object', properties: {} } } });
   const passOn = transferTool(transfer);
   if (passOn) openAITools.push({ type: 'function', function: passOn });
@@ -561,8 +580,10 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
   /* Tools the caller of this turn runs itself, on the server (the voice demo's save_lead). */
   const ownTools = new Map(extraTools.map((t) => [t.definition.name, t]));
   for (const t of extraTools) openAITools.push({ type: 'function', function: t.definition });
+  if (kept) openAITools.push({ type: 'function', function: DETAIL_TOOL });
 
   const tools = [];
+  const done = (out) => ({ ...out, details: kept ? kept.change() : null });
   let text = '';
   let msgs = [system, ...safeMessages];
   let hangingUp = false;
@@ -578,14 +599,14 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
       cfg, body, meta, signal,
       onDelta: (d) => { said += d; text += d; onText(d); },
     });
-    if (out.aborted) return { text, safeMessages, tools, aborted: true };
+    if (out.aborted) return done({ text, safeMessages, tools, aborted: true });
     if (!out.ok) throw Object.assign(new Error((out.data && out.data.error && out.data.error.message) || `The model answered ${out.status}`), { status: out.status });
 
     const message = out.data.choices[0].message;
     const calls = message.tool_calls || [];
     /* The goodbye (or "transferring you now") written after end_call or transfer_call: whatever else it asked for, the call is over. */
-    if (hangingUp) return { text, safeMessages, tools, aborted: false, ended: true, transfer: passingTo, knowledge };
-    if (!calls.length) return { text, safeMessages, tools, aborted: false, ended: false, transfer: null, knowledge };
+    if (hangingUp) return done({ text, safeMessages, tools, aborted: false, ended: true, transfer: passingTo, knowledge });
+    if (!calls.length) return done({ text, safeMessages, tools, aborted: false, ended: false, transfer: null, knowledge });
 
     const argsOf = (tc) => { try { return JSON.parse(tc.function.arguments || '{}') || {}; } catch { return {}; } };
     const passCall = passOn ? calls.find((tc) => tc.function.name === TRANSFER_CALL) : null;
@@ -597,7 +618,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
       tools.push(target
         ? { name: TRANSFER_CALL, input: argsOf(passCall), result: `Transferring to ${target.name}.` }
         : { name: END_CALL_TOOL.name, input: {}, result: 'OK' });
-      return { text, safeMessages, tools, aborted: false, ended: true, transfer: target, knowledge };
+      return done({ text, safeMessages, tools, aborted: false, ended: true, transfer: target, knowledge });
     }
 
     /* Between what it said before the tool and what it says after, a pause in the voice. */
@@ -616,6 +637,8 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
         result = to
           ? `The call is passed to ${to.name} right after your next words: tell the caller now, in a few words, that you are transferring them, and say nothing else.`
           : `There is no destination called "${String(inputs.to || '')}". Choose one of: ${cleanNames(transfer)}.`;
+      } else if (kept && name === DETAIL_TOOL.name) {
+        result = kept.run(inputs);
       } else {
         onTool(name, tc.id);
         try {
@@ -627,7 +650,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
       tools.push({ name, input: inputs, result: result.slice(0, 2000) });
       return { role: 'tool', tool_call_id: tc.id, content: result };
     }));
-    if (signal && signal.aborted) return { text, safeMessages, tools, aborted: true };
+    if (signal && signal.aborted) return done({ text, safeMessages, tools, aborted: true });
     if (ending) hangingUp = true;
     if (target) passingTo = target;
     msgs = [...msgs, { role: 'assistant', content: message.content || '', tool_calls: calls }, ...results];

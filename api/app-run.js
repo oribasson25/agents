@@ -10,6 +10,7 @@ import { branchForSession, loadForConversation } from './_branches.js';
 import { logError } from './_errorLog.js';
 import { startRun, workRun } from './_automations.js';
 import { rateLimit, clientIp } from './_throttle.js';
+import { getMeta, applyDetails } from './_sessionMeta.js';
 
 /* vercel.json gives this function 90 seconds. An automation it runs must be
    done, or handed over, with time left to answer. */
@@ -143,9 +144,12 @@ export default async function handler(req, res) {
       try {
         /* With a conversation id, the start tools run before its first answer and every later one reads them. */
         const start = await ensureStart({ sessionId, agentId, source: 'app', agent, branchId: chosen.branchId, baseUrl: appBaseUrl(req) });
-        const { text, safeMessages } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl: appBaseUrl(req), start });
+        /* With a conversation id, the chatbot sees and keeps the conversation's details (api/_sessionMeta.js). */
+        const known = sessionId ? await getMeta(sessionId) : null;
+        const { text, safeMessages, details } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl: appBaseUrl(req), start, details: known });
         if (sessionId) {
-          await saveSession(sessionId, agentId, storedTranscript(history, safeMessages, text, agent.dlp), 'app', chosen.branchId);
+          const kept = await saveSession(sessionId, agentId, storedTranscript(history, safeMessages, text, agent.dlp), 'app', chosen.branchId);
+          if (kept) await applyDetails(sessionId, details);
         }
         return res.json({ content: text });
       } catch (err) {
