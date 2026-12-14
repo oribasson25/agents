@@ -27,9 +27,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>8Legs.ai</title>
-  <meta name="description" content="Bring AI into your organization, simply and fast: AI chatbots, automations, apps, dashboards and personal assistants, with WhatsApp and email. No code." />
+  <meta name="description" content="Bring AI into your organization, simply and fast: AI agents that answer phone calls, WhatsApp and your website, automations, apps, dashboards and personal assistants. No code." />
   <meta property="og:title" content="8Legs.ai" />
-  <meta property="og:description" content="Bring AI into your organization, simply and fast: AI chatbots, automations, apps, dashboards and personal assistants, with WhatsApp and email. No code." />
+  <meta property="og:description" content="Bring AI into your organization, simply and fast: AI agents that answer phone calls, WhatsApp and your website, automations, apps, dashboards and personal assistants. No code." />
   <meta name="theme-color" content="#f2f4f8" />
   <meta name="color-scheme" content="only light" />
   <script>
@@ -229,6 +229,47 @@
 
     .nb { white-space: nowrap; }
 
+    /* ── phone calls: the newest thing, right under the hero ──
+       The picture is the app's live call view (Connections › Phone numbers ›
+       Watch live), drawn in HTML so it reads in both languages. It sits in a
+       frame like the recordings, and keeps the page's rule: no bubbles, the
+       caller's and the agent's words are plain lines under a small label. */
+    .eyebrow.new { text-decoration: none; transition: opacity .15s ease; }
+    .eyebrow.new:hover { opacity: 0.72; }
+    .calls .frame { margin-top: 20px; }
+    .call {
+      display: flex; flex-direction: column; border-radius: 19px; overflow: hidden;
+      background: var(--bg-card); text-align: start;
+    }
+    .call-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+    .call-head .av { width: 38px; height: 38px; flex-shrink: 0; border-radius: 50%; background: var(--primary-dim); display: grid; place-items: center; }
+    .call-head .av svg { width: 30px; height: 30px; }
+    .call-who { flex: 1; min-width: 0; }
+    .call-who strong { display: block; font-size: 15px; font-weight: 800; line-height: 1.3; }
+    .call-who small { display: block; font-size: 12px; color: var(--text-muted); line-height: 1.4; }
+    .call-who small bdi { color: var(--text-2); font-weight: 600; }
+    .call-state { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; font-weight: 700; flex-shrink: 0; }
+    .call-state span { display: inline-flex; align-items: center; gap: 6px; }
+    .call-state i { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); animation: call-dot 1.2s ease-in-out infinite; }
+    .call-state small { font-size: 12px; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+    .call-body { padding: 14px 16px 4px; background: var(--bg-panel); }
+    .call-line { padding-bottom: 12px; }
+    .call-line .who { display: block; font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); }
+    :root[data-lang="he"] .call-line .who { font-family: inherit; font-size: 12px; letter-spacing: 0; font-weight: 700; }
+    .call-line.agent .who { color: var(--primary-text); }
+    .call-line p { font-size: 14px; line-height: 1.55; color: var(--text); }
+    .call-line .note { margin-top: 2px; font-size: 12px; color: var(--text-muted); }
+    .call-line .note code { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); }
+    .wave { display: inline-flex; align-items: center; gap: 3px; height: 16px; margin-inline-start: 8px; vertical-align: -2px; }
+    .wave b { width: 3px; height: 100%; border-radius: 2px; background: var(--primary); animation: call-wave 1s ease-in-out infinite; }
+    .wave b:nth-child(2) { animation-delay: -.8s; } .wave b:nth-child(3) { animation-delay: -.6s; }
+    .wave b:nth-child(4) { animation-delay: -.4s; } .wave b:nth-child(5) { animation-delay: -.2s; }
+    .call-foot { padding: 11px 18px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
+    @keyframes call-dot { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+    @keyframes call-wave { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+    .calls .minis { margin-top: 36px; }
+
+
     /* ── how it works ── */
     .steps { margin-top: 10px; list-style: none; }
     .steps li { display: flex; gap: 14px; padding: 16px 0; }
@@ -283,6 +324,7 @@
     @media (prefers-reduced-motion: reduce) {
       .js .reveal { opacity: 1; transform: none; transition: none; }
       .btn, .toast { transition: none; }
+      .call-state i, .wave b { animation: none; }
     }
 
   </style>
@@ -331,23 +373,23 @@
 
     <main>
       <div class="hero">
-        <div class="eyebrow"><i></i>
-          <span class="en">AI for organizations</span>
-          <span class="he">AI לארגונים</span>
-        </div>
+        <a class="eyebrow new" href="#calls"><i></i>
+          <span class="en">New: AI agents answer phone calls</span>
+          <span class="he">חדש: סוכני AI עונים לשיחות טלפון</span>
+        </a>
         <h1>
           <span class="en">Bring AI into your organization. <em>Simply, and fast.</em></span>
           <span class="he">מכניסים AI לארגון. <em>פשוט ומהר.</em></span>
         </h1>
         <p class="lead">
-          <span class="en">8Legs is one platform for AI chatbots, automations, apps and personal assistants, with WhatsApp and email connected in a few clicks, and dashboards that show what happens in every conversation. Say what you need and it gets built. No code.</span>
-          <span class="he">8Legs היא פלטפורמה אחת לצ'אטבוטים, אוטומציות, אפליקציות ועוזרים אישיים מבוססי AI, עם חיבור לוואטסאפ ולמייל בכמה קליקים, ודשבורדים שמראים מה קורה בכל שיחה. אומרים מה צריך וזה נבנה. בלי קוד.</span>
+          <span class="en">8Legs is one platform for AI agents, automations, apps and personal assistants. Your agents answer phone calls, WhatsApp and your website, and dashboards show what happens in every conversation. Say what you need and it gets built. No code.</span>
+          <span class="he">8Legs היא פלטפורמה אחת לסוכני AI, אוטומציות, אפליקציות ועוזרים אישיים. הסוכנים עונים לשיחות טלפון, בוואטסאפ ובאתר, ודשבורדים מראים מה קורה בכל שיחה. אומרים מה צריך וזה נבנה. בלי קוד.</span>
         </p>
 
         <!-- Everything that's in it, at a glance. -->
         <p class="inside">
-          <span class="en">AI chatbots · Automations · Apps · Dashboards · Personal assistants · WhatsApp · Email</span>
-          <span class="he">צ'אטבוטים · אוטומציות · אפליקציות · דשבורדים · עוזרים אישיים · וואטסאפ · מייל</span>
+          <span class="en">AI agents · Phone calls · Automations · Apps · Dashboards · Personal assistants · WhatsApp · Email</span>
+          <span class="he">סוכני AI · שיחות טלפון · אוטומציות · אפליקציות · דשבורדים · עוזרים אישיים · וואטסאפ · מייל</span>
         </p>
 
         <!-- Home: where you say what you need. -->
@@ -382,7 +424,89 @@
         </div>
       </div>
 
-      <!-- MCP first: the reason nobody needs to know how to build.
+      <!-- New: the agents answer phone calls. First, because it is the newest
+           thing. The hero's "New" line leads here. -->
+      <section id="calls" class="calls">
+        <div class="label reveal"><span class="en">New</span><span class="he">חדש</span></div>
+        <article class="feature reveal">
+            <div class="tag"><span class="en">Phone calls</span><span class="he">שיחות טלפון</span></div>
+            <h2><span class="en">Your AI agent answers the phone</span><span class="he"><span class="nb">סוכן ה-AI</span> שלכם עונה לטלפון</span></h2>
+            <p>
+              <span class="en">Get a phone number and choose which agent answers it. Callers talk to it out loud, in Hebrew, English or whatever language they speak, and it answers with your knowledge, tables and tools. It is the same agent that answers on WhatsApp and on your website.</span>
+              <span class="he">מקבלים מספר טלפון ובוחרים איזה סוכן עונה בו. המתקשרים מדברים איתו בקול, בעברית, באנגלית או בכל שפה שהם מדברים, והוא עונה עם הידע, הטבלאות והכלים שלכם. זה אותו סוכן שעונה בוואטסאפ ובאתר.</span>
+            </p>
+            <p>
+              <span class="en">Before it gets a number, call it from its editor in the browser and hear how it sounds.</span>
+              <span class="he">לפני שהוא מקבל מספר, מתקשרים אליו מהעורך שלו בדפדפן ושומעים איך הוא נשמע.</span>
+            </p>
+          <!-- Connections › Phone numbers › Watch live, as the app shows a call. -->
+          <figure class="frame">
+            <div class="call" role="img"
+              data-label-en="A phone call in 8Legs, watched live: the caller asks for an appointment, the agent checks the calendar and books it"
+              data-label-he="שיחת טלפון ב-8Legs בצפייה בשידור חי: המתקשר מבקש תור, הסוכן בודק ביומן וקובע אותו"
+              aria-label="A phone call in 8Legs, watched live: the caller asks for an appointment, the agent checks the calendar and books it">
+              <div class="call-head">
+                <span class="av"><svg aria-hidden="true"><use href="#spider"/></svg></span>
+                <div class="call-who">
+                  <strong><span class="en">Clinic front desk</span><span class="he">הקבלה של המרפאה</span></strong>
+                  <small><span class="en">Caller</span><span class="he">מתקשר</span> <bdi dir="ltr">+972 54-•••-1287</bdi></small>
+                </div>
+                <div class="call-state">
+                  <span><i></i><span class="en">Speaking</span><span class="he">מדבר</span></span>
+                  <small dir="ltr">1:24</small>
+                </div>
+              </div>
+              <div class="call-body">
+                <div class="call-line">
+                  <span class="who"><span class="en">Caller</span><span class="he">מתקשר</span></span>
+                  <p><span class="en">Hi, can I book an appointment with Dr. Levi this week?</span><span class="he">היי, אפשר לקבוע תור לד"ר לוי השבוע?</span></p>
+                </div>
+                <div class="call-line agent">
+                  <span class="who"><span class="en">Agent</span><span class="he">סוכן</span></span>
+                  <p><span class="en">One moment, let me check. Dr. Levi is free on Thursday at 10:30 or at 4:15. Which works for you?</span><span class="he">רגע, אני בודק. לד"ר לוי יש תור פנוי ביום חמישי ב-10:30 או ב-16:15. מה מתאים לך?</span></p>
+                  <div class="note"><span class="en">Used</span><span class="he">השתמש ב-</span><code>check_availability</code></div>
+                </div>
+                <div class="call-line">
+                  <span class="who"><span class="en">Caller</span><span class="he">מתקשר</span></span>
+                  <p><span class="en">Thursday at 10:30.</span><span class="he">חמישי ב-10:30.</span></p>
+                </div>
+                <div class="call-line agent">
+                  <span class="who"><span class="en">Agent</span><span class="he">סוכן</span></span>
+                  <p><span class="en">You're booked for Thursday at 10:30. Is there anything else I can help with?</span><span class="he">קבעתי לך תור ליום חמישי ב-10:30. יש עוד משהו שאפשר לעזור בו?</span><span class="wave" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></span></p>
+                  <div class="note"><span class="en">Used</span><span class="he">השתמש ב-</span><code>book_appointment</code></div>
+                </div>
+              </div>
+              <div class="call-foot"><span class="en">Updates as the call goes. You are only watching: the caller does not know.</span><span class="he">מתעדכן תוך כדי השיחה. אתם רק צופים, המתקשר לא שומע אתכם.</span></div>
+            </div>
+          </figure>
+        </article>
+
+        <div class="minis reveal">
+          <article class="mini">
+            <h3><span class="en">Talks like a person</span><span class="he">מדבר כמו בן אדם</span></h3>
+            <p>
+              <span class="en">It waits for the caller to finish, stops when they talk over it, and says goodbye before it hangs up. You choose its voice, its language and how fast it speaks.</span>
+              <span class="he">מחכה שהמתקשר יסיים, עוצר כשנכנסים לו לדברים, ונפרד לפני שהוא מנתק. בוחרים לו קול, שפה וקצב דיבור.</span>
+            </p>
+          </article>
+          <article class="mini">
+            <h3><span class="en">Gets things done on the call</span><span class="he">מבצע פעולות תוך כדי שיחה</span></h3>
+            <p>
+              <span class="en">It looks things up in your tables and runs your tools while the caller is on the line, and tells them it is checking.</span>
+              <span class="he">בודק בטבלאות ומפעיל את הכלים שלכם בזמן שהמתקשר על הקו, ואומר לו שהוא בודק.</span>
+            </p>
+          </article>
+          <article class="mini">
+            <h3><span class="en">Watch calls live</span><span class="he">צופים בשיחות בשידור חי</span></h3>
+            <p>
+              <span class="en">See each call as it happens: what the caller said, what the agent answered and which tools it used. Every call is saved with your other conversations.</span>
+              <span class="he">רואים כל שיחה בזמן אמת: מה המתקשר אמר, מה הסוכן ענה ובאילו כלים השתמש. כל שיחה נשמרת יחד עם שאר השיחות.</span>
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- MCP: the reason nobody needs to know how to build.
            data-peek-stop: on a phone the spider (peek.js) keeps to the top
            of the page and is gone from here on. -->
       <section data-peek-stop>
@@ -395,12 +519,12 @@
             <span class="he"><span class="nb">ל-8Legs</span> יש שרת MCP משלה, אז Claude,&#8207; ChatGPT או Cursor בונים בשבילכם. מחברים את <span class="nb">ה-AI</span> שאתם כבר עובדים איתו ופשוט מבקשים:</span>
           </p>
           <div class="ask">
-            <span class="en">“Build me a support chatbot for my clinic.”</span>
-            <span class="he">"תבנה לי צ'אטבוט שירות למרפאה שלי."</span>
+            <span class="en">“Build me a support agent for my clinic.”</span>
+            <span class="he">"תבנה לי סוכן שירות למרפאה שלי."</span>
           </div>
           <p>
-            <span class="en">It sets up the chatbot, its tables and automations, and tests them. It can also tag conversations, open issues and build dashboards. It works as you, with exactly your access.</span>
-            <span class="he">הוא מקים את הצ'אטבוט, הטבלאות והאוטומציות, ובודק אותם. הוא גם מתייג שיחות, פותח בעיות ובונה דשבורדים. הוא עובד בשמכם, עם ההרשאות שלכם בדיוק.</span>
+            <span class="en">It sets up the agent, its tables and automations, and tests them. It can also tag conversations, open issues and build dashboards. It works as you, with exactly your access.</span>
+            <span class="he">הוא מקים את הסוכן, הטבלאות והאוטומציות, ובודק אותם. הוא גם מתייג שיחות, פותח בעיות ובונה דשבורדים. הוא עובד בשמכם, עם ההרשאות שלכם בדיוק.</span>
           </p>
           <!-- Settings › Connect an AI (MCP). -->
           <figure class="frame">
@@ -416,18 +540,18 @@
         <div class="label reveal"><span class="en">Everything in one platform</span><span class="he">הכול בפלטפורמה אחת</span></div>
 
         <article class="feature reveal">
-          <div class="tag"><span class="en">AI Chatbots</span><span class="he">צ'אטבוטים</span></div>
-          <h2><span class="en">A chatbot that knows your business</span><span class="he">צ'אטבוט שמכיר את העסק שלכם</span></h2>
+          <div class="tag"><span class="en">AI Agents</span><span class="he">סוכני AI</span></div>
+          <h2><span class="en">An agent that knows your business</span><span class="he">סוכן שמכיר את העסק שלכם</span></h2>
           <p>
-            <span class="en">Give it your website, files and price lists. It answers on WhatsApp and on your website around the clock, and uses your tables and tools to look things up and get things done.</span>
-            <span class="he">נותנים לו את האתר, הקבצים והמחירונים. הוא עונה בוואטסאפ ובאתר מסביב לשעון, ומשתמש בטבלאות ובכלים שלכם כדי לבדוק נתונים ולבצע פעולות.</span>
+            <span class="en">Give it your website, files and price lists. It answers phone calls, WhatsApp and your website around the clock, and uses your tables and tools to look things up and get things done.</span>
+            <span class="he">נותנים לו את האתר, הקבצים והמחירונים. הוא עונה לטלפון, בוואטסאפ ובאתר מסביב לשעון, ומשתמש בטבלאות ובכלים שלכם כדי לבדוק נתונים ולבצע פעולות.</span>
           </p>
-          <!-- A chatbot's instructions, skills and Python tools. -->
+          <!-- An agent's instructions, skills and Python tools. -->
           <figure class="frame">
             <video data-src="/mobile/chatbots.mp4" poster="/mobile/chatbots.jpg" loop muted playsinline preload="none"
-              aria-label="Video: a customer-service chatbot's instructions, skills and tools in 8Legs"
-              data-label-en="Video: a customer-service chatbot's instructions, skills and tools in 8Legs"
-              data-label-he="סרטון: ההנחיות, הכישורים והכלים של צ'אטבוט שירות לקוחות ב-8Legs"></video>
+              aria-label="Video: a customer-service agent's instructions, skills and tools in 8Legs"
+              data-label-en="Video: a customer-service agent's instructions, skills and tools in 8Legs"
+              data-label-he="סרטון: ההנחיות, הכישורים והכלים של סוכן שירות לקוחות ב-8Legs"></video>
           </figure>
         </article>
 
@@ -491,15 +615,15 @@
           <article class="mini">
             <h3><span class="en">WhatsApp and email, connected</span><span class="he">וואטסאפ ומייל, מחוברים</span></h3>
             <p>
-              <span class="en">Link a WhatsApp number, Gmail or Microsoft 365 in a few clicks. Your chatbots answer there, and your automations send and read.</span>
-              <span class="he">מחברים מספר וואטסאפ, Gmail או Microsoft 365 בכמה קליקים. הצ'אטבוטים עונים שם, והאוטומציות שולחות וקוראות.</span>
+              <span class="en">Link a WhatsApp number, Gmail or Microsoft 365 in a few clicks. Your agents answer there, and your automations send and read.</span>
+              <span class="he">מחברים מספר וואטסאפ, Gmail או Microsoft 365 בכמה קליקים. הסוכנים עונים שם, והאוטומציות שולחות וקוראות.</span>
             </p>
           </article>
           <article class="mini">
             <h3><span class="en">Tables</span><span class="he">טבלאות</span></h3>
             <p>
-              <span class="en">Leads, orders, price lists. One place that your chatbots, automations and apps all read and write.</span>
-              <span class="he">לידים, הזמנות, מחירונים. מקום אחד שכל הצ'אטבוטים, האוטומציות והאפליקציות קוראים וכותבים אליו.</span>
+              <span class="en">Leads, orders, price lists. One place that your agents, automations and apps all read and write.</span>
+              <span class="he">לידים, הזמנות, מחירונים. מקום אחד שכל הסוכנים, האוטומציות והאפליקציות קוראים וכותבים אליו.</span>
             </p>
           </article>
         </div>
@@ -518,7 +642,7 @@
           </div></li>
           <li><span class="num">3</span><div>
             <strong><span class="en">Go live</span><span class="he">עולים לאוויר</span></strong>
-            <p><span class="en">Test it, then publish to WhatsApp, your website or a link.</span><span class="he">בודקים, ומפרסמים בוואטסאפ, באתר או בקישור.</span></p>
+            <p><span class="en">Test it, then publish to a phone number, WhatsApp, your website or a link.</span><span class="he">בודקים, ומפרסמים במספר טלפון, בוואטסאפ, באתר או בקישור.</span></p>
           </div></li>
           <li><span class="num">4</span><div>
             <strong><span class="en">Watch and improve</span><span class="he">עוקבים ומשפרים</span></strong>
@@ -527,8 +651,8 @@
         </ol>
 
         <p class="with reveal">
-          <span class="en">Works with WhatsApp, Gmail, Microsoft 365, a widget on your website, Claude, ChatGPT and Cursor.</span>
-          <span class="he">עובד עם וואטסאפ, Gmail,&#8207; Microsoft 365, וידג'ט באתר שלכם, Claude,&#8207; ChatGPT ו-Cursor.</span>
+          <span class="en">Works with phone calls, WhatsApp, Gmail, Microsoft 365, a widget on your website, Claude, ChatGPT and Cursor.</span>
+          <span class="he">עובד עם שיחות טלפון, וואטסאפ, Gmail,&#8207; Microsoft 365, וידג'ט באתר שלכם, Claude,&#8207; ChatGPT ו-Cursor.</span>
         </p>
       </section>
 
@@ -548,7 +672,7 @@
             <span class="done"><span class="en">Copied</span><span class="he">הועתק</span></span>
           </button>
         </div>
-        <small><span class="en">Sign in there and build your first chatbot in minutes.</span><span class="he">נכנסים ובונים את הצ'אטבוט הראשון בתוך דקות.</span></small>
+        <small><span class="en">Sign in there and build your first agent in minutes.</span><span class="he">נכנסים ובונים את הסוכן הראשון בתוך דקות.</span></small>
       </div>
     </main>
 
@@ -622,8 +746,8 @@
       function share(btn) {
         var title = '8Legs.ai';
         var text = he()
-          ? '8Legs.ai: לפתוח במחשב ולבנות צ\'אטבוטים, אוטומציות ואפליקציות עם AI.'
-          : '8Legs.ai: open it on a computer to build AI chatbots, automations and apps.';
+          ? '8Legs.ai: לפתוח במחשב ולבנות סוכני AI, אוטומציות ואפליקציות.'
+          : '8Legs.ai: open it on a computer to build AI agents, automations and apps.';
         if (navigator.share) {
           navigator.share({ title: title, text: text, url: url }).catch(function () { /* closed the sheet */ });
           return;
