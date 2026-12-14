@@ -26,6 +26,8 @@ import { resolveAgentApiConfig } from './_settings.js';
 import { loadApp, appUrl } from './_apps.js';
 import { appToFiles } from './_appFiles.js';
 import { redactAgentSecrets } from './_agentFiles.js';
+import { cleanTransfer, INTERRUPT } from './_voice.js';
+import { validZone, PLATFORM_TZ } from './_now.js';
 
 export class ToolError extends Error {}
 
@@ -93,8 +95,40 @@ const TOOL_ITEM = {
       properties: { name: S('Variable name, read with os.environ'), value: S('Its value. Leave out to keep the value it has.') },
       required: ['name'],
     }, 'Environment variables (secrets) the code reads. The complete list: one left out is removed.'),
+    announce: {
+      type: 'object',
+      description: 'On voice and phone calls, what the chatbot says when this tool is still running after after_seconds (so the caller is not left in silence). Leave out to keep what it has.',
+      properties: {
+        mode: S('"off": says nothing; "fixed": says text word for word; "ai": the model writes one short line (text is an optional hint)', { enum: ['off', 'fixed', 'ai'] }),
+        after_seconds: I('Seconds the tool runs before it is said, 0–120 (default 3)'),
+        text: S('With "fixed", the sentence, in the users\' language; with "ai", a hint at what to say'),
+      },
+      required: ['mode'],
+    },
   },
   required: ['name'],
+};
+
+const DESTINATION_ITEM = {
+  type: 'object',
+  properties: {
+    name: S('A short name the chatbot picks it by, e.g. "Sales"'),
+    number: S('The phone number to call: international (+972…) or local digits'),
+    extension: S('Keys pressed once it answers: digits, * and #, and w for half a second\'s wait. Leave out for none.'),
+    description: S('When to transfer here: who should be sent to it, in English'),
+  },
+  required: ['name', 'number', 'description'],
+};
+
+/* Settings on calls, shared by create_chatbot and update_chatbot. */
+const CALL_FIELDS = {
+  time_zone: S(`The time zone of the date and time it is told every turn: an IANA name such as "Asia/Jerusalem" or "America/New_York", or "" for the platform's default (${PLATFORM_TZ})`),
+  caller_speaks_first: Bo('On voice and phone calls: true = the caller speaks first and the opening message is not said; false = it opens with its opening message'),
+  caller_can_interrupt: S('On calls, when the caller can cut it off by speaking: "always"; "not-opening" (the opening message is always heard to the end); "never" (what the caller says over it is ignored)', { enum: INTERRUPT }),
+  end_call_enabled: Bo('Its end_call tool: on calls it may hang up once the goodbye is said'),
+  transfer_enabled: Bo('Its transfer_call tool: on phone calls it may pass the call to one of transfer_destinations'),
+  transfer_destinations: Arr(DESTINATION_ITEM, 'The complete list of where it may transfer a phone call. It picks one by its description and tells the caller first. If nobody answers or the line is busy, the caller comes back to it.'),
+  shared_tools_off: Arr(S('A shared tool\'s name or id'), 'The complete list of the organization\'s shared tools (list_shared_tools) this chatbot does NOT get. [] gives it all of them.'),
 };
 
 /* ─────────────────── the context every tool gets ─────────────────── */
@@ -217,8 +251,29 @@ function shapeTools(given, existing = []) {
       packages: t.packages !== undefined ? String(t.packages) : (was ? was.packages || '' : ''),
       envVars,
       code: t.code !== undefined ? String(t.code) : (was ? was.code || DEFAULT_TOOL_CODE : DEFAULT_TOOL_CODE),
+      ...(t.announce !== undefined ? { announce: shapeAnnounce(t.announce, name) } : {}),
     };
   });
+}
+
+/** What a tool says on calls while it runs, as the editor keeps it. */
+function shapeAnnounce(a, name) {
+  if (a === null || a === false) return { mode: 'off', after: '', text: '' };
+  if (!a || typeof a !== 'object') throw new ToolError(`announce on "${name}" is { mode, after_seconds, text }.`);
+  const mode = lower(a.mode);
+  if (!['off', 'fixed', 'ai'].includes(mode)) throw new ToolError(`announce.mode on "${name}" is "off", "fixed" or "ai".`);
+  const text = a.text == null ? '' : String(a.text).trim().slice(0, 300);
+  if (mode === 'fixed' && !text) throw new ToolError(`announce on "${name}" is "fixed" but has no text to say.`);
+  const after = a.after_seconds === undefined || a.after_seconds === null || a.after_seconds === '' ? '' : Number(a.after_seconds);
+  if (after !== '' && !(Number.isFinite(after) && after >= 0 && after <= 120)) throw new ToolError(`announce.after_seconds on "${name}" is 0 to 120.`);
+  return { mode, after, text };
+}
+
+/** A tool's announce, as a model should read it. */
+function readAnnounce(a) {
+  if (!a || typeof a !== 'object' || (a.mode !== 'fixed' && a.mode !== 'ai')) return undefined;
+  const after = a.after === '' || a.after == null || !Number.isFinite(Number(a.after)) ? 3 : Number(a.after);
+  return drop({ mode: a.mode, after_seconds: after, text: a.text || undefined });
 }
 
 async function tableIds(ctx, refs) {
@@ -247,12 +302,84 @@ function avatarOf(v) {
   return AVATARS.find(a => lower(a) === lower(c)) || null;
 }
 
+/** The organization's shared tools, as the endpoint gives them to this person. */
+const sharedToolsOf = async (ctx) => (await ctx.call('GET', 'org/tools')).tools || [];
+
+/** Transfer destinations as kept, each checked on its own so a bad one is named rather than dropped. */
+function shapeDestinations(list) {
+  if (!Array.isArray(list)) throw new ToolError('transfer_destinations is a list of { name, number, extension, description }.');
+  const out = [];
+  for (const d of list) {
+    const name = String((d && d.name) || '').replace(/\s+/g, ' ').trim();
+    if (!name) throw new ToolError('Every transfer destination needs a name.');
+    if (name.length > 60) throw new ToolError(`The destination name "${clip(name, 60)}" is too long: 60 characters at most.`);
+    if (out.some(x => lower(x.name) === lower(name))) throw new ToolError(`Two transfer destinations are called "${name}". Each needs its own name.`);
+    const raw = { id: `t${out.length + 1}`, name, number: d.number, ext: d.extension, description: d.description };
+    const [kept] = cleanTransfer({ on: true, targets: [raw] }).targets;
+    if (!kept) {
+      const ext = String(d.extension || '').replace(/\s+/g, '');
+      throw new ToolError(ext && !/^[0-9*#wW]{1,24}$/.test(ext)
+        ? `The extension of "${name}" can hold only digits, * and #, and w for a pause (24 at most).`
+        : `"${d.number}" (for "${name}") is not a number that can be dialled: + and 3 to 16 digits, or local digits.`);
+    }
+    if (!kept.description) throw new ToolError(`Say when to transfer to "${name}" (description): the chatbot picks a destination by it.`);
+    out.push(kept);
+  }
+  if (out.length > 20) throw new ToolError('A chatbot can have up to 20 transfer destinations.');
+  return out;
+}
+
+/**
+ * The fields in CALL_FIELDS onto `next` (the chatbot as it will be saved),
+ * naming each one changed in `touched`. Returns notes worth telling the model.
+ */
+async function applyCallFields(ctx, a, cur, next, touched) {
+  const notes = [];
+  if (a.time_zone !== undefined) {
+    const tz = String(a.time_zone || '').trim();
+    if (!tz) delete next.timezone;
+    else if (!validZone(tz)) throw new ToolError(`"${tz}" is not a time zone. Use an IANA name such as "Asia/Jerusalem", "Europe/London" or "America/New_York".`);
+    else next.timezone = tz;
+    touched.push('time zone');
+  }
+  const voice = { ...((cur.voice && typeof cur.voice === 'object') ? cur.voice : {}) };
+  let voiceTouched = false;
+  if (a.caller_speaks_first !== undefined) { voice.skipOpening = !!a.caller_speaks_first; voiceTouched = true; touched.push('who speaks first'); }
+  if (a.caller_can_interrupt !== undefined) {
+    if (!INTERRUPT.includes(a.caller_can_interrupt)) throw new ToolError(`caller_can_interrupt is one of ${INTERRUPT.join(', ')}.`);
+    voice.interrupt = a.caller_can_interrupt; voiceTouched = true; touched.push('when the caller can cut in');
+  }
+  if (a.end_call_enabled !== undefined) { voice.hangUp = !!a.end_call_enabled; voiceTouched = true; touched.push('end_call'); }
+  if (a.transfer_enabled !== undefined || a.transfer_destinations !== undefined) {
+    const was = cleanTransfer(voice.transfer);
+    const targets = a.transfer_destinations !== undefined ? shapeDestinations(a.transfer_destinations) : was.targets;
+    const on = a.transfer_enabled !== undefined ? !!a.transfer_enabled : was.on;
+    voice.transfer = { on, targets };
+    voiceTouched = true;
+    touched.push('transfer_call');
+    if (on && !targets.length) notes.push('transfer_call is on but has no destinations, so it cannot transfer yet: pass transfer_destinations.');
+    if (!on && targets.length && a.transfer_destinations !== undefined) notes.push('The destinations are kept, but transfer_call is off: pass transfer_enabled true to use them.');
+  }
+  if (voiceTouched) next.voice = voice;
+  if (a.shared_tools_off !== undefined) {
+    if (!Array.isArray(a.shared_tools_off)) throw new ToolError('shared_tools_off is a list of shared tool names or ids.');
+    const shared = await sharedToolsOf(ctx);
+    next.orgToolsOff = [...new Set(a.shared_tools_off.map(r => pick(shared, r, 'shared tool').id))];
+    touched.push('shared tools');
+  }
+  return notes;
+}
+
 /** A chatbot as a model should read it: every field that shapes its behaviour, and no secret. */
 async function describeChatbot(ctx, data) {
   const safe = redactAgentSecrets(data);
   const tables = await tablesOf(ctx).catch(() => []);
   const autos = await automationsOf(ctx).catch(() => []);
   const nameOf = (list, id) => (list.find(x => x.id === id) || {}).name || id;
+  const voice = safe.voice && typeof safe.voice === 'object' ? safe.voice : {};
+  const transfer = cleanTransfer(voice.transfer);
+  const shared = await sharedToolsOf(ctx).catch(() => []);
+  const off = new Set(Array.isArray(safe.orgToolsOff) ? safe.orgToolsOff : []);
   return {
     id: data.id,
     name: safe.name,
@@ -268,6 +395,7 @@ async function describeChatbot(ctx, data) {
       parameters: t.parameters, packages: t.packages || undefined,
       env_vars: (t.envVars || []).filter(e => e && e.key).map(e => e.key),
       code: t.code,
+      announce: readAnnounce(t.announce),
     })),
     tables: (safe.tables || []).map(id => ({ id, name: nameOf(tables, id) })),
     automations: (safe.automations || []).map(id => ({ id, name: nameOf(autos, id) })),
@@ -275,6 +403,15 @@ async function describeChatbot(ctx, data) {
     dlp: { credit_card: !!(safe.dlp && safe.dlp.creditCard), israeli_id: !!(safe.dlp && safe.dlp.israeliId) },
     whatsapp: { enabled: !!(safe.whatsapp && safe.whatsapp.enabled), phone_number_id: (safe.whatsapp && safe.whatsapp.phoneNumberId) || '' },
     crawled_sites: (safe.crawlConfig && safe.crawlConfig.urls) || [],
+    time_zone: validZone(safe.timezone) ? safe.timezone : `${PLATFORM_TZ} (the platform's default)`,
+    calls: {
+      who_speaks_first: voice.skipOpening === true ? 'the caller (the opening message is not said)' : 'the chatbot, with its opening message',
+      caller_can_interrupt: INTERRUPT.includes(voice.interrupt) ? voice.interrupt : 'always',
+      end_call_enabled: voice.hangUp !== false,
+      transfer_enabled: transfer.on,
+      transfer_destinations: transfer.targets.map(t => drop({ name: t.name, number: t.number, extension: t.ext || undefined, description: t.description })),
+    },
+    shared_tools: shared.map(t => ({ name: t.name, on: !off.has(t.id) })),
   };
 }
 
@@ -392,7 +529,7 @@ def('list_chatbots', 'List AI Chatbots', R,
   });
 
 def('get_chatbot', 'Read an AI Chatbot', R,
-  'One AI Chatbot in full: base prompt, opening message, skills with their prompts, tools with their code, tables, automations, model and channels. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
+  'One AI Chatbot in full: base prompt, opening message, skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, end_call, transfer_call and its destinations) and which of the organization\'s shared tools it has. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
   input({ chatbot: CHATBOT, version: S('"draft" (the default: what is being edited) or "live" (what users talk to)', { enum: ['draft', 'live'] }) }, ['chatbot']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
@@ -413,6 +550,7 @@ def('create_chatbot', 'Create an AI Chatbot', W,
     tables: Arr(S('Table name or id'), 'Tables it may read and write'),
     automations: Arr(S('Automation name or id'), 'Automations it may run'),
     email_enabled: Bo('Switch on its send_email tool (Gmail is connected on the chatbot in 8Legs)'),
+    ...CALL_FIELDS,
   }, ['name', 'base_prompt']),
   async (ctx, a) => {
     const agent = {
@@ -434,13 +572,14 @@ def('create_chatbot', 'Create an AI Chatbot', W,
         automations: a.automations ? await automationIds(ctx, a.automations) : undefined,
       }),
     };
+    const notes = await applyCallFields(ctx, a, {}, agent, []);
     await ctx.call('POST', 'agents', { body: agent });
     return `Created the AI Chatbot "${agent.name}" (id ${agent.id}) with ${agent.skills.length} skill(s) and ${agent.tools.length} tool(s). It is live. `
-      + 'Try it with test_chatbot; it is in 8Legs under AI Chatbots.';
+      + 'Try it with test_chatbot; it is in 8Legs under AI Chatbots.' + (notes.length ? ` ${notes.join(' ')}` : '');
   });
 
 def('update_chatbot', 'Change an AI Chatbot', W,
-  'Changes an AI Chatbot\'s draft; only the fields you pass are touched. skills and tools are the complete list in order — for one you keep as it is, pass just its name (its prompt or code stays). Users keep the published version until publish_chatbot.',
+  'Changes an AI Chatbot\'s draft; only the fields you pass are touched. skills and tools are the complete list in order — for one you keep as it is, pass just its name (its prompt or code stays). Also its time zone, how it behaves on voice and phone calls (who speaks first, when the caller can cut in, end_call, transfer_call and where it transfers to) and which shared tools it does not get. Users keep the published version until publish_chatbot.',
   input({
     chatbot: CHATBOT,
     name: S('New name'),
@@ -455,6 +594,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     email_enabled: Bo('Its send_email tool on or off'),
     dlp_credit_card: Bo('Mask credit card numbers'),
     dlp_israeli_id: Bo('Mask Israeli ID numbers'),
+    ...CALL_FIELDS,
   }, ['chatbot']),
   async (ctx, a) => {
     const { bot, data } = await editable(ctx, a.chatbot);
@@ -485,6 +625,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
         ...(a.dlp_israeli_id !== undefined ? { israeliId: !!a.dlp_israeli_id } : {}) };
       touched.push('DLP');
     }
+    const notes = await applyCallFields(ctx, a, cur, next, touched);
     if (!touched.length) return 'Nothing to change: pass at least one field.';
     await ctx.call('PUT', `agents/${seg(bot.id)}`, { body: next });
     const dropped = (cur.skills || []).filter(s => !(next.skills || []).some(n => n.id === s.id)).map(s => s.name);
@@ -492,6 +633,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     return `Saved to the draft of "${next.name}": ${touched.join(', ')}.`
       + (dropped.length ? ` Removed skill(s): ${dropped.join(', ')}.` : '')
       + (droppedTools.length ? ` Removed tool(s): ${droppedTools.join(', ')}.` : '')
+      + (notes.length ? ` ${notes.join(' ')}` : '')
       + ' Users still get the published version — test it with test_chatbot, then publish_chatbot.';
   });
 
@@ -569,12 +711,25 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
   });
 
 def('run_chatbot_tool', 'Run a chatbot\'s tool', OUT,
-  'Runs one of an AI Chatbot\'s Python tools (the draft\'s code) with the inputs you give, and returns its output — to check a tool works. It really runs: requests go out.',
+  'Runs one of an AI Chatbot\'s Python tools (the draft\'s code), or one of the organization\'s shared tools it has, with the inputs you give, and returns its output — to check a tool works. It really runs: requests go out.',
   input({ chatbot: CHATBOT, tool: S('The tool\'s name'), inputs: Obj('Values for its parameters') }, ['chatbot', 'tool']),
   async (ctx, a) => {
     const { bot, data } = await editable(ctx, a.chatbot);
     const tool = (data.tools || []).find(t => t.name === a.tool);
-    if (!tool) throw new ToolError(`"${bot.name}" has no tool called "${a.tool}". It has: ${(data.tools || []).map(t => t.name).join(', ') || 'none'}.`);
+    if (!tool) {
+      /* One of the organization's shared tools: it runs as it is kept. */
+      const shared = (await sharedToolsOf(ctx).catch(() => [])).find(t => t.name === a.tool);
+      const off = new Set(Array.isArray(data.orgToolsOff) ? data.orgToolsOff : []);
+      if (!shared) throw new ToolError(`"${bot.name}" has no tool called "${a.tool}". It has: ${(data.tools || []).map(t => t.name).join(', ') || 'none'}.`);
+      if (off.has(shared.id)) throw new ToolError(`"${a.tool}" is a shared tool that "${bot.name}" has switched off (shared_tools_off).`);
+      const out = await ctx.call('POST', 'tool-run', {
+        body: { agentId: bot.id, toolName: shared.name, inputs: a.inputs && typeof a.inputs === 'object' ? a.inputs : {} },
+      });
+      const keep = { tools: [shared] };
+      return out.error !== undefined
+        ? untrusted(`tool ${shared.name} error`, maskSecrets(out.error, keep))
+        : untrusted(`tool ${shared.name} output`, maskSecrets(out.result ?? '', keep));
+    }
     const out = await ctx.call('POST', 'tool-run', {
       body: {
         agentId: bot.id, toolName: tool.name, inputs: a.inputs && typeof a.inputs === 'object' ? a.inputs : {},
@@ -584,6 +739,75 @@ def('run_chatbot_tool', 'Run a chatbot\'s tool', OUT,
     return out.error !== undefined
       ? untrusted(`tool ${tool.name} error`, maskSecrets(out.error, data))
       : untrusted(`tool ${tool.name} output`, maskSecrets(out.result ?? '', data));
+  });
+
+/* ── the organization's shared tools ── */
+
+const RESERVED_TOOLS = /^(switch_skill|send_email|end_call|transfer_call|end_conversation|table_.*|automation_.*)$/;
+
+def('list_shared_tools', 'List shared tools', R,
+  'The organization\'s shared tools: Python tools written once that every AI Chatbot in it has, unless a chatbot switches one off (update_chatbot shared_tools_off). Name, description, parameters, packages, the names of their variables, code, and which chatbots have switched each off. Says whether you may change them.',
+  input(),
+  async (ctx) => {
+    const d = await ctx.call('GET', 'org/tools');
+    const list = d.tools || [];
+    const bots = await chatbots(ctx).catch(() => []);
+    const offIn = (id) => bots.filter(b => Array.isArray(b.orgToolsOff) && b.orgToolsOff.includes(id)).map(b => b.name);
+    if (!list.length) {
+      return `The organization has no shared tools yet.${d.canEdit ? ' Make one with save_shared_tool.' : ' Its admin and its editors can make them.'}`;
+    }
+    return json({
+      you_can_change_them: !!d.canEdit,
+      tools: list.map(t => drop({
+        id: t.id, name: t.name, description: t.description,
+        parameters: t.parameters && t.parameters.length ? t.parameters : undefined,
+        packages: t.packages || undefined,
+        env_vars: (t.envVars || []).filter(e => e && e.key).map(e => e.key),
+        code: t.code,
+        announce: readAnnounce(t.announce),
+        switched_off_in: offIn(t.id).length ? offIn(t.id) : undefined,
+      })),
+    });
+  });
+
+def('save_shared_tool', 'Create or change a shared tool', W,
+  'Creates one of the organization\'s shared tools, or changes one (named by tool, or by its name). A shared tool is a Python tool every AI Chatbot of the organization has, live at once on every chatbot that has not switched it off, with no draft. Ask the person first. Only the organization\'s admin and its editors may. Same fields as a chatbot\'s tool; a chatbot\'s own tool of the same name wins over it.',
+  input({
+    tool: S('To change an existing shared tool: its name or id. Leave out to create one, or to change the one called name.'),
+    name: TOOL_ITEM.properties.name,
+    description: TOOL_ITEM.properties.description,
+    code: TOOL_ITEM.properties.code,
+    packages: TOOL_ITEM.properties.packages,
+    parameters: TOOL_ITEM.properties.parameters,
+    env_vars: TOOL_ITEM.properties.env_vars,
+    announce: TOOL_ITEM.properties.announce,
+  }, ['name']),
+  async (ctx, a) => {
+    const d = await ctx.call('GET', 'org/tools');
+    if (!d.canEdit) throw new ToolError('Only the organization\'s admin and its editors can change its shared tools.');
+    const list = d.tools || [];
+    const was = a.tool !== undefined && a.tool !== '' ? pick(list, a.tool, 'shared tool') : (list.find(t => t.name === String(a.name || '').trim()) || null);
+    const [shaped] = shapeTools([{ ...a, id: was ? was.id : undefined }], was ? [was] : []);
+    if (RESERVED_TOOLS.test(shaped.name)) throw new ToolError(`"${shaped.name}" is the name of one of the platform's own tools. Choose another.`);
+    const clash = list.find(t => t.name === shaped.name && (!was || t.id !== was.id));
+    if (clash) throw new ToolError(`There is already a shared tool called "${shaped.name}". Change that one (tool: "${shaped.name}") or choose another name.`);
+    if (!was && list.length >= 50) throw new ToolError('An organization can have up to 50 shared tools.');
+    const tool = { ...shaped, id: was ? was.id : `ot-${newId()}` };
+    await ctx.call('PUT', 'org/tools', { body: { tool } });
+    const bots = await chatbots(ctx).catch(() => []);
+    const own = bots.filter(b => (b.tools || []).some(t => t.name === tool.name)).map(b => b.name);
+    return `${was ? 'Changed' : 'Created'} the shared tool "${tool.name}". It is live now on every AI Chatbot of the organization that has not switched it off.`
+      + (own.length ? ` These chatbots have their own tool called "${tool.name}", which they use instead: ${own.join(', ')}.` : '')
+      + ' Check it with run_chatbot_tool on any chatbot.';
+  });
+
+def('delete_shared_tool', 'Delete a shared tool', D,
+  'Deletes one of the organization\'s shared tools: every chatbot loses it at once. Cannot be undone. Ask the person first, naming it.',
+  input({ tool: S('The shared tool: its name or id') }, ['tool']),
+  async (ctx, a) => {
+    const t = pick(await sharedToolsOf(ctx), a.tool, 'shared tool');
+    await ctx.call('DELETE', 'org/tools', { query: { id: t.id } });
+    return `Deleted the shared tool "${t.name}". No chatbot has it any more.`;
   });
 
 def('list_test_conversations', 'Read test conversations', R,

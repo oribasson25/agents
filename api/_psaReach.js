@@ -264,6 +264,7 @@ const NEEDS_OK = new Set([
   'create_chatbot', 'add_knowledge', 'update_knowledge',
   'create_app', 'write_app_files', 'update_app', 'rollback_app',
   'publish_chatbot', 'publish_automation', 'set_automation_enabled', 'set_automation_secrets', 'rollback_automation',
+  'save_shared_tool',
 ]);
 
 /** Whether a platform tool always waits for the person's OK. (write_table_rows may too: see usePlatform.) */

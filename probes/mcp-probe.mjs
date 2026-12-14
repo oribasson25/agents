@@ -499,5 +499,133 @@ out = await tool(DANA, 'list_chatbots');
 check('nor use a token until it is replaced', /temporary password/i.test(out.text));
 db.users[0].must_change_password = false;
 
+/* ── calls, time zone and shared tools, against a fake platform ─────────── */
+{
+  const M = await import(`${ROOT}/api/_mcpTools.js`);
+  const SHARED_SECRET = 'org-crm-secret-999';
+  const fake = {
+    agent: { id: 'b1', name: 'Front desk', _branch: 'draft', _access: 'edit', basePrompt: 'x', skills: [], tools: [
+      { id: 'own1', name: 'weather', code: 'def run(**k):\n    return 1', envVars: [] }] },
+    shared: [{ id: 'ot1', name: 'crm_lookup', description: 'Finds a caller', code: 'def run(**k):\n    return "c"', envVars: [{ key: 'CRM', value: SHARED_SECRET }] },
+             { id: 'ot2', name: 'weather', description: 'Shared weather', code: 'def run(**k):\n    return 2', envVars: [] }],
+    canEdit: true, puts: [], orgPuts: [], deleted: [], runs: [],
+  };
+  const api = async (method, path, opts = {}) => {
+    if (method === 'GET' && path === 'agents') return { status: 200, data: [{ ...fake.agent }] };
+    if (method === 'GET' && path === 'agents/b1') return { status: 200, data: { ...fake.agent } };
+    if (method === 'PUT' && path === 'agents/b1') { fake.puts.push(opts.body); fake.agent = { ...opts.body, _branch: 'draft', _access: 'edit' }; return { status: 200, data: opts.body }; }
+    if (method === 'GET' && path === 'org/tools') return { status: 200, data: { tools: fake.shared, canEdit: fake.canEdit } };
+    if (method === 'PUT' && path === 'org/tools') {
+      if (!fake.canEdit) return { status: 403, data: { error: 'Only the organization\'s admin and its editors can change its shared tools.' } };
+      fake.orgPuts.push(opts.body.tool);
+      const i = fake.shared.findIndex(t => t.id === opts.body.tool.id);
+      if (i < 0) fake.shared.push(opts.body.tool); else fake.shared[i] = opts.body.tool;
+      return { status: 200, data: { tool: opts.body.tool } };
+    }
+    if (method === 'DELETE' && path === 'org/tools') { fake.deleted.push(opts.query.id); fake.shared = fake.shared.filter(t => t.id !== opts.query.id); return { status: 200, data: { ok: true } }; }
+    if (method === 'POST' && path === 'tool-run') { fake.runs.push(opts.body); return { status: 200, data: { result: `ran with ${SHARED_SECRET}` } }; }
+    if (method === 'GET' && (path === 'tables' || path === 'automations')) return { status: 200, data: path === 'tables' ? { tables: [] } : [] };
+    return { status: 404, data: { error: 'Not found' } };
+  };
+  const ctx = M.toolContext({ api, user: { userId: 'u1' }, req: { headers: { host: HOST } } });
+  const run = async (name, args) => {
+    try { return { text: await M.toolByName.get(name).run(ctx, args), isError: false }; }
+    catch (e) { return { text: e.message, isError: e instanceof M.ToolError ? true : `crash: ${e.stack}` }; }
+  };
+  const last = () => fake.puts[fake.puts.length - 1];
+
+  let o = await run('update_chatbot', {
+    chatbot: 'Front desk', time_zone: 'Europe/London', caller_speaks_first: true, caller_can_interrupt: 'not-opening', end_call_enabled: false,
+    transfer_enabled: true, transfer_destinations: [
+      { name: 'Sales', number: '+972 3-123-4567', extension: '12', description: 'New customers who want a quote' },
+      { name: 'Billing', number: '039876543', description: 'Invoices and refunds' }],
+    shared_tools_off: ['crm_lookup'],
+  });
+  const saved = last() || {};
+  check('update_chatbot sets the time zone, who speaks first, when the caller can cut in and end_call',
+    o.isError === false && saved.timezone === 'Europe/London' && saved.voice.skipOpening === true && saved.voice.interrupt === 'not-opening' && saved.voice.hangUp === false, o.text);
+  check('and transfer_call with its destinations, numbers cleaned as the call reads them',
+    saved.voice && saved.voice.transfer.on === true && saved.voice.transfer.targets.length === 2
+    && saved.voice.transfer.targets[0].number === '+97231234567' && saved.voice.transfer.targets[0].ext === '12' && saved.voice.transfer.targets[1].ext === '',
+    JSON.stringify(saved.voice));
+  check('and switches a shared tool off by its name', JSON.stringify(saved.orgToolsOff) === '["ot1"]', JSON.stringify(saved.orgToolsOff));
+  check('the chatbot\'s other settings are kept', saved.basePrompt === 'x' && saved.tools.length === 1);
+
+  o = await run('update_chatbot', { chatbot: 'b1', caller_can_interrupt: 'never' });
+  check('a later change keeps the rest of the call settings', last().voice.interrupt === 'never' && last().voice.transfer.targets.length === 2 && last().voice.skipOpening === true);
+
+  o = await run('get_chatbot', { chatbot: 'b1' });
+  check('get_chatbot shows the time zone, the call settings and the destinations',
+    /"time_zone": "Europe\/London"/.test(o.text) && /"caller_can_interrupt": "never"/.test(o.text) && /the caller \(the opening message is not said\)/.test(o.text)
+    && /"name": "Sales"/.test(o.text) && /"extension": "12"/.test(o.text) && /"end_call_enabled": false/.test(o.text), o.text);
+  check('and which shared tools it has', /"name": "crm_lookup",\s*"on": false/.test(o.text) && /"name": "weather",\s*"on": true/.test(o.text), o.text);
+
+  const puts = fake.puts.length;
+  for (const [args, re, label] of [
+    [{ time_zone: 'Mars/Olympus' }, /not a time zone/, 'an unknown time zone'],
+    [{ caller_can_interrupt: 'sometimes' }, /one of always, not-opening, never/, 'an unknown interrupt mode'],
+    [{ transfer_destinations: [{ name: 'X', number: 'call me', description: 'd' }] }, /not a number that can be dialled/, 'a number that cannot be dialled'],
+    [{ transfer_destinations: [{ name: 'X', number: '+97231234567', extension: '12; drop', description: 'd' }] }, /extension of "X"/, 'an extension with other characters'],
+    [{ transfer_destinations: [{ name: 'X', number: '+97231234567', description: 'a' }, { name: 'x', number: '+97231234568', description: 'b' }] }, /Two transfer destinations/, 'two destinations of one name'],
+    [{ transfer_destinations: [{ name: 'X', number: '+97231234567' }] }, /Say when to transfer/, 'a destination without a description'],
+    [{ shared_tools_off: ['nope'] }, /No shared tool called "nope"/, 'an unknown shared tool'],
+  ]) {
+    o = await run('update_chatbot', { chatbot: 'b1', ...args });
+    check(`refused, saying why: ${label}`, o.isError === true && re.test(o.text), o.text);
+  }
+  check('and nothing refused was saved', fake.puts.length === puts);
+  o = await run('update_chatbot', { chatbot: 'b1', transfer_enabled: true, transfer_destinations: [] });
+  check('transfer on with no destinations is saved, with a word that it cannot transfer yet', o.isError === false && /no destinations/.test(o.text));
+  o = await run('update_chatbot', { chatbot: 'b1', time_zone: '' });
+  check('"" puts the time zone back to the platform\'s', !('timezone' in last()));
+
+  o = await run('update_chatbot', { chatbot: 'b1', tools: [{ name: 'weather', announce: { mode: 'fixed', after_seconds: 4, text: 'רגע, אני בודקת' } }] });
+  check('a tool\'s announce is set as the editor keeps it', JSON.stringify(last().tools[0].announce) === JSON.stringify({ mode: 'fixed', after: 4, text: 'רגע, אני בודקת' }) && last().tools[0].code.includes('return 1'), JSON.stringify(last().tools[0]));
+  o = await run('update_chatbot', { chatbot: 'b1', tools: [{ name: 'weather', announce: { mode: 'fixed' } }] });
+  check('a fixed announce with nothing to say is refused', o.isError === true && /no text/.test(o.text));
+  o = await run('get_chatbot', { chatbot: 'b1' });
+  check('and read back', /"announce": \{\s*"mode": "fixed",\s*"after_seconds": 4/.test(o.text), o.text);
+
+  o = await run('list_shared_tools', {});
+  check('list_shared_tools lists them with their code and variable names, never the values',
+    /crm_lookup/.test(o.text) && /"CRM"/.test(o.text) && !o.text.includes(SHARED_SECRET) && /"switched_off_in": \[\s*"Front desk"/.test(o.text), o.text);
+  o = await run('save_shared_tool', { name: 'book_slot', description: 'Books a slot', code: 'def run(**k):\n    return "ok"', env_vars: [{ name: 'CAL', value: 'v' }] });
+  const made = fake.orgPuts[fake.orgPuts.length - 1];
+  check('save_shared_tool creates one, live at once', o.isError === false && made && made.name === 'book_slot' && /^ot-/.test(made.id) && made.envVars[0].key === 'CAL' && /live now/.test(o.text), o.text);
+  o = await run('save_shared_tool', { name: 'crm_lookup', description: 'Finds a caller by phone' });
+  const changed = fake.orgPuts[fake.orgPuts.length - 1];
+  check('and changes one by its name, keeping its code and its secret', changed.id === 'ot1' && changed.code.includes('"c"') && changed.envVars[0].value === SHARED_SECRET && changed.description === 'Finds a caller by phone');
+  o = await run('save_shared_tool', { tool: 'crm_lookup', name: 'book_slot' });
+  check('renaming one onto another\'s name is refused', o.isError === true && /already a shared tool called "book_slot"/.test(o.text));
+  o = await run('save_shared_tool', { name: 'transfer_call', code: 'x' });
+  check('so is a platform tool\'s name', o.isError === true && /platform's own tools/.test(o.text));
+  o = await run('save_shared_tool', { name: 'weather', description: 'changed' });
+  check('a chatbot\'s own tool of that name is named, since it wins', /Front desk/.test(o.text) && /use instead/.test(o.text), o.text);
+
+  fake.agent.orgToolsOff = [];
+  o = await run('run_chatbot_tool', { chatbot: 'b1', tool: 'crm_lookup', inputs: { phone: '1' } });
+  const ran = fake.runs[fake.runs.length - 1];
+  check('run_chatbot_tool runs a shared tool as it is kept, by name only', ran && ran.toolName === 'crm_lookup' && ran.code === undefined, JSON.stringify(ran));
+  check('with the shared tool\'s secret masked in what comes back', !o.text.includes(SHARED_SECRET) && /••••/.test(o.text), o.text);
+  fake.agent.orgToolsOff = ['ot1'];
+  o = await run('run_chatbot_tool', { chatbot: 'b1', tool: 'crm_lookup' });
+  check('but not one the chatbot switched off', o.isError === true && /switched off/.test(o.text));
+
+  fake.canEdit = false;
+  const orgPuts = fake.orgPuts.length;
+  o = await run('save_shared_tool', { name: 'sneaky', code: 'x' });
+  check('someone who may not change shared tools is told so, and nothing is sent', o.isError === true && /admin and its editors/.test(o.text) && fake.orgPuts.length === orgPuts);
+  fake.canEdit = true;
+  o = await run('delete_shared_tool', { tool: 'book_slot' });
+  check('delete_shared_tool deletes one by name', o.isError === false && fake.deleted.includes(made.id));
+
+  check('the shared-tool tools are marked: list reads, save writes, delete destroys',
+    M.toolByName.get('list_shared_tools').annotations.readOnlyHint === true && M.toolByName.get('save_shared_tool').annotations.readOnlyHint === false
+    && M.toolByName.get('delete_shared_tool').annotations.destructiveHint === true);
+  const { platformNeedsApproval } = await import(`${ROOT}/api/_psaReach.js`);
+  check('and the assistant asks before saving one, since it is live at once', platformNeedsApproval(M.toolByName.get('save_shared_tool')));
+  check('org/tools is routed for MCP', !!route('org/tools'));
+}
+
 console.log(failed ? `\n${failed} failed` : '\nall good');
 process.exit(failed ? 1 : 0);

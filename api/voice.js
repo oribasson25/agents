@@ -6,7 +6,7 @@ import { loadAgent } from './_branches.js';
 import { appBaseUrl } from './_agentRunner.js';
 import { voiceReady } from './_llm.js';
 import { rateLimit } from './_throttle.js';
-import { speechModels, transcriptionModels, speak, cleanTransfer, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
+import { speechModels, transcriptionModels, speak, cleanTransfer, INTERRUPT, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
 import { voiceTurn } from './_voiceCall.js';
 
 /**
@@ -71,7 +71,7 @@ export function cleanSettings(s, saved = {}) {
   };
 }
 
-export const INTERRUPT = ['always', 'not-opening', 'never'];
+export { INTERRUPT };
 
 /* The conversation so far, as the browser holds it: the person's and the chatbot's words only. */
 export function cleanHistory(history) {

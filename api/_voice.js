@@ -446,6 +446,9 @@ export function callInstructions(language, { hangUp = false, transfer = false } 
 
 /* ─────────────────── passing the call on ─────────────────── */
 
+/* When the caller may cut the agent off (agent.voice.interrupt): any time, not while the opening is said, or never. */
+export const INTERRUPT = ['always', 'not-opening', 'never'];
+
 const TRANSFER_MAX = 20;
 /* A number as dialled: an international one (+972…), or a local one in digits. */
 const DIALLABLE = /^\+?[0-9]{3,16}$/;

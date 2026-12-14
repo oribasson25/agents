@@ -15,7 +15,8 @@ export const SERVER_INSTRUCTIONS = [
   'You are connected to 8Legs.ai, a platform for building AI chatbots, tables, automations and small web apps. Every call acts as the person who connected you, with exactly their access in their organization.',
   '',
   'What is here:',
-  '- AI Chatbots (the product\'s word for agents): base prompt, skills, Python tools, knowledge, tables, automations, and channels (website widget, WhatsApp).',
+  '- AI Chatbots (the product\'s word for agents): base prompt, skills, Python tools, knowledge, tables, automations, and channels (website widget, WhatsApp, voice and phone calls, where they can transfer a call).',
+  '- Shared tools: Python tools the organization keeps once and every chatbot of it has (live at once, no draft).',
   '- Tables: rows the organization keeps (leads, orders, prices), shared by its chatbots, apps and automations.',
   '- Automations: a trigger and steps the platform runs (webhook, schedule, WhatsApp, email, table rows; HTTP, code, AI, approvals…).',
   '- Apps: small web pages the platform hosts that talk to the chatbots, tables, automations and models through a `legs` object.',
@@ -142,6 +143,36 @@ prompt; search_knowledge shows what a question would retrieve.
   use; it gets table_list/find/add/update and automation_list/run tools for them.
   It can never delete a row or reshape a table.
 - Widget: the chatbot's Export tab. WhatsApp: its WhatsApp tab (Meta credentials).
+- \`time_zone\` (IANA, e.g. \`Asia/Jerusalem\`) sets the date and time the chatbot
+  is told every turn. Set it to where its users are.
+
+## Shared tools
+
+The organization can keep Python tools that every chatbot of it has
+(list_shared_tools, save_shared_tool, delete_shared_tool; only its admin and
+editors change them). A shared tool has no draft: saving it changes every
+chatbot at once, so ask the person first. A chatbot can switch some off
+(\`shared_tools_off\` in update_chatbot), and its own tool of the same name wins.
+Put a tool here when several chatbots need the same thing (a CRM lookup, a
+booking system); keep it on the chatbot when only one does.
+
+## Voice and phone calls
+
+The same chatbot answers voice calls (its Voice call tab) and phone numbers.
+update_chatbot sets how it behaves there:
+- \`caller_speaks_first\`: true skips the opening message; the caller starts.
+- \`caller_can_interrupt\`: \`always\`, \`not-opening\` (the opening is heard to
+  the end) or \`never\` (what the caller says over it is ignored).
+- \`end_call_enabled\`: it may hang up after saying goodbye (on by default).
+- \`transfer_enabled\` + \`transfer_destinations\`: on phone calls it may pass
+  the call to a number, with an extension dialled once it answers. Give each
+  destination a short name and a description of who belongs there: the chatbot
+  chooses by the description, tells the caller, and the line goes there. If
+  it is busy or nobody answers, the caller comes back to the chatbot. Do not
+  put the numbers in the prompt; the chatbot never says them.
+- A tool's \`announce\` is what the chatbot says when that tool is still running
+  after a few seconds on a call (\`fixed\` text, or \`ai\` writes it), so the
+  caller does not wait in silence. Give one to every slow tool.
 
 ## Draft, test, publish
 
