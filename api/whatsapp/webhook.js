@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { sql } from '../_db.js';
 import { runAgentTurn, dlpMessages } from '../_agentRunner.js';
+import { ensureStart } from '../_startTools.js';
 import { resolveAgentApiConfig } from '../_settings.js';
 import { logError } from '../_errorLog.js';
 import { isStopped, stopMessage } from '../_llm.js';
@@ -244,6 +245,9 @@ async function handleMessage(agentId, agent, wa, msg, baseUrl) {
   return 'done';
 }
 
+/* How long what the start tools returned is used before they run again (one conversation per person, for good). */
+const START_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
 async function respond(agentId, agent, wa, msg, baseUrl) {
   const from = msg.from;
 
@@ -271,10 +275,14 @@ async function respond(agentId, agent, wa, msg, baseUrl) {
 
   const stored = await recentMessages(sessionId, agentId);
   const context = normalizeHistory([...stored, userMsg]);
+  /* The person writes first: the start tools run before the first answer. This
+     channel keeps one conversation per person for good, so they run again once
+     what they returned is START_MAX_AGE_MS old. */
+  const start = await ensureStart({ sessionId, agentId, source: 'whatsapp', agent, branchId, baseUrl, facts: { phone: from }, maxAgeMs: START_MAX_AGE_MS });
 
   let reply;
   try {
-    const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl });
+    const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl, start });
     reply = typeof result.text === 'string' ? result.text.trim() : '';
     // Providers can legitimately return no text (OpenAI `content: null`, Claude
     // stopping on max_tokens). Never send or store an empty turn: the Graph API

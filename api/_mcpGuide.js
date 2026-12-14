@@ -122,6 +122,23 @@ def run(**kwargs):
   so a test can prove the tool ran.
 - Check a tool with run_chatbot_tool before telling anyone it works.
 
+### Run a tool as the conversation starts (\`on_start\`)
+
+A tool can also run by itself as every conversation starts, while the opening
+message is shown or said: on a phone call as it is picked up, on the widget as
+the chat is opened, on WhatsApp (where the person writes first) before the
+first answer. What it returns is told to the chatbot for the whole
+conversation, so its first answer already knows it: look up who is calling by
+their number, read their open orders. The person never sees the result.
+
+- \`on_start: { run: true, inputs: [{ parameter: "phone", from: "phone" }], test_phone: "+972501234567" }\`
+- \`from\` is \`phone\` (the caller's or WhatsApp number, international with +),
+  \`name\` (the WhatsApp profile name), \`channel\`, \`conversation_id\`, or
+  \`value\` with a \`value\`. Test conversations use \`test_phone\`.
+- The chatbot can still call it later. Say in the base prompt what to do with
+  what it found ("if the caller is a known customer, greet them by name").
+- Keep it fast (a few seconds): a first message sent before it is done waits.
+
 ## Knowledge
 
 Search is **lexical, not semantic**: a question finds a document only through

@@ -1,5 +1,6 @@
 import { sql } from './_db.js';
 import { runAgentTurn, dlpMessages } from './_agentRunner.js';
+import { ensureStart } from './_startTools.js';
 import { resolveAgentApiConfig } from './_settings.js';
 import { branchForSession, loadForConversation } from './_branches.js';
 import { logError } from './_errorLog.js';
@@ -314,11 +315,16 @@ export function createRouter(wa, numberId, { baseUrl, deadline = null }) {
     agent.canEndConversation = true;
 
     const context = normalizeHistory([...stored, userMsg]);
+    /* The person writes first here: the start tools run before the first answer, and every later one reads them. */
+    const start = await ensureStart({
+      sessionId, agentId, source: 'whatsapp', agent, branchId, baseUrl,
+      facts: { phone: msgs[0].senderPhone || '', name: msgs[0].senderName || '' },
+    });
 
     let reply;
     let ended = false;
     try {
-      const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl });
+      const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl, start });
       ended = !!result.ended;
       reply = typeof result.text === 'string' ? result.text.trim() : '';
       if (!reply) {

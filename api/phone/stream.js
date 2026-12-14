@@ -6,6 +6,7 @@ import { liveCall, callSoFar } from '../_phoneLive.js';
 import { twilioAccount, checkPass, redirectCall, transferTwiml, transferActionUrl, startRecording, cleanSipHeaders } from '../_twilio.js';
 import { numberById, callSetup, callSessionId } from '../_phoneNumbers.js';
 import { appBaseUrl } from '../_agentRunner.js';
+import { ensureStart, startTools } from '../_startTools.js';
 import { logError } from '../_errorLog.js';
 
 /**
@@ -92,6 +93,10 @@ wss.on('connection', (ws, req) => {
       const base = appBaseUrl(req);
       /* Written as it goes, for the Phone numbers page to show live (api/phone/calls.js). */
       live = liveCall({ id: sessionId, orgId: number.org_id, numberId, agentId: setup.agentId, number: number.number, caller: from, callSid: s.callSid });
+      /* The chatbot's start tools run now, while the greeting is said (a call back from a transfer gets what they returned the first time). */
+      const begun = startTools(setup.agent).length
+        ? ensureStart({ sessionId, agentId: setup.agentId, source: 'phone', agent: setup.agent, branchId: setup.branchId, baseUrl: base, facts: { phone: from } })
+        : null;
       call = new PhoneCall({
         ...setup,
         ...(resume ? { opening: '', history: before.history, restore: before.restore } : {}),
@@ -99,6 +104,7 @@ wss.on('connection', (ws, req) => {
         turnExtras: hasSip ? { ...(setup.turnExtras || {}), context: sipPrompt(headers) } : setup.turnExtras,
         baseUrl: base,
         sessionId,
+        start: begun,
         info: { callSid: s.callSid || '', from, to: number.number, ...(hasSip ? { sip: headers } : {}) },
         send,
         hangUp: () => { if (ws.readyState === ws.OPEN) ws.close(1000, 'done'); },

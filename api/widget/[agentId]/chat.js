@@ -5,17 +5,23 @@ import { logError } from '../../_errorLog.js';
 import { isStopped, stopMessage } from '../../_llm.js';
 import { branchForSession, loadForConversation } from '../../_branches.js';
 import { rateLimit, clientIp } from '../../_throttle.js';
+import { ensureStart, startTools, startBranch } from '../../_startTools.js';
 
 /* How often one visitor may write. A person types far slower than this; a
    script does not, and every turn is paid for by the agent's organization. */
 const PER_IP_PER_MINUTE = 20;
 const PER_SESSION_PER_MINUTE = 10;
+/* How many conversations one visitor may open a minute: each runs the chatbot's start tools. */
+const STARTS_PER_IP_PER_MINUTE = 10;
 
 /**
  * One turn of a conversation on a chatbot's public widget (and the editor's
  * live chat, which is the same path). Anyone on the internet may call it.
  *
  *   POST { messages: [{ role: 'user'|'assistant', content }], sessionId? } → { content }
+ *   POST { op: 'start', sessionId }  → { ok }   the chat was opened: the chatbot's start
+ *        tools run now, beside the opening message (api/_startTools.js). What they
+ *        return stays on the server, for the chatbot; the visitor never sees it.
  */
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -26,6 +32,7 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
 
   const { agentId } = req.query;
+  if ((req.body || {}).op === 'start') return start(req, res, String(agentId || ''));
   const { messages, sessionId: rawSession } = req.body || {};
 
   const history = publicHistory(messages);
@@ -59,15 +66,19 @@ export default async function handler(req, res) {
     if (!claim.ok) return res.status(409).json({ error: 'This conversation cannot be continued here. Reload the page to start a new one.' });
 
     // Which version of the agent answers: main, or a branch taking a share of
-    // conversations. Decided once per conversation and then kept on the session.
-    const branchId = claim.exists ? claim.branchId : await branchForSession(agentId, null);
+    // conversations. Decided once per conversation and then kept on the session
+    // (or on its start tools' run, when they ran as the chat opened).
+    const begunOn = claim.exists ? undefined : await startBranch(sessionId, agentId, 'widget');
+    const branchId = claim.exists ? claim.branchId : begunOn !== undefined ? begunOn : await branchForSession(agentId, null);
     const chosen = branchId ? await loadForConversation(agentId, branchId) : { agent: row.data, branchId: null };
 
     // The key, provider and model come from the owner's account settings.
     const agent = { ...chosen.agent, apiConfig: resolveApiConfig(settings, { model: chosen.agent && chosen.agent.model }) };
     const baseUrl = appBaseUrl(req);
 
-    const { text, safeMessages } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl });
+    /* What the start tools returned: read, waited for, or run now if the page never asked. */
+    const start = await ensureStart({ sessionId, agentId, source: 'widget', agent, branchId: chosen.branchId, baseUrl });
+    const { text, safeMessages } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl, start });
     const finalMessages = storedTranscript(history, safeMessages, text, agent.dlp);
     if (sessionId) await saveSession(sessionId, agentId, finalMessages, 'widget', chosen.branchId);
     return res.json({ content: text });
@@ -88,5 +99,35 @@ export default async function handler(req, res) {
     console.error(`[widget chat] agentId=${agentId} error:`, err.message);
     await logError({ agentId, source: 'widget', message: err.message, context: { sessionId, code: err.code || null } });
     return res.status(err.status === 503 ? 503 : 500).json({ error: 'Something went wrong. Please try again.' });
+  }
+}
+
+/**
+ * The chat was opened (seen on the page): the chatbot's start tools run now,
+ * beside the opening message, under this conversation's id. Once per
+ * conversation; the version of the chatbot they ran on is the one its first
+ * turn answers from. Nothing they return is sent back.
+ */
+async function start(req, res, agentId) {
+  const sessionId = (req.body || {}).sessionId;
+  if (!validSessionId(sessionId)) return res.status(400).json({ error: 'sessionId is required' });
+  if (!(await rateLimit(`widget-start-ip:${clientIp(req)}`, STARTS_PER_IP_PER_MINUTE, 60))) {
+    res.setHeader('Retry-After', '60');
+    return res.status(429).json({ error: 'Too many conversations. Wait a minute and try again.' });
+  }
+  try {
+    const [row] = await sql`select data from agents where id = ${agentId}`;
+    if (!row) return res.status(404).json({ error: 'Agent not found' });
+    const claim = await claimSession(sessionId, agentId, 'widget');
+    /* Already under way, or somebody else's id: nothing to start. */
+    if (!claim.ok || claim.exists) return res.json({ ok: true });
+    const branchId = await branchForSession(agentId, null);
+    const chosen = branchId ? await loadForConversation(agentId, branchId) : { agent: row.data, branchId: null };
+    if (!startTools(chosen.agent).length) return res.json({ ok: true });
+    await ensureStart({ sessionId, agentId, source: 'widget', agent: chosen.agent, branchId: chosen.branchId, baseUrl: appBaseUrl(req) });
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error(`[widget start] agentId=${agentId} error:`, err.message);
+    return res.status(500).json({ error: 'Something went wrong.' });
   }
 }

@@ -57,6 +57,9 @@ export default async function handler(req, res) {
   const openingStr = typeof agent.openingMessage === 'string' && agent.openingMessage ? agent.openingMessage : 'Hello!';
   const dlp = agent.dlp && typeof agent.dlp === 'object' ? { creditCard: !!agent.dlp.creditCard, israeliId: !!agent.dlp.israeliId } : {};
 
+  /* Whether opening the chat starts tools (api/_startTools.js): only then does the page say it opened. */
+  const startsTools = (Array.isArray(agent.tools) ? agent.tools : []).some((t) => t && t.onStart && t.onStart.on === true);
+
   const jsChatUrl = js(`/api/widget/${encodeURIComponent(agentId)}/chat`);
   const jsOpening = js(openingStr);
   const jsDlp     = js(dlp);
@@ -149,6 +152,15 @@ function showTyping(){
 }
 function hideTyping(){var d=document.getElementById('typing');if(d)d.remove()}
 addMsg('agent',${jsOpening},new Date());
+/* The chatbot's start tools run as the chat is first seen (not on a page that never shows it), beside the opening message. */
+(function(){
+  if(!${startsTools ? 'true' : 'false'})return;
+  var sent=false;
+  function opened(){if(sent)return;sent=true;fetch(CHAT_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'start',sessionId:SESSION_ID})}).catch(function(){})}
+  if(!('IntersectionObserver' in window))return opened();
+  var io=new IntersectionObserver(function(es){for(var i=0;i<es.length;i++)if(es[i].isIntersecting){io.disconnect();opened();return}});
+  io.observe(msgs);
+})();
 async function sendMsg(){
   var inp=document.getElementById('inp');
   var raw=inp.value.trim();

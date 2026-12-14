@@ -22,6 +22,7 @@ import crypto from 'crypto';
 import { sql } from './_db.js';
 import { GUIDES, GUIDE_TOPICS } from './_mcpGuide.js';
 import { runAgentTurn, appBaseUrl } from './_agentRunner.js';
+import { ensureStart, START_FACTS } from './_startTools.js';
 import { resolveAgentApiConfig } from './_settings.js';
 import { loadApp, appUrl } from './_apps.js';
 import { appToFiles } from './_appFiles.js';
@@ -104,6 +105,23 @@ const TOOL_ITEM = {
         text: S('With "fixed", the sentence, in the users\' language; with "ai", a hint at what to say'),
       },
       required: ['mode'],
+    },
+    on_start: {
+      type: 'object',
+      description: 'Run this tool by itself as every conversation starts, while the opening message is shown or said (on WhatsApp, before the first answer); what it returns is told to the chatbot for the whole conversation. Use it to look up who is calling, by their number, before they say anything. Leave out to keep what it has.',
+      properties: {
+        run: Bo('true: it runs as a conversation starts. false: it does not.'),
+        inputs: Arr({
+          type: 'object',
+          properties: {
+            parameter: S('One of its parameters'),
+            from: S('Where the value comes from', { enum: [...START_FACTS, 'value'] }),
+            value: S('With from "value": the value itself'),
+          },
+          required: ['parameter', 'from'],
+        }, 'Where each parameter\'s value comes from: phone (the caller\'s or WhatsApp number, international with +), name (the WhatsApp profile name), channel (widget, whatsapp, phone, app or test), conversation_id, or a set value. A parameter not listed guesses from its name (a "phone" parameter gets the number).'),
+        test_phone: S('The phone number test conversations use, where nobody is calling'),
+      },
     },
   },
   required: ['name'],
@@ -254,6 +272,7 @@ function shapeTools(given, existing = []) {
       envVars,
       code: t.code !== undefined ? String(t.code) : (was ? was.code || DEFAULT_TOOL_CODE : DEFAULT_TOOL_CODE),
       ...(t.announce !== undefined ? { announce: shapeAnnounce(t.announce, name) } : {}),
+      ...(t.on_start !== undefined ? { onStart: shapeOnStart(t.on_start, was && was.onStart) } : {}),
     };
   });
 }
@@ -276,6 +295,25 @@ function readAnnounce(a) {
   if (!a || typeof a !== 'object' || (a.mode !== 'fixed' && a.mode !== 'ai')) return undefined;
   const after = a.after === '' || a.after == null || !Number.isFinite(Number(a.after)) ? 3 : Number(a.after);
   return drop({ mode: a.mode, after_seconds: after, text: a.text || undefined });
+}
+
+/* A tool's on_start, as the editor keeps it (api/_startTools.js). */
+function shapeOnStart(given, was) {
+  if (given === null || given === false) return { ...(was || {}), on: false };
+  if (typeof given !== 'object') throw new ToolError('on_start is an object: { run, inputs, test_phone }.');
+  const inputs = { ...((was && was.inputs) || {}) };
+  for (const x of Array.isArray(given.inputs) ? given.inputs : []) {
+    if (!x || !x.parameter) continue;
+    const from = x.from === 'value' ? 'fixed' : x.from;
+    if (![...START_FACTS, 'fixed'].includes(from)) throw new ToolError(`on_start: "${x.from}" is not a place a value comes from. Use ${[...START_FACTS, 'value'].join(', ')}.`);
+    inputs[String(x.parameter)] = { from, value: from === 'fixed' ? String(x.value ?? '') : '' };
+  }
+  return {
+    ...(was || {}),
+    on: given.run !== undefined ? given.run === true : true,
+    inputs,
+    ...(given.test_phone !== undefined ? { testPhone: String(given.test_phone) } : {}),
+  };
 }
 
 async function tableIds(ctx, refs) {
@@ -403,6 +441,11 @@ async function describeChatbot(ctx, data) {
       env_vars: (t.envVars || []).filter(e => e && e.key).map(e => e.key),
       code: t.code,
       announce: readAnnounce(t.announce),
+      on_start: t.onStart && t.onStart.on ? {
+        run: true,
+        inputs: Object.entries(t.onStart.inputs || {}).map(([parameter, x]) => drop({ parameter, from: x && x.from === 'fixed' ? 'value' : x && x.from, value: x && x.from === 'fixed' ? x.value : undefined })),
+        test_phone: t.onStart.testPhone || undefined,
+      } : undefined,
     })),
     tables: (safe.tables || []).map(id => ({ id, name: nameOf(tables, id) })),
     automations: (safe.automations || []).map(id => ({ id, name: nameOf(autos, id) })),
@@ -705,9 +748,11 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     const [owner] = await sql`select user_id from agents where id = ${bot.id}`;
     const agent = { ...stripUi(data), id: bot.id };
     agent.apiConfig = await resolveAgentApiConfig({ user_id: owner && owner.user_id }, agent);
+    /* Its start tools, as a test conversation runs them: once, with the phone number set on each for tests. */
+    const start = await ensureStart({ sessionId: conversationId, agentId: bot.id, source: 'test', agent, baseUrl: ctx.baseUrl, facts: { test: true } });
     let text;
     try {
-      ({ text } = await runAgentTurn({ agent, agentId: bot.id, messages, baseUrl: ctx.baseUrl, audience: 'internal' }));
+      ({ text } = await runAgentTurn({ agent, agentId: bot.id, messages, baseUrl: ctx.baseUrl, audience: 'internal', start }));
     } catch (err) {
       throw new ToolError(`The chatbot could not answer: ${err.message}`);
     }
@@ -1364,12 +1409,14 @@ def('list_conversations', 'List conversations', R,
   });
 
 def('get_conversation', 'Read a conversation', R,
-  'One conversation in full, with the tools the chatbot called, its tags (and why the model put each on), its one-line summary, and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
+  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), its tags (and why the model put each on), its one-line summary, and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
   input({ conversation_id: S('From list_conversations') }, ['conversation_id']),
   async (ctx, a) => {
     const { session: s } = await ctx.call('GET', 'chat-sessions', { query: { id: a.conversation_id } });
     const numbered = (s.messages || []).map((m, n) => ({ ...m, content: `[${n}] ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}` }));
     const about = drop({
+      ran_as_it_started: Array.isArray(s.start) && s.start.length
+        ? s.start.map(x => `${x.name}(${clip(JSON.stringify(x.input || {}), 200)}) → ${x.error !== undefined ? `failed: ${clip(x.error, 300)}` : clip(x.result, 600)}`) : undefined,
       summary: s.summary || undefined,
       tags: (s.tags || []).length ? s.tags.map(t => drop({ tag: t.name, by: t.source === 'ai' ? 'model' : 'person', why: t.reason || undefined })) : undefined,
       issues: (s.issues || []).length ? s.issues.map(i => `${i.key} (${i.severity}, ${i.status.replace('_', ' ')}): ${i.title}`) : undefined,

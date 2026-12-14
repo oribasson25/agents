@@ -85,6 +85,9 @@ export class PhoneCall {
    * save_lead); `sayAs` rewrites the opening for the voice only. `info` is
    * the call as Twilio named it (callSid, from, to), kept with its record.
    * `turn`, `say`, `save` and `now` stand in for the real ones in probes.
+   * `start` is a promise of what the tools run as the call starts returned
+   * (api/_startTools.js): they run beside the greeting, and every turn gets
+   * them (the first waits for them, once the caller has been heard).
    *
    * Besides `lines` (what was said, each with when it started and ended, ms
    * into the call; an answer also with how long it took and where that time
@@ -102,10 +105,12 @@ export class PhoneCall {
    * 'not-opening' (not while the opening is said) or 'never'. While they may
    * not, what they say over it is not heard at all.
    */
-  constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp, transfer = null, info = {},
+  constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp, transfer = null, info = {}, start = null,
     history = [], restore = null,
     turnExtras = {}, sayAs = (t) => t, turn = voiceTurn, say = speak, save = saveSession, now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
     Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, turnExtras, sayAs, sendMsg: send, hangUpFn: hangUp, transferFn: transfer, turnFn: turn, sayFn: say, saveFn: save, now, maxMs, log, onChange });
+    this.startGiven = start;
+    this.started = [];
     this.status = 'starting';
     this.startedAt = now();
     /* This stream's own run is what is limited (maxMs from here), however long the call has been on. */
@@ -346,6 +351,7 @@ export class PhoneCall {
   start(greeting = this.opening) {
     this.status = 'live';
     this.note('start', { model: this.info.model, stt: this.info.stt, tts: this.info.tts, voice: this.info.voice, interrupt: (this.settings && this.settings.interrupt) || 'always' });
+    if (!this.startDone) this.startDone = this.startTools();
     if (greeting && greeting.trim()) this.greet(greeting.trim());
     else this.setState('listening');
   }
@@ -355,8 +361,25 @@ export class PhoneCall {
     const last = [...this.history].reverse().find((m) => m.role === 'user');
     this.note('transfer-back', { why, to });
     this.line({ role: 'note', note: 'transfer-failed', text: to, why });
+    /* What the start tools returned as the call began (stored, not run again), already in the log. */
+    this.startDone = this.startTools({ quiet: true });
     const s = this.settings || {};
     this.start(transferFailedLine({ language: s.language, gender: s.gender, why, sample: last ? last.content : '' }));
+  }
+
+  /* The tools that run as the call starts, beside the greeting: what each was given and gave back goes in the log. */
+  startTools({ quiet = false } = {}) {
+    if (!this.startGiven) return Promise.resolve([]);
+    if (!quiet) this.note('start-tools');
+    return Promise.resolve(this.startGiven).catch(() => []).then((results) => {
+      const list = Array.isArray(results) ? results : [];
+      this.started = list;
+      if (quiet) return list;
+      for (const r of list) {
+        this.note('start-tool', { name: r.name, input: clip(r.input, 2000), ...(r.error !== undefined ? { error: clip(r.error, 600) } : { result: clip(r.result, 1200) }), ...(r.ms !== undefined ? { ms: r.ms } : {}) });
+      }
+      return list;
+    });
   }
 
   newReply(extra) {
@@ -424,6 +447,7 @@ export class PhoneCall {
       .then(() => this.turnFn({
         agent: this.agent, agentId: this.agentId, settings: this.settings, history: this.history.slice(-40), prior, typed, keypad: this.keypad,
         wav: frames.length ? wavOf(frames) : null, cfg: this.cfg, meta: this.meta, baseUrl: this.baseUrl, signal,
+        start: this.startDone || [],
         emit: (ev) => this.event(t, ev),
         ...this.turnExtras,
       }))

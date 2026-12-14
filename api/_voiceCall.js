@@ -40,8 +40,13 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  * must be before it is cut at a comma. `context` is what the chatbot is told
  * about the call itself, after the call's instructions (a phone call's SIP
  * headers).
+ *
+ * `start` is what the tools run as the call started returned
+ * (api/_startTools.js), or a promise of it while they still run: they run
+ * beside the greeting, and a turn that comes first waits for them once the
+ * person has been heard, before the chatbot is asked.
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '' }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [] }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -61,6 +66,8 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     if (signal.aborted) return;
     if (!heard) { send({ t: 'empty' }); return; }
     send({ t: 'heard', text: heard });
+    const begun = await Promise.resolve(start).catch(() => []);
+    if (signal.aborted) return;
 
     const messages = [...history, { role: 'user', content: heard }];
 
@@ -162,6 +169,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     try {
       out = await runTurn({
         agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools,
+        start: Array.isArray(begun) ? begun : [],
         extraPrompt: [callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad }), context].filter(Boolean).join('\n\n'),
         onText: (d) => { buffer += d; sayText(d); cut(false); },
         onTool: toolStarts,

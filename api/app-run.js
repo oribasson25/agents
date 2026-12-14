@@ -3,6 +3,7 @@ import { loadAppById, mayOpen } from './_apps.js';
 import { linkId, aiOf } from './_appFiles.js';
 import { getTable, listRows, addRow, updateRow, deleteRow } from './_tables.js';
 import { runAgentTurn, saveSession, claimSession, publicHistory, storedTranscript, validSessionId, appBaseUrl } from './_agentRunner.js';
+import { ensureStart } from './_startTools.js';
 import { getUserSettings, resolveApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText, isStopped, stopMessage } from './_llm.js';
 import { branchForSession, loadForConversation } from './_branches.js';
@@ -140,7 +141,9 @@ export default async function handler(req, res) {
       const chosen = branchId ? await loadForConversation(agentId, branchId) : { agent: row.data, branchId: null };
       const agent = { ...chosen.agent, apiConfig: resolveApiConfig(settings, { model: chosen.agent && chosen.agent.model }) };
       try {
-        const { text, safeMessages } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl: appBaseUrl(req) });
+        /* With a conversation id, the start tools run before its first answer and every later one reads them. */
+        const start = await ensureStart({ sessionId, agentId, source: 'app', agent, branchId: chosen.branchId, baseUrl: appBaseUrl(req) });
+        const { text, safeMessages } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl: appBaseUrl(req), start });
         if (sessionId) {
           await saveSession(sessionId, agentId, storedTranscript(history, safeMessages, text, agent.dlp), 'app', chosen.branchId);
         }

@@ -4,6 +4,7 @@ import { member, visible, accessTo, allows, refuse } from './_access.js';
 import { validSessionId } from './_agentRunner.js';
 import { tagsFor } from './_tags.js';
 import { listIssues } from './_issues.js';
+import { startOf } from './_startTools.js';
 
 /** The ids of the agents whose conversations this person may read. */
 async function readableAgentIds(user) {
@@ -30,7 +31,8 @@ async function readableAgentIds(user) {
  *   GET ?…filters                → { sessions, total, sources } — each with its whole transcript
  *   GET ?…filters&preview=1      → the same, each with first_user_message instead of messages
  *   GET ?id=<id>                 → { session } — one conversation, whole, with its tags,
- *                                  its summary and the issues opened about it
+ *                                  its summary, the issues opened about it, and `start`:
+ *                                  what its start tools returned (api/_startTools.js), or null
  *
  * Every conversation listed carries its `tags` and `open_issues` (how many are
  * not yet resolved); `tagId` keeps only the conversations with that tag.
@@ -189,11 +191,12 @@ async function oneSession(req, res, user) {
     const { level } = await accessTo(user, 'agent', row.agent_id);
     if (!allows(level, 'view')) return res.status(404).json({ error: 'Not found' });
   }
-  const [tags, issues] = await Promise.all([
+  const [tags, issues, start] = await Promise.all([
     tagsFor('conversation', [row.id]),
     listIssues(user, { conversationId: row.id, limit: 50 }),
+    startOf(row.id),
   ]);
-  return res.json({ session: { ...row, tags: tags.get(row.id) || [], issues: issues.issues } });
+  return res.json({ session: { ...row, tags: tags.get(row.id) || [], issues: issues.issues, start } });
 }
 
 /**
