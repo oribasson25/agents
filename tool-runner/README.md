@@ -59,8 +59,10 @@ every secret the main project held as read:
   breaking anything, in this order:
   1. Set a new `CONNECTIONS_KEY` (and, if one was set before, move the old
      value to `CONNECTIONS_KEY_PREVIOUS`). Redeploy. Old values still open.
-  2. As the platform admin, `GET /api/admin/reseal` to see what is under an
-     older key, then `POST /api/admin/reseal` to seal it all again.
+  2. Redeploy. Vercel's cron calls `/api/admin/reseal` every 10 minutes and
+     seals anything under an older key again (the log line `[reseal]` shows
+     the counts). As the platform admin you can also `GET` it to see the
+     counts, or `POST` it to do it at once.
   3. Only then rotate `JWT_SECRET`. If anything was missed, setting
      `JWT_SECRET_PREVIOUS` to the old value lets it still be read.
   4. Remove `CONNECTIONS_KEY_PREVIOUS` / `JWT_SECRET_PREVIOUS` once

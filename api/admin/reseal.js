@@ -1,6 +1,7 @@
 import { sql } from '../_db.js';
 import { requireAdmin } from '../_auth.js';
 import { resealed } from '../_connections.js';
+import { workerAuthorized } from '../_waControl.js';
 
 /**
  * Seals every stored secret again under the current key, after
@@ -12,13 +13,20 @@ import { resealed } from '../_connections.js';
  * Covers: connections (Gmail, Microsoft tokens), the platform's OpenRouter key,
  * organizations' own model keys, and WhatsApp linked-device keys. Safe to run
  * twice; what is already current is left as it is. Values are never returned.
+ *
+ * Vercel's cron also calls it (vercel.json, with CRON_SECRET), and then a GET
+ * seals too: so after CONNECTIONS_KEY changes and the site is redeployed,
+ * everything moves to the new key by itself within minutes. A run that finds
+ * nothing older writes nothing and logs nothing. Stopping partway is harmless:
+ * every value is under either key, and both still open it.
  */
 
 export default async function handler(req, res) {
-  const admin = await requireAdmin(req, res);
+  const fromCron = workerAuthorized(req);
+  const admin = fromCron ? { userId: 'cron' } : await requireAdmin(req, res);
   if (!admin) return;
   if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ error: 'GET or POST' });
-  const write = req.method === 'POST';
+  const write = fromCron || req.method === 'POST';
 
   const counts = {};
   const tally = (place, what) => {
@@ -55,6 +63,7 @@ export default async function handler(req, res) {
     console.error('[reseal]', err);
     return res.status(500).json({ error: 'Stopped partway; run it again.', counts });
   }
-  console.log(`[reseal] ${write ? 'resealed' : 'checked'} by ${admin.userId}:`, JSON.stringify(counts));
+  const found = Object.values(counts).some((c) => c.older || c.unreadable);
+  if (!fromCron || found) console.log(`[reseal] ${write ? 'resealed' : 'checked'} by ${admin.userId}:`, JSON.stringify(counts));
   return res.json({ counts });
 }
