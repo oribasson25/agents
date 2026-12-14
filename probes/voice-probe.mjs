@@ -717,4 +717,23 @@ await check('keys typed on a phone reach the chatbot after what was said, and it
   } finally { globalThis.fetch = realFetch; }
 });
 
+await check('a turn cut off still hands on what it saved, and nothing else', async () => {
+  reset();
+  const { voiceTurn } = await import('../api/_voiceCall.js');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = audioFetch([]);
+  const controller = new AbortController();
+  const events = [];
+  try {
+    await voiceTurn({
+      agent: { basePrompt: 'Base.' }, agentId: 'a1',
+      settings: { stt: 'assemblyai/universal-3-6-pro', tts: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', gender: 'female', language: 'he', speed: 1, hangUp: true },
+      history: [], cfg: CFG, meta: META, baseUrl: 'http://x', signal: controller.signal, emit: (ev) => events.push(ev), wav: wav(1), details: {},
+      runTurn: async () => { controller.abort(); return { text: '', tools: [], aborted: true, details: { set: { budget: '5000' }, remove: [] } }; },
+    });
+    assert.deepEqual(events.filter((e) => e.t === 'details'), [{ t: 'details', details: { set: { budget: '5000' }, remove: [] } }]);
+    assert.ok(!events.some((e) => e.t === 'done'));
+  } finally { globalThis.fetch = realFetch; }
+});
+
 console.log(`voice-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

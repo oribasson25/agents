@@ -20,6 +20,7 @@ import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.
  *   { t: 'say', seq, text }         a clause that will be spoken
  *   { t: 'audio', seq, rate, data } its audio: a Buffer of 16-bit mono PCM, in order
  *   { t: 'said', seq }              its audio is complete
+ *   { t: 'details', details }        the turn was cut off, and this is what it saved before that
  *   { t: 'done', text, tools, ended, knowledge, transfer, details }  the turn is over; `ended`: the chatbot
  *                                   hung up, after this; `transfer`: and the call goes on to this
  *                                   destination ({ id, name, number, ext }) instead; `tools`:
@@ -196,7 +197,8 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       news.ring();
     }
     await outbox;
-    if (out.aborted || signal.aborted) return;
+    /* Cut off (they talked over it): what it saved still came from what they said, so it is handed on anyway. */
+    if (out.aborted || signal.aborted) { if (out && out.details) emit({ t: 'details', details: out.details }); return; }
     send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [], transfer: out.transfer || null, details: out.details || null });
   } catch (err) {
     writing = false;

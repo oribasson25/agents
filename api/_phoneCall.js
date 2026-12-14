@@ -483,6 +483,16 @@ export class PhoneCall {
   }
 
   event(t, ev) {
+    /* A turn cut off after its answer started: what it saved counts, as what they said is part of the conversation. */
+    if (ev.t === 'details') {
+      if (t.playing && !t.done && ev.details) {
+        t.details = ev.details;
+        this.keepDetails(t);
+        /* Once the call is over nothing else writes them. */
+        if (this.status === 'ended') this.saveDetails().catch(() => {});
+      }
+      return;
+    }
     if (this.turn !== t && this.reply !== t) return;
     switch (ev.t) {
       case 'caller': t.caller = ev.caller; break;
