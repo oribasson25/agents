@@ -7000,7 +7000,8 @@ function markSvgString(color, size = 30) {
             {list.map(([k, v]) => (
               <React.Fragment key={k}>
                 <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 12 }}>{kvLabel(k) || <bdi dir="ltr">{k}</bdi>}</span>
-                <span dir="auto" style={{ unicodeBidi: 'plaintext', wordBreak: 'break-word' }}>{kvValue(k, v)}</span>
+                {/* The cell keeps the page's direction, so a value sits next to its key whatever language it is in; bdi lays out its own text. */}
+                <span style={{ wordBreak: 'break-word' }}><bdi>{kvValue(k, v)}</bdi></span>
               </React.Fragment>
             ))}
           </div>
