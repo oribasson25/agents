@@ -304,6 +304,71 @@
     .mascot-job-1 .mp-l { transform: translate(6.6px, -1.5px); }  .mascot-job-1 .mp-r { transform: translate(0.2px, -1.5px); }
     .mascot-job-2 .mp-l { transform: translate(0px, 3px); }       .mascot-job-2 .mp-r { transform: translate(-6.4px, 3px); }
     .mascot-job-3 .mp-l { transform: translate(6.4px, 3px); }     .mascot-job-3 .mp-r { transform: translate(0px, 3px); }
+    .mascot-leg.ml-0 { --rest: -35deg; } .mascot-leg.ml-1 { --rest: 35deg; }
+    .mascot-leg.ml-2 { --rest: -25deg; } .mascot-leg.ml-3 { --rest: 25deg; }
+
+    /* A knock on the spider (a click or a tap) and it takes the hit: it
+       swings away on its thread from the side it was hit on, squashes, its
+       headset goes crooked and its legs fly up, it squeezes its eyes shut,
+       then goes dizzy (spinning eyes, stars round its head) and gets back
+       to work. `.mascot-hit` is on the stage for HIT_MS; --hit-dir is -1
+       when the hit came from the left, 1 from the right. */
+    @keyframes mascotHitSwing {
+      0%   { transform: rotate(0deg); animation-timing-function: cubic-bezier(.2,.9,.3,1); }
+      14%  { transform: rotate(calc(var(--hit-dir) * 5.5deg)); }
+      38%  { transform: rotate(calc(var(--hit-dir) * -3deg)); }
+      60%  { transform: rotate(calc(var(--hit-dir) * 1.4deg)); }
+      80%  { transform: rotate(calc(var(--hit-dir) * -0.5deg)); }
+      100% { transform: rotate(0deg); }
+    }
+    @keyframes mascotKnock {
+      0%   { transform: none; }
+      12%  { transform: rotate(calc(var(--hit-dir) * 14deg)) scale(.86, 1.1); }
+      32%  { transform: rotate(calc(var(--hit-dir) * -7deg)) scale(1.06, .95); }
+      55%  { transform: rotate(calc(var(--hit-dir) * 3deg)) scale(1); }
+      78%  { transform: rotate(calc(var(--hit-dir) * -1deg)) scale(1); }
+      100% { transform: none; }
+    }
+    @keyframes mascotFlail {
+      15%  { transform: rotate(calc(var(--rest) * -0.5)); }
+      35%  { transform: rotate(calc(var(--rest) * 1.2)); }
+      55%  { transform: rotate(calc(var(--rest) * 0.2)); }
+      75%  { transform: rotate(calc(var(--rest) * 1.1)); }
+      100% { transform: rotate(var(--rest)); }
+    }
+    @keyframes mascotHeadsetKnock {
+      0%      { transform: none; }
+      10%     { transform: translateY(-5px) rotate(calc(var(--hit-dir) * -20deg)); }
+      25%, 85% { transform: translateY(-1.5px) rotate(calc(var(--hit-dir) * -11deg)); }
+      100%    { transform: none; }
+    }
+    @keyframes mascotOuchShut  { 0%, 24% { opacity: 1; } 25%, 100% { opacity: 0; } }
+    @keyframes mascotOuchDizzy { 0%, 24% { opacity: 0; } 25%, 100% { opacity: 1; } }
+    @keyframes mascotSpin { to { transform: rotate(360deg); } }
+    @keyframes mascotOrbit {
+      0%    { transform: translate(24px, 0) scale(.9); }
+      12.5% { transform: translate(17px, 4.6px) scale(1.05); }
+      25%   { transform: translate(0, 6.5px) scale(1.15); }
+      37.5% { transform: translate(-17px, 4.6px) scale(1.05); }
+      50%   { transform: translate(-24px, 0) scale(.9); }
+      62.5% { transform: translate(-17px, -4.6px) scale(.75); }
+      75%   { transform: translate(0, -6.5px) scale(.65); }
+      87.5% { transform: translate(17px, -4.6px) scale(.75); }
+      100%  { transform: translate(24px, 0) scale(.9); }
+    }
+    @keyframes mascotBurst { 0% { transform: scale(.35); opacity: 1; } 70% { opacity: 1; } 100% { transform: scale(1.35); opacity: 0; } }
+    .mascot-hit-swing { width: 100%; height: 100%; transform-origin: 50% -400%; }
+    .mascot-knock     { transform-origin: 60px 46px; }
+    .mascot-headset   { transform-origin: 60px 68px; }
+    .mascot-hit .mascot-hit-swing { animation: mascotHitSwing 1.6s ease-in-out both; }
+    .mascot-hit .mascot-knock     { animation: mascotKnock .95s ease-in-out both; }
+    .mascot-hit .mascot-leg       { animation: mascotFlail .8s ease-out; }
+    .mascot-hit .mascot-headset   { animation: mascotHeadsetKnock 1.7s ease-out both; }
+    .mascot-ouch-shut  { animation: mascotOuchShut 1.7s both; }
+    .mascot-ouch-dizzy { animation: mascotOuchDizzy 1.7s both; }
+    .mascot-spiral { animation: mascotSpin .55s linear .4s 3; }
+    .mascot-star   { animation: mascotOrbit .8s linear 3 both; }
+    .mascot-burst  { animation: mascotBurst .42s ease-out both; }
 
     .fade-in { animation: fadeIn 0.25s ease both; }
     .slide-in-right { animation: slideInRight 0.3s cubic-bezier(0.16,1,0.3,1) both; }
@@ -756,23 +821,58 @@
    * The home screen's logo: the mascot comes down on its thread, then holds
    * up one job after another — coffee, phone, mail, chat. The motion lives
    * in CSS (see "the home screen's spider"); this only says which job is up.
+   * A click or a tap knocks it: it takes the hit (see "A knock on the
+   * spider"), then goes back to its jobs.
    */
+  const MASCOT_HIT_MS = 1700;
   function HomeMascot({ size = 200 }) {
     const [job, setJob] = useState(-1);   // nothing in hand until it lands
+    // The knock in progress: which side it came from and where it landed
+    // (viewBox units). `hits` counts them, so a second knock mid-hit starts
+    // the animation over.
+    const [hit, setHit] = useState(null);
+    const [hits, setHits] = useState(0);
+    const jobAt = useRef(-1);
     useEffect(() => {
-      let i = -1, every = null;
-      const next = () => { i = (i + 1) % 4; setJob(i); };
-      const landed = setTimeout(() => { next(); every = setInterval(next, 2400); }, 1600);
-      return () => { clearTimeout(landed); if (every) clearInterval(every); };
-    }, []);
+      if (hit) {
+        const t = setTimeout(() => setHit(null), MASCOT_HIT_MS);
+        return () => clearTimeout(t);
+      }
+      let every = null;
+      const next = () => { jobAt.current = (jobAt.current + 1) % 4; setJob(jobAt.current); };
+      // Until it has landed the first job waits for the drop; after a knock, a beat.
+      const start = setTimeout(() => { next(); every = setInterval(next, 2400); }, jobAt.current < 0 ? 1600 : 450);
+      return () => { clearTimeout(start); if (every) clearInterval(every); };
+    }, [hit]);
+    const knock = (e) => {
+      let x = 60, y = 68;
+      const svg = e.currentTarget.ownerSVGElement, m = svg && svg.getScreenCTM && svg.getScreenCTM();
+      if (m) { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()); x = p.x; y = p.y; }
+      // The burst goes on the body's edge, on the side that was hit.
+      const a = Math.atan2(y - 68, x - 60);
+      setJob(-1);
+      setHit({ dir: x < 60 ? -1 : 1, bx: 60 + 29 * Math.cos(a), by: 68 + 29 * Math.sin(a) });
+      setHits(n => n + 1);
+    };
     const C = '#EF9F27', ink = 'currentColor';
     /* Outlines take the ink around them; what is drawn on the white of a
        job (the mail's flap, the chat's dots) stays dark in both themes. */
     const item = { fill: '#fff', stroke: ink, strokeWidth: 2.2, strokeLinejoin: 'round' };
     const leg = d => <path d={d} fill="none" stroke={C} strokeWidth="6" strokeLinecap="round"/>;
     const foot = (x, y) => <circle cx={x} cy={y} r="4.4" fill={C}/>;
+    const faceInk = { fill: 'none', stroke: MASCOT_INK, strokeLinecap: 'round', strokeLinejoin: 'round' };
+    // Each eye a spiral of half circles, widening out from its middle.
+    const spiral = (cx, cy) => (
+      <path className="mascot-spiral" style={{ transformOrigin: `${cx}px ${cy}px` }} strokeWidth="1.8" {...faceInk}
+            d={`M${cx},${cy} a1.2,1.2 0 0 1 2.4,0 a2.4,2.4 0 0 1 -4.8,0 a3.6,3.6 0 0 1 7.2,0 a4.8,4.8 0 0 1 -9.6,0`}/>
+    );
+    const star = (cx, cy, R = 5.6, r = 2.4) => 'M' + Array.from({ length: 10 }, (_, i) => {
+      const a = Math.PI / 5 * i - Math.PI / 2, d = i % 2 ? r : R;
+      return `${(cx + d * Math.cos(a)).toFixed(2)},${(cy + d * Math.sin(a)).toFixed(2)}`;
+    }).join(' L') + ' Z';
     return (
-      <div className={`spider-anim mascot-job-${job}`} style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+      <div className={`spider-anim mascot-job-${job}${hit ? ' mascot-hit' : ''}`}
+           style={{ position: 'relative', width: size, height: size, flexShrink: 0, '--hit-dir': hit ? hit.dir : 1 }}>
         <div className="mascot-glow" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
           <div className="sp-halo" style={{
             position: 'absolute', inset: 0, borderRadius: '50%',
@@ -781,9 +881,12 @@
         </div>
         <div className="mascot-drop" style={{ position: 'absolute', inset: 0 }}>
           <div className="mascot-sway" style={{ width: '100%', height: '100%' }}>
+           {/* keyed by the knock, so another one starts its animations over */}
+           <div className="mascot-hit-swing" key={hits}>
             <svg className="mascot-svg" viewBox="0 0 120 120" width={size} height={size} aria-hidden="true" style={{ overflow: 'visible', display: 'block' }}>
               {/* the thread, long enough to reach the top of any screen */}
               <line x1="60" y1="-1500" x2="60" y2="50" stroke="#B8A68C" strokeWidth="1.2"/>
+              <g className="mascot-knock">
               {/* standing legs */}
               {leg('M47,84 C38,88 30,96 26,104')}{leg('M53,88 C49,96 45,104 44,112')}
               {leg('M73,84 C82,88 90,96 94,104')}{leg('M67,88 C71,96 75,104 76,112')}
@@ -816,9 +919,48 @@
                 <rect x="100" y="68" width="17" height="14" rx="4.5" {...item}/>
                 <circle cx="104.5" cy="75" r="1.4" fill={MASCOT_INK}/><circle cx="108.5" cy="75" r="1.4" fill={MASCOT_INK}/><circle cx="112.5" cy="75" r="1.4" fill={MASCOT_INK}/>
               </g>
-              {mascotFace({ cx: 60, cy: 68, pupil: (p, s) => <g className={`mascot-pupil mp-${s}`}>{p}</g> })}
-              {mascotHeadset({ cx: 60, cy: 68 })}
+              {hit ? (
+                <>
+                  {/* the hit: eyes squeezed shut, mouth an O */}
+                  <g className="mascot-ouch-shut">
+                    <path d="M46.5,57.5 L54,62 L46.5,66.5 M73.5,57.5 L66,62 L73.5,66.5" strokeWidth="2.8" {...faceInk}/>
+                    <ellipse cx="60" cy="77" rx="3.8" ry="4.6" fill={MASCOT_INK}/>
+                  </g>
+                  {/* then dizzy: spinning eyes, a wobbly mouth, stars round the head */}
+                  <g className="mascot-ouch-dizzy">
+                    <ellipse cx="51" cy="62" rx="7.5" ry="9" fill="#fff"/>
+                    <ellipse cx="69" cy="62" rx="7.5" ry="9" fill="#fff"/>
+                    {spiral(51, 62)}{spiral(69, 62)}
+                    <path d="M51,77 q2.25,-2.6 4.5,0 t4.5,0 t4.5,0 t4.5,0" strokeWidth="2.2" {...faceInk}/>
+                  </g>
+                </>
+              ) : mascotFace({ cx: 60, cy: 68, pupil: (p, s) => <g className={`mascot-pupil mp-${s}`}>{p}</g> })}
+              <g className="mascot-headset">{mascotHeadset({ cx: 60, cy: 68 })}</g>
+              {hit && (
+                <g className="mascot-ouch-dizzy">
+                  {[0, 1, 2].map(k => (
+                    <path key={k} className="mascot-star" d={star(60, 31)}
+                          style={{ transformOrigin: '60px 31px', animationDelay: `${0.4 - k * 0.8 / 3}s` }}
+                          fill="#FFD23F" stroke={ink} strokeWidth="1.3" strokeLinejoin="round"/>
+                  ))}
+                </g>
+              )}
+              </g>
+              {hit && (
+                <g className="mascot-burst" style={{ transformOrigin: `${hit.bx}px ${hit.by}px` }}>
+                  {[0, 45, 90, 135, 180, 225, 270, 315].map((deg, i) => {
+                    const a = deg * Math.PI / 180, r1 = 5.5, r2 = i % 2 ? 10.5 : 14.5;
+                    return <line key={deg} x1={hit.bx + r1 * Math.cos(a)} y1={hit.by + r1 * Math.sin(a)}
+                                 x2={hit.bx + r2 * Math.cos(a)} y2={hit.by + r2 * Math.sin(a)}
+                                 stroke={ink} strokeWidth="2.2" strokeLinecap="round"/>;
+                  })}
+                </g>
+              )}
+              {/* where a click or a tap knocks it: the body and its legs */}
+              <circle cx="60" cy="72" r="44" fill="transparent" onPointerDown={knock}
+                      style={{ pointerEvents: 'all', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}/>
             </svg>
+           </div>
           </div>
         </div>
       </div>
