@@ -30,8 +30,26 @@ const fail = (message, code, status = 400) => Object.assign(new Error(message), 
 
 /* ─────────────────── keeping tokens ─────────────────── */
 
-const key = () => crypto.createHash('sha256')
-  .update(process.env.CONNECTIONS_KEY || `${jwtSecret()}:connections`).digest();
+const digest = (material) => crypto.createHash('sha256').update(material).digest();
+
+/*
+ * The key everything is sealed with now, then the keys it may have been
+ * sealed with before, so a rotation never strands what is stored:
+ *   • CONNECTIONS_KEY when it is set, otherwise one derived from JWT_SECRET;
+ *   • once CONNECTIONS_KEY is set, the old JWT_SECRET-derived key still reads;
+ *   • CONNECTIONS_KEY_PREVIOUS and JWT_SECRET_PREVIOUS cover the next rotation.
+ * POST /api/admin/reseal seals everything again under the current key; after
+ * that the old ones can be removed.
+ */
+function keyMaterials() {
+  const current = process.env.CONNECTIONS_KEY || `${jwtSecret()}:connections`;
+  const older = [];
+  if (process.env.CONNECTIONS_KEY) older.push(`${jwtSecret()}:connections`);
+  if (process.env.CONNECTIONS_KEY_PREVIOUS) older.push(process.env.CONNECTIONS_KEY_PREVIOUS);
+  if (process.env.JWT_SECRET_PREVIOUS) older.push(`${process.env.JWT_SECRET_PREVIOUS}:connections`);
+  return [current, ...older.filter((m) => m && m !== current)];
+}
+const key = () => digest(keyMaterials()[0]);
 
 export function seal(value) {
   const iv = crypto.randomBytes(12);
@@ -40,18 +58,36 @@ export function seal(value) {
   return `v1.${iv.toString('base64url')}.${cipher.getAuthTag().toString('base64url')}.${body.toString('base64url')}`;
 }
 
-function open(sealed, message) {
+/* { value, current } — current is false when an older key opened it. */
+function openWithAny(sealed, message) {
   const [v, iv, tag, body] = String(sealed || '').split('.');
   if (v !== 'v1' || !iv || !tag || !body) throw fail(message, 'UNREADABLE');
-  try {
-    const tagBytes = Buffer.from(tag, 'base64url');
-    if (tagBytes.length !== 16) throw new Error('short tag');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64url'), { authTagLength: 16 });
-    decipher.setAuthTag(tagBytes);
-    return JSON.parse(Buffer.concat([decipher.update(Buffer.from(body, 'base64url')), decipher.final()]).toString('utf8'));
-  } catch {
-    throw fail(message, 'UNREADABLE');
+  const tagBytes = Buffer.from(tag, 'base64url');
+  if (tagBytes.length !== 16) throw fail(message, 'UNREADABLE');
+  const materials = keyMaterials();
+  for (let i = 0; i < materials.length; i++) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', digest(materials[i]), Buffer.from(iv, 'base64url'), { authTagLength: 16 });
+      decipher.setAuthTag(tagBytes);
+      const value = JSON.parse(Buffer.concat([decipher.update(Buffer.from(body, 'base64url')), decipher.final()]).toString('utf8'));
+      return { value, current: i === 0 };
+    } catch { /* the next key */ }
   }
+  throw fail(message, 'UNREADABLE');
+}
+
+function open(sealed, message) {
+  return openWithAny(sealed, message).value;
+}
+
+/**
+ * Seals `sealed` again under the current key when an older key opened it.
+ * Returns the new text, or null when it is already current. Throws
+ * (UNREADABLE) when no key opens it.
+ */
+export function resealed(sealed) {
+  const { value, current } = openWithAny(sealed, 'A stored secret cannot be read.');
+  return current ? null : seal(value);
 }
 
 export function unseal(sealed) {

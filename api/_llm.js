@@ -43,6 +43,19 @@ import { providerChat, providerModels, catalogIdOf } from './_providers.js';
 /* Overridable for local testing against a stand-in server; never set in production. */
 export const OPENROUTER_BASE = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
 
+/*
+ * Zero data retention on the platform's tokens: every chat request asks
+ * OpenRouter to route only to endpoints that keep nothing (provider.zdr), so
+ * the promise to customers does not rest on the account's settings alone.
+ * OPENROUTER_ZDR=off turns it off (say, to reach a model no ZDR endpoint
+ * serves); anything else, or nothing, keeps it on.
+ */
+export const OPENROUTER_ZDR = String(process.env.OPENROUTER_ZDR || '').trim().toLowerCase() !== 'off';
+export function withZdr(request) {
+  if (!OPENROUTER_ZDR) return request;
+  return { ...request, provider: { ...(request.provider || {}), zdr: true } };
+}
+
 const fail = (message, code, status) => Object.assign(new Error(message), { code, status });
 
 /* ─────────────────── the platform's settings ─────────────────── */
@@ -645,7 +658,7 @@ export async function llmFetch({ cfg, body, meta = {}, fetchImpl = fetch }) {
      fallback price, and calls sent together could run past a cap. Cached. */
   await openRouterModels({ fetchImpl }).catch(() => null);
   /* Never streamed: an answer that is not one JSON body cannot be counted. */
-  const request = { ...body, model, stream: false, usage: { include: true } };
+  const request = withZdr({ ...body, model, stream: false, usage: { include: true } });
   delete request.stream_options;
   /* Any OpenRouter model may be named; one OpenRouter does not list runs on the default. */
   if (catalogCache && !catalogCache.models.some((m) => m.id === model) && cfg.defaultModel && cfg.defaultModel !== model) request.model = cfg.defaultModel;
@@ -803,7 +816,7 @@ export async function llmStream({ cfg, body, meta = {}, signal, onDelta = () => 
   if (!model) throw fail('The platform has not chosen a model for this organization yet.', 'NO_MODEL', 400);
 
   await openRouterModels({ fetchImpl }).catch(() => null);
-  const request = { ...body, model, stream: true, usage: { include: true } };
+  const request = withZdr({ ...body, model, stream: true, usage: { include: true } });
   delete request.stream_options;
   if (catalogCache && !catalogCache.models.some((m) => m.id === model) && cfg.defaultModel && cfg.defaultModel !== model) request.model = cfg.defaultModel;
   if (request.reasoning && request.reasoning.effort === 'none' && MUST_REASON.has(request.model)) request.reasoning = { ...request.reasoning, effort: 'minimal' };

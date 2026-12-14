@@ -25,9 +25,20 @@ export function toolRunnerTarget(baseUrl) {
     return { url: `${external}/api/run-tool`, secret };
   }
   if (!baseUrl) throw new Error('The code runner cannot be reached from here');
-  if (process.env.VERCEL_ENV === 'production' && !warnedFallback) {
-    warnedFallback = true;
-    console.error('[tool runner] TOOL_RUNNER_URL is not set: customers\' tool code runs in this deployment, where a child process can read the platform\'s secrets through /proc. Deploy tool-runner/ and set TOOL_RUNNER_URL and TOOL_RUNNER_SECRET.');
+  /* On Vercel (production and preview, which share the production database),
+     customer code never runs beside the platform's secrets: without a separate
+     runner, code does not run at all. Local development is unaffected.
+     ALLOW_LOCAL_TOOL_RUNNER=1 is the escape hatch, for an emergency, and is
+     logged every time. */
+  if (process.env.VERCEL) {
+    if (String(process.env.ALLOW_LOCAL_TOOL_RUNNER || '') !== '1') {
+      if (!warnedFallback) {
+        warnedFallback = true;
+        console.error('[tool runner] TOOL_RUNNER_URL is not set, so tool code is refused. Deploy tool-runner/ and set TOOL_RUNNER_URL and TOOL_RUNNER_SECRET.');
+      }
+      throw new Error('Running code is paused while the code runner is being set up. Try again later.');
+    }
+    console.error('[tool runner] ALLOW_LOCAL_TOOL_RUNNER=1: customer code is running beside the platform\'s secrets.');
   }
   return { url: `${String(baseUrl).replace(/\/+$/, '')}/api/run-tool`, secret: internalSecret() };
 }
