@@ -6983,23 +6983,22 @@ function markSvgString(color, size = 30) {
   }
   const kvEntries = (meta) => (meta && typeof meta === 'object' && !Array.isArray(meta) ? Object.entries(meta) : []);
 
-  /** A conversation's KV, as its own card. */
+  /** A conversation's KV: what its KV tab shows. */
   function KvPanel({ meta, style }) {
     if (meta === undefined) return null;
     const list = kvEntries(meta);
     return (
-      <div data-kv-panel style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '12px 14px', marginBottom: 12, ...style }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: list.length ? 8 : 0 }}>
-          <span style={{ fontWeight: 700, fontSize: 13 }}>KV</span>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-            {list.length ? L(`${list.length} saved in this conversation`, `${list.length} נשמרו בשיחה הזאת`) : L('Nothing was saved in this conversation.', 'לא נשמר כלום בשיחה הזאת.')}
-          </span>
+      <div data-kv-panel style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '14px 16px', ...style }}>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: list.length ? 10 : 0 }}>
+          {list.length ? L(`${list.length} saved in this conversation`, `${list.length} נשמרו בשיחה הזאת`) : L('Nothing was saved in this conversation.', 'לא נשמר כלום בשיחה הזאת.')}
         </div>
         {list.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(110px, max-content) 1fr', gap: '6px 14px', fontSize: 13 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(110px, max-content) 1fr', gap: '8px 14px', fontSize: 13 }}>
             {list.map(([k, v]) => (
               <React.Fragment key={k}>
-                <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 12 }}>{kvLabel(k) || <bdi dir="ltr">{k}</bdi>}</span>
+                {kvLabel(k)
+                  ? <span style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>{kvLabel(k)}</span>
+                  : <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 12 }}><bdi dir="ltr">{k}</bdi></span>}
                 {/* The cell keeps the page's direction, so a value sits next to its key whatever language it is in; bdi lays out its own text. */}
                 <span style={{ wordBreak: 'break-word' }}><bdi>{kvValue(k, v)}</bdi></span>
               </React.Fragment>
@@ -7007,6 +7006,18 @@ function markSvgString(color, size = 30) {
           </div>
         )}
       </div>
+    );
+  }
+
+  /** A conversation's tabs: the conversation itself, and its KV (only where the conversation carries KV). */
+  function ConversationTabs({ meta, value, onChange, style }) {
+    if (meta === undefined) return null;
+    const n = kvEntries(meta).length;
+    return (
+      <PageTabs value={value} onChange={onChange} style={style} items={[
+        { id: 'chat', label: L('Conversation', 'שיחה') },
+        { id: 'kv', label: 'KV', count: n || null },
+      ]} />
     );
   }
 
@@ -7137,6 +7148,7 @@ function markSvgString(color, size = 30) {
     const [error, setError] = useState(null);
     const [query, setQuery] = useState('');
     const [open, setOpen] = useState(null);
+    const [openTab, setOpenTab] = useState('chat');
     const [tick, setTick] = useState(0);
 
     useEffect(() => {
@@ -7152,6 +7164,7 @@ function markSvgString(color, size = 30) {
 
     /* The issues opened about the test conversation on screen, for the red outlines. */
     const openId = open && open.id;
+    useEffect(() => { setOpenTab('chat'); }, [openId]);
     useEffect(() => {
       let live = true;
       setOpenIssues([]);
@@ -7179,12 +7192,14 @@ function markSvgString(color, size = 30) {
             <button onClick={() => remove(open.id)}
               style={{ marginLeft: 'auto', background: 'var(--bg-hover)', color: 'var(--text-muted)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13, border: '1px solid var(--border)' }}>🗑 Delete</button>
           </div>
-          <KvPanel meta={open.meta} />
-          <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
-            <TranscriptThread messages={msgs} avatar={<AvatarDisplay value={agent.avatar} size={22} />} issues={openIssues}
-              onFlag={(i, text) => setIssueFor({ conversationId: open.id, messageIndex: i, quote: text })}
-              onOpenIssue={(x) => goToIssue(x.id)} />
-          </div>
+          <ConversationTabs meta={open.meta} value={openTab} onChange={setOpenTab} style={{ margin: '0 0 16px' }} />
+          {openTab === 'kv' && open.meta !== undefined ? <KvPanel meta={open.meta} /> : (
+            <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
+              <TranscriptThread messages={msgs} avatar={<AvatarDisplay value={agent.avatar} size={22} />} issues={openIssues}
+                onFlag={(i, text) => setIssueFor({ conversationId: open.id, messageIndex: i, quote: text })}
+                onOpenIssue={(x) => goToIssue(x.id)} />
+            </div>
+          )}
           {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => setIssuesTick(t => t + 1)} />}
         </div>
       );
@@ -19210,6 +19225,10 @@ npm run migrate            # run it`}</Block>
 
   function ConversationView({ session, onBack, onClose, onOpenAgent, onReload, stacked, panel, panelWidth = 0 }) {
     const [issueFor, setIssueFor] = useState(null);
+    const [tab, setTab] = useState('chat');
+    useEffect(() => { setTab('chat'); }, [session.id]);
+    const hasKv = session.meta !== undefined;
+    const kvOn = hasKv && tab === 'kv';
     const loading = session.messages === null;
     const msgs = session.messages || [];
     const issues = Array.isArray(session.issues) ? session.issues : [];
@@ -19245,11 +19264,10 @@ npm run migrate            # run it`}</Block>
     const phoneLoading = isPhone && !call && !missing && !callError;
     const side = stacked || (panel && panelWidth < 900);
 
-    const body = (
+    const body = kvOn ? <KvPanel meta={session.meta} /> : (
       <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexDirection: side ? 'column' : 'row' }}>
         <div style={{ flex: 1, minWidth: 0, width: '100%' }}>
           <StartToolsNote start={session.start} />
-          <KvPanel meta={session.meta} />
           {isPhone && call ? (
             <PhoneCallBody call={call} messages={msgs} avatar={avatar} issues={issues} onFlag={onFlag} onOpenIssue={(x) => goToIssue(x.id)} />
           ) : (
@@ -19280,14 +19298,15 @@ npm run migrate            # run it`}</Block>
     if (panel) {
       return (
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }} data-conversation={session.id}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px 12px 18px', borderBottom: '1px solid var(--border)', background: 'var(--bg-card)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: hasKv ? '12px 14px 4px 18px' : '12px 14px 12px 18px', borderBottom: hasKv ? 'none' : '1px solid var(--border)', background: 'var(--bg-card)' }}>
             <AvatarDisplay value={session.agent_avatar} size={28} />
             {title}
             <IconBtn onClick={() => setIssueFor({ conversationId: session.id })} title={L('Open an issue about this conversation', 'פתיחת בעיה על השיחה')} style={{ display: 'flex' }}>{iconAt(Icons.flag, 15)}</IconBtn>
             {onOpenAgent && <Btn size="sm" onClick={() => onOpenAgent(session.agent_id)}>{L('Open AI Agent', 'פתיחת ה-AI Agent')}</Btn>}
             <IconBtn onClick={onClose} title={L('Close', 'סגירה')}>✕</IconBtn>
           </div>
-          {(session.tags || []).length > 0 && <div style={{ padding: '8px 18px 0' }}><TagChips tags={session.tags} max={4} /></div>}
+          <ConversationTabs meta={session.meta} value={tab} onChange={setTab} style={{ margin: 0, padding: '0 8px', background: 'var(--bg-card)', flexShrink: 0 }} />
+          {!kvOn && (session.tags || []).length > 0 && <div style={{ padding: '8px 18px 0' }}><TagChips tags={session.tags} max={4} /></div>}
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 18px 24px' }}>{body}</div>
           {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => onReload && onReload()} />}
         </div>
@@ -19305,6 +19324,7 @@ npm run migrate            # run it`}</Block>
             {onOpenAgent && <Btn size="sm" onClick={() => onOpenAgent(session.agent_id)}>{L('Open AI Agent', 'פתיחת ה-AI Agent')}</Btn>}
           </div>
         </div>
+        <ConversationTabs meta={session.meta} value={tab} onChange={setTab} style={{ margin: '-4px 0 16px' }} />
         {body}
         {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => onReload && onReload()} />}
       </div>
