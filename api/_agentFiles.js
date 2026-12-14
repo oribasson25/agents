@@ -116,7 +116,7 @@ export function redactAgentSecrets(agent) {
   const out = { ...agent };
   if (out.whatsapp && typeof out.whatsapp === 'object') {
     out.whatsapp = { ...out.whatsapp };
-    for (const k of ['accessToken', 'appSecret', 'verifyToken']) if (out.whatsapp[k]) out.whatsapp[k] = '';
+    for (const k of ['accessToken', 'appSecret', 'verifyToken', 'pin']) if (out.whatsapp[k]) out.whatsapp[k] = '';
   }
   if (Array.isArray(out.tools)) {
     out.tools = out.tools.map(t => (t && Array.isArray(t.envVars)

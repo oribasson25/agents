@@ -1031,6 +1031,7 @@
     database: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>,
     flask: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6"/><path d="M10 3v6.5L4.5 19a1.6 1.6 0 0 0 1.4 2.4h12.2A1.6 1.6 0 0 0 19.5 19L14 9.5V3"/></svg>,
     phone: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="11" y1="18.5" x2="13" y2="18.5"/></svg>,
+    whatsapp: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 21l2.2-5.2A8.5 8.5 0 1 1 21 11.5z"/></svg>,
     key: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="7.5" cy="15.5" r="4"/><path d="M10.5 12.5L21 2"/><path d="M16 7l3 3"/></svg>,
     calendar: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>,
     clock: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>,
@@ -5918,6 +5919,333 @@ function markSvgString(color, size = 30) {
   }
 
 
+  /* ─────────────────── WHATSAPP (META CLOUD API) ─────────────────── */
+  /*
+   * A chatbot's WhatsApp number, two ways: "Continue with Facebook" (Meta's
+   * Embedded Signup — the business signs in to its own Meta account and picks
+   * or creates its WhatsApp Business account and number), or the details from
+   * a Meta app of its own, pasted in. Either way the server writes the number
+   * straight onto the published chatbot (/api/agents/:id/whatsapp): it is not
+   * part of the draft, so there is nothing to publish.
+   */
+  const META_SDK_VERSION = 'v24.0';
+  const apiWhatsapp = (agentId, query = '', opts) => apiJson(`/api/agents/${seg(agentId)}/whatsapp${query}`, opts);
+
+  /* Meta's JavaScript SDK, loaded once, and only where "Continue with Facebook" is offered. */
+  let fbSdkPromise = null;
+  function loadFacebookSdk(appId) {
+    if (fbSdkPromise) return fbSdkPromise;
+    fbSdkPromise = new Promise((resolve, reject) => {
+      window.fbAsyncInit = () => {
+        try {
+          window.FB.init({ appId, autoLogAppEvents: true, xfbml: false, version: META_SDK_VERSION });
+          resolve(window.FB);
+        } catch (e) { reject(e); }
+      };
+      const s = document.createElement('script');
+      s.src = 'https://connect.facebook.net/en_US/sdk.js';
+      s.async = true; s.defer = true; s.crossOrigin = 'anonymous';
+      s.onerror = () => {
+        fbSdkPromise = null; s.remove();
+        reject(new Error(L('Meta\'s sign-in did not load. An ad blocker may be stopping it; allow facebook.com and try again.',
+          'ההתחברות של מטא לא נטענה. ייתכן שחוסם פרסומות עוצר אותה. אפשרו את facebook.com ונסו שוב.')));
+      };
+      document.body.appendChild(s);
+    });
+    return fbSdkPromise;
+  }
+
+  function WhatsAppConnect({ agentId, onChanged, compact }) {
+    const [st, setSt] = useState(null);
+    const [loadError, setLoadError] = useState('');
+    const [error, setError] = useState('');
+    const [warning, setWarning] = useState('');
+    const [busy, setBusy] = useState('');            /* meta | manual | toggle | check | remove */
+    const [health, setHealth] = useState(null);
+    const [manual, setManual] = useState(false);
+    const [form, setForm] = useState({ phoneNumberId: '', accessToken: '', appSecret: '' });
+    const [sdk, setSdk] = useState('idle');          /* idle | loading | ready | failed */
+    const [copied, setCopied] = useState('');
+    const signup = useRef(null);
+
+    useEffect(() => {
+      let stale = false;
+      setSt(null); setLoadError('');
+      apiWhatsapp(agentId).then(d => { if (!stale) setSt(d); }).catch(e => { if (!stale) setLoadError(e.message); });
+      return () => { stale = true; };
+    }, [agentId]);
+
+    /* The SDK is loaded ahead of the click: FB.login has to run inside the
+       click itself, or the browser blocks Meta's window as a popup. */
+    const metaAppId = st && st.meta && !st.connected && st.canEdit ? st.meta.appId : '';
+    useEffect(() => {
+      if (!metaAppId) return;
+      setSdk(window.FB ? 'ready' : 'loading');
+      loadFacebookSdk(metaAppId).then(() => setSdk('ready')).catch(e => { setSdk('failed'); setError(e.message); });
+    }, [metaAppId]);
+
+    /* What the person chose in Meta's window (the account and the number)
+       arrives as a message from facebook.com, next to the login's own answer. */
+    useEffect(() => {
+      function onMessage(ev) {
+        if (!/^https:\/\/([a-z0-9-]+\.)*facebook\.com$/.test(String(ev.origin || ''))) return;
+        let d = ev.data;
+        if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return; } }
+        if (d && d.type === 'WA_EMBEDDED_SIGNUP') signup.current = d;
+      }
+      window.addEventListener('message', onMessage);
+      return () => window.removeEventListener('message', onMessage);
+    }, []);
+
+    const changed = (d) => { setSt(d); setHealth(null); onChanged && onChanged(d); };
+
+    function connectWithMeta() {
+      if (!window.FB || !st || !st.meta || busy) return;
+      setError(''); setWarning(''); signup.current = null; setBusy('meta');
+      try {
+        window.FB.login(function (response) { finishMeta(response); }, {
+          config_id: st.meta.configId,
+          response_type: 'code',
+          override_default_response_type: true,
+          extras: { setup: {}, featureType: '', sessionInfoVersion: '3' },
+        });
+      } catch (e) { setError(e.message); setBusy(''); }
+    }
+
+    async function finishMeta(response) {
+      try {
+        const code = response && response.authResponse && response.authResponse.code;
+        /* The message usually comes first; give it a moment when it does not. */
+        for (let i = 0; i < 30 && !signup.current; i++) await new Promise(r => setTimeout(r, 100));
+        const s = signup.current || {};
+        const data = s.data || {};
+        if (data.error_message) throw new Error(L(`Meta stopped: ${data.error_message}`, `מטא עצרה: ${data.error_message}`));
+        if (!code) return;                               /* the window was closed */
+        if (s.event === 'FINISH_ONLY_WABA') {
+          throw new Error(L('The WhatsApp Business account was set up without a phone number. Connect again and add the number in Meta\'s window.',
+            'חשבון ה-WhatsApp Business הוקם בלי מספר טלפון. התחברו שוב והוסיפו את המספר בחלון של מטא.'));
+        }
+        const d = await apiWhatsapp(agentId, '', { method: 'POST', body: JSON.stringify({
+          action: 'meta', code,
+          wabaId: String(data.waba_id || ''), phoneNumberId: String(data.phone_number_id || ''), businessId: String(data.business_id || ''),
+        }) });
+        setWarning(d.warning || '');
+        changed(d);
+      } catch (e) { setError(e.message); } finally { setBusy(''); }
+    }
+
+    async function connectManual() {
+      setError(''); setWarning(''); setBusy('manual');
+      try {
+        const d = await apiWhatsapp(agentId, '', { method: 'POST', body: JSON.stringify({ action: 'manual', ...form }) });
+        setManual(false); setForm({ phoneNumberId: '', accessToken: '', appSecret: '' });
+        changed(d);
+      } catch (e) { setError(e.message); } finally { setBusy(''); }
+    }
+
+    async function setEnabled(on) {
+      setError(''); setBusy('toggle');
+      try { changed(await apiWhatsapp(agentId, '', { method: 'POST', body: JSON.stringify({ action: 'enabled', enabled: on }) })); }
+      catch (e) { setError(e.message); } finally { setBusy(''); }
+    }
+
+    async function check() {
+      setError(''); setBusy('check');
+      try { const d = await apiWhatsapp(agentId, '?check=1'); setSt(d); setHealth(d.health || null); }
+      catch (e) { setError(e.message); } finally { setBusy(''); }
+    }
+
+    async function disconnect() {
+      if (!window.confirm(L('Disconnect this WhatsApp number? The AI Agent stops answering on it. The number stays yours in Meta.',
+        'לנתק את מספר הוואטסאפ? ה-AI Agent יפסיק לענות בו. המספר נשאר שלכם במטא.'))) return;
+      setError(''); setWarning(''); setBusy('remove');
+      try { changed(await apiWhatsapp(agentId, '', { method: 'DELETE' })); }
+      catch (e) { setError(e.message); } finally { setBusy(''); }
+    }
+
+    function copy(text, key) {
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(text).then(() => { setCopied(key); setTimeout(() => setCopied(''), 1800); }).catch(() => {});
+    }
+
+    const card = { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: compact ? 18 : 22 };
+    const sub = { fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.6, margin: 0 };
+    const errLine = error && <div style={{ fontSize: 13, color: 'var(--danger)', lineHeight: 1.55, unicodeBidi: 'plaintext' }}>{error}</div>;
+    const copyRow = (label, value, key) => (
+      <div style={{ minWidth: 0 }}>
+        <label className="field-label">{label}</label>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <code dir="ltr" style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 12.5, padding: '9px 11px', borderRadius: 'var(--r-sm)', background: 'var(--bg-input)', border: '1px solid var(--border)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</code>
+          <Btn size="sm" icon={copied === key ? Icons.check : Icons.copy} onClick={() => copy(value, key)}>{copied === key ? L('Copied', 'הועתק') : L('Copy', 'העתקה')}</Btn>
+        </div>
+      </div>
+    );
+
+    if (loadError) return <div style={{ ...sub, color: 'var(--danger)' }}>{loadError}</div>;
+    if (!st) return <div style={sub}>{L('Loading…', 'טוען…')}</div>;
+
+    const manualForm = (
+      <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>{L('The details from your Meta app', 'הפרטים מהאפליקציה שלכם במטא')}</div>
+          <p style={{ ...sub, fontSize: 12.5, marginTop: 4 }}>
+            {L('In developers.facebook.com: the phone number ID is under WhatsApp › API Setup, the app secret under App settings › Basic. Use a permanent access token, made for a system user in Meta Business settings; the 24-hour test token stops working tomorrow.',
+              'ב-developers.facebook.com: ה-Phone number ID נמצא תחת WhatsApp › API Setup, וה-App secret תחת App settings › Basic. השתמשו ב-Access token קבוע, שנוצר עבור System user בהגדרות העסק של מטא. הטוקן הזמני של 24 שעות יפסיק לעבוד מחר.')}
+          </p>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
+          {[['phoneNumberId', 'Phone number ID', ''], ['accessToken', 'Access token', st.phoneNumberId && form.phoneNumberId === st.phoneNumberId ? L('unchanged', 'ללא שינוי') : ''], ['appSecret', 'App secret', st.phoneNumberId && form.phoneNumberId === st.phoneNumberId && st.hasAppSecret ? L('unchanged', 'ללא שינוי') : '']].map(([k, label, ph]) => (
+            <div key={k}>
+              <label className="field-label">{label}</label>
+              <input dir="ltr" value={form[k]} placeholder={ph} autoComplete="off" spellCheck={false}
+                type={k === 'phoneNumberId' ? 'text' : 'password'}
+                onChange={e => setForm({ ...form, [k]: e.target.value })} style={{ fontFamily: MONO, fontSize: 13 }} />
+            </div>
+          ))}
+        </div>
+        <p style={{ ...sub, fontSize: 12 }}>{L('Then you get a webhook address and a verify token to paste into the app, under WhatsApp › Configuration.', 'אחר כך תקבלו כתובת Webhook ו-Verify token להדביק באפליקציה, תחת WhatsApp › Configuration.')}</p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Btn variant="primary" disabled={!!busy || !form.phoneNumberId.trim()} onClick={connectManual}>
+            {busy === 'manual' ? L('Checking with Meta…', 'בודק מול מטא…') : L('Check and connect', 'בדיקה וחיבור')}
+          </Btn>
+          <Btn disabled={!!busy} onClick={() => { setManual(false); setError(''); }}>{L('Cancel', 'ביטול')}</Btn>
+        </div>
+        {errLine}
+      </div>
+    );
+
+    /* ── a number is connected ── */
+    if (st.connected) {
+      const byMeta = st.via === 'meta';
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={card}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <div style={tileStyle(42, 12)}>{Icons.whatsapp}</div>
+              <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                <div dir="ltr" style={{ fontSize: 17, fontWeight: 700, textAlign: uiHe() ? 'right' : 'left' }}>{st.displayPhoneNumber || st.phoneNumberId}</div>
+                <div style={{ ...sub, marginTop: 2 }}>
+                  {st.verifiedName ? <><bdi>{st.verifiedName}</bdi>{' · '}</> : null}
+                  {byMeta ? L('Connected with a Meta account', 'מחובר דרך חשבון מטא') : L('Connected with details from Meta', 'מחובר עם פרטים ממטא')}
+                </div>
+              </div>
+              <Chip tone={st.enabled ? 'live' : 'neutral'}>{st.enabled ? L('Answering', 'עונה') : L('Paused', 'מושהה')}</Chip>
+            </div>
+
+            {st.canEdit && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{L('Answers on WhatsApp', 'עונה בוואטסאפ')}</div>
+                  <div style={{ ...sub, fontSize: 12 }}>{L('Takes effect at once. The number is not part of the draft, so there is nothing to publish.', 'נכנס לתוקף מיד. המספר לא חלק מהטיוטה, אז אין מה לפרסם.')}</div>
+                </div>
+                <JvToggle on={st.enabled} disabled={!!busy} onChange={setEnabled} label={L('Answers on WhatsApp', 'עונה בוואטסאפ')} />
+              </div>
+            )}
+
+            {st.canEdit && !byMeta && (
+              <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{L('The webhook, in your Meta app', 'ה-Webhook, באפליקציה שלכם במטא')}</div>
+                  <p style={{ ...sub, fontSize: 12 }}>
+                    {L('In developers.facebook.com, open your app › WhatsApp › Configuration. Paste these two under Webhook, press Verify and save, then subscribe to the messages field.',
+                      'ב-developers.facebook.com פותחים את האפליקציה › WhatsApp › Configuration. מדביקים את שני אלה תחת Webhook, לוחצים Verify and save, ואז נרשמים לשדה messages.')}
+                  </p>
+                </div>
+                {copyRow(L('Callback URL', 'Callback URL'), st.webhookUrl, 'url')}
+                {st.verifyToken && copyRow(L('Verify token', 'Verify token'), st.verifyToken, 'token')}
+                {!st.hasAppSecret && <div style={{ fontSize: 13, color: 'var(--warning)' }}>{L('The app secret is missing, so messages cannot be checked. Enter the details again.', 'חסר ה-App secret, ולכן אי אפשר לאמת הודעות. הזינו את הפרטים מחדש.')}</div>}
+              </div>
+            )}
+
+            {st.canEdit && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 }}>
+                <Btn size="sm" disabled={!!busy} onClick={check}>{busy === 'check' ? L('Checking…', 'בודק…') : L('Check the connection', 'בדיקת החיבור')}</Btn>
+                {!byMeta && <Btn size="sm" disabled={!!busy} onClick={() => { setManual(true); setForm({ phoneNumberId: st.phoneNumberId, accessToken: '', appSecret: '' }); }}>{L('Change the details', 'עדכון הפרטים')}</Btn>}
+                <Btn size="sm" danger disabled={!!busy} onClick={disconnect}>{busy === 'remove' ? L('Disconnecting…', 'מנתק…') : L('Disconnect', 'ניתוק')}</Btn>
+              </div>
+            )}
+            {health && (
+              <div style={{ marginTop: 12, fontSize: 13, lineHeight: 1.55, color: health.ok ? 'var(--success)' : 'var(--danger)', unicodeBidi: 'plaintext' }}>
+                {health.ok ? L('Meta answers for this number. It is ready.', 'מטא עונה עבור המספר. הוא מוכן.') : health.error}
+              </div>
+            )}
+            {warning && <div style={{ marginTop: 12, fontSize: 13, lineHeight: 1.55, color: 'var(--warning)', unicodeBidi: 'plaintext' }}>{warning}</div>}
+            {error && !manual && <div style={{ marginTop: 12 }}>{errLine}</div>}
+          </div>
+          {manual && manualForm}
+        </div>
+      );
+    }
+
+    /* ── no number yet ── */
+    if (!st.canEdit) {
+      return <div style={card}><p style={sub}>{L('No WhatsApp number yet. Someone who can edit this AI Agent can connect one here.', 'עדיין אין מספר וואטסאפ. מי שיכול לערוך את ה-AI Agent יכול לחבר אותו כאן.')}</p></div>;
+    }
+
+    const option = (icon, title, text, action, extra) => (
+      <div style={{ ...card, display: 'flex', gap: 14, alignItems: 'flex-start', flex: '1 1 260px', minWidth: 0 }}>
+        <div style={tileStyle(38, 11)}>{icon}</div>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontSize: 15, fontWeight: 700 }}>{title}</div>
+          <p style={sub}>{text}</p>
+          {extra}
+          <div style={{ marginTop: 4 }}>{action}</div>
+        </div>
+      </div>
+    );
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+          {option(Icons.user, L('With your Meta account', 'עם חשבון המטא שלכם'),
+            L('Sign in with Facebook, then choose your business, your WhatsApp Business account and the number, or create them on the way. About two minutes, and nothing to copy.',
+              'מתחברים עם פייסבוק ובוחרים את העסק, את חשבון ה-WhatsApp Business ואת המספר, או יוצרים אותם בדרך. בערך שתי דקות, ובלי להעתיק כלום.'),
+            st.meta
+              ? <Btn variant="primary" disabled={sdk !== 'ready' || !!busy} onClick={connectWithMeta}>
+                  {busy === 'meta' ? L('Waiting for Meta…', 'ממתין למטא…') : sdk === 'loading' ? L('Loading…', 'טוען…') : L('Continue with Facebook', 'המשך עם פייסבוק')}
+                </Btn>
+              : <div style={{ ...sub, fontSize: 12.5 }}>
+                  {L('Not switched on for this platform yet. Use the details from Meta for now.', 'עוד לא הופעל בפלטפורמה. בינתיים אפשר להתחבר עם הפרטים ממטא.')}
+                  {isPlatformAdminNow() && (
+                    <span dir="ltr" style={{ display: 'block', marginTop: 6, fontFamily: MONO, fontSize: 11.5, lineHeight: 1.6 }}>
+                      Set META_APP_ID, META_APP_SECRET, META_WA_CONFIG_ID and META_WA_VERIFY_TOKEN in Vercel. Webhook: {st.webhookUrl}
+                    </span>
+                  )}
+                </div>,
+            <div style={{ ...sub, fontSize: 12 }}>{L('The number cannot be in use in the WhatsApp app on a phone at the same time.', 'אי אפשר להשתמש במספר בו-זמנית באפליקציית וואטסאפ בטלפון.')}</div>)}
+          {option(Icons.key, L('With details from Meta', 'עם פרטים ממטא'),
+            L('Already have a Meta app with WhatsApp? Paste its phone number ID, access token and app secret.',
+              'כבר יש לכם אפליקציה במטא עם WhatsApp? מדביקים את ה-Phone number ID, ה-Access token וה-App secret.'),
+            <Btn disabled={!!busy || manual} onClick={() => { setManual(true); setError(''); }}>{L('Enter the details', 'הזנת הפרטים')}</Btn>)}
+        </div>
+        {manual ? manualForm : errLine}
+        {!compact && isOrgAdminNow() && (
+          <p style={{ ...sub, fontSize: 12.5 }}>
+            {L('Or link a number the way WhatsApp on a computer does, by scanning a QR code, under WhatsApp agent.',
+              'או לקשר מספר כמו וואטסאפ במחשב, בסריקת קוד QR, תחת WhatsApp agent.')}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  function WhatsAppTab({ agent, stacked, onReload }) {
+    return (
+      <div style={{ maxWidth: 820, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {!stacked && (
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>WhatsApp</div>
+            <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              {L('Customers write to your business number on WhatsApp, and this AI Agent answers. The conversations appear under Interactions.',
+                'לקוחות כותבים למספר העסקי שלכם בוואטסאפ, וה-AI Agent הזה עונה. השיחות מופיעות ב-Interactions.')}
+            </p>
+          </div>
+        )}
+        <WhatsAppConnect agentId={agent.id} onChanged={() => onReload && onReload()} />
+      </div>
+    );
+  }
+
   /* ─────────────────── CHAT TEST DRAWER ─────────────────── */
   function ChatTestDrawer({ agent, onClose, initialSessionId, fullScreen, branch, live }) {
     const openingMsg = { id: uid(), role: 'agent', content: agent.openingMessage || 'Hello!', timestamp: new Date(), isOpening: true };
@@ -7868,6 +8196,7 @@ function markSvgString(color, size = 30) {
     { id: 'knowledge',     label: 'Knowledge',     icon: Icons.database },
     { id: 'tables',        label: 'Resources',     icon: Icons.rows },
     { id: 'voice',         label: 'Voice call',    icon: Icons.mic },
+    { id: 'whatsapp',      label: 'WhatsApp',      icon: Icons.whatsapp },
     { id: 'manual tests',  label: 'Manual tests',  icon: Icons.flask },
     { id: 'export',        label: 'Export',        icon: Icons.export },
   ];
@@ -8058,6 +8387,7 @@ function markSvgString(color, size = 30) {
             {tab === 'tables' && <AgentTablesTab agent={agent} onUpdate={update} />}
             {tab === 'export' && <ExportTab agent={agent} />}
             {tab === 'voice' && <VoiceTab agent={agent} onUpdate={update} branch={branchNow} />}
+            {tab === 'whatsapp' && <WhatsAppTab agent={agent} onReload={onReload} />}
             {tab === 'manual tests' && <ManualTestsTab agent={agent} onTest={testThis} />}
           </ReadOnlyArea>
         </div>
@@ -8230,6 +8560,7 @@ function markSvgString(color, size = 30) {
       { id: 'mcp',          label: 'Connecting an AI (MCP)' },
       { id: 'cli',          label: '⌨ Editing from an IDE (CLI)' },
       { id: 'widget',       label: 'Embedding on a site' },
+      { id: 'whatsapp',     label: 'WhatsApp (Meta)' },
       { id: 'interactions', label: 'Interactions' },
       { id: 'tags',         label: 'Tags' },
       { id: 'issues',       label: 'Issues' },
@@ -8293,7 +8624,8 @@ function markSvgString(color, size = 30) {
             <li><strong>Skills</strong> — focused modes the AI Agent switches between, each with a prompt of its own</li>
             <li><strong>Tools</strong> — Python functions the AI Agent calls mid-conversation, plus a built-in one for sending email</li>
             <li><strong>Knowledge</strong> — documents and crawled websites, pulled in by relevance</li>
-            <li><strong>Export / WhatsApp</strong> — embedding on a site, and connecting a WhatsApp number</li>
+            <li><strong>WhatsApp</strong> — a business number through Meta: with a Meta account, or with the details of a Meta app</li>
+            <li><strong>Export</strong> — embedding on a site</li>
           </UL>
 
           <H3>How it is built</H3>
@@ -9230,6 +9562,39 @@ const reply = await legs.ai({ messages: [{ role: 'user', content: 'hi' }], maxTo
         </div>
       ),
 
+      /* ─────────────── WHATSAPP (META) ─────────────── */
+      whatsapp: (
+        <div dir="ltr">
+          <H2>WhatsApp (Meta)</H2>
+          <P>An AI Agent&rsquo;s <strong>WhatsApp</strong> tab connects a business number through Meta&rsquo;s WhatsApp Cloud API. Customers write to the number and the agent answers; the conversations appear under Interactions. The number belongs to the published agent: connecting it, pausing it or disconnecting it takes effect at once, a draft cannot change it, and publishing a draft keeps it. A number belongs to one agent, platform-wide.</P>
+          <P>This is the official route. The other one, under <strong>WhatsApp agent</strong>, links a number the way WhatsApp on a computer does, by scanning a QR code.</P>
+
+          <H3>With your Meta account</H3>
+          <P><strong>Continue with Facebook</strong> opens Meta&rsquo;s own window (Embedded Signup). Sign in, choose or create the business, its WhatsApp Business account and the number, and confirm the number by SMS or a call. The platform then exchanges Meta&rsquo;s one-time code for the business&rsquo;s token, checks the number is in the account chosen, puts its own Meta app on the account&rsquo;s messages and registers the number for the API. Nothing to copy.</P>
+          <Warn>A number on the Cloud API cannot be used in the WhatsApp app on a phone at the same time. Use a number that is not on WhatsApp, or delete its WhatsApp account first. If the number already has a two-step verification PIN, turn it off in WhatsApp Manager before connecting.</Warn>
+
+          <H3>With details from Meta</H3>
+          <P>For a business that already has a Meta app with WhatsApp:</P>
+          <UL>
+            <li><strong>Phone number ID</strong> — WhatsApp › API Setup. The long ID, not the phone number.</li>
+            <li><strong>Access token</strong> — a permanent one, made for a system user in Meta Business settings with <Code>whatsapp_business_messaging</Code> and <Code>whatsapp_business_management</Code>. The 24-hour test token stops working the next day.</li>
+            <li><strong>App secret</strong> — App settings › Basic.</li>
+          </UL>
+          <P>The token has to reach the number, or nothing is saved. Then the tab shows a <strong>Callback URL</strong> and a <strong>Verify token</strong>: paste both under WhatsApp › Configuration › Webhook in the Meta app, press Verify and save, and subscribe to the <Code>messages</Code> field.</P>
+
+          <H3>Continue with Facebook — one-time setup</H3>
+          <P>The button needs the platform registered with Meta, once, by whoever runs this installation:</P>
+          <UL>
+            <li>In <strong>developers.facebook.com</strong>, create an app of type <em>Business</em> and add the <strong>WhatsApp</strong> product and <strong>Facebook Login for Business</strong>.</li>
+            <li>Facebook Login for Business → <em>Configurations</em> → <strong>Create configuration</strong>, login variation <em>WhatsApp Embedded Signup</em>, with <Code>whatsapp_business_management</Code> and <Code>whatsapp_business_messaging</Code>. Copy its <strong>Configuration ID</strong>.</li>
+            <li>Facebook Login for Business → <em>Settings</em>: add <Code>{window.location.host}</Code> to <em>Allowed domains for the JavaScript SDK</em>, and turn on <em>Login with the JavaScript SDK</em>.</li>
+            <li>WhatsApp → <em>Configuration</em> → Webhook: Callback URL <Code>{`${window.location.origin}/api/whatsapp/webhook`}</Code>, a verify token of your choosing; Verify and save, then subscribe to <Code>messages</Code>.</li>
+            <li>On the server (Vercel → Environment Variables) set <Code>META_APP_ID</Code> (App ID), <Code>META_APP_SECRET</Code> (App secret), <Code>META_WA_CONFIG_ID</Code> (the Configuration ID) and <Code>META_WA_VERIFY_TOKEN</Code> (that verify token), then redeploy.</li>
+          </UL>
+          <P>Until the app is Live, with the business verified and advanced access to the two permissions (Meta&rsquo;s Tech Provider steps), only people who have a role on the app can connect a number with it.</P>
+        </div>
+      ),
+
       /* ─────────────── INTERACTIONS ─────────────── */
       interactions: (
         <div dir="ltr">
@@ -9378,7 +9743,7 @@ npm run migrate            # run it`}</Block>
           <UL>
             <li>An agent belongs to an organization, and every call to the server checks what the person may do to it before it returns or changes anything</li>
             <li>A Gmail connection is per agent, and reachable only by that agent&rsquo;s owner</li>
-            <li>A WhatsApp number is exclusive to one agent, and routing is decided by proof of the app secret — not by whoever entered the number last</li>
+            <li>A WhatsApp number is exclusive to one agent, and routing is decided by proof of the app secret (the platform&rsquo;s own, for a number connected with a Meta account) — not by whoever entered the number last. A number entered by hand is saved only once its token is shown to reach it</li>
             <li>An account is created only by an admin, with a temporary password that has to be replaced at first sign-in</li>
           </UL>
 
@@ -14662,7 +15027,6 @@ npm run migrate            # run it`}</Block>
       agentId: '', tableId: '', tableName: '', tableColumns: [],
       tools: [], toolsChecked: false,
       round: 1, fixes: [], channel: '',
-      whatsapp: { phoneNumberId: '', accessToken: '', appSecret: '', verifyToken: '' },
     };
     const [w, setW] = useState(() => (resumed ? { ...blank, ...resumed } : blank));
     const [freeOpen, setFreeOpen] = useState(false);
@@ -14902,9 +15266,6 @@ npm run migrate            # run it`}</Block>
     async function finish(publish) {
       setBusy('finish');
       try {
-        if (publish && w.channel === 'whatsapp') {
-          await apiUpdate({ ...built, whatsapp: { ...w.whatsapp, enabled: true } });
-        }
         clearAutopilot();
         onBuilt(built);
       } finally { setBusy(''); }
@@ -15693,7 +16054,7 @@ npm run migrate            # run it`}</Block>
                 <p style={{ margin: '0 0 20px', fontSize: 15, color: 'var(--text-2)' }}>{L(`${built.name} already exists and is saved. This is only where it appears.`, `${built.name} כבר קיים ושמור. זה רק איפה הוא יופיע.`)}</p>
                 <div style={{ display: 'flex', gap: 14, marginBottom: 16, flexWrap: 'wrap' }}>
                   {[{ k: 'site', label: L('On my website', 'באתר שלי'), hint: L('a bubble in the corner. One line of code', 'בועה בפינה. שורת קוד אחת'), icon: 'M2 12h20 M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20Z M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z' },
-                    { k: 'whatsapp', label: L('On WhatsApp', 'בוואטסאפ'), hint: L('a business number — four details from Meta', 'מספר עסקי — 4 פרטים ממטא'), icon: 'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.68 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.32 1.85.55 2.81.68A2 2 0 0 1 22 16.92Z' },
+                    { k: 'whatsapp', label: L('On WhatsApp', 'בוואטסאפ'), hint: L('your business number, through your Meta account', 'המספר העסקי שלכם, דרך חשבון המטא'), icon: 'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.68 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.32 1.85.55 2.81.68A2 2 0 0 1 22 16.92Z' },
                     { k: 'later', label: L('Not now', 'לא עכשיו'), hint: L('you can put it live whenever you like', 'אפשר להעלות אותו מתי שתרצה'), icon: 'M12 6v6l4 2 M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z' }].map(ch => (
                     <ApCard key={ch.k} on={w.channel === ch.k} onClick={() => set({ channel: ch.k })} style={{ flexGrow: 1, flexBasis: 220, minHeight: 132, padding: 20 }}>
                       <div style={{ ...tileStyle(38, 11, w.channel === ch.k ? 'on' : undefined), marginBottom: 12 }}>
@@ -15717,16 +16078,9 @@ npm run migrate            # run it`}</Block>
                   </div>
                 )}
 
-                {w.channel === 'whatsapp' && (
-                  <div style={{ padding: '17px 20px', borderRadius: 16, background: 'var(--bg-card)', border: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
-                    {[['phoneNumberId', 'Phone number ID'], ['accessToken', 'Access token'], ['appSecret', 'App secret'], ['verifyToken', L('Verify token (you choose it)', 'Verify token (אתה בוחר)')]].map(([k, label]) => (
-                      <div key={k}>
-                        <label className="field-label">{label}</label>
-                        <input dir="ltr" value={w.whatsapp[k]} onChange={e => set({ whatsapp: { ...w.whatsapp, [k]: e.target.value } })} style={{ fontFamily: MONO, fontSize: 13 }} />
-                      </div>
-                    ))}
-                  </div>
-                )}
+                {/* Connected straight onto the live agent; the editor's WhatsApp tab
+                    shows the same thing later. */}
+                {w.channel === 'whatsapp' && <WhatsAppConnect agentId={built.id} compact />}
 
                 {w.channel === 'later' && (
                   <div style={{ padding: '17px 20px', borderRadius: 16, background: 'var(--bg-card)', border: '1px solid var(--border)', display: 'flex', gap: 11, alignItems: 'flex-start' }}>
@@ -20339,7 +20693,7 @@ npm run migrate            # run it`}</Block>
     "- AUTOPILOT is a wizard that builds a whole AI Agent from questions about the business: it opens by itself on an empty account, and 'new agent' offers Autopilot or Advanced (the editor). It writes the base prompt and skills itself, and does the API key, the site crawl, file uploads, the table, Gmail and the channel inside itself. If something the person asked for needs another company's system, it also writes a Python tool for it and walks them through fetching the credential; it proposes none otherwise. It ends in a loop: a test chat plus a notes field that rebuilds the agent until the person approves. You cannot run it for them; tell them to press New AI Agent and pick Autopilot.",
     "- The CRAWLER on the Knowledge tab takes one URL and reads the whole domain from it: every internal link, plus the site's sitemap.xml, up to the page limit chosen beside the field. It follows the redirect the URL makes, treats example.com and www.example.com as one site, and obeys robots.txt. A subdomain is a different site and needs its own URL. It does not run JavaScript, so a site rendered in the browser comes back near-empty — the screen says how many such pages there were. You cannot start a crawl for the user; tell them where the field is.",
     "- TABLES are rows the account keeps — a price list, orders, leads — shared across its AI Agents rather than owned by one. Each agent is ticked onto the tables it may use, in its own Resources tab, and then it can read, add and update rows mid-conversation; it can never delete one or change a table's shape. You can make tables and read and write their rows yourself.",
-    '- CHANNELS: the in-app test chat, an embeddable website widget (Export tab), and WhatsApp via Meta Cloud API (Whatsapp tab, needs a phone number id, access token, app secret and verify token from Meta). A WhatsApp number belongs to one AI Agent only.',
+    '- CHANNELS: the in-app test chat, an embeddable website widget (Export tab), and WhatsApp via Meta\'s Cloud API (the agent\'s WhatsApp tab: "Continue with Facebook" to sign in with the business\'s Meta account and pick the number, or the phone number ID, access token and app secret of a Meta app of their own). Only the person can connect it, in the browser. A WhatsApp number belongs to one AI Agent only and is not part of the draft: it takes effect at once, with nothing to publish. Numbers can also be linked by QR code under WhatsApp agent (admins).',
     '- DLP can mask credit-card and Israeli-ID numbers before they reach the model and before history is stored.',
     '- INTERACTIONS lists every conversation real end users had across channels, filterable and searchable.',
     "- MANUAL TESTS are the builder's own conversations with an AI Agent in the test chat, kept on the AI Agent's Manual tests tab and deliberately NOT in Interactions. Read them with get_test_conversations when someone reports an AI Agent behaving wrongly.",
@@ -28756,6 +29110,7 @@ npm run migrate            # run it`}</Block>
             {tab === 'knowledge' && <KnowledgeTab agent={agent} />}
             {tab === 'tables' && <AgentTablesTab agent={agent} onUpdate={onUpdate} />}
             {tab === 'voice' && <VoiceTab agent={agent} onUpdate={onUpdate} branch={agentBranch(agent)} stacked />}
+            {tab === 'whatsapp' && <WhatsAppTab agent={agent} onReload={onReload} stacked />}
             {tab === 'manual tests' && <ManualTestsTab agent={agent} onTest={onTest} />}
             {tab === 'export' && <ExportTab agent={agent} stacked />}
           </ReadOnlyArea>

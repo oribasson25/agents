@@ -7,8 +7,7 @@ import { isStopped, stopMessage } from '../_llm.js';
 import { branchForSession, loadForConversation } from '../_branches.js';
 import { appendExchange, normalizeHistory, recentMessages } from '../_waHistory.js';
 import { clientIp, rateLimit } from '../_throttle.js';
-
-const GRAPH = 'https://graph.facebook.com/v20.0';
+import { GRAPH, platformVerifyToken, signingSecret } from '../_waCloud.js';
 
 // A message is claimed before work starts and confirmed once the reply is out.
 // This window must stay above the function's maxDuration in vercel.json (90s)
@@ -71,6 +70,11 @@ async function handleVerify(req, res) {
 
   if (mode !== 'subscribe' || !token || !/^\d{1,64}$/.test(challenge)) return res.status(400).send('Bad request');
 
+  /* The platform's own Meta app, which numbers connected with "Continue with
+     Facebook" arrive through. */
+  const platform = platformVerifyToken();
+  if (platform && sameText(token, platform)) return res.status(200).send(challenge);
+
   /* Any chatbot with this verify token, switched on or not: Meta's "Verify"
      button is usually pressed before the channel is enabled, and answering
      the digits it sent reveals nothing. A right token always passes. Wrong
@@ -132,11 +136,13 @@ async function handleInbound(req, res) {
 
     // phoneNumberId is not a secret, so another tenant can configure the same
     // one. Route by proof of the app secret rather than by row recency, so no
-    // one can take over — or silently kill — someone else's channel.
-    const owner = candidates.find(c =>
-      c.data?.whatsapp?.appSecret &&
-      verifySignature(bodyVariants, signature, c.data.whatsapp.appSecret)
-    );
+    // one can take over — or silently kill — someone else's channel. A number
+    // connected through the Meta account is signed with the platform's app
+    // secret; one entered by hand, with the business's own.
+    const owner = candidates.find(c => {
+      const secret = signingSecret(c.data?.whatsapp);
+      return secret && verifySignature(bodyVariants, signature, secret);
+    });
     if (!owner) {
       console.error(
         '[whatsapp webhook] no agent with a matching appSecret for ' +
@@ -178,6 +184,12 @@ function collectMessageGroups(payload) {
     }
   }
   return [...byNumber.values()];
+}
+
+function sameText(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
 function verifySignature(bodyVariants, signature, appSecret) {

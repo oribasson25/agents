@@ -33,8 +33,9 @@ export default async function handler(req, res) {
     /* The id is always the row's own, whatever the stored JSON says; and
        someone who may only look does not get the agent's credentials. */
     const shape = (data, level) => (level === 'edit' ? data : redactAgentSecrets(data));
+    /* A draft shows the WhatsApp channel as the published agent has it now. */
     return res.json(shown.map(({ row: r, level }) => (r.draft
-      ? { ...shape(r.draft, level), id: r.id, _branch: 'draft', _access: level }
+      ? { ...shape({ ...r.draft, whatsapp: (r.data || {}).whatsapp }, level), id: r.id, _branch: 'draft', _access: level }
       : { ...shape(r.data, level), id: r.id, _branch: 'main', _access: level })));
   }
 

@@ -70,7 +70,9 @@ export default async function handler(req, res) {
 
     let saved;
     try {
-      saved = await saveAgent({ agentId: id, user, branch, data: next });
+      /* The file can switch the number off; the version check above keeps a
+         checkout older than the number from doing it by accident. */
+      saved = await saveAgent({ agentId: id, user, branch, data: next, whatsapp: 'given' });
     } catch (e) {
       if (e.code === 'PHONE_CONFLICT') return res.status(409).json({ error: e.message });
       throw e;

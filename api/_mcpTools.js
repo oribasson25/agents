@@ -168,7 +168,7 @@ export function maskSecrets(text, agent) {
   const values = [];
   for (const t of (agent && agent.tools) || []) for (const e of (t && t.envVars) || []) if (e && e.value && String(e.value).length >= 4) values.push(String(e.value));
   const wa = (agent && agent.whatsapp) || {};
-  for (const k of ['accessToken', 'appSecret', 'verifyToken']) if (wa[k] && String(wa[k]).length >= 4) values.push(String(wa[k]));
+  for (const k of ['accessToken', 'appSecret', 'verifyToken', 'pin']) if (wa[k] && String(wa[k]).length >= 4) values.push(String(wa[k]));
   let out = String(text == null ? '' : text);
   for (const v of values.sort((a, b) => b.length - a.length)) out = out.split(v).join('••••');
   return out;

@@ -1,6 +1,5 @@
 import { sql } from '../../_db.js';
 import { requireSession } from '../../_auth.js';
-import { findPhoneNumberConflict, PHONE_CONFLICT_MESSAGE } from '../../_whatsappClaim.js';
 import { loadAgent, saveAgent, getOrCreateDraft, MAIN } from '../../_branches.js';
 import { accessTo, allows, refuse } from '../../_access.js';
 import { redactAgentSecrets } from '../../_agentFiles.js';
@@ -47,8 +46,10 @@ export default async function handler(req, res) {
         where a.id = ${id}
       `;
       if (!row) return res.status(404).end();
+      /* The WhatsApp channel is the published agent's, so a draft shows it
+         as it is now, not as it was when the draft was opened. */
       return res.json(row.draft
-        ? { ...shown(row.draft, level), id, _branch: 'draft', _draftOf: id, _access: level }
+        ? { ...shown({ ...row.draft, whatsapp: (row.data || {}).whatsapp }, level), id, _branch: 'draft', _draftOf: id, _access: level }
         : { ...shown(row.data, level), id, _branch: MAIN, _access: level });
     }
 
@@ -56,12 +57,9 @@ export default async function handler(req, res) {
       /* saveAgent stores it under this row's id, whatever the body says. */
       const agent = { ...(req.body && typeof req.body === 'object' ? req.body : {}), id };
 
-      /* A number may be claimed by one agent platform-wide, and a draft that
-         claimed one would hold it hostage without ever going live. */
-      if (await findPhoneNumberConflict(agent?.whatsapp?.phoneNumberId, id)) {
-        return res.status(409).json({ error: PHONE_CONFLICT_MESSAGE });
-      }
-
+      /* The WhatsApp number is not set here: it lives on the published agent
+         and changes through /api/agents/:id/whatsapp (saveAgent keeps it on
+         main, and publishing a draft never takes it from the draft). */
       if (asked === MAIN) {
         const saved = await saveAgent({ agentId: id, user, branch: MAIN, data: agent });
         if (!saved) return res.status(404).end();

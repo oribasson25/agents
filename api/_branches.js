@@ -69,8 +69,18 @@ export async function loadAgent({ agentId, user, branch = MAIN }) {
   return { agent: row.data, branch: row.name, branchId: row.id, kind: row.kind, version: agentVersion(row.data), access };
 }
 
-/** Writes the agent back to whichever branch it came from. */
-export async function saveAgent({ agentId, user, branch = MAIN, data: given }) {
+/**
+ * Writes the agent back to whichever branch it came from.
+ *
+ * The WhatsApp number is the published agent's own and is changed through
+ * /api/agents/:id/whatsapp, so a save to main keeps the one stored whatever
+ * the body says: an editor's copy loaded before the number was connected must
+ * not disconnect it. `whatsapp: 'given'` is for the files a CLI or git push
+ * parsed from the stored agent, where the only thing a file can do is switch
+ * the number off. On a branch the field is kept as sent and means nothing:
+ * publishing never takes it from there.
+ */
+export async function saveAgent({ agentId, user, branch = MAIN, data: given, whatsapp = 'keep' }) {
   const owned = await ownedAgent(agentId, user, 'edit');
   if (!owned) return null;
   /* The stored id is always the row's own. The browser builds request paths
@@ -78,9 +88,13 @@ export async function saveAgent({ agentId, user, branch = MAIN, data: given }) {
      would send the next editor's autosave to another endpoint with their
      token. Whatever arrives, the agent's id is the one it is stored under. */
   const data = { ...(given || {}), id: agentId };
+  if (isMain(branch) && whatsapp !== 'given') {
+    if (owned.data && owned.data.whatsapp !== undefined) data.whatsapp = owned.data.whatsapp;
+    else delete data.whatsapp;
+  }
   /* One number, one agent, platform-wide — checked here so that every way in
      (the editor, a CLI push, a git push) is held to it, not only the editor. */
-  const phoneNumberId = data.whatsapp && data.whatsapp.phoneNumberId;
+  const phoneNumberId = isMain(branch) && data.whatsapp && data.whatsapp.phoneNumberId;
   if (phoneNumberId && await findPhoneNumberConflict(phoneNumberId, agentId)) {
     throw Object.assign(new Error(PHONE_CONFLICT_MESSAGE), { code: 'PHONE_CONFLICT' });
   }
@@ -190,8 +204,9 @@ export async function getOrCreateDraft(agentId, user) {
  *
  * A WhatsApp number belongs to one agent at a time, platform-wide. If merging
  * could move one, a merge would be a way to take someone else's number, so the
- * number, its credentials and the account's API key always stay as main has
- * them regardless of what the branch says.
+ * WhatsApp channel (the number, its credentials, whether it answers) and the
+ * account's API key always stay as main has them regardless of what the
+ * branch says. A draft opened before the number was connected says "off".
  */
 export function mergeInto(main, branch) {
   return {
@@ -199,17 +214,12 @@ export function mergeInto(main, branch) {
     id: main.id,
     createdAt: main.createdAt,
     apiConfig: main.apiConfig,
-    whatsapp: { ...(branch.whatsapp || {}), ...pickWhatsapp(main.whatsapp) },
+    whatsapp: { ...(main.whatsapp || {}) },
     crawlConfig: branch.crawlConfig && main.crawlConfig
       ? { ...branch.crawlConfig, status: main.crawlConfig.status,
           lastCrawledAt: main.crawlConfig.lastCrawledAt, pagesCrawled: main.crawlConfig.pagesCrawled }
       : (branch.crawlConfig || main.crawlConfig),
   };
-}
-
-function pickWhatsapp(wa = {}) {
-  const { phoneNumberId = '', accessToken = '', appSecret = '', verifyToken = '' } = wa;
-  return { phoneNumberId, accessToken, appSecret, verifyToken };
 }
 
 /** Applies a branch to main and closes it. */

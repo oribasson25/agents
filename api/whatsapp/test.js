@@ -1,7 +1,6 @@
 import { requireSession } from '../_auth.js';
 import { findPhoneNumberConflict, PHONE_CONFLICT_MESSAGE } from '../_whatsappClaim.js';
-
-const GRAPH = 'https://graph.facebook.com/v20.0';
+import { GRAPH } from '../_waCloud.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
