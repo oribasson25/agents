@@ -27,6 +27,9 @@ import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.
  *                                   read from its knowledge for this answer; `details`: what the
  *                                   chatbot kept of the conversation this turn ({ set, remove }, or
  *                                   null), for the transport to write once the call is stored
+ *   { t: 'details', details }       what the chatbot kept so far this turn ({ set, remove }), each
+ *                                   time it changes: the turn's details as `done` would give them,
+ *                                   for a turn that is cut off before its `done`
  *   { t: 'error', message, code }
  *
  * Hearing is one call on a finished stretch of speech (`wav`), with `prior`
@@ -38,7 +41,8 @@ import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.
  * for them.
  *
  * `signal` cancels everything: the model stops and the speech stops, and what
- * they used so far is counted. Nothing is emitted after it fires. `runTurn`
+ * they used so far is counted. Nothing is emitted after it fires but `details`,
+ * from a tool that was already running. `runTurn`
  * stands in for the chatbot's turn in probes. `sayAs` rewrites a clause as the
  * voice should read it (a brand said a set way), while the words shown and
  * remembered stay as written. `firstClause` is how long the first spoken piece
@@ -188,6 +192,8 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
         onText: (d) => { buffer += d; sayText(d); cut(false); },
         onTool: toolStarts,
         onToolDone: toolEnds,
+        /* Even after `signal` fired: what was kept before they cut in, or hung up, still counts. */
+        onDetails: (change) => emit({ t: 'details', details: change }),
       });
       cut(true);
     } finally {

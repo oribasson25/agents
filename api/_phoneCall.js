@@ -41,6 +41,7 @@ const MAX_EVENTS = 1500;            // the call's log keeps this many entries
 const KEY_WAIT_MS = 6000;           // keys typed without the end key go after this long with no other key
 const KEY_QUIET_MS = 400;           // the line is not listened to this long after a key: its tone is not words
 const MAX_KEYS = 40;                // keys typed go once there are this many, end key or not
+const END_WAIT_MS = 3000;           // at the end of a call, how long a turn still running may take to say what it kept
 /* Telling a voice from noise (api/_rnnoise.js): how likely a frame must sound like a voice to start
    speech, and to carry it on; the likelihood fades rather than drops, so the gap inside a word is not a pause. */
 const VOICE_ON = 0.55;
@@ -124,6 +125,10 @@ export class PhoneCall {
     /* The conversation's details (api/_sessionMeta.js): what the chatbot sees, and what it kept that is not written yet. */
     this.known = {};
     this.detailsOwed = null;
+    /* The newest turn whose details were kept: an older turn's that come after it are not. */
+    this.keptBy = 0;
+    /* Turns still running, for the end of the call to wait for. */
+    this.running = new Set();
     Promise.resolve(readDetails ? readDetails(sessionId) : {}).then((m) => { if (m && typeof m === 'object') this.known = withChange(m, this.detailsOwed); }).catch(() => {});
     /* Until RNNoise is loaded (or if it cannot be), speech is told by loudness alone. */
     this.gate = null;
@@ -467,7 +472,7 @@ export class PhoneCall {
     this.note('sent', { turn: t.id, audio: frames.length * 20, ...(prior ? { prior } : {}), ...(typed ? { typed } : {}) });
     this.setState('thinking');
     const signal = t.controller.signal;
-    Promise.resolve()
+    const run = Promise.resolve()
       .then(() => this.turnFn({
         agent: this.agent, agentId: this.agentId, settings: this.settings, history: this.history.slice(-40), prior, typed, keypad: this.keypad,
         wav: frames.length ? wavOf(frames) : null, cfg: this.cfg, meta: this.meta, baseUrl: this.baseUrl, signal,
@@ -480,9 +485,17 @@ export class PhoneCall {
         if (t.done || signal.aborted) return;
         if (t.playing) { t.done = true; t.final = t.text; } else this.event(t, { t: 'error', message: 'The answer stopped before it was over.' });
       });
+    this.running.add(run);
+    run.finally(() => this.running.delete(run)).catch(() => {});
   }
 
   event(t, ev) {
+    /* What the chatbot kept so far: taken from a turn cut off as well (keepDetails says when it counts). */
+    if (ev.t === 'details') {
+      t.details = ev.details || null;
+      if (t.playing || t.closing) this.keepDetails(t);
+      return;
+    }
     if (this.turn !== t && this.reply !== t) return;
     switch (ev.t) {
       case 'caller': t.caller = ev.caller; break;
@@ -549,7 +562,7 @@ export class PhoneCall {
         t.knowledge = Array.isArray(ev.knowledge) ? ev.knowledge.slice(0, 12) : [];
         t.ended = !!ev.ended;
         t.transfer = ev.transfer && typeof ev.transfer === 'object' ? ev.transfer : null;
-        t.details = ev.details || null;
+        if (ev.details !== undefined) t.details = ev.details || null;
         if (t.playing) this.keepDetails(t);
         if (t.line) this.edit(t.line, { calls: t.calls, knowledge: t.knowledge });
         if (t.committed && !t.playing) this.begin(t);
@@ -600,7 +613,7 @@ export class PhoneCall {
     this.history.push({ role: 'user', content: t.heard || '' });
     /* What this turn learned of the caller counts once what they said is part of the conversation. */
     if (t.caller) this.caller = t.caller;
-    if (t.done) this.keepDetails(t);
+    this.keepDetails(t);
     this.pending = { prior: '', segments: [], start: null };
     const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
     if (ms !== null) this.log(`answered ${ms} ms after they stopped talking`);
@@ -763,10 +776,28 @@ export class PhoneCall {
       .catch(() => false);
   }
 
-  /* What a turn's chatbot kept counts once its answer is part of the conversation. */
+  /* The turns still running, done or not after END_WAIT_MS. */
+  settle() {
+    if (!this.running.size) return Promise.resolve();
+    let timer;
+    const late = new Promise((r) => { timer = setTimeout(r, END_WAIT_MS); if (timer.unref) timer.unref(); });
+    return Promise.race([Promise.allSettled([...this.running]), late]).then(() => clearTimeout(timer));
+  }
+
+  /*
+   * What a turn's chatbot kept counts once what the caller said is part of
+   * the conversation: its answer started (and may since have been talked
+   * over), or the call ended after they were heard. It may come in parts
+   * (each `details` event is the turn's change so far), and late, from a tool
+   * still running when the turn was cut off: then only if no newer turn has
+   * kept details since, whose word stands.
+   */
   keepDetails(t) {
-    if (!t.details || t.detailsKept) return;
-    t.detailsKept = true;
+    if (!t.details) return;
+    const key = JSON.stringify(t.details);
+    if (t.keptKey === key || t.id < this.keptBy) return;
+    t.keptKey = key;
+    this.keptBy = t.id;
     this.known = withChange(this.known, t.details);
     this.detailsOwed = mergeChanges(this.detailsOwed, t.details);
   }
@@ -796,6 +827,14 @@ export class PhoneCall {
    */
   end(reason = 'stopped', message = '') {
     if (this.status === 'ended') return this.saving;
+    /* They were heard, and the answer had not started: what they said is still part of the conversation, and what the chatbot kept of it. */
+    const t = this.turn;
+    if (t && !t.playing && t.heard) {
+      t.closing = true;
+      this.history.push({ role: 'user', content: t.heard });
+      if (this.userLine) this.edit(this.userLine, { mi: this.history.length - 1 });
+      this.keepDetails(t);
+    }
     if (this.turn) this.turn.controller.abort();
     if (this.reply) this.reply.controller.abort();
     this.turn = null;
@@ -812,7 +851,8 @@ export class PhoneCall {
     this.state = 'ended';
     this.status = 'ended';
     this.changed();
-    this.saving = this.save();
+    /* A turn cut off here may still be finishing a tool that keeps details: a moment for it, then the call is stored. */
+    this.saving = this.settle().then(() => this.save());
     if (this.gate) { this.gate.close(); this.gate = null; }
     if (reason !== 'stopped' && reason !== 'transfer') this.hangUpFn();
     return this.saving;

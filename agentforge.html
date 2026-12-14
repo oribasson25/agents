@@ -7880,6 +7880,8 @@ function markSvgString(color, size = 30) {
       /* The conversation's details (save_conversation_detail): sent with each turn, and written after each save. */
       this.known = {};
       this.detailsOwed = null;
+      this.turnN = 0;
+      this.keptBy = 0;   // the newest turn whose details were kept
     }
 
     changed() { if (this.onChange) this.onChange(); }
@@ -8061,7 +8063,7 @@ function markSvgString(color, size = 30) {
       const gap = Array.from({ length: 6 }, () => new Int16Array(VOICE_RATE / 50));
       const frames = segments.flatMap((seg, i) => (i ? [...gap, ...seg] : seg));
       const t = {
-        controller: new AbortController(), heard: null, committed: false, playing: false, queue: [],
+        id: ++this.turnN, controller: new AbortController(), heard: null, committed: false, playing: false, queue: [],
         says: [], text: '', done: false, tools: [], endedAt: this.lastVoice, line: null,
       };
       this.turn = t;
@@ -8107,6 +8109,12 @@ function markSvgString(color, size = 30) {
     }
 
     event(t, ev) {
+      /* What the chatbot kept so far this turn: it counts for an answer that started and was then talked over, too. */
+      if (ev.t === 'details') {
+        t.details = ev.details || null;
+        if (t.playing) this.keepDetails(t);
+        return;
+      }
       if (this.turn !== t && this.reply !== t) return;
       switch (ev.t) {
         case 'caller': t.caller = ev.caller; break;
@@ -8147,7 +8155,7 @@ function markSvgString(color, size = 30) {
           t.tools = (ev.tools || []).map((x) => x.name);
           t.ended = !!ev.ended;
           t.transfer = ev.transfer && typeof ev.transfer === 'object' ? ev.transfer : null;
-          t.details = ev.details || null;
+          if (ev.details !== undefined) t.details = ev.details || null;
           if (t.playing) this.keepDetails(t);
           if (t.committed && !t.playing) this.begin(t);
           break;
@@ -8189,7 +8197,7 @@ function markSvgString(color, size = 30) {
       this.reply = t;
       this.history.push({ role: 'user', content: t.heard || '' });
       if (t.caller) this.caller = t.caller;
-      if (t.done) this.keepDetails(t);
+      this.keepDetails(t);
       this.pending = { prior: '', segments: [] };
       if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
       const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
@@ -8271,10 +8279,13 @@ function markSvgString(color, size = 30) {
       });
     }
 
-    /* What a turn's chatbot kept counts once its answer is part of the conversation. */
+    /* What a turn's chatbot kept counts once what they said is part of the conversation (as api/_phoneCall.js keepDetails): it may come in parts, each the turn's change so far. */
     keepDetails(t) {
-      if (!t.details || t.detailsKept) return;
-      t.detailsKept = true;
+      if (!t.details) return;
+      const key = JSON.stringify(t.details);
+      if (t.keptKey === key || (t.id || 0) < this.keptBy) return;
+      t.keptKey = key;
+      this.keptBy = t.id || 0;
       this.known = withDetailChange(this.known, t.details);
       this.detailsOwed = mergeDetailChanges(this.detailsOwed, t.details);
     }
@@ -8286,6 +8297,13 @@ function markSvgString(color, size = 30) {
 
     end() {
       if (this.status === 'ended') return;
+      /* They were heard and the answer had not started: what they said, and what the chatbot kept of it, still count. */
+      const t = this.turn;
+      if (t && !t.playing && t.heard) {
+        this.history.push({ role: 'user', content: t.heard });
+        if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
+        this.keepDetails(t);
+      }
       if (this.turn) this.turn.controller.abort();
       if (this.reply && this.reply.controller) this.reply.controller.abort();
       if (this.player) this.player.stop();

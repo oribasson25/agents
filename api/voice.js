@@ -208,7 +208,7 @@ async function turn(req, res, user, me) {
     agent, agentId, settings, history: cleanHistory(b.history), prior, wav, cfg, meta,
     baseUrl: appBaseUrl(req), signal: controller.signal, start: cleanStart(b.start), caller: b.caller, details: cleanDetails(b.details),
     emit: (ev) => {
-      if (res.writableEnded) return;
+      if (res.writableEnded || res.destroyed) return;
       const out = ev.t === 'audio' ? { ...ev, data: ev.data.toString('base64') } : ev;
       res.write(`data: ${JSON.stringify(out)}\n\n`);
     },

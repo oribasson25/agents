@@ -204,7 +204,7 @@ const QUIET = tw.toUlaw(new Int16Array(160)).toString('base64');
 const pcm24 = (seconds) => { const b = Buffer.alloc(Math.round(24000 * seconds) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 7)), i * 2); return b; };
 const tick = () => new Promise((r) => setImmediate(r));
 
-function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null, keypad = '', gate = null, caller = null, kept = null, known = {} } = {}) {
+function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null, keypad = '', gate = null, caller = null, kept = null, known = {}, turn: own = null } = {}) {
   const out = [];
   const turns = [];
   const saves = [];
@@ -219,7 +219,7 @@ function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, sl
     send: (m) => out.push(m), hangUp: () => { hungUp = true; },
     now: () => clock.t,
     say: async ({ onAudio, signal }) => { await tick(); if (!signal.aborted) onAudio(pcm24(0.5), 24000); },
-    turn: async ({ emit, signal, wav, prior, history, typed, keypad: end, caller: was, details: had }) => {
+    turn: own || (async ({ emit, signal, wav, prior, history, typed, keypad: end, caller: was, details: had }) => {
       turns.push({ wav, prior, history, signal, typed, keypad: end, caller: was, details: had });
       await tick();
       if (signal.aborted) return;
@@ -237,7 +237,7 @@ function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, sl
       emit({ t: 'done', text: reply, ended: ended || !!transferTo, transfer: transferTo, knowledge: tool ? ['Opening hours'] : [],
         tools: tool ? [{ name: 'check_slots', input: { day: 'tomorrow' }, result: '10:00 is free' }] : [],
         details: kept && turns.length === 1 ? kept : null });
-    },
+    }),
     save: async (...a) => { saves.push(a); return true; },
   });
   const feed = async (payload, frames) => {
@@ -1229,6 +1229,77 @@ await check('what the chatbot keeps of the call is shown to the next turn, and w
   r.markBack();
   await r.feed(QUIET, 80);
   assert.equal(r.details.length, writes, 'nothing new kept, nothing written again');
+});
+
+/* A turn that keeps a detail, maybe starts its answer, and is then cut off before it is over (no `done`); `late`: what a tool still running keeps after that. */
+const cutTurn = ({ speak = true, late = null } = {}) => async ({ emit, signal }) => {
+  await tick();
+  if (signal.aborted) return;
+  emit({ t: 'heard', text: 'קוראים לי דנה' });
+  emit({ t: 'details', details: { set: { customer_name: 'Dana' }, remove: [] } });
+  if (speak) {
+    emit({ t: 'say', seq: 0, text: 'נעים מאוד דנה' });
+    emit({ t: 'text', d: 'נעים מאוד דנה' });
+    emit({ t: 'audio', seq: 0, rate: 24000, data: pcm24(3) });
+  }
+  await new Promise((r) => (signal.aborted ? r() : signal.addEventListener('abort', r, { once: true })));
+  await tick();
+  if (late) emit({ t: 'details', details: late });
+};
+const lastDetails = (r) => (r.details.at(-1) || [])[1];
+
+await check('a call hung up while its answer plays keeps what that turn saved, a tool\'s late save too', async () => {
+  const r = rig({ turn: cutTurn({ late: { set: { customer_name: 'Dana', order_id: '42' }, remove: [] } }) });
+  r.call.start();
+  await tick();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  assert.equal(r.call.state, 'speaking', 'the answer started');
+  await r.call.end('stopped');
+  assert.deepEqual(lastDetails(r), { set: { customer_name: 'Dana', order_id: '42' }, remove: [] });
+  assert.equal(r.saves.at(-1)[2].filter((m) => m.role === 'user').length, 1);
+});
+
+await check('a call hung up while the chatbot is still thinking keeps what they said and what it saved of it', async () => {
+  const r = rig({ turn: cutTurn({ speak: false }) });
+  r.call.start();
+  await tick();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 25);
+  assert.equal(r.call.state, 'thinking');
+  await r.call.end('stopped');
+  assert.deepEqual(lastDetails(r), { set: { customer_name: 'Dana' }, remove: [] });
+  assert.deepEqual(r.saves.at(-1)[2].at(-1), { role: 'user', content: 'קוראים לי דנה' });
+});
+
+await check('an answer talked over keeps what its turn saved', async () => {
+  const r = rig({ turn: cutTurn() });
+  r.call.start();
+  await tick();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  assert.equal(r.call.state, 'speaking');
+  await r.feed(LOUD, 20);                                     // they talk over it
+  assert.notEqual(r.call.state, 'speaking');
+  await tick(); await tick();
+  assert.deepEqual(lastDetails(r), { set: { customer_name: 'Dana' }, remove: [] });
+  assert.deepEqual(r.call.known, { customer_name: 'Dana' });
+});
+
+await check('a turn dropped before its answer started keeps nothing: what they said goes on to the next turn', async () => {
+  const r = rig({ turn: cutTurn({ speak: false, late: { set: { customer_name: 'Dana', order_id: '42' }, remove: [] } }) });
+  r.call.start();
+  await tick();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 25);                                    // sent, still thinking
+  await r.feed(LOUD, 30);                                     // they go on talking: that turn is dropped
+  await tick(); await tick();
+  assert.equal(r.call.detailsOwed, null);
+  assert.deepEqual(r.call.known, {});
 });
 
 console.log(`${passed} phone checks passed${process.exitCode ? ', some failed' : ''}`);

@@ -390,7 +390,7 @@ function modelRounds(rounds, bodies) {
     const r = rounds[bodies.length - 1] || { text: '' };
     const events = [];
     if (r.text) events.push({ id: 'g', choices: [{ delta: { content: r.text } }] });
-    (r.tools || []).forEach((name, i) => events.push({ id: 'g', choices: [{ delta: { tool_calls: [{ index: i, id: `t${i}`, type: 'function', function: { name, arguments: '{}' } }] } }] }));
+    (r.tools || []).forEach((t, i) => { const [name, args] = typeof t === 'string' ? [t, {}] : [t.name, t.args]; events.push({ id: 'g', choices: [{ delta: { tool_calls: [{ index: i, id: `t${i}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] }); });
     events.push({ id: 'g', choices: [{ delta: {}, finish_reason: r.tools ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.000001 } });
     return { ok: true, status: 200, headers: headers({}), body: chunks(sse(events)) };
   };
@@ -430,6 +430,55 @@ await check('a chatbot that hangs up without a word is asked for its goodbye fir
     assert.match(bodies[1].messages.at(-1).content, /say a short goodbye now/);
     assert.equal(out.text, 'להתראות!');
     assert.equal(out.ended, true, 'and whatever it asks for then, the call is over');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('a voice turn reports each detail it keeps as it keeps it, so a turn cut off right after still has it', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelRounds([{ text: 'נעים מאוד.', tools: [{ name: 'save_conversation_detail', args: { key: 'customer_name', value: 'Dana' } }] }, { text: 'במה אפשר לעזור?' }], bodies);
+  const controller = new AbortController();
+  const reported = [];
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'קוראים לי דנה' }],
+      baseUrl: 'http://x', meta: META, signal: controller.signal, details: {},
+      onDetails: (change) => { reported.push(change); controller.abort(); },   // they cut in right after it was kept
+    });
+    assert.deepEqual(reported, [{ set: { customer_name: 'Dana' }, remove: [] }]);
+    assert.equal(out.aborted, true);
+    assert.deepEqual(out.details, reported[0]);
+    assert.equal(bodies.length, 1, 'no round after the cut');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('a voice turn passes on what was kept even once it was cut off, and nothing else', async () => {
+  const events = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = audioFetch([]);
+  const controller = new AbortController();
+  try {
+    const { voiceTurn } = await import('../api/_voiceCall.js');
+    await voiceTurn({
+      agent: { tools: [] }, agentId: 'a1', settings: { ...cleanSettings({}), language: 'he' }, history: [], prior: 'קוראים לי דנה, ההזמנה 42',
+      cfg: CFG, meta: META, baseUrl: 'http://x', signal: controller.signal, emit: (e) => events.push(e),
+      runTurn: async ({ onText, onDetails }) => {
+        onDetails({ set: { customer_name: 'Dana' }, remove: [] });
+        onText('נעים מאוד');
+        controller.abort();                                    // the call ends here
+        onText(' דנה.');
+        onDetails({ set: { customer_name: 'Dana', order_id: '42' }, remove: [] });   // a tool that was already running
+        return { text: 'נעים מאוד דנה.', tools: [], aborted: true, details: { set: { customer_name: 'Dana', order_id: '42' }, remove: [] } };
+      },
+    });
+    assert.deepEqual(events.filter((e) => e.t === 'details').map((e) => e.details), [
+      { set: { customer_name: 'Dana' }, remove: [] },
+      { set: { customer_name: 'Dana', order_id: '42' }, remove: [] },
+    ]);
+    assert.ok(!events.some((e) => e.t === 'done'), 'no done for a turn cut off');
+    assert.ok(!events.some((e) => e.t === 'text' && e.d === ' דנה.'), 'no words after the cut');
   } finally { globalThis.fetch = realFetch; }
 });
 

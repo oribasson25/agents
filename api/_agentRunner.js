@@ -562,7 +562,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
  * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, transfer, knowledge, details }`,
  * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
-export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, extraTools = [], details = null, onText = () => {}, onTool = () => {}, onToolDone = () => {} }) {
+export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, extraTools = [], details = null, onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
   /* The organization's own tools, which every agent of it has unless switched off. */
   const agent = await withOrgTools(own, agentId);
   const history = turnHistory(messages);
@@ -596,6 +596,16 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
 
   const tools = [];
   const done = (out) => ({ ...out, details: store ? store.change() : null });
+  /* Each change to the details as it is made, so that a turn cut off before it is over still has what it kept. */
+  let reported = 'null';
+  const report = () => {
+    if (!store) return;
+    const change = store.change();
+    const key = JSON.stringify(change);
+    if (key === reported) return;
+    reported = key;
+    try { onDetails(change); } catch { /* the transport's own trouble is not the turn's */ }
+  };
   let text = '';
   let msgs = [system, ...safeMessages];
   let hangingUp = false;
@@ -659,6 +669,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
             : String(await executeTool(name, inputs, callAgent, baseUrl, agentId, store));
         } finally { onToolDone(name, tc.id); }
       }
+      report();
       tools.push({ name, input: inputs, result: result.slice(0, 2000) });
       return { role: 'tool', tool_call_id: tc.id, content: result };
     }));
