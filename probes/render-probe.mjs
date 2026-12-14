@@ -15,7 +15,7 @@ const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathn
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
 
 /* Hand the probe the components it wants to render. */
-const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore', 'PsaApproval'];
+const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore', 'PsaApproval', 'VariablesView', 'VariableDialog', 'withPromptVars', 'orgVarsStore'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -174,10 +174,30 @@ const side = render('Sidebar with recent chats', React.createElement(probe.Sideb
   activeSessionId: 's-1',
   onPickRecent() {}, onNewChat() {}, language: 'en',
 }));
-for (const needle of ['Home', 'AI Chatbots', 'סוכן למעקב הזמנות']) {
+for (const needle of ['Home', 'AI Agents', 'Global variables', 'סוכן למעקב הזמנות']) {
   if (side && !side.includes(needle)) { console.log(`✗ the sidebar is missing: ${needle}`); failed++; }
 }
 if (side && side.includes('>Assistant<')) { console.log('✗ the sidebar still carries the Assistant tab'); failed++; }
+
+/* ── Global variables: the list, a secret as dots, the admin's buttons ── */
+probe.orgVarsStore.list = [
+  { id: 'var-1', name: 'CRM_KEY', secret: true, value: '', hasValue: true, description: 'The CRM', updatedAt: new Date().toISOString(), updatedBy: 'ori' },
+  { id: 'var-2', name: 'SUPPORT_PHONE', secret: false, value: '+972-3-555-0100', hasValue: true, description: '' },
+];
+probe.orgVarsStore.canEdit = true;
+probe.orgVarsStore.at = Date.now();
+const varsPage = render('VariablesView for the admin', React.createElement(probe.VariablesView, {}));
+for (const needle of ['Global variables', 'CRM_KEY', '••••••••', 'Secret', '+972-3-555-0100', 'New variable', 'Replace', 'os.environ[&quot;NAME&quot;]', '{{vars.NAME}}']) {
+  if (varsPage && !varsPage.includes(needle)) { console.log(`✗ the Global variables page is missing: ${needle}`); failed++; }
+}
+probe.orgVarsStore.canEdit = false;
+const varsMember = render('VariablesView for a member', React.createElement(probe.VariablesView, { stacked: true }));
+if (varsMember && (varsMember.includes('New variable') || varsMember.includes('>Replace<') || !varsMember.includes('Only your organization'))) { console.log('✗ a member is offered changes to global variables'); failed++; }
+const varDialog = render('VariableDialog for a secret', React.createElement(probe.VariableDialog, { variable: probe.orgVarsStore.list[0], taken: probe.orgVarsStore.list, onClose() {} }));
+if (varDialog && (!varDialog.includes('Hidden. Type a new value to replace it') || !varDialog.includes('type="password"'))) { console.log('✗ editing a secret does not ask for a new value behind a password field'); failed++; }
+const filledAgent = probe.withPromptVars({ basePrompt: 'Call {{vars.SUPPORT_PHONE}}, key {{vars.CRM_KEY}}', skills: [{ prompt: '{{ vars.SUPPORT_PHONE }}' }] }, probe.orgVarsStore.list);
+if (filledAgent.basePrompt !== 'Call +972-3-555-0100, key {{vars.CRM_KEY}}' || filledAgent.skills[0].prompt !== '+972-3-555-0100') { console.log(`✗ the test chat does not fill prompts as the channels do: ${filledAgent.basePrompt}`); failed++; }
+probe.orgVarsStore.list = null;
 
 /* ── the dots: only what changed that you have not seen, never "new" ── */
 if (side && (/title="New"/.test(side) || side.includes('Changed through') || side.includes('unread answer'))) { console.log('✗ the sidebar shows a dot with nothing unseen'); failed++; }

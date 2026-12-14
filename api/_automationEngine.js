@@ -41,6 +41,10 @@
  * Nothing here knows about the database. `ctx` supplies the world:
  *
  *   secrets, baseUrl, fetch      what steps need
+ *   vars                         the organization's global variables by name
+ *                                ({{vars.NAME}}, and code steps' environment)
+ *   masks                        every value to mask in the run log: the
+ *                                secrets and the secret global variables
  *   deadline                     ms timestamp after which to stop and hand over
  *   hardDeadline                 ms timestamp nothing may run past (a step's
  *                                timeout and a retry's pause are cut to it)
@@ -124,8 +128,9 @@ export async function advance({ definition, input, state, ctx }) {
   const sleep = ctx.sleep || ((ms) => new Promise(r => setTimeout(r, ms)));
   const owner = ownerOf(def);
   const secrets = ctx.secrets || {};
+  const masks = ctx.masks || secrets;
   const edges = def.edges || [];
-  const base = { trigger: input === undefined ? null : input, secrets,
+  const base = { trigger: input === undefined ? null : input, secrets, vars: ctx.vars || {},
                  run: { id: ctx.runId || null, mode: ctx.mode || 'live' } };
 
   if (ctx.onSample) ctx.onSample(TRIGGER_ID, input === undefined ? null : input);
@@ -145,9 +150,9 @@ export async function advance({ definition, input, state, ctx }) {
     await ctx.recordStep({
       stepId: step.id, stepType: step.type, stepName: step.name || '',
       status: rec.status, port: rec.port ?? null, iteration: rec.iteration ?? null,
-      input: clip(maskSecrets(rec.input, secrets), LIMITS.storedBytes),
-      output: clip(maskSecrets(rec.output, secrets), LIMITS.storedBytes),
-      error: rec.error ? String(maskSecrets(rec.error, secrets)) : null,
+      input: clip(maskSecrets(rec.input, masks), LIMITS.storedBytes),
+      output: clip(maskSecrets(rec.output, masks), LIMITS.storedBytes),
+      error: rec.error ? String(maskSecrets(rec.error, masks)) : null,
       ms: rec.ms || 0,
     });
   };
@@ -222,7 +227,7 @@ export async function advance({ definition, input, state, ctx }) {
         if (main) state.inflight = null;
         if (result.failed) {
           await record(step, { status: 'failed', input: result.input, output: result.output, error: result.error, ms, iteration });
-          return { status: 'failed', error: `${label(step)}: ${maskSecrets(result.error, secrets)}`, failedStep: step.id };
+          return { status: 'failed', error: `${label(step)}: ${maskSecrets(result.error, masks)}`, failedStep: step.id };
         }
 
         st.outputs[step.id] = result.output === undefined ? null : result.output;

@@ -12,6 +12,7 @@ import { runToolCode } from './_toolRunner.js';
 import { usesKv, withKv, kvResult } from './_toolKv.js';
 import { transferTool, transferTarget } from './_voice.js';
 import { withOrgTools } from './_orgTools.js';
+import { orgVarsForAgent, withPromptVars, toolEnv, maskVarSecrets } from './_orgVars.js';
 import { DETAIL_TOOL, detailsOn, detailsBlock, detailCollector } from './_sessionMeta.js';
 
 /* This runs server-side with no logged-in user, so it proves it is the
@@ -423,7 +424,9 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId, kv = null)
  */
 export async function runPythonTool(tool, inputs, { agentId, baseUrl, timeoutMs, kv = null } = {}) {
   const packages = (tool.packages || '').split(',').map(s => s.trim()).filter(Boolean);
-  const envVars = Object.fromEntries((tool.envVars || []).filter(e => e.key).map(e => [e.key, e.value]));
+  /* The organization's global variables, then the tool's own (api/_orgVars.js). */
+  const vars = await orgVarsForAgent(agentId);
+  const envVars = toolEnv(Object.fromEntries((tool.envVars || []).filter(e => e.key).map(e => [e.key, e.value])), vars);
   const wrapped = usesKv(tool.code);
   const code = wrapped ? withKv(tool.code, kv ? kv.snapshot() : {}) : (tool.code || '');
 
@@ -433,17 +436,20 @@ export async function runPythonTool(tool, inputs, { agentId, baseUrl, timeoutMs,
     if (wrapped && data && data.result !== undefined && data.error === undefined) {
       const { result, change } = kvResult(data.result);
       data = { result };
-      if (kv && change) kv.absorb(change);
+      if (kv && change) kv.absorb(maskVarSecrets(change, vars.secrets));
     }
   } catch (err) {
     data = { error: err.name === 'TimeoutError' ? `It did not finish within ${Math.round((timeoutMs || 60000) / 1000)} seconds.` : err.message };
   }
 
+  /* A secret global variable never reaches the model, the person or the log,
+     even when the tool hands it back. */
   if (data.error) {
-    await logError({ agentId, source: 'tool', message: String(data.error), context: { tool: tool.name, inputs } });
-    return { error: String(data.error) };
+    const error = maskVarSecrets(String(data.error), vars.secrets);
+    await logError({ agentId, source: 'tool', message: error, context: { tool: tool.name, inputs } });
+    return { error };
   }
-  return { result: String(data.result ?? 'No output') };
+  return { result: maskVarSecrets(String(data.result ?? 'No output'), vars.secrets) };
 }
 
 /**
@@ -462,8 +468,9 @@ export async function runPythonTool(tool, inputs, { agentId, baseUrl, timeoutMs,
  * write once the conversation is stored (`{ set, remove }`, or null).
  */
 export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, audience = 'public', start = [], details = null }) {
-  /* The organization's own tools, which every agent of it has unless switched off. */
-  const agent = await withOrgTools(own, agentId);
+  /* The organization's own tools, which every agent of it has unless switched
+     off, and its global variables filled into the prompt (api/_orgVars.js). */
+  const agent = withPromptVars(await withOrgTools(own, agentId), await orgVarsForAgent(agentId));
   /* Whatever a channel passes, a turn reads only the person's and the
      agent's own text: a `system` or `tool` message in a stored or sent
      history would be the platform speaking, and it is not. */
@@ -575,8 +582,9 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
  * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
 export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, extraTools = [], details = null, onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
-  /* The organization's own tools, which every agent of it has unless switched off. */
-  const agent = await withOrgTools(own, agentId);
+  /* The organization's own tools, which every agent of it has unless switched
+     off, and its global variables filled into the prompt (api/_orgVars.js). */
+  const agent = withPromptVars(await withOrgTools(own, agentId), await orgVarsForAgent(agentId));
   const history = turnHistory(messages);
   const lastUserMsg = [...history].reverse().find(m => m.role === 'user')?.content || '';
   const cfg = agent.apiConfig || {};

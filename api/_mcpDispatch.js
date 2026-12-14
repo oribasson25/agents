@@ -37,6 +37,7 @@ import connections from './connections.js';
 import orgMembers from './org/members.js';
 import orgBilling from './org/billing.js';
 import orgTools from './org/tools.js';
+import orgVariables from './org/variables.js';
 import tables from './tables.js';
 import tableOne from './tables/[id].js';
 import tableRows from './tables/[id]/rows.js';
@@ -95,6 +96,7 @@ const ROUTES = [
   ['org/members', orgMembers],
   ['org/billing', orgBilling],
   ['org/tools', orgTools],
+  ['org/variables', orgVariables],
   ['tables', tables],
   ['tables/:id', tableOne],
   ['tables/:id/rows', tableRows],

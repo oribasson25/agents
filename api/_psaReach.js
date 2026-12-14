@@ -264,7 +264,7 @@ const NEEDS_OK = new Set([
   'create_chatbot', 'add_knowledge', 'update_knowledge',
   'create_app', 'write_app_files', 'update_app', 'rollback_app',
   'publish_chatbot', 'publish_automation', 'set_automation_enabled', 'set_automation_secrets', 'rollback_automation',
-  'save_shared_tool',
+  'save_shared_tool', 'set_global_variable',
   /* Real users meet the change at once: a copy goes live, a branch takes
      conversations or becomes main, a number answers or stops, a phone number
      reaches another chatbot, a connection is shared, a limit moves. */

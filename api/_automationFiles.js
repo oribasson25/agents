@@ -250,7 +250,8 @@ failure as \`{{id.error}}\`) and \`"retries": 1..3\`.
 ### References
 
 A value reads an earlier step as \`{{step_id.field.deeper[0]}}\`, the trigger
-as \`{{trigger.…}}\`, a secret as \`{{secrets.NAME}}\`, and inside a loop
+as \`{{trigger.…}}\`, a secret as \`{{secrets.NAME}}\`, one of the
+organization's global variables as \`{{vars.NAME}}\`, and inside a loop
 \`{{item}}\` and \`{{index}}\`. A value that is nothing but one reference keeps
 its type (a number stays a number, a list a list); inside longer text it is
 written in as text.
@@ -265,7 +266,8 @@ import os
 
 def run(**inputs):
     lead = inputs["lead"]            # the step's inputs, by key
-    token = os.environ["CRM_TOKEN"]  # the automation's secrets
+    token = os.environ["CRM_TOKEN"]  # the automation's secrets, and the
+                                     # organization's global variables
     return {"score": 90}             # a dict, list, number or text
 \`\`\`
 

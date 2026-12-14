@@ -67,7 +67,7 @@ export const LIMITS = {
 
 /* Step ids are part of every reference to the step, so they stay simple. */
 const ID = /^[a-z][a-z0-9_]{0,39}$/;
-const RESERVED = new Set([TRIGGER_ID, 'secrets', 'item', 'index', 'now', 'run']);
+const RESERVED = new Set([TRIGGER_ID, 'secrets', 'vars', 'item', 'index', 'now', 'run']);
 
 export function portsOf(step) {
   if (!step) return ['out'];

@@ -4,6 +4,7 @@ import { accessTo, allows, member, canCreate } from './_access.js';
 import { runToolCode } from './_toolRunner.js';
 import { appBaseUrl } from './_agentRunner.js';
 import { orgToolByName } from './_orgTools.js';
+import { orgVarsForAgent, toolEnv, maskVarSecrets } from './_orgVars.js';
 import { usesKv, withKv, kvResult } from './_toolKv.js';
 import { cleanDetails } from './_sessionMeta.js';
 
@@ -32,6 +33,10 @@ import { cleanDetails } from './_sessionMeta.js';
  * variables, unless the person may edit the organization's tools: then, as
  * above, what they sent runs, with the kept values for variables sent empty.
  * Nobody else's code ever runs beside those values.
+ *
+ * Every run also has the organization's global variables in its environment
+ * (api/_orgVars.js), under the tool's own, as a channel's run does. What it
+ * returns comes back with the values of secret ones masked.
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
@@ -75,13 +80,15 @@ export default async function handler(req, res) {
   }
 
   const baseUrl = appBaseUrl(req);
+  const vars = await orgVarsForAgent(agentId);
+  const hide = (v) => maskVarSecrets(v, vars.secrets);
   try {
     const wrapped = usesKv(code);
-    const data = await runToolCode({ code: wrapped ? withKv(code, cleanDetails(body.kv)) : code, inputs, packages, envVars, baseUrl });
-    if (data.error !== undefined) return res.json({ error: String(data.error) });
-    if (!wrapped) return res.json({ result: data.result ?? null });
+    const data = await runToolCode({ code: wrapped ? withKv(code, cleanDetails(body.kv)) : code, inputs, packages, envVars: toolEnv(envVars, vars), baseUrl });
+    if (data.error !== undefined) return res.json({ error: hide(String(data.error)) });
+    if (!wrapped) return res.json({ result: hide(data.result ?? null) });
     const { result, change } = kvResult(data.result);
-    return res.json({ result, ...(change ? { kv_change: change } : {}) });
+    return res.json({ result: hide(result), ...(change ? { kv_change: hide(change) } : {}) });
   } catch (err) {
     console.error('[tool-run]', err);
     return res.status(502).json({ error: 'The code runner could not be reached. Try again.' });

@@ -11,7 +11,8 @@ import { workerAuthorized } from '../_waControl.js';
  *   POST → the same, after sealing the older ones again
  *
  * Covers: connections (Gmail, Microsoft tokens), the platform's OpenRouter key,
- * organizations' own model keys, and WhatsApp linked-device keys. Safe to run
+ * organizations' own model keys, WhatsApp linked-device keys, and the secret
+ * global variables (org_variables). Safe to run
  * twice; what is already current is left as it is. Values are never returned.
  *
  * Vercel's cron also calls it (vercel.json, with CRON_SECRET), and then a GET
@@ -58,6 +59,10 @@ export default async function handler(req, res) {
     for (const row of await sql`select number_id, k, v from wa_auth where v like 'v1.%'`) {
       await visit('wa_auth', row.v, (next) =>
         sql`update wa_auth set v = ${next} where number_id = ${row.number_id} and k = ${row.k}`);
+    }
+    for (const row of await sql`select id, value from org_variables where secret and value <> ''`) {
+      await visit('org_variables', row.value, (next) =>
+        sql`update org_variables set value = ${next} where id = ${row.id} and secret`);
     }
   } catch (err) {
     console.error('[reseal]', err);

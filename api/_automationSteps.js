@@ -147,7 +147,9 @@ async function code(config, ctx) {
   let data;
   try {
     data = await runToolCode({
-      code: String(config.code || '') + WRAPPER, inputs, packages, envVars: ctx.secrets || {},
+      code: String(config.code || '') + WRAPPER, inputs, packages,
+      /* The organization's global variables, then the automation's own secrets. */
+      envVars: { ...(ctx.vars || {}), ...(ctx.secrets || {}) },
       baseUrl: ctx.baseUrl, fetch: ctx.fetch || fetch, timeoutMs,
     });
   } catch (err) {

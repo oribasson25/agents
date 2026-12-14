@@ -105,7 +105,7 @@ const SKILL_ITEM = {
     id: S('Only to rename an existing skill: its id, with the new name'),
     name: S('Skill name'),
     description: S('When the chatbot should switch to this skill'),
-    prompt: S('The procedure for this job, in English'),
+    prompt: S('The procedure for this job, in English. {{vars.NAME}} puts in the value of one of the organization\'s global variables that is not secret (list_global_variables).'),
   },
   required: ['name'],
 };
@@ -115,7 +115,7 @@ const TOOL_ITEM = {
     id: S('Only to rename an existing tool: its id, with the new name'),
     name: S('snake_case name the chatbot calls it by'),
     description: S('When the chatbot should call it'),
-    code: S('Python that defines def run(**kwargs) and returns a string'),
+    code: S('Python that defines def run(**kwargs) and returns a string. Every one of the organization\'s global variables is already in os.environ (list_global_variables): read an API key the organization keeps as os.environ["NAME"] rather than giving the tool a copy.'),
     packages: S('pip packages, comma separated'),
     parameters: Arr({
       type: 'object',
@@ -126,7 +126,7 @@ const TOOL_ITEM = {
       type: 'object',
       properties: { name: S('Variable name, read with os.environ'), value: S('Its value. Leave out to keep the value it has.') },
       required: ['name'],
-    }, 'Environment variables (secrets) the code reads. The complete list: one left out is removed.'),
+    }, 'Environment variables (secrets) only this tool has. The complete list: one left out is removed. The organization\'s global variables need no entry here: they are in os.environ already, and one here of the same name wins over it.'),
     announce: {
       type: 'object',
       description: 'On voice and phone calls, what the chatbot says when this tool is still running after after_seconds (so the caller is not left in silence). Leave out to keep what it has.',
@@ -510,6 +510,7 @@ async function describeChatbot(ctx, data) {
   const voice = safe.voice && typeof safe.voice === 'object' ? safe.voice : {};
   const transfer = cleanTransfer(voice.transfer);
   const shared = await sharedToolsOf(ctx).catch(() => []);
+  const globals = ((await ctx.call('GET', 'org/variables').catch(() => null)) || {}).variables || [];
   const off = new Set(Array.isArray(safe.orgToolsOff) ? safe.orgToolsOff : []);
   const gmail = data.id ? await ctx.call('GET', 'gmail/status', { query: { agentId: data.id } }).catch(() => null) : null;
   return {
@@ -563,6 +564,10 @@ async function describeChatbot(ctx, data) {
       model: voice.model || '(the platform\'s default for calls)',
     },
     shared_tools: shared.map(t => ({ name: t.name, on: !off.has(t.id) })),
+    global_variables: globals.length ? {
+      note: 'The organization\'s, in every tool\'s os.environ; {{vars.NAME}} in a prompt gets the value of one that is not secret.',
+      names: globals.map(v => `${v.name}${v.secret ? ' (secret)' : ''}`),
+    } : undefined,
   };
 }
 
@@ -682,7 +687,7 @@ def('list_chatbots', 'List AI Chatbots', R,
   });
 
 def('get_chatbot', 'Read an AI Chatbot', R,
-  'One AI Chatbot in full: base prompt, opening message, skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and its destinations) and which of the organization\'s shared tools it has. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
+  'One AI Chatbot in full: base prompt, opening message, skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and its destinations), which of the organization\'s shared tools it has, and the names of the organization\'s global variables its tools and prompts can use. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
   input({ chatbot: CHATBOT, version: S('"draft" (the default: what is being edited) or "live" (what users talk to)', { enum: ['draft', 'live'] }), branch: BRANCH }, ['chatbot']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
@@ -697,7 +702,7 @@ def('create_chatbot', 'Create an AI Chatbot', W,
   'Creates an AI Chatbot, live at once. Pass its skills and tools in the same call: identity and always-on rules in base_prompt, every task procedure as a skill (read get_platform_guide "chatbots" first). Prompts in English; name and opening_message in its users\' language.',
   input({
     name: S('Display name'),
-    base_prompt: S('Always-on instructions, in English, with ## sections: who it is, language and tone, rules, when to switch to each skill. No task procedures.'),
+    base_prompt: S('Always-on instructions, in English, with ## sections: who it is, language and tone, rules, when to switch to each skill. No task procedures. {{vars.NAME}} puts in the value of a global variable that is not secret (a phone number, a link), so it is kept in one place.'),
     opening_message: S('The first thing it says, in its users\' language'),
     avatar: S(`Colour of its mark: ${AVATARS.join(', ')}`),
     model: S('A model id from get_account; leave out for the organization\'s default'),
@@ -739,7 +744,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
   input({
     chatbot: CHATBOT,
     name: S('New name'),
-    base_prompt: S('Replacement base prompt, in English'),
+    base_prompt: S('Replacement base prompt, in English. {{vars.NAME}} puts in the value of a global variable that is not secret.'),
     opening_message: S('Replacement opening line, in its users\' language'),
     avatar: S(`Colour of its mark: ${AVATARS.join(', ')}`),
     model: S('A model id from get_account, or "" for the organization\'s default'),
@@ -988,6 +993,79 @@ def('delete_shared_tool', 'Delete a shared tool', D,
     const t = pick(await sharedToolsOf(ctx), a.tool, 'shared tool');
     await ctx.call('DELETE', 'org/tools', { query: { id: t.id } });
     return `Deleted the shared tool "${t.name}". No chatbot has it any more.`;
+  });
+
+/* ── the organization's global variables ── */
+
+const VARS_USE = 'Python tools (a chatbot\'s own, shared tools, automation code steps) read every one as os.environ["NAME"] (a tool\'s own variable of the same name wins); a prompt (base prompt, skills) gets {{vars.NAME}} replaced with the value of one that is not secret; automation steps take {{vars.NAME}}, secret or not.';
+const varsOf = async (ctx) => ctx.call('GET', 'org/variables');
+const VARIABLE = S('The global variable: its name (e.g. CRM_API_KEY) or id');
+
+def('list_global_variables', 'List global variables', R,
+  `The organization's global variables: values set once that every AI Chatbot and automation of it can use. ${VARS_USE} Gives each one's name, description, whether it is secret, and the value of those that are not. A secret's value is never shown, to anyone. Says whether you may change them (only the organization's admin may).`,
+  input(),
+  async (ctx) => {
+    const d = await varsOf(ctx);
+    const list = d.variables || [];
+    if (!list.length) {
+      return `The organization has no global variables yet.${d.canEdit ? ' Make one with set_global_variable.' : ' Its admin makes them.'}`;
+    }
+    return json({
+      you_can_change_them: !!d.canEdit,
+      how_they_are_used: VARS_USE,
+      variables: list.map(v => drop({
+        name: v.name,
+        secret: v.secret || undefined,
+        value: v.secret ? undefined : v.value,
+        value_set: v.secret ? !!v.hasValue : undefined,
+        description: v.description || undefined,
+        changed: v.updatedAt || undefined,
+        changed_by: v.updatedBy || undefined,
+      })),
+    });
+  });
+
+def('set_global_variable', 'Create or change a global variable', W,
+  `Creates one of the organization's global variables, or changes the one with that name. ${VARS_USE} It is live at once on every chatbot and automation, with no draft: ask the person first. Only the organization's admin may. A secret's value is kept encrypted and never shown again, to anyone; leave value out to keep it. A secret becomes not secret only with a new value. When the value is a key or password the person has not already given you, ask them to type it on the Global variables screen in 8Legs rather than paste it here.`,
+  input({
+    name: S('The variable\'s name: letters, digits and _, starting with a letter or _ (CRM_API_KEY, SUPPORT_PHONE). For an existing variable, the one to change.'),
+    value: S('Its value (up to 8000 characters). Leave out to keep the current one.'),
+    secret: Bo('true: the value is a secret (an API key, a password), kept encrypted, never shown again and never put in a prompt. Leave out to keep it as it is (false for a new one).'),
+    description: S('What it is and what uses it. Leave out to keep it.'),
+    rename_to: S('A new name for an existing variable. Prompts, tools and steps that use the old name stop getting it.'),
+  }, ['name']),
+  async (ctx, a) => {
+    const d = await varsOf(ctx);
+    if (!d.canEdit) throw new ToolError('Only the organization\'s admin can change its global variables.');
+    const list = d.variables || [];
+    const name = String(a.name || '').trim();
+    const was = list.find(v => v.name === name || v.id === name) || null;
+    if (!was && a.rename_to !== undefined) throw new ToolError(`There is no global variable called ${name} to rename.`);
+    const secret = a.secret === undefined ? !!(was && was.secret) : a.secret === true;
+    if (!was && secret && (a.value === undefined || a.value === null || a.value === '')) throw new ToolError('A secret needs a value.');
+    const variable = {
+      ...(was ? { id: was.id } : {}),
+      name: a.rename_to !== undefined && String(a.rename_to).trim() ? String(a.rename_to).trim() : (was ? was.name : name),
+      secret,
+      ...(a.value !== undefined && a.value !== null ? { value: String(a.value) } : {}),
+      description: a.description !== undefined ? String(a.description) : (was ? was.description : ''),
+    };
+    const out = await ctx.call('PUT', 'org/variables', { body: { variable } });
+    const v = (out && out.variable) || variable;
+    return `${was ? 'Changed' : 'Created'} the global variable ${v.name}${v.secret ? ' (secret: its value is not shown again)' : ''}. Every AI Chatbot and automation of the organization has it now: os.environ["${v.name}"] in Python tools`
+      + (v.secret ? ', {{vars.' + v.name + '}} in automation steps. Being secret, it is never put in a prompt.' : ', {{vars.' + v.name + '}} in prompts and automation steps.')
+      + ' See it under Global variables in 8Legs.';
+  });
+
+def('delete_global_variable', 'Delete a global variable', D,
+  'Deletes one of the organization\'s global variables: every chatbot and automation loses it at once, and prompts that use it show {{vars.NAME}} as written. Cannot be undone. Ask the person first, naming it. Only the organization\'s admin may.',
+  input({ variable: VARIABLE }, ['variable']),
+  async (ctx, a) => {
+    const d = await varsOf(ctx);
+    if (!d.canEdit) throw new ToolError('Only the organization\'s admin can change its global variables.');
+    const v = pick(d.variables || [], a.variable, 'global variable');
+    await ctx.call('DELETE', 'org/variables', { query: { id: v.id } });
+    return `Deleted the global variable ${v.name}. No chatbot or automation has it any more.`;
   });
 
 def('list_test_conversations', 'Read test conversations', R,

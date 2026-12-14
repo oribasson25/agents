@@ -509,6 +509,9 @@ db.users[0].must_change_password = false;
     shared: [{ id: 'ot1', name: 'crm_lookup', description: 'Finds a caller', code: 'def run(**k):\n    return "c"', envVars: [{ key: 'CRM', value: SHARED_SECRET }] },
              { id: 'ot2', name: 'weather', description: 'Shared weather', code: 'def run(**k):\n    return 2', envVars: [] }],
     canEdit: true, puts: [], orgPuts: [], deleted: [], runs: [],
+    vars: [{ id: 'var-1', name: 'CRM_KEY', secret: true, value: '', hasValue: true, description: 'The CRM' },
+           { id: 'var-2', name: 'SUPPORT_PHONE', secret: false, value: '+972-3-555-0100', hasValue: true, description: '' }],
+    varPuts: [], varDeleted: [], varsCanEdit: true,
   };
   const api = async (method, path, opts = {}) => {
     if (method === 'GET' && path === 'agents') return { status: 200, data: [{ ...fake.agent }] };
@@ -524,6 +527,13 @@ db.users[0].must_change_password = false;
     }
     if (method === 'DELETE' && path === 'org/tools') { fake.deleted.push(opts.query.id); fake.shared = fake.shared.filter(t => t.id !== opts.query.id); return { status: 200, data: { ok: true } }; }
     if (method === 'POST' && path === 'tool-run') { fake.runs.push(opts.body); return { status: 200, data: { result: `ran with ${SHARED_SECRET}` } }; }
+    if (method === 'GET' && path === 'org/variables') return { status: 200, data: { variables: fake.vars, canEdit: fake.varsCanEdit } };
+    if (method === 'PUT' && path === 'org/variables') {
+      fake.varPuts.push(opts.body.variable);
+      const v = { ...opts.body.variable, value: opts.body.variable.secret ? '' : opts.body.variable.value || '' };
+      return { status: 200, data: { variable: { id: v.id || 'var-new', ...v } } };
+    }
+    if (method === 'DELETE' && path === 'org/variables') { fake.varDeleted.push(opts.query.id); return { status: 200, data: { ok: true } }; }
     if (method === 'GET' && (path === 'tables' || path === 'automations')) return { status: 200, data: path === 'tables' ? { tables: [] } : [] };
     return { status: 404, data: { error: 'Not found' } };
   };
@@ -630,6 +640,37 @@ db.users[0].must_change_password = false;
   const { platformNeedsApproval } = await import(`${ROOT}/api/_psaReach.js`);
   check('and the assistant asks before saving one, since it is live at once', platformNeedsApproval(M.toolByName.get('save_shared_tool')));
   check('org/tools is routed for MCP', !!route('org/tools'));
+
+  /* Global variables. */
+  o = await run('list_global_variables', {});
+  check('list_global_variables shows names, visible values and how they are used, never a secret\'s value',
+    /"name": "CRM_KEY"/.test(o.text) && /"secret": true/.test(o.text) && /"value_set": true/.test(o.text) && /\+972-3-555-0100/.test(o.text) && /os\.environ/.test(o.text) && /vars\.NAME/.test(o.text), o.text);
+  o = await run('get_chatbot', { chatbot: 'b1' });
+  check('get_chatbot names the global variables its tools and prompts can use, marking the secret ones',
+    /"CRM_KEY \(secret\)"/.test(o.text) && /"SUPPORT_PHONE"/.test(o.text) && /os\.environ/.test(o.text), o.text);
+  o = await run('set_global_variable', { name: 'BOOKING_URL', value: 'https://book.test' });
+  let vp = fake.varPuts[fake.varPuts.length - 1];
+  check('set_global_variable creates a visible one', o.isError === false && vp && vp.name === 'BOOKING_URL' && vp.secret === false && vp.value === 'https://book.test' && !vp.id && /\{\{vars\.BOOKING_URL\}\}/.test(o.text), o.text);
+  o = await run('set_global_variable', { name: 'CRM_KEY', description: 'The new CRM' });
+  vp = fake.varPuts[fake.varPuts.length - 1];
+  check('and changes one by its name, keeping a secret secret and its value untouched', vp.id === 'var-1' && vp.secret === true && !('value' in vp) && vp.description === 'The new CRM' && /never put in a prompt/.test(o.text), JSON.stringify(vp));
+  o = await run('set_global_variable', { name: 'NEW_SECRET', secret: true });
+  check('a new secret without a value is refused before anything is sent', o.isError === true && fake.varPuts.length === 2);
+  o = await run('set_global_variable', { name: 'SUPPORT_PHONE', rename_to: 'FRONT_DESK_PHONE' });
+  vp = fake.varPuts[fake.varPuts.length - 1];
+  check('rename_to renames one', vp.id === 'var-2' && vp.name === 'FRONT_DESK_PHONE');
+  o = await run('delete_global_variable', { variable: 'CRM_KEY' });
+  check('delete_global_variable deletes one by its name', o.isError === false && fake.varDeleted.includes('var-1'));
+  fake.varsCanEdit = false;
+  const varPuts = fake.varPuts.length;
+  o = await run('set_global_variable', { name: 'X', value: '1' });
+  check('someone who is not the admin is told so, and nothing is sent', o.isError === true && /admin/.test(o.text) && fake.varPuts.length === varPuts);
+  fake.varsCanEdit = true;
+  check('the global-variable tools are marked: list reads, set writes, delete destroys',
+    M.toolByName.get('list_global_variables').annotations.readOnlyHint === true && M.toolByName.get('set_global_variable').annotations.readOnlyHint === false
+    && M.toolByName.get('delete_global_variable').annotations.destructiveHint === true);
+  check('and a personal agent asks before setting one, since it is live at once', platformNeedsApproval(M.toolByName.get('set_global_variable')));
+  check('org/variables is routed for MCP', !!route('org/variables'));
 }
 
 /* ── everything else the screens can do, against a fake platform ────────── */

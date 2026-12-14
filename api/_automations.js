@@ -19,6 +19,7 @@ import { nextRun, nextRunAfter } from './_schedule.js';
 import { canUseConnection } from './_connections.js';
 import { tagsFor } from './_tags.js';
 import { listIssues } from './_issues.js';
+import { orgVarsOf } from './_orgVars.js';
 
 /** How long one function works a run before handing it on (seconds). */
 export const WORK_BUDGET_MS = 240 * 1000;
@@ -421,6 +422,9 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
 
   const started = Date.now();
   const secrets = auto.secrets || {};
+  /* The organization's global variables: {{vars.NAME}}, and code steps' environment. */
+  const vars = await orgVarsOf(auto.org_id);
+  const masks = masksOf(secrets, vars);
   const state = run.state && run.state.nodes ? run.state : freshState();
   const samples = {};
   const depth = Number(run.depth) || 0;
@@ -460,6 +464,8 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
     automationId: auto.id,
     depth,
     secrets,
+    vars: vars.values,
+    masks,
     baseUrl: publicBase(host, run.host),
     deadline: started + budgetMs,
     hardDeadline: started + (hardBudgetMs || budgetMs + HARD_MARGIN_MS),
@@ -492,7 +498,7 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
   let after = null;
   if (result.status !== 'stopped') {
     const finished = result.status === 'done' || result.status === 'failed';
-    const output = JSON.stringify(clip(maskSecrets(result.output ?? null, secrets), LIMITS.outputBytes));
+    const output = JSON.stringify(clip(maskSecrets(result.output ?? null, masks), LIMITS.outputBytes));
     const resumeAt = result.status === 'waiting' ? new Date(result.resumeAt) : result.status === 'queued' ? new Date() : null;
     [after] = savedWhole
       ? await sql`
@@ -515,10 +521,17 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
 
   if (run.mode === 'test' && Object.keys(samples).length) {
     const merged = { ...(auto.samples || {}) };
-    for (const [id, value] of Object.entries(samples)) merged[id] = clip(maskSecrets(value, secrets), LIMITS.sampleBytes);
+    for (const [id, value] of Object.entries(samples)) merged[id] = clip(maskSecrets(value, masks), LIMITS.sampleBytes);
     await sql`update automations set samples = ${JSON.stringify(merged)}::jsonb where id = ${auto.id}`.catch(() => {});
   }
   return after || null;
+}
+
+/* What a run log masks: the automation's secrets and the organization's secret global variables. */
+function masksOf(secrets, vars) {
+  const out = { ...(secrets || {}) };
+  ((vars && vars.secrets) || []).forEach((v, i) => { out[`\u0000var${i}`] = v; });
+  return out;
 }
 
 /** A Run automation step: the other automation's published steps, run in place. */
@@ -555,9 +568,11 @@ export async function testStep({ id, user, stepId, host }) {
   const step = def.steps.find(s => s.id === stepId);
   if (!step) throw fail('No such step', 'NO_STEP', 404);
   const secrets = loaded.row.secrets || {};
+  const vars = await orgVarsOf(loaded.row.org_id);
+  const masks = masksOf(secrets, vars);
   const samples = loaded.row.samples || {};
   const { [TRIGGER_ID]: trigger = null, ...rest } = samples;
-  const scope = { ...rest, trigger, secrets, now: new Date().toISOString(), run: { id: null, mode: 'test' } };
+  const scope = { ...rest, trigger, secrets, vars: vars.values, now: new Date().toISOString(), run: { id: null, mode: 'test' } };
 
   const started = Date.now();
   let filled, result, error = null;
@@ -573,7 +588,7 @@ export async function testStep({ id, user, stepId, host }) {
       if (items.length) { samples.item = clip(items[0], LIMITS.sampleBytes); samples.index = 0; }
     } else {
       result = await runStep(step, filled, {
-        secrets, baseUrl: publicBase(host), mode: 'test', single: true,
+        secrets, vars: vars.values, masks, baseUrl: publicBase(host), mode: 'test', single: true,
         orgId: loaded.row.org_id, ownerId: loaded.row.user_id, actorId: user.userId, automationId: loaded.row.id,
         depth: 0, hardDeadline: Date.now() + 120 * 1000,
         callAutomation: (targetId, input) => callAutomation({
@@ -586,17 +601,17 @@ export async function testStep({ id, user, stepId, host }) {
   }
 
   if (!error) {
-    samples[step.id] = clip(maskSecrets(result.output ?? null, secrets), LIMITS.sampleBytes);
+    samples[step.id] = clip(maskSecrets(result.output ?? null, masks), LIMITS.sampleBytes);
     await sql`update automations set samples = ${JSON.stringify(samples)}::jsonb where id = ${loaded.row.id}`.catch(() => {});
   }
   return {
     stepId: step.id,
     status: error ? 'failed' : 'done',
     port: result.port,
-    input: maskSecrets(filled ?? null, secrets),
-    output: clip(maskSecrets(result.output ?? null, secrets), LIMITS.storedBytes),
-    printed: String(maskSecrets(result.printed || '', secrets) || ''),
-    error: error ? String(maskSecrets(error, secrets)) : null,
+    input: maskSecrets(filled ?? null, masks),
+    output: clip(maskSecrets(result.output ?? null, masks), LIMITS.storedBytes),
+    printed: String(maskSecrets(result.printed || '', masks) || ''),
+    error: error ? String(maskSecrets(error, masks)) : null,
     ms: Date.now() - started,
   };
 }
