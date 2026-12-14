@@ -68,6 +68,9 @@ export function cleanSettings(s, saved = {}) {
     interrupt: INTERRUPT.includes(v.interrupt) ? v.interrupt : 'always',
     /* Where it may pass the call on to (transfer_call). */
     transfer: cleanTransfer(v.transfer),
+    /* On phone calls, what the caller types on the keypad reaches the chatbot, sent when they press this key. */
+    keypad: v.keypad === true,
+    keypadEnd: v.keypadEnd === '#' ? '#' : '*',
   };
 }
 

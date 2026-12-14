@@ -8012,6 +8012,8 @@ function markSvgString(color, size = 30) {
       interrupt: ['always', 'not-opening', 'never'].includes(saved.interrupt) ? saved.interrupt : 'always',
       /* Where transfer_call may pass a call (Tools › transfer_call). */
       transfer: saved.transfer && typeof saved.transfer === 'object' ? saved.transfer : { on: false, targets: [] },
+      keypad: saved.keypad === true,
+      keypadEnd: saved.keypadEnd === '#' ? '#' : '*',
     };
   }
 
@@ -8171,6 +8173,23 @@ function markSvgString(color, size = 30) {
             never: L('The agent always finishes what it is saying. What the caller says over it is not heard.', 'הסוכן תמיד מסיים את מה שהוא אומר. מה שהמתקשר אומר בזמן הזה לא נשמע.'),
           }[settings.interrupt]}</div>
 
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginTop: 18 }} data-voice-keypad>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{L('Callers can type on the keypad', 'המתקשר יכול להקיש במקלדת')}</div>
+              <div style={hint}>
+                {L(`For numbers like an ID: the caller types it and presses ${settings.keypadEnd} at the end, and the agent gets exactly what was typed. Say in the prompt or a skill when to ask for it. Without ${settings.keypadEnd}, it goes after 6 seconds with no key. Phone calls only.`,
+                  `למספרים כמו תעודת זהות: המתקשר מקיש ולוחץ ${settings.keypadEnd === '#' ? 'סולמית (#)' : 'כוכבית (*)'} בסוף, והסוכן מקבל בדיוק את מה שהוקש. כתבו בפרומפט או בסקיל מתי לבקש. בלי ${settings.keypadEnd}, מה שהוקש נשלח אחרי 6 שניות בלי הקשה. בשיחות טלפון בלבד.`)}
+              </div>
+              {settings.keypad && (
+                <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)' }}>{L('End key', 'מקש סיום')}</span>
+                  <AutoSeg value={settings.keypadEnd} onChange={(v) => set({ keypadEnd: v })}
+                    options={[{ id: '*', label: L('* Star', '* כוכבית') }, { id: '#', label: L('# Pound', '# סולמית') }]} />
+                </div>
+              )}
+            </div>
+            <JvToggle on={settings.keypad} onChange={(v) => set({ keypad: v })} label={L('Callers can type on the keypad', 'המתקשר יכול להקיש במקלדת')} />
+          </div>
           <div style={{ ...hint, marginTop: 16 }}>{L('Hanging up (end_call) and transferring the call to another number or extension (transfer_call) are built-in tools, under Tools. What it says while a slow tool runs is set on each tool.',
             'ניתוק (end_call) והעברת השיחה למספר או לשלוחה אחרים (transfer_call) הם טולים מובנים, בטאב Tools. מה הוא אומר בזמן שטול איטי רץ מוגדר בכל טול.')}</div>
         </div>
@@ -11240,13 +11259,14 @@ npm run migrate            # run it`}</Block>
     starting: L('Picking up', 'עונה'),
     listening: L('Listening', 'מקשיב'),
     hearing: L('The caller is talking', 'המתקשר מדבר'),
+    typing: L('The caller is typing', 'המתקשר מקיש'),
     thinking: L('Thinking', 'חושב'),
     speaking: L('Speaking', 'מדבר'),
     transferring: L('Transferring the call', 'מעביר את השיחה'),
     ended: L('Call ended', 'השיחה הסתיימה'),
   }[s] || L('On a call', 'בשיחה'));
   const callStateColor = (s) => ({
-    listening: 'var(--success)', hearing: 'var(--success)', thinking: 'var(--warning)', speaking: 'var(--primary)', starting: 'var(--text-muted)',
+    listening: 'var(--success)', hearing: 'var(--success)', typing: 'var(--success)', thinking: 'var(--warning)', speaking: 'var(--primary)', starting: 'var(--text-muted)',
   }[s] || 'var(--text-muted)');
   const callEndText = (l) => {
     if (l.note === 'transfer-failed') {
@@ -18189,21 +18209,30 @@ npm run migrate            # run it`}</Block>
       case 'sound':
         if (e.kept) return [L('The caller spoke', 'המתקשר דיבר'), `${callAt(e.from, true)}–${callAt(e.to, true)} (${fmtSecs(e.to - e.from)})`];
         if (e.why === 'no-cut') return [L('The caller spoke while the agent could not be cut off: not heard', 'המתקשר דיבר כשאי אפשר היה לקטוע את הסוכן: לא נשמע'), fmtSecs(e.voiced)];
+        if (e.why === 'keys') return [L('A key\'s tone, not taken as words', 'צליל של מקש, לא נחשב לדיבור'), fmtSecs(e.voiced)];
         return e.why === 'over-answer'
           ? [L('A sound while the agent spoke, too short to cut in', 'קול בזמן שהסוכן דיבר, קצר מכדי לקטוע'), fmtSecs(e.voiced)]
           : [L('A short sound, not taken as words', 'רעש קצר, לא נחשב לדיבור'), fmtSecs(e.voiced)];
-      case 'sent': return [L(`Turn${turn} sent to transcription`, `תור${turn} נשלח לתמלול`), `${fmtSecs(e.audio)} ${L('of audio', 'של שמע')}${e.prior ? ` · ${L('with what was heard before', 'יחד עם מה שנשמע קודם')}` : ''}`];
+      case 'sent':
+        if (!e.audio && e.typed) return [L(`Turn${turn} sent: what was typed`, `תור${turn} נשלח: מה שהוקש`), e.typed];
+        return [L(`Turn${turn} sent to transcription`, `תור${turn} נשלח לתמלול`), `${fmtSecs(e.audio)} ${L('of audio', 'של שמע')}${e.prior ? ` · ${L('with what was heard before', 'יחד עם מה שנשמע קודם')}` : ''}${e.typed ? ` · ${L('and what was typed', 'ומה שהוקש')}` : ''}`];
       case 'heard': return [L(`Transcribed in ${fmtSecs(e.ms)}`, `תומלל תוך ${fmtSecs(e.ms)}`), `“${e.text}”`];
       case 'empty': return [L(`No words in turn${turn}`, `לא היו מילים בתור${turn}`), fmtSecs(e.ms)];
-      case 'dropped': return [L(`Turn${turn} dropped: the caller went on talking`, `תור${turn} בוטל: המתקשר המשיך לדבר`), e.heard ? `“${e.heard}”` : ''];
+      case 'dropped': return [e.by === 'keys' ? L(`Turn${turn} dropped: the caller started typing`, `תור${turn} בוטל: המתקשר התחיל להקיש`) : L(`Turn${turn} dropped: the caller went on talking`, `תור${turn} בוטל: המתקשר המשיך לדבר`), e.heard ? `“${e.heard}”` : ''];
       case 'tool': return [L(`Tool ${e.name} started`, `הכלי ${e.name} התחיל`), ''];
       case 'tool-done': return [L(`Tool ${e.name} finished`, `הכלי ${e.name} הסתיים`), e.ms !== undefined ? fmtSecs(e.ms) : ''];
       case 'answer': return [L(`Answer${turn} started playing, ${fmtSecs(e.ms)} after the caller stopped`, `תשובה${turn} התחילה להתנגן, ${fmtSecs(e.ms)} אחרי שהמתקשר סיים`), latText(e.lat)];
-      case 'cut': return [L('The caller cut in: the agent was stopped', 'המתקשר קטע: הסוכן הופסק'), e.heard ? `${L('heard up to', 'נשמע עד')} “${e.heard}”` : L('before a word of the answer was heard', 'לפני שנשמעה מילה מהתשובה')];
+      case 'cut': return [e.by === 'keys' ? L('The caller started typing: the agent was stopped', 'המתקשר התחיל להקיש: הסוכן הופסק') : L('The caller cut in: the agent was stopped', 'המתקשר קטע: הסוכן הופסק'), e.heard ? `${L('heard up to', 'נשמע עד')} “${e.heard}”` : L('before a word of the answer was heard', 'לפני שנשמעה מילה מהתשובה')];
       case 'error': return [L('Error', 'שגיאה'), e.message || ''];
       case 'key': return [L('The caller pressed a key', 'המתקשר לחץ על מקש'), e.digit];
       case 'transfer': return [L(`The agent transferred the call to ${e.to}`, `הסוכן העביר את השיחה ל${e.to}`), ''];
       case 'transfer-back': return [L('The transfer did not go through: back with the agent', 'ההעברה לא הצליחה: השיחה חזרה לסוכן'), [e.to, { busy: L('busy', 'תפוס'), 'no-answer': L('no answer', 'אין מענה'), failed: L('could not be dialled', 'לא ניתן היה לחייג') }[e.why] || e.why].filter(Boolean).join(' · ')];
+      case 'typed': return [{
+        end: L('The caller finished typing', 'המתקשר סיים להקיש'),
+        wait: L('Typing went, with no end key, after a pause', 'מה שהוקש נשלח אחרי הפסקה, בלי מקש סיום'),
+        long: L('Typing went: it reached the most keys', 'מה שהוקש נשלח: הגיע למספר המקשים המרבי'),
+        'end-of-call': L('The call ended while the caller typed', 'השיחה הסתיימה בזמן שהמתקשר הקיש'),
+      }[e.why] || L('The caller typed', 'המתקשר הקיש'), e.keys || ''];
       case 'stop': return [L('Twilio ended the stream', 'Twilio סגר את השמע'), ''];
       case 'end': return [L('The call ended', 'השיחה הסתיימה'), callEndText({ note: e.reason, text: e.message })];
       default: return [e.kind, ''];

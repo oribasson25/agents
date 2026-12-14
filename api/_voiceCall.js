@@ -27,6 +27,10 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  * Hearing is one call on a finished stretch of speech (`wav`), with `prior`
  * holding what was already heard of the same turn. A transport with live
  * transcription passes `prior` alone, the whole of what was said, and no `wav`.
+ * `typed` is what the person typed on a phone's keypad this turn, as the
+ * chatbot is to read it; it comes after what they said. `keypad` (a phone
+ * call that takes keys: the key that ends them) tells the chatbot it can ask
+ * for them.
  *
  * `signal` cancels everything: the model stops and the speech stops, and what
  * they used so far is counted. Nothing is emitted after it fires. `runTurn`
@@ -37,7 +41,7 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  * about the call itself, after the call's instructions (a phone call's SIP
  * headers).
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '' }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '' }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -53,6 +57,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       const { text } = await transcribe({ cfg, meta, model: settings.stt, wav, language: settings.language, signal });
       heard = [heard, text].filter(Boolean).join(' ').trim();
     }
+    heard = [heard, String(typed || '').trim()].filter(Boolean).join(' ');
     if (signal.aborted) return;
     if (!heard) { send({ t: 'empty' }); return; }
     send({ t: 'heard', text: heard });
@@ -157,7 +162,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     try {
       out = await runTurn({
         agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools,
-        extraPrompt: [callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer) }), context].filter(Boolean).join('\n\n'),
+        extraPrompt: [callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad }), context].filter(Boolean).join('\n\n'),
         onText: (d) => { buffer += d; sayText(d); cut(false); },
         onTool: toolStarts,
         onToolDone: toolEnds,

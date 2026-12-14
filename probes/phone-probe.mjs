@@ -204,24 +204,24 @@ const QUIET = tw.toUlaw(new Int16Array(160)).toString('base64');
 const pcm24 = (seconds) => { const b = Buffer.alloc(Math.round(24000 * seconds) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 7)), i * 2); return b; };
 const tick = () => new Promise((r) => setImmediate(r));
 
-function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null } = {}) {
+function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null, keypad = '' } = {}) {
   const out = [];
   const turns = [];
   const saves = [];
   const clock = { t: 1_000_000 };
   let hungUp = false;
   const call = new PhoneCall({
-    agent: {}, agentId: 'agent-1', settings: { tts: 'x/y', voice: 'sarah', speed: 1, stt: 'a/b', language: 'he', ...settings }, cfg: {}, meta: {},
+    agent: {}, agentId: 'agent-1', settings: { tts: 'x/y', voice: 'sarah', speed: 1, stt: 'a/b', language: 'he', ...(keypad ? { keypad: true, keypadEnd: keypad } : {}), ...settings }, cfg: {}, meta: {},
     baseUrl: 'https://8legs.example', sessionId: 'call:+1:CA1', opening, transfer, history, restore,
     send: (m) => out.push(m), hangUp: () => { hungUp = true; },
     now: () => clock.t,
     say: async ({ onAudio, signal }) => { await tick(); if (!signal.aborted) onAudio(pcm24(0.5), 24000); },
-    turn: async ({ emit, signal, wav, prior, history }) => {
-      turns.push({ wav, prior, history, signal });
+    turn: async ({ emit, signal, wav, prior, history, typed, keypad: end }) => {
+      turns.push({ wav, prior, history, signal, typed, keypad: end });
       await tick();
       if (signal.aborted) return;
       clock.t += 400;                                           // transcribing
-      emit({ t: 'heard', text: [prior, 'שלום'].filter(Boolean).join(' ') });
+      emit({ t: 'heard', text: [prior, wav ? 'שלום' : '', typed].filter(Boolean).join(' ') });
       if (slow) await new Promise((r) => setTimeout(r, 5));
       if (tool) { emit({ t: 'tool', name: 'check_slots', id: 'c1' }); clock.t += 300; emit({ t: 'tool-done', name: 'check_slots', id: 'c1' }); }
       clock.t += 500;                                           // the model's first words
@@ -339,6 +339,161 @@ await check('a call ends before the stream\'s function does', async () => {
   r.call.start();
   await r.feed(QUIET, 60);
   assert.equal(r.hungUp(), true);
+});
+
+/* ── the keypad ── */
+const press = (r, keys) => { for (const k of keys) { r.clock.t += 150; r.call.key(k); } };
+
+await check('with the keypad on, keys typed up to * go to the chatbot as the turn, and are answered at once', async () => {
+  const r = rig({ keypad: '*' });
+  r.call.start();
+  await r.feed(QUIET, 10);
+  press(r, '123456789');
+  assert.equal(r.call.state, 'typing');
+  await r.feed(QUIET, 60);                                     // reading the card: no * yet, and no turn
+  assert.equal(r.turns.length, 0);
+  press(r, '*');
+  await r.feed(QUIET, 10);                                     // well short of COMMIT (32)
+  assert.equal(r.turns.length, 1);
+  assert.equal(r.turns[0].wav, null, 'nothing to transcribe');
+  assert.equal(r.turns[0].typed, '[typed on the keypad: 123456789]');
+  assert.equal(r.turns[0].keypad, '*', 'the chatbot is told it can ask for keys');
+  assert.ok(mediaBytes(r.out) > 0, 'the answer plays without waiting for a pause');
+  assert.deepEqual(r.call.history, [{ role: 'user', content: '[typed on the keypad: 123456789]' }]);
+  const user = r.call.lines.filter((l) => l.role === 'user');
+  assert.equal(user.length, 1, JSON.stringify(r.call.lines));
+  assert.equal(user[0].text, '[typed on the keypad: 123456789]');
+  assert.equal(user[0].keys, true);
+  assert.deepEqual(r.call.events.filter((e) => e.kind === 'typed').map((e) => [e.keys, e.why]), [['123456789', 'end']]);
+  assert.equal(r.call.events.filter((e) => e.kind === 'key').length, 10, 'every key is in the log');
+});
+
+await check('keys typed without the end key go after a few seconds with no other key; # ends them when it is the end key', async () => {
+  const r = rig({ keypad: '#' });
+  r.call.start();
+  press(r, '4*5');
+  await r.feed(QUIET, 250);                                    // 5 s
+  assert.equal(r.turns.length, 0);
+  await r.feed(QUIET, 60);                                     // past 6 s
+  assert.equal(r.turns.length, 1);
+  assert.equal(r.turns[0].typed, '[typed on the keypad: 4*5]', '* is a key like any other when # ends');
+  assert.equal(r.call.events.find((e) => e.kind === 'typed').why, 'wait');
+
+  const h = rig({ keypad: '#' });
+  h.call.start();
+  press(h, '#');
+  await h.feed(QUIET, 400);
+  assert.equal(h.turns.length, 0, 'the end key alone is not a turn');
+  press(h, '77#');
+  await h.feed(QUIET, 10);
+  assert.equal(h.turns.length, 1);
+  assert.equal(h.turns[0].typed, '[typed on the keypad: 77]');
+});
+
+await check('the keys\' tones are not taken for speech, and the first one\'s start of a stretch is dropped', async () => {
+  const r = rig({ keypad: '*' });
+  r.call.start();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 6);                                       // the first key's tone, before Twilio says it was a key
+  assert.equal(r.call.inSpeech, true);
+  press(r, '1');
+  assert.equal(r.call.inSpeech, false);
+  assert.equal(r.call.events.find((e) => e.kind === 'sound').why, 'keys');
+  for (const k of '234') { await r.feed(LOUD, 8); press(r, k); await r.feed(QUIET, 10); }
+  await r.feed(LOUD, 8);                                       // the * key's tone
+  press(r, '*');
+  await r.feed(QUIET, 40);
+  assert.equal(r.turns.length, 1, 'no stretch of speech was sent');
+  assert.equal(r.turns[0].wav, null);
+  assert.equal(r.turns[0].typed, '[typed on the keypad: 1234]');
+  r.markBack();
+  await r.feed(QUIET, 30);
+  await r.feed(LOUD, 30);                                      // after the keys, speech is heard again
+  await r.feed(QUIET, 20);
+  assert.equal(r.turns.length, 2);
+  assert.ok(r.turns[1].wav);
+});
+
+await check('typing over the answer stops it, as talking over it does', async () => {
+  const r = rig({ reply: 'אחת שתיים שלוש ארבע חמש שש שבע שמונה', keypad: '*' });
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 34);
+  assert.ok(mediaBytes(r.out) > 0);
+  await r.feed(QUIET, 5);
+  press(r, '9');
+  assert.ok(r.out.some((m) => m.event === 'clear'));
+  assert.equal(r.call.reply, null);
+  assert.ok(r.call.history.at(-1).content.endsWith(CUT_MARK));
+  assert.equal(r.call.events.find((e) => e.kind === 'cut').by, 'keys');
+  assert.equal(r.call.state, 'typing');
+  press(r, '*');
+  await r.feed(QUIET, 10);                                     // well short of COMMIT (32)
+  assert.equal(r.turns.at(-1).typed, '[typed on the keypad: 9]');
+
+  const g = rig({ opening: 'שלום, הקישו תעודת זהות ובסיומה כוכבית', keypad: '*' });
+  g.call.start();
+  await tick(); await tick();
+  press(g, '3');
+  assert.ok(g.out.some((m) => m.event === 'clear'), 'the opening too');
+});
+
+await check('an answer that may not be cut off plays to the end; what was typed over it goes after it', async () => {
+  const r = rig({ reply: 'אחת שתיים שלוש ארבע חמש שש שבע שמונה', keypad: '*', settings: { interrupt: 'never' } });
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 34);
+  assert.ok(mediaBytes(r.out) > 0);
+  press(r, '12*');
+  await r.feed(QUIET, 10);
+  assert.ok(!r.out.some((m) => m.event === 'clear'), 'the answer is not stopped');
+  assert.equal(r.turns.length, 1, 'the keys wait for the answer to be over');
+  r.markBack();
+  await r.feed(QUIET, 60);
+  assert.equal(r.turns.length, 2);
+  assert.equal(r.turns[1].typed, '[typed on the keypad: 12]');
+  assert.deepEqual(r.call.history.slice(0, 3).map((m) => m.content), ['שלום', 'אחת שתיים שלוש ארבע חמש שש שבע שמונה', '[typed on the keypad: 12]']);
+});
+
+await check('what they said just before they typed goes with the keys, in one turn', async () => {
+  const r = rig({ keypad: '*' });
+  r.call.start();
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 20);                                     // sent, not yet answered
+  assert.equal(r.turns.length, 1);
+  press(r, '12');
+  assert.ok(r.turns[0].signal.aborted, 'its answer would not be about the keys');
+  assert.equal(r.call.events.find((e) => e.kind === 'dropped').by, 'keys');
+  press(r, '*');
+  await r.feed(QUIET, 10);                                     // well short of COMMIT (32)
+  assert.equal(r.turns.length, 2);
+  assert.equal(r.turns[1].prior, 'שלום');
+  assert.equal(r.turns[1].typed, '[typed on the keypad: 12]');
+  assert.equal(r.call.history[0].content, 'שלום [typed on the keypad: 12]');
+  assert.equal(r.call.lines.filter((l) => l.role === 'user').length, 1, JSON.stringify(r.call.lines));
+});
+
+await check('with the keypad off, keys are only written in the log', async () => {
+  const r = rig();
+  r.call.start();
+  press(r, '12*');
+  await r.feed(QUIET, 400);
+  assert.equal(r.turns.length, 0);
+  assert.equal(r.call.state, 'listening');
+  assert.deepEqual(r.call.events.filter((e) => e.kind === 'key').map((e) => e.digit), ['1', '2', '*']);
+  r.call.key('<script>');
+  r.call.key('');
+  assert.equal(r.call.events.filter((e) => e.kind === 'key').length, 3, 'only keys a phone has');
+});
+
+await check('a call that ends while they type keeps what was typed in its log', async () => {
+  const r = rig({ keypad: '*' });
+  r.call.start();
+  press(r, '55');
+  await r.call.end('stopped');
+  assert.equal(r.turns.length, 0);
+  assert.deepEqual(r.call.events.filter((e) => e.kind === 'typed').map((e) => [e.keys, e.why]), [['55', 'end-of-call']]);
+  assert.equal(r.call.lines.find((l) => l.keys).pending, false);
 });
 
 /* ── what a live view sees ── */

@@ -676,4 +676,44 @@ await check('a voice turn hands the destination on when it is done', async () =>
   } finally { globalThis.fetch = realFetch; }
 });
 
+await check('the tab can let callers type on the keypad: off by default, ended by * unless # is chosen', async () => {
+  assert.equal(cleanSettings({}).keypad, false);
+  assert.equal(cleanSettings({}).keypadEnd, '*');
+  assert.equal(cleanSettings({ keypad: 'yes' }).keypad, false);
+  assert.deepEqual([cleanSettings({}, { keypad: true, keypadEnd: '#' }).keypad, cleanSettings({}, { keypad: true, keypadEnd: '#' }).keypadEnd], [true, '#']);
+  assert.equal(cleanSettings({ keypadEnd: '5' }).keypadEnd, '*');
+  assert.doesNotMatch(voice.callInstructions('he'), /keypad/);
+  assert.match(voice.callInstructions('he', { keypad: '*' }), /type it on the keypad and press star \(\*\) at the end \(in Hebrew: "כוכבית"\)/);
+  assert.match(voice.callInstructions('en', { keypad: '#' }), /press the pound key \(#\) at the end\./);
+  assert.equal(voice.keypadText('123456789'), '[typed on the keypad: 123456789]');
+});
+
+await check('keys typed on a phone reach the chatbot after what was said, and it is told it may ask for them', async () => {
+  reset();
+  const { voiceTurn } = await import('../api/_voiceCall.js');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = audioFetch([]);
+  const run = async (extra) => {
+    const seen = [];
+    const events = [];
+    await voiceTurn({
+      agent: { basePrompt: 'Base.' }, agentId: 'a1',
+      settings: { stt: 'assemblyai/universal-3-6-pro', tts: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', gender: 'female', language: 'he', speed: 1, hangUp: true },
+      history: [], cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal, emit: (ev) => events.push(ev),
+      runTurn: async ({ messages, extraPrompt }) => { seen.push({ messages, extraPrompt }); return { text: 'תודה.', tools: [], aborted: false, ended: false }; },
+      ...extra,
+    });
+    return { seen, events };
+  };
+  try {
+    const a = await run({ wav: wav(1), typed: voice.keypadText('123456789'), keypad: '*' });
+    assert.equal(a.events.find((e) => e.t === 'heard').text, 'מה עם ההזמנה? [typed on the keypad: 123456789]');
+    assert.equal(a.seen[0].messages.at(-1).content, 'מה עם ההזמנה? [typed on the keypad: 123456789]');
+    assert.match(a.seen[0].extraPrompt, /type on their phone's keypad/);
+    const b = await run({ typed: voice.keypadText('42') });
+    assert.equal(b.events.find((e) => e.t === 'heard').text, '[typed on the keypad: 42]', 'keys alone are a turn, with nothing to transcribe');
+    assert.doesNotMatch(b.seen[0].extraPrompt, /keypad/, 'a browser call is not told about a keypad');
+  } finally { globalThis.fetch = realFetch; }
+});
+
 console.log(`voice-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

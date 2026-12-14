@@ -1,5 +1,5 @@
 import { voiceTurn } from './_voiceCall.js';
-import { speak, transferFailedLine } from './_voice.js';
+import { speak, transferFailedLine, keypadText } from './_voice.js';
 import { saveSession } from './_agentRunner.js';
 import { fromUlaw, toUlaw, samplesOf, LineResampler, wavOf, LINE_RATE } from './_twilio.js';
 
@@ -17,6 +17,10 @@ import { fromUlaw, toUlaw, samplesOf, LineResampler, wavOf, LINE_RATE } from './
  * order; when each piece will have been heard is reckoned from how long it
  * is, and a mark after each clause, which Twilio sends back once it has
  * played it, says when an answer is really over.
+ *
+ * With the keypad on (the chatbot's Voice call tab), the keys the caller
+ * presses are gathered until the end key, and go to the chatbot as their
+ * turn: see key().
  */
 
 const FRAME = LINE_RATE / 50;       // 160 samples: 20 ms
@@ -31,6 +35,9 @@ const SLACK_MS = 300;               // the line and Twilio's buffer: audio is he
 const MARK_WAIT_MS = 4000;          // an answer whose marks never come back is taken as heard after this
 const CHUNK_BYTES = 4000;           // half a second of μ-law per message to Twilio
 const MAX_EVENTS = 1500;            // the call's log keeps this many entries
+const KEY_WAIT_MS = 6000;           // keys typed without the end key go after this long with no other key
+const KEY_QUIET_MS = 400;           // the line is not listened to this long after a key: its tone is not words
+const MAX_KEYS = 40;                // keys typed go once there are this many, end key or not
 export const CUT_MARK = '[the person interrupted here]';
 
 /**
@@ -114,6 +121,11 @@ export class PhoneCall {
     this.events = [];
     this.recording = null;
     const st = settings || {};
+    /* The key that sends what the caller typed ('*' or '#'), or '' when keys are not taken. */
+    this.keypad = st.keypad === true ? (st.keypadEnd === '#' ? '#' : '*') : '';
+    this.keys = null;
+    this.keysLine = null;
+    this.keysQuietUntil = 0;
     this.info = { ...info, model: (cfg && cfg.model) || st.model || '', stt: st.stt || '', tts: st.tts || '', voice: st.voice || '', language: st.language || '' };
     this.speechAt = 0;
     this.history = (Array.isArray(history) ? history : []).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string');
@@ -236,10 +248,12 @@ export class PhoneCall {
     for (let i = 0; i < pcm.length; i++) { const v = pcm[i] / 32768; sum += v * v; }
     const rms = Math.sqrt(sum / pcm.length);
     const speaking = this.busy();
+    /* While they type on the keypad, the keys' tones are not speech. */
+    const typing = !!this.keys || this.now() < this.keysQuietUntil;
     /* While the answer plays, a phone held on speaker may hand some of it back: that is not the person. */
     const on = Math.max(this.floor * (speaking ? 4.5 : 3), speaking ? 0.02 : 0.01);
     const off = Math.max(this.floor * 2, 0.006);
-    const loud = rms > (this.inSpeech ? off : on);
+    const loud = !typing && rms > (this.inSpeech ? off : on);
     /* It may not be cut off now: what is said over it is not heard at all, and listening starts again once it is done. */
     const deaf = speaking && this.reply && this.reply.playing && !this.canCut(this.reply);
 
@@ -267,7 +281,7 @@ export class PhoneCall {
       } else {
         this.above = 0;
         this.quiet++;
-        this.floor = Math.min(0.05, Math.max(0.0005, this.floor + (rms - this.floor) * (rms < this.floor ? 0.1 : 0.01)));
+        if (!typing) this.floor = Math.min(0.05, Math.max(0.0005, this.floor + (rms - this.floor) * (rms < this.floor ? 0.1 : 0.01)));
       }
     } else {
       this.seg.push(pcm);
@@ -286,6 +300,7 @@ export class PhoneCall {
     if (t && !t.committed && !this.inSpeech && this.quiet >= COMMIT) this.commit(t);
     const r = this.reply;
     if (r && r.done && !this.busy() && (r.marksOut === 0 || this.now() - this.playEnd > MARK_WAIT_MS)) this.finish(r);
+    if (this.keys && this.now() - this.keys.lastAt >= KEY_WAIT_MS) this.keysDone('wait');
   }
 
   /* Speech the caller made while the agent could not be cut off, into the call's log once it is over. */
@@ -397,17 +412,17 @@ export class PhoneCall {
   /* What was said and not yet answered, to the chatbot. */
   send() {
     if (this.turn) this.dropTurn();
-    const { prior, segments } = this.pending;
+    const { prior, segments, typed = '' } = this.pending;
     const gap = Array.from({ length: 6 }, () => new Int16Array(FRAME));
     const frames = segments.flatMap((seg, i) => (i ? [...gap, ...seg] : seg));
     const t = this.newReply({ endedAt: this.lastVoice, sentAt: this.now(), speechFrom: this.pending.start || this.speechAt });
     this.turn = t;
-    this.note('sent', { turn: t.id, audio: frames.length * 20, ...(prior ? { prior } : {}) });
+    this.note('sent', { turn: t.id, audio: frames.length * 20, ...(prior ? { prior } : {}), ...(typed ? { typed } : {}) });
     this.setState('thinking');
     const signal = t.controller.signal;
     Promise.resolve()
       .then(() => this.turnFn({
-        agent: this.agent, agentId: this.agentId, settings: this.settings, history: this.history.slice(-40), prior,
+        agent: this.agent, agentId: this.agentId, settings: this.settings, history: this.history.slice(-40), prior, typed, keypad: this.keypad,
         wav: frames.length ? wavOf(frames) : null, cfg: this.cfg, meta: this.meta, baseUrl: this.baseUrl, signal,
         emit: (ev) => this.event(t, ev),
         ...this.turnExtras,
@@ -558,7 +573,9 @@ export class PhoneCall {
     if (r.transfer && this.transferFn) { this.passOn(r.transfer); return; }
     if (r.ended) { this.log('the chatbot hung up'); this.end('hangup'); return; }
     this.save();
-    this.setState(this.inSpeech ? 'hearing' : this.turn ? 'thinking' : 'listening');
+    /* Keys typed over an answer that could not be cut off go now that it is over. */
+    if (this.pending.typed && !this.keys && !this.turn && !this.inSpeech) { this.sendTyped(); return; }
+    this.setState(this.keys ? 'typing' : this.inSpeech ? 'hearing' : this.turn ? 'thinking' : 'listening');
   }
 
   /*
@@ -584,27 +601,103 @@ export class PhoneCall {
     }
   }
 
-  /* They talked over the answer: it stops where they cut in. */
-  bargeIn() {
+  /* They talked over the answer (or started typing): it stops where they cut in. */
+  bargeIn(byKeys = false) {
     const r = this.reply;
     const { now, spans } = this.stopPlaying();
     r.controller.abort();
     this.reply = null;
     if (this.turn === r) this.turn = null;
     const part = heardPart(r.says, spans, now);
-    this.note('cut', { turn: r.id, heard: part, from: this.rel(this.speechAt) });
+    this.note('cut', { turn: r.id, heard: part, from: this.rel(byKeys ? now : this.speechAt), ...(byKeys ? { by: 'keys' } : {}) });
     this.edit(r.line, { text: part ? `${part}…` : '', cut: true, end: this.rel(now), mi: this.history.length });
     this.history.push({ role: 'assistant', content: part ? `${part}… ${CUT_MARK}` : CUT_MARK });
     this.save();
-    this.setState('hearing');
+    this.setState(byKeys ? 'typing' : 'hearing');
   }
 
-  dropTurn() {
+  dropTurn(byKeys = false) {
     const t = this.turn;
     this.turn = null;
     t.controller.abort();
-    this.note('dropped', { turn: t.id, ...(t.heard !== null ? { heard: t.heard } : {}) });
+    this.note('dropped', { turn: t.id, ...(t.heard !== null ? { heard: t.heard } : {}), ...(byKeys ? { by: 'keys' } : {}) });
     if (t.heard !== null) this.pending = { prior: t.heard, segments: [], start: this.pending.start };
+  }
+
+  /* ─────────── the keypad ─────────── */
+
+  /**
+   * A key the caller pressed (Twilio's dtmf message): always written in the
+   * call's log. With the keypad on, the keys they type are gathered until
+   * they press the end key (or until KEY_WAIT_MS pass without another key),
+   * and then go to the chatbot as their turn, written as keypadText() says,
+   * and answered at once. The first key stops the answer if one is playing,
+   * and a turn on its way, as talking does; while they type, the line is not
+   * listened to.
+   */
+  key(digit) {
+    const d = String(digit || '').slice(0, 1);
+    if (this.status === 'ended' || !/^[0-9*#]$/.test(d)) return;
+    this.note('key', { digit: d });
+    if (!this.keypad || this.passing) return;
+    const now = this.now();
+    this.keysQuietUntil = now + KEY_QUIET_MS;
+    /* The end key with nothing typed is no turn. */
+    if (d === this.keypad) { if (this.keys) this.keysDone('end'); return; }
+    if (!this.keys) this.keysStart(now);
+    if (!this.keys) return;   // the answer that was over hung up
+    this.keys.text += d;
+    this.keys.lastAt = now;
+    this.edit(this.keysLine, { text: keypadText(`${this.keys.text}…`) });
+    if (this.keys.text.length >= MAX_KEYS) this.keysDone('long');
+  }
+
+  keysStart(now) {
+    /* The first key's tone may have been taken for the start of speech: it is not words. */
+    if (this.inSpeech) {
+      this.note('sound', { from: this.rel(this.speechAt), to: this.rel(this.lastVoice), voiced: this.voiced * 20, kept: false, why: 'keys' });
+      this.inSpeech = false;
+      this.seg = [];
+      this.voiced = 0;
+    }
+    this.preroll = [];
+    this.above = 0;
+    /* Typing over the answer stops it, as talking over it does, when it may be cut off (settings.interrupt);
+       one already heard to the end is kept. */
+    const r = this.reply;
+    if (r && r.playing) {
+      if (r.done && !this.busy()) this.finish(r);
+      else if (this.canCut(r)) this.bargeIn(true);
+    }
+    if (this.status === 'ended') return;
+    if (this.turn && !this.turn.playing) this.dropTurn(true);
+    this.keys = { text: '', at: now, lastAt: now };
+    this.keysLine = this.line({ role: 'user', text: keypadText('…'), pending: true, keys: true, start: this.rel(now) });
+    this.setState('typing');
+  }
+
+  /* What they typed goes, as (the end of) their turn. */
+  keysDone(why) {
+    const k = this.keys;
+    const line = this.keysLine;
+    this.keys = null;
+    this.keysLine = null;
+    this.note('typed', { keys: k.text, why });
+    /* The line shows the turn: what they said before they typed, if there was something, and the keys. */
+    if (this.userLine) this.drop(line);
+    else { this.userLine = line; this.edit(line, { text: keypadText(k.text), end: this.rel(this.now()) }); }
+    this.pending.typed = [this.pending.typed, keypadText(k.text)].filter(Boolean).join(' ');
+    if (this.pending.start === null || this.pending.start === undefined) this.pending.start = k.at;
+    /* An answer that may not be cut off is still playing: the keys go once it is over (finish). */
+    if (this.reply && this.reply.playing) { this.setState('speaking'); return; }
+    this.sendTyped();
+  }
+
+  sendTyped() {
+    this.lastVoice = this.now();
+    this.send();
+    /* They said they are done: the answer need not wait for a pause. */
+    this.commit(this.turn);
   }
 
   save() {
@@ -627,6 +720,12 @@ export class PhoneCall {
     this.turn = null;
     this.reply = null;
     if (this.userLine && this.userLine.pending) this.edit(this.userLine, { pending: false });
+    if (this.keys) {
+      this.note('typed', { keys: this.keys.text, why: 'end-of-call' });
+      this.edit(this.keysLine, { text: keypadText(this.keys.text), pending: false });
+      this.keys = null;
+      this.keysLine = null;
+    }
     this.note('end', { reason, ...(message ? { message } : {}) });
     this.line({ role: 'note', note: reason, ...(message ? { text: message } : {}) });
     this.state = 'ended';

@@ -144,7 +144,7 @@ wss.on('connection', (ws, req) => {
         if (call && m.mark) call.marked(String(m.mark.name || ''));
         break;
       case 'dtmf':
-        if (call && m.dtmf) call.note('key', { digit: String(m.dtmf.digit || '').slice(0, 2) });
+        if (call && m.dtmf) call.key(m.dtmf.digit);
         break;
       case 'stop':
         if (call) { call.note('stop'); waitUntil(over()); }

@@ -424,7 +424,7 @@ export function nextClause(buffer, { first = false, final = false, firstMin = 12
 /* ─────────────────── what the chatbot is told on a call ─────────────────── */
 
 /** Added to the chatbot's prompt for a voice call. */
-export function callInstructions(language, { hangUp = false, transfer = false } = {}) {
+export function callInstructions(language, { hangUp = false, transfer = false, keypad = '' } = {}) {
   const he = language === 'he';
   const quiet = ['end_call', transfer ? 'transfer_call' : ''].filter(Boolean).join(' and ');
   return [
@@ -440,6 +440,7 @@ export function callInstructions(language, { hangUp = false, transfer = false } 
     '- If a message of yours ends with "[the person interrupted here]", they cut in: do not repeat what was cut off unless they ask.',
     hangUp ? '- When the conversation is over, say a short goodbye and call end_call to hang up. Do not hang up while the person still needs something. Never say that you are hanging up or ending the call: the goodbye is the last thing they hear.' : '',
     transfer ? '- When the person should speak with someone else, or asks for a person or a department, pick the destination by the descriptions on transfer_call, tell them in a few words that you are transferring them, and call transfer_call. Never say a phone number or an extension out loud.' : '',
+    keypad ? keypadInstruction(keypad, he) : '',
     he ? '- Speak Hebrew unless the person speaks another language.' : '',
   ].filter(Boolean).join('\n');
 }
@@ -524,6 +525,21 @@ export function transferFailedLine({ language, gender, why = '', sample = '' }) 
   if (busy) return f ? 'מצטערת, הקו תפוס כרגע. אפשר לעזור במשהו אחר?' : 'מצטער, הקו תפוס כרגע. אפשר לעזור במשהו אחר?';
   return f ? 'מצטערת, לא הצלחתי להעביר את השיחה כרגע. אפשר לעזור במשהו אחר?' : 'מצטער, לא הצלחתי להעביר את השיחה כרגע. אפשר לעזור במשהו אחר?';
 }
+/** The end key's name as the chatbot should say it. */
+const KEY_NAMES = { '*': ['star (*)', 'כוכבית'], '#': ['the pound key (#)', 'סולמית'] };
+
+/* A phone call where the caller can type on the keypad (agent.voice.keypad): what they type, and how to ask for it. */
+function keypadInstruction(end, he) {
+  const [en, heName] = KEY_NAMES[end] || KEY_NAMES['*'];
+  return [
+    `- The person can also type on their phone's keypad. What they type reaches you as "${KEYPAD_MARK}…]", exactly as they typed it (they press ${end} at the end, which is not included).`,
+    `- When you need a number, such as an ID number, a phone number or an order number, ask them to type it on the keypad and press ${en} at the end${he ? ` (in Hebrew: "${heName}")` : ''}. A number typed on the keypad is exact: prefer it to one you heard.`,
+  ].join('\n');
+}
+
+/** How keys the caller typed on a phone call reach the chatbot, as their turn. */
+export const KEYPAD_MARK = '[typed on the keypad: ';
+export const keypadText = (keys) => `${KEYPAD_MARK}${keys}]`;
 
 /* ─────────────────── while a tool runs ─────────────────── */
 
