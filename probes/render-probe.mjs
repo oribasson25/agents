@@ -92,7 +92,7 @@ const bar = render('BranchBar on a draft', React.createElement(probe.BranchBar, 
   agent: { id: 'a-1', _branch: 'draft' }, branch: null, onSwitch() {}, onChanged() {},
 }));
 if (bar && !bar.includes('Publish')) { console.log('✗ the draft bar has no publish button'); failed++; }
-if (bar && !bar.includes('live AI Chatbot')) { console.log('✗ the draft bar does not say the live agent is unchanged'); failed++; }
+if (bar && !bar.includes('live AI Agent')) { console.log('✗ the draft bar does not say the live agent is unchanged'); failed++; }
 
 const live = render('BranchBar on main', React.createElement(probe.BranchBar, {
   agent: { id: 'a-1', _branch: 'main' }, branch: null, onSwitch() {}, onChanged() {},
@@ -141,7 +141,7 @@ const homeBack = render('HomeChatView with agents', React.createElement(probe.Ho
   onAgentsChanged: async () => {}, language: 'en',
   onOpenAgent() {}, onTestAgent() {}, onSaved() {}, newChatNonce: 0,
 }));
-if (homeBack && !homeBack.includes('Build an AI Chatbot, an automation, an app or a table')) {
+if (homeBack && !homeBack.includes('Build an AI Agent, an automation, an app or a table')) {
   console.log('✗ a returning account gets the wrong subtitle'); failed++;
 }
 
