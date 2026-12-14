@@ -29,6 +29,7 @@ let orgCharged = 0;      // what it was charged this month on the platform's tok
 let limits = { item: null, member: null };   // usage_limits for the item and member under test
 let used = { item: 0, member: 0 };           // what they were charged this month
 const releases = [];
+let failUsage = false;   // the llm_usage row cannot be written
 globalThis.__db = (text, params) => {
   if (/select \* from platform_billing/.test(text)) return platformRow ? [platformRow] : [];
   if (/left join org_model_keys k on k.org_id = o.id/.test(text) && /where o.id = /.test(text)) return routeRow ? [routeRow] : [];
@@ -61,7 +62,7 @@ globalThis.__db = (text, params) => {
   }
   if (/update llm_month_spend s set held_usd = greatest/.test(text)) { releases.push(params); return []; }
   if (/select spent_usd as usd from llm_month_spend/.test(text)) return [{ usd: String(spent) }];
-  if (/insert into llm_usage/.test(text)) { writes.push(params); return []; }
+  if (/insert into llm_usage/.test(text)) { if (failUsage) throw new Error('disk full'); writes.push(params); return []; }
   if (/insert into error_log/.test(text)) { errors.push(params); return []; }
   if (/select org_id from users/.test(text)) return [{ org_id: 'org-from-user' }];
   if (/from users u\s+left join user_settings/.test(text)) return settingsRow ? [settingsRow] : [];
@@ -116,6 +117,24 @@ await check('the call is written to llm_usage with the tokens and the cost OpenR
   assert.equal(model, 'anthropic/claude-sonnet-4.5');
   assert.deepEqual([input, output, read, write], [1200, 80, 1000, 0]);
   assert.equal(cost, 0.00213);
+});
+
+await check('a call that cost money and could not be recorded is in the error log, with what it cost', async () => {
+  writes.length = 0; errors.length = 0; releases.length = 0;
+  failUsage = true;
+  try {
+    const { llmFetch } = await fresh();
+    const { fetchImpl } = recorder(chatAnswer());
+    const out = await llmFetch({ cfg: CFG, body: { messages: [{ role: 'user', content: 'x' }] }, meta: { source: 'agents' }, fetchImpl });
+    assert.equal(out.ok, true, 'the person still gets the answer');
+  } finally { failUsage = false; }
+  assert.equal(writes.length, 0);
+  const logged = errors.find((e) => e[1] === 'billing');
+  assert.ok(logged, 'an error_log row with source billing');
+  assert.match(logged[2], /could not be recorded: disk full/);
+  const ctx = JSON.parse(logged[3]);
+  assert.deepEqual([ctx.org, ctx.cost, ctx.input, ctx.output, ctx.from], ['org-1', 0.00213, 1200, 80, 'agents']);
+  assert.equal(releases.length, 1, 'and the hold is given back');
 });
 
 await check('a 200 with an error inside is not a success and is not counted; what was held is given back', async () => {

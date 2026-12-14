@@ -1,8 +1,10 @@
+import crypto from 'crypto';
 import { sql } from '../_db.js';
 import { requireAdmin } from '../_auth.js';
 import { listOrgs } from '../_orgs.js';
 import {
   platformKey, savePlatformKey, savePlatformSettings, describeOpenRouterKey, openRouterModels, monthSpendUsd, STOP_MESSAGE_DEFAULT, forgetOrgRoute,
+  forgetSpend,
 } from '../_llm.js';
 
 /**
@@ -29,6 +31,10 @@ import {
  *   PUT { orgId, publicCapUsd } → what strangers on its chatbots may spend this month (OpenRouter's
  *                                 cost, USD); null goes back to the platform's share
  *   PUT { requestId, status }   → a request to buy tokens is 'done', 'dismissed' or 'open' again
+ *   PUT { resetUsage: true }    → starts counting again: every llm_usage row moves to
+ *                                 llm_usage_archive, every month counter goes back to $0 (holds of
+ *                                 calls in flight stay), and OpenRouter's figure for the key is
+ *                                 counted from now on (migration 052)
  */
 export default async function handler(req, res) {
   const admin = await requireAdmin(req, res);
@@ -51,6 +57,12 @@ export default async function handler(req, res) {
           if (!info.ok) return res.status(400).json({ error: `OpenRouter refused that key: ${info.why}` });
         }
         await savePlatformKey(key, admin.userId);
+        return res.json(await view());
+      }
+
+      if (b.resetUsage === true) {
+        const result = await resetUsage(admin);
+        if (result.error) return res.status(result.status || 400).json({ error: result.error });
         return res.json(await view());
       }
 
@@ -195,6 +207,67 @@ async function unknownModel(model) {
   return '';
 }
 
+/* Which key a baseline belongs to, without storing the key itself. */
+export const keyId = (key) => (key ? crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 16) : null);
+
+/**
+ * Starts counting again. OpenRouter is asked first what the key has used in
+ * all, so its figure can be counted from the same moment; when it cannot say,
+ * nothing is reset, because the point of starting again is to compare the two.
+ * Everything else is one statement: the rows move, the counters go back to $0,
+ * and the moment is written down, or none of it happens.
+ */
+export async function resetUsage(admin) {
+  const key = await platformKey();
+  let baseline = null;
+  if (key) {
+    const info = await describeOpenRouterKey(key);
+    if (!info.ok || info.usage === null) {
+      return { status: 502, error: `OpenRouter could not say what the key has used, so nothing was reset: ${info.why || 'no figure came back'}. Try again in a moment.` };
+    }
+    baseline = info.usage;
+  }
+  try {
+    const [row] = await sql`
+      with moved as (
+        delete from llm_usage returning *
+      ), archived as (
+        insert into llm_usage_archive (row) select to_jsonb(m) from moved m returning 1
+      ), zeroed as (
+        update llm_month_spend set spent_usd = 0 where spent_usd <> 0 returning 1
+      )
+      update platform_billing
+         set usage_reset_at = now(), usage_reset_by = ${admin.userId || null},
+             openrouter_usage_baseline = ${baseline}, openrouter_baseline_key = ${keyId(key)}
+       where id = true
+      returning usage_reset_at, (select count(*)::int from archived) as archived, (select count(*)::int from zeroed) as counters
+    `;
+    forgetSpend();
+    console.log(`[billing] ${admin.username || admin.userId} started counting again: ${row && row.archived} calls archived, ${row && row.counters} counters set to $0, OpenRouter from $${baseline}`);
+    return { ok: true };
+  } catch (err) {
+    if (/llm_usage_archive|usage_reset_at|openrouter_usage_baseline/.test(err.message || '')) {
+      return { status: 503, error: 'Starting again needs migration 052, which has not run yet.' };
+    }
+    throw err;
+  }
+}
+
+/**
+ * What OpenRouter counts for the key over the same stretch the platform's own
+ * figures cover: since counting started again, when that was this month; the
+ * calendar month otherwise. `why` says why there is no figure.
+ */
+export function openRouterSince({ p, key, info, monthStart }) {
+  if (!info || !info.ok) return { usd: null, why: key ? 'unreadable' : 'no-key' };
+  const resetAt = p && p.usage_reset_at ? new Date(p.usage_reset_at) : null;
+  if (!resetAt || resetAt < new Date(monthStart)) return { usd: info.usageMonthly, why: info.usageMonthly === null ? 'unreadable' : '' };
+  const baseline = p.openrouter_usage_baseline === null || p.openrouter_usage_baseline === undefined ? null : Number(p.openrouter_usage_baseline);
+  if (baseline === null || p.openrouter_baseline_key !== keyId(key)) return { usd: null, why: 'key-changed' };
+  if (info.usage === null) return { usd: null, why: 'unreadable' };
+  return { usd: Math.max(info.usage - baseline, 0), why: '' };
+}
+
 async function view() {
   /* select *: org_public_cap_pct arrives with migration 037. */
   const [p] = await sql`select * from platform_billing where id = true`;
@@ -203,6 +276,8 @@ async function view() {
 
   const now = new Date();
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+  const resetAt = p && p.usage_reset_at ? new Date(p.usage_reset_at).toISOString() : null;
+  const countingFrom = resetAt && resetAt > monthStart ? resetAt : monthStart;
   const [orgs, billing, usage, requests] = await Promise.all([
     listOrgs(),
     sql`
@@ -245,6 +320,8 @@ async function view() {
   const num = (v) => (v === null || v === undefined ? null : Number(v));
 
   const charged = round(usage.reduce((a, u) => a + Number(u.charged || 0), 0));
+  const or = openRouterSince({ p, key, info, monthStart });
+  const openrouterUsd = or.usd === null ? null : round(or.usd);
   const rows = orgs.map((o) => {
       const u = used.get(o.id);
       const usd = round(u && u.usd);
@@ -300,8 +377,15 @@ async function view() {
       defaults: STOP_MESSAGE_DEFAULT,
     },
     month: {
-      from: monthStart,
+      from: countingFrom,
+      // When the platform admin last started counting again (any month), or null.
+      resetAt,
       usd: spent,
+      // What OpenRouter counts for the key over the same stretch, and what it counts that the
+      // platform did not record (calls on the key that did not go through 8Legs, or were lost).
+      openrouterUsd,
+      openrouterWhy: or.why,
+      gapUsd: openrouterUsd === null ? null : round(openrouterUsd - spent),
       charged,
       profit: round(charged - usage.reduce((a, u) => a + Number(u.charged_cost || 0), 0)),
       calls: usage.reduce((a, u) => a + u.calls, 0),

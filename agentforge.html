@@ -23307,6 +23307,7 @@ npm run migrate            # run it`}</Block>
   /** Dollars with cents, and a minus sign before the dollar sign: -$0.04. */
   const usdMoney = (v) => (v === null || v === undefined ? '—' : `${Number(v) < 0 ? '-' : ''}$${Math.abs(Number(v)).toFixed(2)}`);
   const moneyDate = (t) => new Date(t).toLocaleDateString(uiHe() ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const moneyWhen = (t) => new Date(t).toLocaleString(uiHe() ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
   async function apiOrgBilling() {
     const r = await apiFetch('/api/org/billing');
@@ -23675,6 +23676,7 @@ npm run migrate            # run it`}</Block>
     const [moneyFor, setMoneyFor] = useState(null);   // the organization whose tokens dialog is open
     const [stopDraft, setStopDraft] = useState(null);   // { he, en } while the stop message is being edited
     const [platformDraft, setPlatformDraft] = useState(null);   // { defaultModel, ceilingUsd } while editing
+    const [confirmReset, setConfirmReset] = useState(false);   // the "start counting again" question is open
     const load = useCallback(() => apiBilling().then(d => { setData(d); setError(''); }).catch(e => setError(e.message)), []);
     useEffect(() => { load(); }, [load]);
     useEffect(() => { apiBillingCatalog().then(setCatalog).catch(() => setCatalog([])); }, []);
@@ -23724,7 +23726,11 @@ npm run migrate            # run it`}</Block>
             {/* this month */}
             <div style={card} data-billing-month>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-                <div style={{ fontWeight: 700, fontSize: 15, flex: 1 }}>{L('This month', 'החודש')}</div>
+                <div style={{ fontWeight: 700, fontSize: 15, flex: 1 }}>
+                  {data.month.resetAt && data.month.from === data.month.resetAt
+                    ? L(`Since ${moneyWhen(data.month.resetAt)}`, `מאז ${moneyWhen(data.month.resetAt)}`)
+                    : L('This month', 'החודש')}
+                </div>
                 <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>
                   {usdFmt(data.month.usd)} <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-2)' }}>{L('of', 'מתוך')} {usdFmt(data.ceilingUsd)} · {pct(share)}</span>
                 </div>
@@ -23734,7 +23740,11 @@ npm run migrate            # run it`}</Block>
                 <span>{tokensFmt(data.month.input)} {L('tokens in', 'טוקנים בקלט')}</span>
                 <span>{tokensFmt(data.month.output)} {L('tokens out', 'טוקנים בפלט')}</span>
                 <span>{data.month.calls} {L('calls', 'קריאות')}</span>
-                {info && info.ok && info.usageMonthly !== null && <span>{L('OpenRouter counts', 'OpenRouter סופר')} {usdFmt(info.usageMonthly)}</span>}
+                {data.month.openrouterUsd !== null && data.month.openrouterUsd !== undefined
+                  ? <span data-month-openrouter>{L('OpenRouter counts', 'OpenRouter סופר')} {usdFmt(data.month.openrouterUsd)}</span>
+                  : data.month.openrouterWhy === 'key-changed'
+                    ? <span data-month-openrouter>{L('OpenRouter: the key changed after counting started', 'OpenRouter: המפתח הוחלף אחרי שהספירה התחילה')}</span>
+                    : null}
                 <span data-month-charged>{L('Charged to organizations', 'חויב לארגונים')} <strong>{usdFmt(data.month.charged)}</strong></span>
                 <span data-month-profit>{L('Your profit', 'הרווח שלך')} <strong style={{ color: data.month.profit > 0 ? 'var(--success)' : 'inherit' }}>{usdFmt(data.month.profit)}</strong></span>
               </div>
@@ -23742,6 +23752,31 @@ npm run migrate            # run it`}</Block>
                 {L('When the month reaches the ceiling, every agent, assistant and automation stops with a message until the 1st. Set it at or below the budget on OpenRouter.',
                    'כשהחודש מגיע לתקרה, כל הסוכנים, העוזרים והאוטומציות נעצרים עם הודעה עד ה-1 לחודש. כדאי שהתקרה תהיה שווה לתקציב ב-OpenRouter או נמוכה ממנו.')}
               </div>
+              {/* what OpenRouter counts on the key that the platform did not record */}
+              {data.month.gapUsd !== null && data.month.gapUsd !== undefined
+                && data.month.gapUsd > Math.max(0.05, (data.month.openrouterUsd || 0) * 0.05) && (
+                <div data-usage-gap style={{ marginTop: 10, padding: '9px 12px', borderRadius: 'var(--r-md)', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.30)', fontSize: 13, lineHeight: 1.6 }}>
+                  {L(`OpenRouter counts ${usdFmt(data.month.gapUsd)} more on this key than the platform recorded. That is spent on the key outside 8Legs (a script, a test, another app), or calls that were not recorded: those are in the error log, under billing.`,
+                     `OpenRouter סופר על המפתח ${usdFmt(data.month.gapUsd)} יותר ממה שהפלטפורמה רשמה. זו הוצאה על המפתח מחוץ ל-8Legs (סקריפט, בדיקה, אפליקציה אחרת), או קריאות שלא נרשמו: אלה מופיעות ביומן השגיאות, תחת billing.`)}
+                </div>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
+                <Btn size="sm" disabled={!!busy} onClick={() => setConfirmReset(true)}>{L('Start counting again', 'להתחיל לספור מחדש')}</Btn>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  {data.month.resetAt
+                    ? L(`Last started again ${moneyWhen(data.month.resetAt)}.`, `הספירה התחילה מחדש לאחרונה ב-${moneyWhen(data.month.resetAt)}.`)
+                    : L('Sets what was counted so far aside, and counts this platform and OpenRouter from the same moment.', 'מעביר לארכיון את מה שנספר עד עכשיו, וסופר את הפלטפורמה ואת OpenRouter מאותו רגע.')}
+                </span>
+              </div>
+              {confirmReset && (
+                <ConfirmDialog busy={busy === 'reset'}
+                  title={L('Start counting again?', 'להתחיל לספור מחדש?')}
+                  body={L('Every call recorded so far moves to an archive, and every organization\'s usage, cap and limits start again from $0, as does the platform\'s ceiling. OpenRouter\'s figure for the key is counted from the same moment, so the two can be compared.',
+                          'כל הקריאות שנרשמו עד עכשיו עוברות לארכיון, והשימוש, התקרה והמגבלות של כל ארגון מתחילים שוב מ-$0, וכך גם התקרה של הפלטפורמה. הסכום של OpenRouter למפתח נספר מאותו רגע, כדי שאפשר יהיה להשוות בין השניים.')}
+                  confirmLabel={L('Start again', 'להתחיל מחדש')}
+                  onCancel={() => setConfirmReset(false)}
+                  onConfirm={() => { setConfirmReset(false); put('reset', { resetUsage: true }); }} />
+              )}
               {data.caps && data.caps.uncapped > 0 && (
                 <div data-uncapped style={{ marginTop: 10, padding: '9px 12px', borderRadius: 'var(--r-md)', background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.32)', fontSize: 13, lineHeight: 1.6 }}>
                   {L(`${data.caps.uncapped} ${data.caps.uncapped === 1 ? 'organization runs' : 'organizations run'} on your tokens with no monthly cap: only the ceiling stops ${data.caps.uncapped === 1 ? 'it' : 'them'}. Click its source to set one.`,

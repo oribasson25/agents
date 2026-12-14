@@ -146,6 +146,21 @@ is OpenRouter refusing the platform's account: the caller gets `PROVIDER_REFUSED
 own words, and the error log keeps them (source `openrouter`). `npm run probe:llm` checks the
 gateway and the settings resolution, `npm run probe:signup` sign-up and the own-key path.
 
+A row that cannot be written (the call went through and cost money) goes to the error log with
+source `billing`, the organization, the model and what it cost, rather than vanishing.
+
+**Checking the figures against OpenRouter.** OpenRouter counts everything spent on the key, from
+anywhere: a script or a test run with the same key is on its bill and in none of our rows. So
+Admin › Usage sets the two side by side over the same stretch, and when OpenRouter counts more than
+the platform recorded (by more than 5 cents and 5%) it says so in red. **Start counting again**
+(migration `052`) sets the past aside to compare from a clean moment: every `llm_usage` row moves
+to `llm_usage_archive` (whole, as JSON), every `llm_month_spend` counter goes back to $0 (the
+ceiling, every organization's cap and every limit, though holds of calls in flight stay), and
+OpenRouter's lifetime figure for the key is written down (`openrouter_usage_baseline`, with a hash
+of the key), all in one statement. From then until the 1st the screen shows OpenRouter's count
+since that moment; a new key in between has no figure to compare until counting starts again. It
+refuses to reset when OpenRouter cannot say what the key has used. `npm run probe:usagereset`.
+
 ### Monthly caps and markup
 
 There is no prepaid balance (migration `045` drops the old one, with its top-ups). The platform

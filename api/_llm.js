@@ -301,6 +301,11 @@ export async function monthSpendUsd({ fresh = false } = {}) {
   return usd;
 }
 
+/** Drops this instance's copy of the month's spend, after the counters were set back. */
+export function forgetSpend() {
+  spendCache = null;
+}
+
 export const BUDGET_MESSAGE = 'The platform\'s model budget for this month is used up. It starts again on the 1st.';
 export const ORG_PUBLIC_CAP_MESSAGE = 'This organization\'s agents reached their share of the platform\'s model budget for this month.';
 export const ORG_CAP_MESSAGE = 'Your organization reached its monthly limit on 8Legs tokens. It starts again on the 1st, or ask 8Legs to raise it.';
@@ -1094,7 +1099,21 @@ async function recordCall({ orgId, meta, model, usage, hold, via = 'openrouter',
     }
     if (!own && spendCache && cost) spendCache.usd += cost;
   } catch (err) {
+    /* A call that cost money and is not written down is money nobody is
+       charged for, and a gap between this platform's figures and OpenRouter's
+       that nothing explains. So it goes to the error log, with what it cost. */
     console.warn('[llm] could not record a call:', err.message);
+    await logError({
+      source: 'billing',
+      message: `A call to a model could not be recorded: ${String(err.message || err).slice(0, 300)}`,
+      context: {
+        org: orgId || null, model: String(model || ''), via,
+        from: (meta && meta.source) || null,
+        cost: usage && usage.cost !== undefined ? usage.cost : null,
+        input: usage ? usage.prompt_tokens || null : null,
+        output: usage ? usage.completion_tokens || null : null,
+      },
+    });
     await release(hold);
   }
 }
