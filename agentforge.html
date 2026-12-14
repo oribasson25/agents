@@ -46,6 +46,7 @@
   <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js" integrity="sha384-x/ilTFv/u/eu6YSmkFDZl5V5Mm/pkxxcVv2cVJOrr1J0rvILhMvRBCy6yA75wYBj" crossorigin="anonymous"></script>
+  <script src="/mobile/rnnoise.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.44.0/min/vs/loader.min.js" integrity="sha384-UcP5/iVWyRzIhnVjcB2o9W1eoYKL5fAhHTRzvFZg8ctOsoAoDeBQyQuyIk+BJ/nh" crossorigin="anonymous"></script>
   <style>
     /*
@@ -7412,6 +7413,11 @@ function markSvgString(color, size = 30) {
   const VOICE_BARGE = 12;            // ... and before it stops: 240 ms
   const VOICE_MAX_FRAMES = 50 * 50;  // a stretch goes after 50 s whatever happens
   const VOICE_CUT_MARK = '[the person interrupted here]';
+  /* Telling a voice from noise (mobile/rnnoise.js, RNNoise): how likely a frame must sound like a voice to
+     start speech, and to carry it on; the likelihood fades rather than drops, so a gap in a word is not a pause. */
+  const VOICE_ON = 0.55;
+  const VOICE_OFF = 0.3;
+  const VOICE_FADE = 0.6;
 
   /* Hands the microphone over in 20 ms frames, at whatever rate the device runs. */
   const VOICE_WORKLET = `
@@ -7590,6 +7596,11 @@ function markSvgString(color, size = 30) {
       this.preroll = [];
       this.ducked = false;
       this.lastVoice = 0;
+      /* RNNoise, once loaded (until then, or without it, loudness alone). */
+      this.gate = null;
+      this.voice = 1;
+      /* What the server learned of the person (its 'caller' event), given back with each turn. */
+      this.caller = null;
     }
 
     changed() { if (this.onChange) this.onChange(); }
@@ -7606,6 +7617,12 @@ function markSvgString(color, size = 30) {
         await ctx.resume();
         this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
         if (this.status === 'ended') { this.release(); return; }
+        if (window.EightLegsVoiceGate) {
+          window.EightLegsVoiceGate.create(ctx.sampleRate).then((g) => {
+            if (!g) return;
+            if (this.status === 'ended') g.close(); else this.gate = g;
+          });
+        }
         const url = URL.createObjectURL(new Blob([VOICE_WORKLET], { type: 'application/javascript' }));
         await ctx.audioWorklet.addModule(url);
         URL.revokeObjectURL(url);
@@ -7686,10 +7703,13 @@ function markSvgString(color, size = 30) {
       if (this.onLevel) this.onLevel(rms);
       const pcm = voiceTo16k(samples);
       const speaking = this.player && this.player.busy();
+      /* A fan or the street can be loud, but it is not someone talking. */
+      if (this.gate && !this.muted) this.voice = Math.max(this.gate.push(samples, 32768), this.voice * VOICE_FADE);
+      const voiced = !this.gate || this.voice >= (this.inSpeech ? VOICE_OFF : VOICE_ON);
       /* While the answer plays, the echo the browser did not take out must not count as the person. */
-      const on = Math.max(this.floor * (speaking ? 4.5 : 3), speaking ? 0.02 : 0.01);
+      const on = Math.max(this.floor * (speaking ? 4.5 : this.gate ? 2 : 3), speaking ? 0.02 : 0.01);
       const off = Math.max(this.floor * 2, 0.006);
-      const loud = rms > (this.inSpeech ? off : on);
+      const loud = voiced && rms > (this.inSpeech ? off : on);
       /* It may not be cut off now: what is said over it is not heard at all, and listening starts again once it is done. */
       const deaf = speaking && this.reply && this.reply.playing && !this.canCut(this.reply);
 
@@ -7769,7 +7789,7 @@ function markSvgString(color, size = 30) {
       this.setStatus('thinking');
       const body = {
         op: 'turn', agentId: this.agentId, branch: this.branch, history: this.history,
-        prior, audio: frames.length ? voiceWav(frames) : null, settings: this.settings(),
+        prior, audio: frames.length ? voiceWav(frames) : null, settings: this.settings(), caller: this.caller,
       };
       this.fetchTurn(t, body);
     }
@@ -7810,6 +7830,7 @@ function markSvgString(color, size = 30) {
     event(t, ev) {
       if (this.turn !== t && this.reply !== t) return;
       switch (ev.t) {
+        case 'caller': t.caller = ev.caller; break;
         case 'heard':
           t.heard = ev.text;
           if (this.userLine) this.edit(this.userLine, { text: ev.text, pending: true });
@@ -7886,6 +7907,7 @@ function markSvgString(color, size = 30) {
       t.playing = true;
       this.reply = t;
       this.history.push({ role: 'user', content: t.heard || '' });
+      if (t.caller) this.caller = t.caller;
       this.pending = { prior: '', segments: [] };
       if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
       const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
@@ -7976,6 +7998,7 @@ function markSvgString(color, size = 30) {
     }
 
     release() {
+      if (this.gate) { this.gate.close(); this.gate = null; }
       if (this.stream) this.stream.getTracks().forEach((tr) => tr.stop());
       if (this.ctx && this.ctx.state !== 'closed') this.ctx.close().catch(() => {});
     }
@@ -18886,6 +18909,14 @@ npm run migrate            # run it`}</Block>
         ] : []),
         ...(call.callSid ? [['Call SID', <span style={{ fontFamily: MONO, fontSize: 10.5 }}>{call.callSid}</span>]] : []),
       ] : []),
+      /* Its details: what was learned in it, kept as keys and values (api/_sessionMeta.js). */
+      ...(session.meta && typeof session.meta === 'object' && !Array.isArray(session.meta)
+        ? Object.entries(session.meta).map(([k, v]) => [
+          k === 'caller_gender' ? L('Caller gender', 'מגדר הדובר') : k === 'caller_gender_by' ? L('Gender from', 'מגדר לפי') : k === 'caller_gender_turn' ? L('Gender by message', 'מגדר עד הודעה') : ltr(k),
+          k === 'caller_gender' ? ({ female: L('Female', 'אישה'), male: L('Male', 'גבר'), unknown: L('Not known', 'לא ידוע') }[v] || String(v))
+            : k === 'caller_gender_by' ? ({ voice: L('Voice pitch (a guess)', 'גובה הקול (הערכה)'), words: L('How they spoke of themselves', 'איך דיברו על עצמם'), none: '–' }[v] || String(v))
+            : <span dir="auto" style={{ unicodeBidi: 'plaintext' }}>{typeof v === 'string' ? v : JSON.stringify(v)}</span>,
+        ]) : []),
     ];
     const onFlag = (i, text) => setIssueFor({ conversationId: session.id, messageIndex: i, quote: text });
     const phoneLoading = isPhone && !call && !missing && !callError;

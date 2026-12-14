@@ -2,6 +2,7 @@ import { runVoiceTurn } from './_agentRunner.js';
 import { isStopped, openRouterModels } from './_llm.js';
 import { logError } from './_errorLog.js';
 import { transcribe, speak, speechModels, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine, transferTool } from './_voice.js';
+import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.js';
 
 /**
  * One turn of a voice call, whatever carries it: the editor's Voice call tab
@@ -10,6 +11,8 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  * hands each step to `emit` as it happens:
  *
  *   { t: 'heard', text }            what the person said this turn (prior + the audio, transcribed)
+ *   { t: 'caller', caller }         what is known of the person after this turn (api/_callerGender.js):
+ *                                   the transport keeps it and gives it back as `caller` next turn
  *   { t: 'empty' }                  the audio had no words; nothing more follows
  *   { t: 'text', d }                the answer, as it is written
  *   { t: 'tool', name, id }         a tool started (and if it runs long, a line about it is said)
@@ -39,14 +42,15 @@ import { transcribe, speak, speechModels, nextClause, callInstructions, announce
  * remembered stay as written. `firstClause` is how long the first spoken piece
  * must be before it is cut at a comma. `context` is what the chatbot is told
  * about the call itself, after the call's instructions (a phone call's SIP
- * headers).
+ * headers). `caller` is what the turn before learned of the person (whether
+ * they are a man or a woman, for Hebrew), or null on the first turn.
  *
  * `start` is what the tools run as the call started returned
  * (api/_startTools.js), or a promise of it while they still run: they run
  * beside the greeting, and a turn that comes first waits for them once the
  * person has been heard, before the chatbot is asked.
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [] }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [], caller = null }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -58,6 +62,9 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     openRouterModels().catch(() => {});
     speechModels().catch(() => {});
     let heard = String(prior || '').trim();
+    /* The voice's pitch is worked out while the words are being transcribed. */
+    const before = cleanCaller(caller);
+    const voice = wav && !before.done ? new Promise((r) => setImmediate(() => { try { r(voiceOf(wav)); } catch { r([]); } })) : null;
     if (wav) {
       const { text } = await transcribe({ cfg, meta, model: settings.stt, wav, language: settings.language, signal });
       heard = [heard, text].filter(Boolean).join(' ').trim();
@@ -66,6 +73,9 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     if (signal.aborted) return;
     if (!heard) { send({ t: 'empty' }); return; }
     send({ t: 'heard', text: heard });
+    const turnNo = (Array.isArray(history) ? history : []).filter((m) => m && m.role === 'user').length + 1;
+    const known = updateCaller(before, { voice: voice ? await voice : null, heard, turn: turnNo });
+    send({ t: 'caller', caller: known });
     const begun = await Promise.resolve(start).catch(() => []);
     if (signal.aborted) return;
 
@@ -170,7 +180,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       out = await runTurn({
         agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools,
         start: Array.isArray(begun) ? begun : [],
-        extraPrompt: [callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad }), context].filter(Boolean).join('\n\n'),
+        extraPrompt: [`${callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad })}\n${callerLine(known)}`, context].filter(Boolean).join('\n\n'),
         onText: (d) => { buffer += d; sayText(d); cut(false); },
         onTool: toolStarts,
         onToolDone: toolEnds,

@@ -83,6 +83,8 @@
 
   var RATE = 16000;
   var PREROLL = 15, START = 3, SEND = 18, COMMIT = 32, MIN_VOICED = 10, DUCK = 4, BARGE = 12, MAX_FRAMES = 30 * 50;
+  /* Telling a voice from noise (mobile/rnnoise.js): how likely a frame must sound like a voice to start speech, and to carry it on. */
+  var VOICE_ON = 0.55, VOICE_OFF = 0.3, VOICE_FADE = 0.6;
   var CUT_MARK = '[the person interrupted here]';
   var WORKLET = 'class VoiceTap extends AudioWorkletProcessor{constructor(){super();this.n=Math.round(sampleRate/50);this.buf=new Float32Array(this.n);this.at=0}process(i){const c=i[0]&&i[0][0];if(c)for(let k=0;k<c.length;k++){this.buf[this.at++]=c[k];if(this.at===this.n){this.port.postMessage(this.buf);this.buf=new Float32Array(this.n);this.at=0}}return true}}registerProcessor("voice-tap",VoiceTap);';
 
@@ -205,6 +207,8 @@
     this.pending = { prior: '', segments: [] };
     this.turn = null; this.reply = null;
     this.floor = 0.004; this.above = 0; this.quiet = 0; this.inSpeech = false;
+    /* RNNoise, once loaded (until then, or without it, loudness alone); and what is known of the person (the server's 'caller'). */
+    this.gate = null; this.voice = 1; this.caller = null;
     this.seg = []; this.voiced = 0; this.preroll = []; this.ducked = false; this.lastVoice = 0;
     this.mic = 0;
   }
@@ -240,6 +244,12 @@
       return;
     }
     if (this.status === 'ended') { this.release(); return; }
+    if (window.EightLegsVoiceGate) {
+      window.EightLegsVoiceGate.create(ctx.sampleRate).then(function (g) {
+        if (!g) return;
+        if (self.status === 'ended') g.close(); else self.gate = g;
+      });
+    }
     var r;
     try {
       r = await post({ op: 'start', lang: this.lang });
@@ -307,9 +317,12 @@
     this.mic = rms;
     var pcm = to16k(samples);
     var speaking = this.player && this.player.busy();
-    var on = Math.max(this.floor * (speaking ? 4.5 : 3), speaking ? 0.02 : 0.01);
+    /* A fan or the street can be loud, but it is not someone talking. */
+    if (this.gate) this.voice = Math.max(this.gate.push(samples, 32768), this.voice * VOICE_FADE);
+    var voiced = !this.gate || this.voice >= (this.inSpeech ? VOICE_OFF : VOICE_ON);
+    var on = Math.max(this.floor * (speaking ? 4.5 : this.gate ? 2 : 3), speaking ? 0.02 : 0.01);
     var off = Math.max(this.floor * 2, 0.006);
-    var loud = rms > (this.inSpeech ? off : on);
+    var loud = voiced && rms > (this.inSpeech ? off : on);
 
     if (!this.inSpeech) {
       this.preroll.push(pcm);
@@ -366,7 +379,7 @@
     var t = { controller: new AbortController(), heard: null, committed: false, playing: false, queue: [], says: [], text: '', done: false };
     this.turn = t;
     this.setStatus('thinking');
-    this.fetchTurn(t, { op: 'turn', token: this.token, history: this.history, prior: prior, audio: frames.length ? wav64(frames) : null });
+    this.fetchTurn(t, { op: 'turn', token: this.token, history: this.history, prior: prior, audio: frames.length ? wav64(frames) : null, caller: this.caller });
   };
 
   Call.prototype.fetchTurn = async function (t, body) {
@@ -404,6 +417,7 @@
     if (this.turn !== t && this.reply !== t) return;
     switch (ev.t) {
       case 'heard': t.heard = ev.text; break;
+      case 'caller': t.caller = ev.caller; break;
       case 'empty':
         this.turn = null;
         this.pending = { prior: '', segments: [] };
@@ -456,6 +470,7 @@
     t.playing = true;
     this.reply = t;
     this.history.push({ role: 'user', content: t.heard || '' });
+    if (t.caller) this.caller = t.caller;
     this.pending = { prior: '', segments: [] };
     setCaption(t.text);
     this.setStatus('speaking');
@@ -505,6 +520,7 @@
     langBtns.forEach(function (b) { b.disabled = false; });
   };
   Call.prototype.release = function () {
+    if (this.gate) { this.gate.close(); this.gate = null; }
     if (this.stream) this.stream.getTracks().forEach(function (tr) { tr.stop(); });
     if (this.ctx && this.ctx.state !== 'closed') this.ctx.close().catch(function () {});
   };

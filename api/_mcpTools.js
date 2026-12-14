@@ -1479,7 +1479,7 @@ def('list_conversations', 'List conversations', R,
   });
 
 def('get_conversation', 'Read a conversation', R,
-  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), its tags (and why the model put each on), its one-line summary, and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
+  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), its tags (and why the model put each on), its one-line summary, its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
   input({ conversation_id: S('From list_conversations') }, ['conversation_id']),
   async (ctx, a) => {
     const { session: s } = await ctx.call('GET', 'chat-sessions', { query: { id: a.conversation_id } });
@@ -1488,12 +1488,27 @@ def('get_conversation', 'Read a conversation', R,
       ran_as_it_started: Array.isArray(s.start) && s.start.length
         ? s.start.map(x => `${x.name}(${clip(JSON.stringify(x.input || {}), 200)}) → ${x.error !== undefined ? `failed: ${clip(x.error, 300)}` : clip(x.result, 600)}`) : undefined,
       summary: s.summary || undefined,
+      details: s.meta && typeof s.meta === 'object' && Object.keys(s.meta).length ? s.meta : undefined,
       tags: (s.tags || []).length ? s.tags.map(t => drop({ tag: t.name, by: t.source === 'ai' ? 'model' : 'person', why: t.reason || undefined })) : undefined,
       issues: (s.issues || []).length ? s.issues.map(i => `${i.key} (${i.severity}, ${i.status.replace('_', ' ')}): ${i.title}`) : undefined,
     });
     return `${s.agent_name} · ${s.source} · started ${s.started_at} · ${s.message_count} messages\n`
       + untrusted('conversation', transcript(numbered, { perMessage: 4000 }))
       + (Object.keys(about).length ? `\n${untrusted('about this conversation', about)}` : '');
+  });
+
+def('set_conversation_details', 'Set details on a conversation', WI,
+  'Keeps facts taken from a conversation with it, as keys and values: its details, a small key-value store each conversation has (get_conversation shows them). Use it for what was learned in the conversation, such as a name, an order number or what the person asked for. set adds or replaces keys (a value of null takes a key off); remove takes keys off; other keys stay as they are. Keys: up to 64 letters, digits, _ . or -. Values: text (up to 2000 characters), numbers or true/false; up to 100 keys a conversation. A voice call keeps caller_gender (female, male or unknown), caller_gender_by (voice: a guess from the pitch; words: how they spoke of themselves) and caller_gender_turn here by itself. Needs edit access to the chatbot.',
+  input({
+    conversation_id: S('A conversation, from list_conversations'),
+    set: Obj('Keys to add or replace, e.g. { "customer_name": "Dana", "order": 1182 }; null takes a key off'),
+    remove: Arr({ type: 'string' }, 'Keys to take off'),
+  }, ['conversation_id']),
+  async (ctx, a) => {
+    if (a.set === undefined && a.remove === undefined) throw new ToolError('Give set, remove or both.');
+    const d = await ctx.call('PATCH', 'chat-sessions', { query: { id: a.conversation_id }, body: drop({ set: a.set, remove: a.remove }) });
+    const keys = Object.keys(d.meta || {});
+    return `Done. The conversation now has ${keys.length} detail(s)${keys.length ? `: ${keys.join(', ')}` : ''}.`;
   });
 
 def('get_recent_errors', 'Recent errors', R,

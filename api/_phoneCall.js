@@ -2,6 +2,9 @@ import { voiceTurn } from './_voiceCall.js';
 import { speak, transferFailedLine, keypadText } from './_voice.js';
 import { saveSession } from './_agentRunner.js';
 import { fromUlaw, toUlaw, samplesOf, LineResampler, wavOf, LINE_RATE } from './_twilio.js';
+import { VoiceGate } from './_rnnoise.js';
+import { callerDetails } from './_callerGender.js';
+import { saveMeta } from './_sessionMeta.js';
 
 /*
  * One phone call with a chatbot, on the server: the Voice call tab's engine
@@ -38,6 +41,11 @@ const MAX_EVENTS = 1500;            // the call's log keeps this many entries
 const KEY_WAIT_MS = 6000;           // keys typed without the end key go after this long with no other key
 const KEY_QUIET_MS = 400;           // the line is not listened to this long after a key: its tone is not words
 const MAX_KEYS = 40;                // keys typed go once there are this many, end key or not
+/* Telling a voice from noise (api/_rnnoise.js): how likely a frame must sound like a voice to start
+   speech, and to carry it on; the likelihood fades rather than drops, so the gap inside a word is not a pause. */
+const VOICE_ON = 0.55;
+const VOICE_OFF = 0.3;
+const VOICE_FADE = 0.6;
 export const CUT_MARK = '[the person interrupted here]';
 
 /**
@@ -107,8 +115,16 @@ export class PhoneCall {
    */
   constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp, transfer = null, info = {}, start = null,
     history = [], restore = null,
-    turnExtras = {}, sayAs = (t) => t, turn = voiceTurn, say = speak, save = saveSession, now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
-    Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, turnExtras, sayAs, sendMsg: send, hangUpFn: hangUp, transferFn: transfer, turnFn: turn, sayFn: say, saveFn: save, now, maxMs, log, onChange });
+    turnExtras = {}, sayAs = (t) => t, turn = voiceTurn, say = speak, save = saveSession, details = saveMeta, gate = VoiceGate.create, caller = null,
+    now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
+    Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, turnExtras, sayAs, sendMsg: send, hangUpFn: hangUp, transferFn: transfer, turnFn: turn, sayFn: say, saveFn: save, detailsFn: details, now, maxMs, log, onChange });
+    /* What is known of the caller (api/_callerGender.js), and whether the conversation's details have it yet. */
+    this.caller = caller;
+    this.callerSaved = '';
+    /* Until RNNoise is loaded (or if it cannot be), speech is told by loudness alone. */
+    this.gate = null;
+    this.voice = 1;
+    Promise.resolve(gate ? gate(LINE_RATE) : null).then((g) => { if (!g) return; if (this.status === 'ended') g.close(); else this.gate = g; }).catch(() => {});
     this.startGiven = start;
     this.started = [];
     this.status = 'starting';
@@ -252,13 +268,17 @@ export class PhoneCall {
     let sum = 0;
     for (let i = 0; i < pcm.length; i++) { const v = pcm[i] / 32768; sum += v * v; }
     const rms = Math.sqrt(sum / pcm.length);
+    /* How much this sounds like a voice: a fan or traffic can be loud, but it is not someone talking. */
+    if (this.gate) this.voice = Math.max(this.gate.push(pcm), this.voice * VOICE_FADE);
+    const voiced = !this.gate || this.voice >= (this.inSpeech ? VOICE_OFF : VOICE_ON);
     const speaking = this.busy();
     /* While they type on the keypad, the keys' tones are not speech. */
     const typing = !!this.keys || this.now() < this.keysQuietUntil;
     /* While the answer plays, a phone held on speaker may hand some of it back: that is not the person. */
-    const on = Math.max(this.floor * (speaking ? 4.5 : 3), speaking ? 0.02 : 0.01);
+    /* With the voice told apart, loudness need only clear the noise a little less. */
+    const on = Math.max(this.floor * (speaking ? 4.5 : this.gate ? 2 : 3), speaking ? 0.02 : 0.01);
     const off = Math.max(this.floor * 2, 0.006);
-    const loud = !typing && rms > (this.inSpeech ? off : on);
+    const loud = !typing && voiced && rms > (this.inSpeech ? off : on);
     /* It may not be cut off now: what is said over it is not heard at all, and listening starts again once it is done. */
     const deaf = speaking && this.reply && this.reply.playing && !this.canCut(this.reply);
 
@@ -447,7 +467,7 @@ export class PhoneCall {
       .then(() => this.turnFn({
         agent: this.agent, agentId: this.agentId, settings: this.settings, history: this.history.slice(-40), prior, typed, keypad: this.keypad,
         wav: frames.length ? wavOf(frames) : null, cfg: this.cfg, meta: this.meta, baseUrl: this.baseUrl, signal,
-        start: this.startDone || [],
+        start: this.startDone || [], caller: this.caller,
         emit: (ev) => this.event(t, ev),
         ...this.turnExtras,
       }))
@@ -461,6 +481,7 @@ export class PhoneCall {
   event(t, ev) {
     if (this.turn !== t && this.reply !== t) return;
     switch (ev.t) {
+      case 'caller': t.caller = ev.caller; break;
       case 'heard': {
         t.heard = ev.text;
         t.heardAt = this.now();
@@ -571,6 +592,8 @@ export class PhoneCall {
     this.reply = t;
     if (this.userLine) { this.edit(this.userLine, { pending: false, mi: this.history.length }); this.userLine = null; }
     this.history.push({ role: 'user', content: t.heard || '' });
+    /* What this turn learned of the caller counts once what they said is part of the conversation. */
+    if (t.caller) this.caller = t.caller;
     this.pending = { prior: '', segments: [], start: null };
     const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
     if (ms !== null) this.log(`answered ${ms} ms after they stopped talking`);
@@ -728,7 +751,18 @@ export class PhoneCall {
     if (!this.history.some((m) => m.role === 'user' && m.content)) return Promise.resolve(false);
     const msgs = [];
     if (this.opening && this.opening.trim() && !(this.history[0] && this.history[0].role === 'assistant')) msgs.push({ role: 'assistant', content: this.opening.trim() });
-    return Promise.resolve(this.saveFn(this.sessionId, this.agentId, [...msgs, ...this.history], 'phone', this.branchId)).catch(() => false);
+    return Promise.resolve(this.saveFn(this.sessionId, this.agentId, [...msgs, ...this.history], 'phone', this.branchId))
+      .then((ok) => (ok ? this.saveDetails().then(() => ok) : ok))
+      .catch(() => false);
+  }
+
+  /* The caller's gender in the conversation's details (api/_sessionMeta.js), when it changed. */
+  saveDetails() {
+    if (!this.caller || !this.detailsFn) return Promise.resolve(false);
+    const d = callerDetails(this.caller);
+    const key = JSON.stringify(d);
+    if (key === this.callerSaved) return Promise.resolve(true);
+    return Promise.resolve(this.detailsFn(this.sessionId, d)).then((ok) => { if (ok) this.callerSaved = key; return ok; }).catch(() => false);
   }
 
   /**
@@ -756,6 +790,7 @@ export class PhoneCall {
     this.status = 'ended';
     this.changed();
     this.saving = this.save();
+    if (this.gate) { this.gate.close(); this.gate = null; }
     if (reason !== 'stopped' && reason !== 'transfer') this.hangUpFn();
     return this.saving;
   }

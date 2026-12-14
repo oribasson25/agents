@@ -17,7 +17,7 @@ import { cleanStart } from './_startTools.js';
  *        the speech and transcription models, their voices, and what they cost
  *   POST { op: 'speak', model, voice, text?, speed?, gender?, language?, agentId? }
  *        → the voice saying a sample (or `text`), as audio/pcm (16-bit mono; rate in Content-Type)
- *   POST { op: 'turn', agentId, branch?, history, prior?, audio?, settings, start? }
+ *   POST { op: 'turn', agentId, branch?, history, prior?, audio?, settings, start?, caller? }   (caller: the last turn's 'caller' event, given back)
  *        → text/event-stream, one JSON event per `data:` line:
  *          heard {text}            what the person said this turn (prior + the audio, transcribed)
  *          empty                   the audio had no words; nothing more follows
@@ -204,7 +204,7 @@ async function turn(req, res, user, me) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
   await voiceTurn({
     agent, agentId, settings, history: cleanHistory(b.history), prior, wav, cfg, meta,
-    baseUrl: appBaseUrl(req), signal: controller.signal, start: cleanStart(b.start),
+    baseUrl: appBaseUrl(req), signal: controller.signal, start: cleanStart(b.start), caller: b.caller,
     emit: (ev) => {
       if (res.writableEnded) return;
       const out = ev.t === 'audio' ? { ...ev, data: ev.data.toString('base64') } : ev;

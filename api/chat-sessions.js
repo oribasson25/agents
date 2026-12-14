@@ -5,6 +5,7 @@ import { validSessionId } from './_agentRunner.js';
 import { tagsFor } from './_tags.js';
 import { listIssues } from './_issues.js';
 import { startOf } from './_startTools.js';
+import { changeMeta } from './_sessionMeta.js';
 
 /** The ids of the agents whose conversations this person may read. */
 async function readableAgentIds(user) {
@@ -31,8 +32,12 @@ async function readableAgentIds(user) {
  *   GET ?…filters                → { sessions, total, sources } — each with its whole transcript
  *   GET ?…filters&preview=1      → the same, each with first_user_message instead of messages
  *   GET ?id=<id>                 → { session } — one conversation, whole, with its tags,
- *                                  its summary, the issues opened about it, and `start`:
- *                                  what its start tools returned (api/_startTools.js), or null
+ *                                  its summary, the issues opened about it, `start`:
+ *                                  what its start tools returned (api/_startTools.js), or null,
+ *                                  and `meta`: its details (api/_sessionMeta.js), {} if none
+ *   PATCH ?id=<id> { set?, remove? } → { ok, meta } — changes its details, for whoever may
+ *                                  edit the chatbot: set { key: value } (null takes a key
+ *                                  off), remove [key]
  *
  * Every conversation listed carries its `tags` and `open_issues` (how many are
  * not yet resolved); `tagId` keeps only the conversations with that tag.
@@ -42,6 +47,7 @@ export default async function handler(req, res) {
   if (!user) return;
   if (req.method === 'PUT')    return saveTestSession(req, res, user);
   if (req.method === 'DELETE') return deleteSession(req, res, user);
+  if (req.method === 'PATCH')  return changeDetails(req, res, user);
   if (req.method !== 'GET') return res.status(405).end();
   if (req.query.id) return oneSession(req, res, user);
 
@@ -180,6 +186,7 @@ async function oneSession(req, res, user) {
   const id = str(req.query.id);
   const [row] = await sql`
     select cs.id, cs.agent_id, cs.source, cs.messages, cs.started_at, cs.updated_at, cs.summary, cs.tagged_at,
+           coalesce(to_jsonb(cs) -> 'meta', '{}'::jsonb) as meta,
            greatest(extract(epoch from (cs.updated_at - cs.started_at)), 0)::int as duration_seconds,
            jsonb_array_length(cs.messages) as message_count,
            a.data->>'name' as agent_name, a.data->>'avatar' as agent_avatar
@@ -243,6 +250,25 @@ async function saveTestSession(req, res, user) {
   `;
   if (!written.length) return res.status(409).json({ error: 'That conversation id is taken. Start a new test conversation.' });
   return res.json({ ok: true, id, stored: clean.length });
+}
+
+/** A conversation's details (api/_sessionMeta.js), changed by someone who may edit the chatbot it was with. */
+async function changeDetails(req, res, user) {
+  const id = str(req.query.id);
+  if (!id) return res.status(400).json({ error: 'id is required' });
+  const [found] = await sql`select agent_id from chat_sessions where id = ${id}`;
+  if (!found) return res.status(404).json({ error: 'Not found' });
+  const { level } = await accessTo(user, 'agent', found.agent_id);
+  if (!allows(level, 'edit')) return refuse(res, level, 'this AI Agent');
+  const b = req.body || {};
+  try {
+    const meta = await changeMeta(id, { set: b.set === undefined ? {} : b.set, remove: b.remove === undefined ? [] : b.remove });
+    if (!meta) return res.status(404).json({ error: 'Not found' });
+    return res.json({ ok: true, id, meta });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message, code: err.code });
+    throw err;
+  }
 }
 
 /** A conversation, deleted by someone who may edit the chatbot it was with. */

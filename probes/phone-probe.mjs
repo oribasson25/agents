@@ -204,24 +204,28 @@ const QUIET = tw.toUlaw(new Int16Array(160)).toString('base64');
 const pcm24 = (seconds) => { const b = Buffer.alloc(Math.round(24000 * seconds) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 7)), i * 2); return b; };
 const tick = () => new Promise((r) => setImmediate(r));
 
-function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null, keypad = '' } = {}) {
+function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, slow = false, tool = false, settings = {}, transferTo = null, transfer = null, history = [], restore = null, keypad = '', gate = null, caller = null } = {}) {
   const out = [];
   const turns = [];
   const saves = [];
+  const details = [];
   const clock = { t: 1_000_000 };
   let hungUp = false;
   const call = new PhoneCall({
     agent: {}, agentId: 'agent-1', settings: { tts: 'x/y', voice: 'sarah', speed: 1, stt: 'a/b', language: 'he', ...(keypad ? { keypad: true, keypadEnd: keypad } : {}), ...settings }, cfg: {}, meta: {},
     baseUrl: 'https://8legs.example', sessionId: 'call:+1:CA1', opening, transfer, history, restore,
+    /* Loudness alone unless a check gives a gate: the engine's timing is what these checks are about. */
+    gate, details: async (id, d) => { details.push([id, d]); return true; },
     send: (m) => out.push(m), hangUp: () => { hungUp = true; },
     now: () => clock.t,
     say: async ({ onAudio, signal }) => { await tick(); if (!signal.aborted) onAudio(pcm24(0.5), 24000); },
-    turn: async ({ emit, signal, wav, prior, history, typed, keypad: end }) => {
-      turns.push({ wav, prior, history, signal, typed, keypad: end });
+    turn: async ({ emit, signal, wav, prior, history, typed, keypad: end, caller: known }) => {
+      turns.push({ wav, prior, history, signal, typed, keypad: end, caller: known });
       await tick();
       if (signal.aborted) return;
       clock.t += 400;                                           // transcribing
       emit({ t: 'heard', text: [prior, wav ? 'שלום' : '', typed].filter(Boolean).join(' ') });
+      if (caller) emit({ t: 'caller', caller: { ...caller, turn: history.filter((m) => m.role === 'user').length + 1 } });
       if (slow) await new Promise((r) => setTimeout(r, 5));
       if (tool) { emit({ t: 'tool', name: 'check_slots', id: 'c1' }); clock.t += 300; emit({ t: 'tool-done', name: 'check_slots', id: 'c1' }); }
       clock.t += 500;                                           // the model's first words
@@ -240,7 +244,7 @@ function rig({ opening = '', reply = 'בטח, אני כאן.', ended = false, sl
     await tick();
   };
   const markBack = () => { for (const m of out.filter((x) => x.event === 'mark')) call.marked(m.mark.name); };
-  return { call, out, turns, saves, clock, feed, markBack, hungUp: () => hungUp };
+  return { call, out, turns, saves, details, clock, feed, markBack, hungUp: () => hungUp };
 }
 const mediaBytes = (out) => out.filter((m) => m.event === 'media').reduce((n, m) => n + Buffer.from(m.media.payload, 'base64').length, 0);
 
@@ -1141,6 +1145,69 @@ await check('a stream whose SIP headers were changed on the way is closed', asyn
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+/* ── telling a voice from noise, and the caller's gender ── */
+const fixedGate = (vad) => async () => ({ push: () => vad.v, close: () => { vad.closed = true; } });
+
+await check('with RNNoise, a loud stretch that does not sound like a voice is not taken as speech; one that does is', async () => {
+  const vad = { v: 0.1 };
+  const r = rig({ gate: fixedGate(vad) });
+  r.call.start();
+  await tick(); await tick();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 40);                                      // a fan: loud, not a voice
+  await r.feed(QUIET, 40);
+  assert.equal(r.turns.length, 0);
+  vad.v = 0.9;                                                 // someone talking
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 20);
+  assert.equal(r.turns.length, 1);
+  r.call.end('stopped');
+  assert.equal(vad.closed, true, 'the gate is let go when the call ends');
+});
+
+await check('with RNNoise, a voice that dips inside a word is not a pause', async () => {
+  const vad = { v: 0.9 };
+  const r = rig({ gate: fixedGate(vad) });
+  r.call.start();
+  await tick(); await tick();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 20);
+  vad.v = 0.35;                                                // still over VOICE_OFF: carries on
+  await r.feed(LOUD, 25);
+  assert.equal(r.turns.length, 0, 'not sent while they still talk');
+  await r.feed(QUIET, 20);
+  assert.equal(r.turns.length, 1);
+});
+
+await check('the real RNNoise loads, and says white noise is not a voice', async () => {
+  const { VoiceGate } = await import('../api/_rnnoise.js');
+  const g = await VoiceGate.create(8000);
+  assert.ok(g, 'RNNoise loads in Node');
+  let sum = 0;
+  for (let f = 0; f < 150; f++) {
+    const v = g.push(Int16Array.from({ length: 160 }, () => Math.round((Math.random() - 0.5) * 6000)));
+    if (f >= 50) sum += v;
+  }
+  assert.ok(sum / 100 < 0.3, `white noise rated ${(sum / 100).toFixed(2)}`);
+  g.close();
+});
+
+await check('what a turn learns of the caller goes to the next turn, and into the conversation\'s details once kept', async () => {
+  const r = rig({ caller: { gender: 'female', by: 'voice', done: false, hist: [] } });
+  r.call.start();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  assert.equal(r.turns[0].caller, null, 'nothing known on the first turn');
+  r.markBack();
+  await r.feed(QUIET, 80);
+  assert.equal(r.call.caller.gender, 'female');
+  assert.deepEqual(r.details.at(-1), ['call:+1:CA1', { caller_gender: 'female', caller_gender_by: 'voice', caller_gender_turn: 1 }]);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 20);
+  assert.equal(r.turns[1].caller.gender, 'female', 'the second turn starts from it');
 });
 
 console.log(`${passed} phone checks passed${process.exitCode ? ', some failed' : ''}`);
