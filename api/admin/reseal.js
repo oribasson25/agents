@@ -1,0 +1,60 @@
+import { sql } from '../_db.js';
+import { requireAdmin } from '../_auth.js';
+import { resealed } from '../_connections.js';
+
+/**
+ * Seals every stored secret again under the current key, after
+ * CONNECTIONS_KEY is set or changed (api/_connections.js). Platform admin only.
+ *
+ *   GET  → { counts } — how many are still under an older key, per place, and how many no key opens
+ *   POST → the same, after sealing the older ones again
+ *
+ * Covers: connections (Gmail, Microsoft tokens), the platform's OpenRouter key,
+ * organizations' own model keys, and WhatsApp linked-device keys. Safe to run
+ * twice; what is already current is left as it is. Values are never returned.
+ */
+
+export default async function handler(req, res) {
+  const admin = await requireAdmin(req, res);
+  if (!admin) return;
+  if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ error: 'GET or POST' });
+  const write = req.method === 'POST';
+
+  const counts = {};
+  const tally = (place, what) => {
+    counts[place] = counts[place] || { current: 0, older: 0, resealed: 0, unreadable: 0 };
+    counts[place][what] += 1;
+  };
+  /* One value: count it, and when write, hand the new text to `save`. */
+  const visit = async (place, sealedText, save) => {
+    let next;
+    try { next = resealed(sealedText); } catch { tally(place, 'unreadable'); return; }
+    if (next === null) { tally(place, 'current'); return; }
+    tally(place, 'older');
+    if (write) { await save(next); tally(place, 'resealed'); }
+  };
+
+  try {
+    for (const row of await sql`select id, data from connections where data ? 'sealed'`) {
+      await visit('connections', row.data.sealed, (next) =>
+        sql`update connections set data = jsonb_set(data, '{sealed}', to_jsonb(${next}::text)) where id = ${row.id}`);
+    }
+    for (const row of await sql`select openrouter_key from platform_billing where openrouter_key <> ''`) {
+      await visit('platform_openrouter_key', row.openrouter_key, (next) =>
+        sql`update platform_billing set openrouter_key = ${next} where id = true`);
+    }
+    for (const row of await sql`select org_id, api_key from org_model_keys where api_key <> ''`) {
+      await visit('org_model_keys', row.api_key, (next) =>
+        sql`update org_model_keys set api_key = ${next} where org_id = ${row.org_id}`);
+    }
+    for (const row of await sql`select number_id, k, v from wa_auth where v like 'v1.%'`) {
+      await visit('wa_auth', row.v, (next) =>
+        sql`update wa_auth set v = ${next} where number_id = ${row.number_id} and k = ${row.k}`);
+    }
+  } catch (err) {
+    console.error('[reseal]', err);
+    return res.status(500).json({ error: 'Stopped partway; run it again.', counts });
+  }
+  console.log(`[reseal] ${write ? 'resealed' : 'checked'} by ${admin.userId}:`, JSON.stringify(counts));
+  return res.json({ counts });
+}

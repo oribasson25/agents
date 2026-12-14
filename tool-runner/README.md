@@ -35,6 +35,13 @@ attacker exactly what they already had.
    project's own `/api/run-tool`.
 5. Test a tool from the chatbot editor and a code step from an automation.
 
+Until steps 2–4 are done, tool code does not run on any Vercel deployment of
+the platform (production or preview): `api/_toolRunner.js` and
+`api/run_tool.py` both refuse it beside the platform's secrets. In an
+emergency, `ALLOW_LOCAL_TOOL_RUNNER=1` on the main project lifts that, and is
+logged on every run. Set `TOOL_RUNNER_URL` and `TOOL_RUNNER_SECRET` for
+preview as well as production, or tools are paused on previews.
+
 ## Then rotate everything
 
 Until step 4, any account that could edit a chatbot could run code beside the
@@ -46,10 +53,18 @@ every secret the main project held as read:
 - The OpenRouter key.
 - `GOOGLE_CLIENT_SECRET`, `MICROSOFT_CLIENT_SECRET`, the GitHub token and webhook secret.
 - `CRON_SECRET`.
-- `CONNECTIONS_KEY` — the stored connection tokens are encrypted with it, so
-  they have to be re-encrypted with the new key or connected again. If it was
-  never set, the key was derived from `JWT_SECRET`, and rotating that has the
-  same effect.
+- `CONNECTIONS_KEY` — the stored secrets (connection tokens, the OpenRouter
+  key, organizations' model keys, WhatsApp keys) are encrypted with it. If it
+  was never set, the key was derived from `JWT_SECRET`. To rotate without
+  breaking anything, in this order:
+  1. Set a new `CONNECTIONS_KEY` (and, if one was set before, move the old
+     value to `CONNECTIONS_KEY_PREVIOUS`). Redeploy. Old values still open.
+  2. As the platform admin, `GET /api/admin/reseal` to see what is under an
+     older key, then `POST /api/admin/reseal` to seal it all again.
+  3. Only then rotate `JWT_SECRET`. If anything was missed, setting
+     `JWT_SECRET_PREVIOUS` to the old value lets it still be read.
+  4. Remove `CONNECTIONS_KEY_PREVIOUS` / `JWT_SECRET_PREVIOUS` once
+     `GET /api/admin/reseal` shows nothing older.
 
 Afterwards, look through the Vercel logs for calls to `/api/run-tool` that did
 not come from the platform (anything before this change that carried an

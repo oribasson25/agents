@@ -63,6 +63,18 @@ def _authorized(headers) -> bool:
     return ok
 
 
+def _beside_platform_secrets() -> bool:
+    """True on any Vercel deployment of the platform itself (production or
+    preview), which holds DATABASE_URL and the provider keys: customer code is refused there
+    (tool-runner/README.md), unless ALLOW_LOCAL_TOOL_RUNNER=1 is set for an
+    emergency. The separate runner holds no DATABASE_URL, so this is False there."""
+    if not os.environ.get("VERCEL"):
+        return False
+    if not os.environ.get("DATABASE_URL"):
+        return False
+    return os.environ.get("ALLOW_LOCAL_TOOL_RUNNER") != "1"
+
+
 # ─── where the code runs ───────────────────────────────────────────────────
 #
 # Not in this process. This process's environment holds whatever the
@@ -316,6 +328,8 @@ class handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not _authorized(self.headers):
             return self._reply(401, {"error": "unauthorized"})
+        if _beside_platform_secrets():
+            return self._reply(503, {"error": "Running code is paused while the code runner is being set up. Try again later."})
 
         try:
             length = int(self.headers.get("Content-Length", 0))
