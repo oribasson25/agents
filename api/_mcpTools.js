@@ -808,6 +808,8 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     if (!message) throw new ToolError('Say what to send.');
 
     let history = [];
+    /* The conversation's details (api/_sessionMeta.js): the chatbot sees them and keeps more, as on every channel. */
+    let known = {};
     let conversationId = a.conversation_id ? String(a.conversation_id) : `mcp_${newId()}`;
     if (a.conversation_id) {
       const { session } = await ctx.call('GET', 'chat-sessions', { query: { id: conversationId } });
@@ -816,6 +818,7 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
       }
       history = (session.messages || []).filter(m => m.role === 'user' || m.role === 'assistant')
         .map(m => ({ role: m.role, content: String(m.content || '') }));
+      if (session.meta && typeof session.meta === 'object') known = session.meta;
     }
     const messages = [...history, { role: 'user', content: message }];
 
@@ -826,17 +829,25 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     /* Its start tools, as a test conversation runs them: once, with the phone number set on each for tests. */
     const start = await ensureStart({ sessionId: conversationId, agentId: bot.id, source: 'test', agent, baseUrl: ctx.baseUrl, facts: { test: true } });
     let text;
+    let details = null;
     try {
-      ({ text } = await runAgentTurn({ agent, agentId: bot.id, messages, baseUrl: ctx.baseUrl, audience: 'internal', start }));
+      ({ text, details } = await runAgentTurn({ agent, agentId: bot.id, messages, baseUrl: ctx.baseUrl, audience: 'internal', start, details: known }));
     } catch (err) {
       throw new ToolError(`The chatbot could not answer: ${err.message}`);
     }
     const reply = maskSecrets(text || '(an empty reply)', agent);
-    await ctx.call('PUT', 'chat-sessions', {
+    const stored = await ctx.call('PUT', 'chat-sessions', {
       body: { id: conversationId, agentId: bot.id, messages: [...messages, { role: 'assistant', content: reply }] },
-    }).catch(() => {});
+    }).then(() => true, () => false);
+    /* What it kept this turn, written once the conversation is stored, and said so the tester sees it. */
+    let kept = '';
+    if (details && stored) {
+      const wrote = await ctx.call('PATCH', 'chat-sessions', { query: { id: conversationId }, body: details }).then(() => true, () => false);
+      const said = [...Object.entries(details.set || {}).map(([k, v]) => `${k} = ${v}`), ...(details.remove || []).map(k => `${k} removed`)];
+      kept = `\n${untrusted(wrote ? 'conversation details it saved' : 'conversation details it tried to save (not stored)', said.join('\n'))}`;
+    }
     return `Testing the ${a.branch ? `branch "${a.branch}"` : data._branch === 'draft' ? 'draft' : 'live version'} of "${bot.name}". conversation_id: ${conversationId}\n\n`
-      + untrusted('chatbot reply', reply);
+      + untrusted('chatbot reply', reply) + kept;
   });
 
 def('run_chatbot_tool', 'Run a chatbot\'s tool', OUT,
