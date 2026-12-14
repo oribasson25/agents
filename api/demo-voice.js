@@ -26,7 +26,7 @@ import { cleanSettings, cleanHistory } from './voice.js';
  *  - the models and the voice (the fastest that speak Hebrew, api/_voice.js);
  *  - how long a call lasts (CALL_SECONDS, in a signed token) and how many
  *    turns it has;
- *  - how many calls an address may start (an hour, a day) and how many calls
+ *  - how many calls an address may start in a day and how many calls
  *    the whole demo takes a day (DAY_CALLS).
  * Every call is charged to the chatbot's organization as a public call (the
  * org's public cap applies) and counted to the chatbot, so a monthly limit set
@@ -39,10 +39,9 @@ const DEMO_AGENT_ID = process.env.VOICE_DEMO_AGENT_ID || '047d7888-932c-4929-80e
 export const CALL_SECONDS = 180;        // a demo call: three minutes
 const GRACE_SECONDS = 20;               // the last answer may finish after the clock runs out
 const TURNS_PER_CALL = 60;              // a pause sends a turn; three minutes of talk needs far fewer
-const CALLS_PER_IP_HOUR = 3;
 const CALLS_PER_IP_DAY = 6;
 export const DAY_CALLS = 100;           // all visitors together, a rolling day
-const TURNS_PER_IP_MINUTE = 40;
+const TURNS_PER_IP_MINUTE = 60;      // a pause sends a turn, and talking on resends it; past this a turn is skipped, the call goes on
 const MAX_AUDIO_BYTES = 1_000_000;      // ~30 s of 16 kHz speech
 const MAX_HISTORY = 16;
 const MAX_MESSAGE_CHARS = 1000;
@@ -155,9 +154,10 @@ function sameSite(req) {
   try { return new URL(origin).host === host; } catch { return false; }
 }
 
-const busy = (res, message) => {
+const busy = (res, message, code = 'DEMO_BUSY') => {
+  console.info(`[voice demo] refused: ${code} (${message})`);
   res.setHeader('Retry-After', '60');
-  return res.status(429).json({ error: { message, code: 'DEMO_BUSY' } });
+  return res.status(429).json({ error: { message, code } });
 };
 
 function onGone(req, res, controller) {
@@ -173,8 +173,7 @@ async function start(req, res) {
   const lang = (req.body || {}).lang === 'he' ? 'he' : 'en';
   const ip = clientIp(req);
   /* One address first, so somebody repeating themselves does not use up everyone's day. */
-  if (!(await rateLimit(`demo-start-ip:${ip}`, CALLS_PER_IP_HOUR, 3600))) return busy(res, 'too many calls from here');
-  if (!(await rateLimit(`demo-start-ip-day:${ip}`, CALLS_PER_IP_DAY, 86400))) return busy(res, 'too many calls from here');
+  if (!(await rateLimit(`demo-start-ip-day:${ip}`, CALLS_PER_IP_DAY, 86400))) return busy(res, 'too many calls from here today', 'DEMO_LIMIT');
   if (!(await rateLimit('demo-start-day', DAY_CALLS, 86400))) return busy(res, 'the demo is full for today');
   const id = crypto.randomBytes(12).toString('hex');
   const exp = Date.now() + CALL_SECONDS * 1000;
@@ -212,7 +211,7 @@ async function greet(req, res, call, demo) {
 async function turn(req, res, call, demo) {
   const b = req.body || {};
   const ip = clientIp(req);
-  if (!(await rateLimit(`demo-turn-ip:${ip}`, TURNS_PER_IP_MINUTE, 60))) return busy(res, 'slow down');
+  if (!(await rateLimit(`demo-turn-ip:${ip}`, TURNS_PER_IP_MINUTE, 60))) return busy(res, 'slow down', 'SLOW_DOWN');
   if (!(await rateLimit(`demo-call:${call.id}`, TURNS_PER_CALL, 900))) return res.status(410).json({ error: { message: 'call over', code: 'CALL_OVER' } });
 
   const prior = typeof b.prior === 'string' ? b.prior.slice(0, MAX_MESSAGE_CHARS) : '';
@@ -234,6 +233,9 @@ async function turn(req, res, call, demo) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
   let heard = '';
   let answer = null;
+  let failed = '';
+  let spoken = 0;
+  const began = Date.now();
   await voiceTurn({
     agent, agentId: DEMO_AGENT_ID, settings, history, prior, wav, cfg, meta,
     baseUrl: appBaseUrl(req), signal: controller.signal,
@@ -241,6 +243,8 @@ async function turn(req, res, call, demo) {
     emit: (ev) => {
       if (ev.t === 'heard') heard = ev.text;
       if (ev.t === 'done') answer = ev.text;
+      if (ev.t === 'error') failed = ev.code || 'error';
+      if (ev.t === 'say') spoken++;
       if (res.writableEnded) return;
       /* Which tools ran is the chatbot's business; a demo has none anyway. */
       const out = ev.t === 'audio' ? { ...ev, data: ev.data.toString('base64') }
@@ -252,6 +256,8 @@ async function turn(req, res, call, demo) {
     },
   });
   res.end();
+  /* One line a turn, with no words or address in it, so a call that went quiet can be traced. */
+  console.info(`[voice demo] turn call=${call.id.slice(0, 8)} lang=${call.lang} ms=${Date.now() - began} heard=${!!heard} pieces=${spoken} answered=${answer !== null} cut=${controller.signal.aborted} error=${failed || '-'}`);
   /* The call so far, kept with the chatbot's conversations so its owner sees what visitors ask. */
   if (heard && answer !== null) {
     const messages = [{ role: 'assistant', content: GREETING[call.lang] }, ...history.filter((m, i) => !(i === 0 && m.role === 'assistant')), { role: 'user', content: heard }, { role: 'assistant', content: answer }];

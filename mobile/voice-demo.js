@@ -247,7 +247,9 @@
     if (!r || !r.ok) {
       var code = '';
       try { code = ((await r.json()).error || {}).code || ''; } catch (e) { /* none */ }
-      this.fail(code === 'DEMO_BUSY'
+      this.fail(code === 'DEMO_LIMIT'
+        ? both('That is all the demo calls for today from here. Try again tomorrow.', 'אלה כל שיחות הדמו להיום מכאן. נסו שוב מחר.')
+        : code === 'DEMO_BUSY'
         ? both('The demo is busy right now. Please try again later.', 'הדמו עמוס כרגע. נסו שוב מאוחר יותר.')
         : both('The demo is not available right now.', 'הדמו לא זמין כרגע.'));
       return;
