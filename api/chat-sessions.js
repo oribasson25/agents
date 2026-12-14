@@ -30,6 +30,7 @@ async function readableAgentIds(user) {
  * `(param is null or …)`, so the statement stays static and fully parameterized.
  *
  *   GET ?…filters                → { sessions, total, sources } — each with its whole transcript
+ *                                  and its details (`meta`, api/_sessionMeta.js)
  *   GET ?…filters&preview=1      → the same, each with first_user_message instead of messages
  *   GET ?id=<id>                 → { session } — one conversation, whole, with its tags,
  *                                  its summary, the issues opened about it, `start`:
@@ -86,6 +87,7 @@ export default async function handler(req, res) {
       cs.started_at, cs.updated_at,
       greatest(extract(epoch from (cs.updated_at - cs.started_at)), 0)::int as duration_seconds,
       jsonb_array_length(cs.messages)                                      as message_count,
+      coalesce(cs.meta, '{}'::jsonb)                                        as meta,
       a.data->>'name'   as agent_name,
       a.data->>'avatar' as agent_avatar,
       u.username        as owner_username
@@ -113,6 +115,7 @@ export default async function handler(req, res) {
       cs.started_at, cs.updated_at,
       greatest(extract(epoch from (cs.updated_at - cs.started_at)), 0)::int as duration_seconds,
       jsonb_array_length(cs.messages)                                      as message_count,
+      coalesce(cs.meta, '{}'::jsonb)                                        as meta,
       a.data->>'name'   as agent_name,
       a.data->>'avatar' as agent_avatar,
       u.username        as owner_username

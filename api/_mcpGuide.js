@@ -334,16 +334,32 @@ organization (create_tag; its admin, or someone who may edit everything).
 list_conversations and get_automation_runs filter by \`tag\`; get_conversation
 shows each tag with the model's reason.
 
-## Conversation details
+## Conversation details (KV)
 
-Each conversation has its details: a small key-value store for facts taken
-from it (a name, an order number, what was asked for). get_conversation shows
-them; set_conversation_details adds, replaces or takes off keys, and leaves
-the others. The chatbot keeps them too, as it talks, in every channel (the
-website widget, apps, WhatsApp, phone and web calls, and the editor's tests):
-it has a save_conversation_detail tool (a key and a value; an empty value
-removes the key) and sees what is kept so far. It is on for every chatbot;
-update_chatbot's save_details switches it off. A voice call keeps the
+Each conversation has its details, its KV: a small key-value store for facts
+taken from it (a name, an order number, what was asked for). get_conversation
+shows them; set_conversation_details adds, replaces or takes off keys, and
+leaves the others. The chatbot keeps them too, as it talks, in every channel
+(the website widget, apps, WhatsApp, phone and web calls, and the editor's
+tests): it has a save_conversation_detail tool (a key and a value; an empty
+value removes the key) and sees what is kept so far. In 8Legs this is the
+chatbot's KV tab.
+
+- Personal details (the usual facts: name, phone, email, what they want) are
+  on for every chatbot; update_chatbot's save_details switches them off.
+- Keys of its own: update_chatbot's kv_keys, a list of { key, description }
+  (the description says what to keep and when, in English). It saves each as
+  soon as it learns it. With personal details off it keeps only these.
+- Python tools: in a tool's code, \`kv\` is the conversation's KV as a dict.
+  Read and write it inside run(); what it writes is saved with the
+  conversation (text, numbers or True/False; None or del takes a key off;
+  anything else is kept as its JSON text). Write \`kv\` only inside run().
+
+    def run(order_id):
+        kv["last_order"] = order_id
+        return kv.get("customer_name", "")
+
+A voice call keeps the
 caller's gender there by itself:
 \`caller_gender\` (female, male or unknown), \`caller_gender_by\` (\`voice\`, a
 guess from the pitch, or \`words\`, how they spoke of themselves in Hebrew)

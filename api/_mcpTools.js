@@ -30,6 +30,7 @@ import { redactAgentSecrets } from './_agentFiles.js';
 import { cleanTransfer, INTERRUPT } from './_voice.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
 import { avatarSvg, markColor } from './_mark.js';
+import { kvKeysOf, KV_KEY_LIMITS } from './_sessionMeta.js';
 
 export class ToolError extends Error {}
 
@@ -68,6 +69,30 @@ const CHATBOT = S('The AI Chatbot: its id, or its name');
 const TABLE = S('The table: its id, or its name');
 const AUTOMATION = S('The automation: its id, or its name');
 const APP = S('The app: its id, its slug, or its name');
+
+const KV_KEY_ITEM = {
+  type: 'object',
+  properties: {
+    key: S('The key: English letters, digits and _ (e.g. budget)'),
+    description: S('What to keep under it and when, in English'),
+  },
+  required: ['key'],
+};
+
+/** kv_keys as given → agent.kvKeys, or a ToolError saying which entry is wrong. */
+function shapeKvKeys(list) {
+  if (!Array.isArray(list)) throw new ToolError('kv_keys is a list of { key, description }.');
+  if (list.length > KV_KEY_LIMITS.keys) throw new ToolError(`An AI Chatbot has up to ${KV_KEY_LIMITS.keys} KV keys.`);
+  const out = [];
+  for (const k of list) {
+    const key = String((k && typeof k === 'object' ? k.key : k) || '').trim();
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(key)) throw new ToolError(`"${key.slice(0, 80)}" is not a KV key: English letters, digits and _ (e.g. budget).`);
+    if (/^caller_gender/.test(key)) throw new ToolError(`"${key}" is kept by the platform itself.`);
+    if (out.some(x => x.key === key)) throw new ToolError(`"${key}" is in kv_keys twice.`);
+    out.push({ key, description: String((k && k.description) || '').trim().slice(0, KV_KEY_LIMITS.descriptionChars) });
+  }
+  return out;
+}
 
 const SKILL_ITEM = {
   type: 'object',
@@ -506,6 +531,10 @@ async function describeChatbot(ctx, data) {
     tables: (safe.tables || []).map(id => ({ id, name: nameOf(tables, id) })),
     automations: (safe.automations || []).map(id => ({ id, name: nameOf(autos, id) })),
     email_enabled: !!safe.emailEnabled,
+    kv: {
+      personal_details: safe.saveDetails !== false,
+      keys: kvKeysOf(safe).map(k => ({ key: k.key, description: k.description })),
+    },
     dlp: { credit_card: !!(safe.dlp && safe.dlp.creditCard), israeli_id: !!(safe.dlp && safe.dlp.israeliId) },
     whatsapp: { enabled: !!(safe.whatsapp && safe.whatsapp.enabled), phone_number_id: (safe.whatsapp && safe.whatsapp.phoneNumberId) || '' },
     crawled_sites: (safe.crawlConfig && safe.crawlConfig.urls) || [],
@@ -710,7 +739,8 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     tables: Arr(S('Table name or id'), 'The complete list of tables it may use'),
     automations: Arr(S('Automation name or id'), 'The complete list of automations it may run'),
     email_enabled: Bo('Its send_email tool on or off'),
-    save_details: Bo('Its save_conversation_detail tool on or off: it keeps facts from each conversation in the conversation\'s details (on unless switched off)'),
+    save_details: Bo('Personal details on or off: it keeps the usual facts (name, phone, email, what they want…) in each conversation\'s KV by itself (on unless switched off)'),
+    kv_keys: Arr(KV_KEY_ITEM, 'The complete list of its own KV keys: it saves each in the conversation\'s KV as soon as it learns it. [] removes them all'),
     dlp_credit_card: Bo('Mask credit card numbers'),
     dlp_israeli_id: Bo('Mask Israeli ID numbers'),
     ...CALL_FIELDS,
@@ -743,8 +773,9 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     if (a.email_enabled !== undefined) { next.emailEnabled = !!a.email_enabled; touched.push('send_email'); }
     if (a.save_details !== undefined) {
       if (a.save_details) delete next.saveDetails; else next.saveDetails = false;
-      touched.push('save_conversation_detail');
+      touched.push('personal details');
     }
+    if (a.kv_keys !== undefined) { next.kvKeys = shapeKvKeys(a.kv_keys); touched.push('KV keys'); }
     if (a.dlp_credit_card !== undefined || a.dlp_israeli_id !== undefined) {
       next.dlp = { ...(cur.dlp || {}),
         ...(a.dlp_credit_card !== undefined ? { creditCard: !!a.dlp_credit_card } : {}),

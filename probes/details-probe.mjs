@@ -6,7 +6,9 @@
  *   node probes/details-probe.mjs
  */
 import assert from 'node:assert/strict';
-import { DETAIL_TOOL, detailsOn, detailsBlock, detailCollector, mergeChanges, withChange, cleanDetails, applyDetails } from '../api/_sessionMeta.js';
+import { DETAIL_TOOL, detailsOn, detailsBlock, detailCollector, mergeChanges, withChange, cleanDetails, applyDetails, kvKeysOf } from '../api/_sessionMeta.js';
+import { usesKv, withKv, kvResult } from '../api/_toolKv.js';
+import { spawnSync } from 'node:child_process';
 
 let passed = 0;
 async function check(name, fn) {
@@ -92,6 +94,59 @@ await check('a turn\'s change is written once the conversation is stored, and a 
   assert.deepEqual(meta, { customer_name: 'Dana' });
   globalThis.__db = () => { throw Object.assign(new Error('column "meta" does not exist'), { code: '42703' }); };
   assert.equal(await applyDetails('s1', { set: { a: '1' }, remove: [] }), false);
+});
+
+await check('the agent\'s own keys: checked, told to the chatbot, and the only ones kept when personal details are off', () => {
+  const agent = { saveDetails: false, kvKeys: [{ key: 'budget', description: 'The budget  they mention' }, { key: 'bad key' }, { key: 'caller_gender_x' }, { key: 'budget' }, { key: 'city' }] };
+  assert.deepEqual(kvKeysOf(agent), [{ key: 'budget', description: 'The budget they mention' }, { key: 'city', description: '' }]);
+  assert.equal(detailsOn({ saveDetails: false }), false);
+  assert.equal(detailsOn(agent), true, 'own keys give it the tool');
+  const told = detailsBlock({}, agent);
+  assert.match(told, /- budget: The budget they mention/);
+  assert.match(told, /Keep nothing else/);
+  const c = detailCollector({}, agent);
+  assert.equal(c.run({ key: 'budget', value: '5000' }), 'Saved budget.');
+  assert.match(c.run({ key: 'customer_name', value: 'Dana' }), /keep only these keys: budget, city/);
+  const both = detailsBlock({}, { kvKeys: [{ key: 'budget', description: 'x' }] });
+  assert.match(both, /whenever they give their name/);
+  assert.match(both, /Also keep these/);
+  assert.equal(detailCollector({}, { kvKeys: [{ key: 'budget' }] }).run({ key: 'customer_name', value: 'Dana' }), 'Saved customer_name.');
+});
+
+await check('what a tool writes is taken in, with the platform\'s keys and bad values left out', () => {
+  const c = detailCollector({ a: '1', b: '2' });
+  c.run({ key: 'name', value: 'Dana' });
+  c.absorb({ set: { last_order: '17', count: 3, ok: true, caller_gender: 'male', 'bad key': 'x', obj: { x: 1 } }, remove: ['b', 'caller_gender'] });
+  assert.deepEqual(c.snapshot(), { a: '1', name: 'Dana', last_order: '17', count: 3, ok: true });
+  assert.deepEqual(c.change(), { set: { name: 'Dana', last_order: '17', count: 3, ok: true }, remove: ['b'] });
+  c.absorb(null);
+  c.absorb({ set: 'x' });
+});
+
+const py = spawnSync('python3', ['-c', 'print(1)']).status === 0;
+async function runPy(code, inputs) {
+  const prog = `${code}\nimport json, sys\nprint(run(**json.loads(sys.argv[1])))`;
+  const r = spawnSync('python3', ['-I', '-c', prog, JSON.stringify(inputs)], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(r.stderr);
+  return r.stdout.replace(/\n$/, '');
+}
+
+await check('a Python tool reads and writes kv, and only code that uses kv is wrapped', async () => {
+  assert.equal(usesKv('def run():\n    return 1'), false);
+  assert.equal(usesKv('def run():\n    kv["a"] = 1'), true);
+  assert.deepEqual(kvResult('plain'), { result: 'plain', change: null });
+  if (!py) { console.log('  (no python3 here: the wrapped code itself is not run)'); return; }
+  const code = 'def run(order_id):\n    kv["last_order"] = order_id\n    kv["n"] = 2\n    kv["tags"] = ["a", "b"]\n    kv["gone"] = None\n    del kv["old"]\n    return "hi " + kv.get("name", "?")';
+  const out = await runPy(withKv(code, { name: 'דנה', old: 'x', gone: 'y', same: 's' }), { order_id: '17' });
+  const { result, change } = kvResult(out);
+  assert.equal(result, 'hi דנה');
+  assert.deepEqual(change.set, { last_order: '17', n: 2, tags: '["a", "b"]' });
+  assert.deepEqual(change.remove.sort(), ['gone', 'old']);
+  const none = kvResult(await runPy(withKv('def run():\n    return kv.get("x", "none")', {}), {}));
+  assert.deepEqual(none, { result: 'none', change: null });
+  /* Line numbers stay as written: a syntax error on line 2 is reported on line 2. */
+  const bad = spawnSync('python3', ['-I', '-c', `compile(${JSON.stringify(withKv('def run():\n    return (', {}))}, "<tool>", "exec")`], { encoding: 'utf8' });
+  assert.match(bad.stderr, /line 2/);
 });
 
 console.log(`details-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

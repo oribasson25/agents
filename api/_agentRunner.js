@@ -9,6 +9,7 @@ import { internalSecret } from './_auth.js';
 import { llmFetch, llmStream, replyText } from './_llm.js';
 import { configUsable } from './_settings.js';
 import { runToolCode } from './_toolRunner.js';
+import { usesKv, withKv, kvResult } from './_toolKv.js';
 import { transferTool, transferTarget } from './_voice.js';
 import { withOrgTools } from './_orgTools.js';
 import { DETAIL_TOOL, detailsOn, detailsBlock, detailCollector } from './_sessionMeta.js';
@@ -330,7 +331,7 @@ export function emailRecipients(value) {
   return list.join(', ');
 }
 
-async function executeTool(toolName, inputs, agent, baseUrl, agentId) {
+async function executeTool(toolName, inputs, agent, baseUrl, agentId, kv = null) {
   if (toolName === 'switch_skill') return 'OK';
 
   if (toolName.startsWith('table_')) {
@@ -406,7 +407,7 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId) {
   const tool = (agent.tools || []).find(t => t.name === toolName);
   if (!tool) return `Unknown tool: ${toolName}`;
 
-  const data = await runPythonTool(tool, inputs, { agentId, baseUrl });
+  const data = await runPythonTool(tool, inputs, { agentId, baseUrl, kv });
   return data.error !== undefined ? data.error : data.result;
 }
 
@@ -416,14 +417,24 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId) {
  * chatbot's error log: a tool that fails mid-conversation is the failure an
  * assistant most needs to see, and nobody is watching the logs when it happens.
  * `timeoutMs` bounds the run (a tool run as a conversation starts is held to less).
+ * `kv` (a detailCollector, api/_sessionMeta.js) is the conversation's details:
+ * code that uses `kv` reads them and what it writes is taken into it
+ * (api/_toolKv.js). Without one, such code sees an empty kv and its writes go nowhere.
  */
-export async function runPythonTool(tool, inputs, { agentId, baseUrl, timeoutMs } = {}) {
+export async function runPythonTool(tool, inputs, { agentId, baseUrl, timeoutMs, kv = null } = {}) {
   const packages = (tool.packages || '').split(',').map(s => s.trim()).filter(Boolean);
   const envVars = Object.fromEntries((tool.envVars || []).filter(e => e.key).map(e => [e.key, e.value]));
+  const wrapped = usesKv(tool.code);
+  const code = wrapped ? withKv(tool.code, kv ? kv.snapshot() : {}) : (tool.code || '');
 
   let data;
   try {
-    data = await runToolCode({ code: tool.code || '', inputs, packages, envVars, baseUrl, ...(timeoutMs ? { timeoutMs } : {}) });
+    data = await runToolCode({ code, inputs, packages, envVars, baseUrl, ...(timeoutMs ? { timeoutMs } : {}) });
+    if (wrapped && data && data.result !== undefined && data.error === undefined) {
+      const { result, change } = kvResult(data.result);
+      data = { result };
+      if (kv && change) kv.absorb(change);
+    }
   } catch (err) {
     data = { error: err.name === 'TimeoutError' ? `It did not finish within ${Math.round((timeoutMs || 60000) / 1000)} seconds.` : err.message };
   }
@@ -468,9 +479,10 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
     throw err;
   }
   const ragChunks = lastUserMsg.trim() ? await retrieveRagChunks(agentId, lastUserMsg) : [];
-  const keeps = !!details && detailsOn(agent);
-  const kept = keeps ? detailCollector(details) : null;
-  const systemPrompt = buildSystemPrompt(agent, ragChunks, new Date(), [startBlock(start), keeps ? detailsBlock(details) : ''].filter(Boolean).join('\n\n'));
+  /* `store`: the details as this turn changes them (the tool's saves, and what Python tools write to kv); `kept`: it, when the chatbot is given save_conversation_detail. */
+  const store = details ? detailCollector(details, agent) : null;
+  const kept = store && detailsOn(agent) ? store : null;
+  const systemPrompt = buildSystemPrompt(agent, ragChunks, new Date(), [startBlock(start), kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n'));
   /* `public`: a stranger set this off (widget, app, WhatsApp), so it counts
      against the organization's share of the platform's budget too. */
   const meta = { orgId: cfg.orgId || null, source: 'agents', itemType: 'agent', itemId: agentId, public: audience !== 'internal' };
@@ -482,7 +494,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
       return 'Done. Now say a short goodbye.';
     }
     if (kept && name === DETAIL_TOOL.name) return kept.run(inputs);
-    return executeTool(name, inputs, agent, baseUrl, agentId);
+    return executeTool(name, inputs, agent, baseUrl, agentId, store);
   };
 
   let msgs = [{ role: 'system', content: systemPrompt }, ...safeMessages];
@@ -501,7 +513,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
     const calls = (choice.message && choice.message.tool_calls) || [];
     if (!calls.length) {
       // A refusal or an empty answer: the callers turn '' into their own apology.
-      return { text: replyText(d), safeMessages, ended, details: kept ? kept.change() : null };
+      return { text: replyText(d), safeMessages, ended, details: store ? store.change() : null };
     }
 
     const toolResultMsgs = await Promise.all(calls.map(async tc => {
@@ -565,9 +577,9 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
   }
   const ragChunks = lastUserMsg.trim() ? await retrieveRagChunks(agentId, lastUserMsg) : [];
   const knowledge = [...new Set(ragChunks.map((c) => c.title).filter(Boolean))];
-  const keeps = !!details && detailsOn(agent);
-  const kept = keeps ? detailCollector(details) : null;
-  const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), [extraPrompt, startBlock(start), keeps ? detailsBlock(details) : ''].filter(Boolean).join('\n\n')) };
+  const store = details ? detailCollector(details, agent) : null;
+  const kept = store && detailsOn(agent) ? store : null;
+  const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), [extraPrompt, startBlock(start), kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n')) };
 
   /* The WhatsApp end_conversation tool is not a call's: a call has end_call. */
   const callAgent = { ...agent, canEndConversation: false };
@@ -583,7 +595,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
   if (kept) openAITools.push({ type: 'function', function: DETAIL_TOOL });
 
   const tools = [];
-  const done = (out) => ({ ...out, details: kept ? kept.change() : null });
+  const done = (out) => ({ ...out, details: store ? store.change() : null });
   let text = '';
   let msgs = [system, ...safeMessages];
   let hangingUp = false;
@@ -644,7 +656,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
         try {
           result = ownTools.has(name)
             ? String(await ownTools.get(name).run(inputs))
-            : String(await executeTool(name, inputs, callAgent, baseUrl, agentId));
+            : String(await executeTool(name, inputs, callAgent, baseUrl, agentId, store));
         } finally { onToolDone(name, tc.id); }
       }
       tools.push({ name, input: inputs, result: result.slice(0, 2000) });

@@ -4,12 +4,18 @@ import { accessTo, allows, member, canCreate } from './_access.js';
 import { runToolCode } from './_toolRunner.js';
 import { appBaseUrl } from './_agentRunner.js';
 import { orgToolByName } from './_orgTools.js';
+import { usesKv, withKv, kvResult } from './_toolKv.js';
+import { cleanDetails } from './_sessionMeta.js';
 
 /**
  * A person running one of a chatbot's tools from the platform: the tool panel
  * in the editor, the editor's test chat, the assistant's run_tool.
  *
- *   POST { agentId, toolName, code?, inputs, packages?, env_vars? } → { result } | { error }
+ *   POST { agentId, toolName, code?, inputs, packages?, env_vars?, kv? } → { result, kv_change? } | { error }
+ *
+ * `kv` is the conversation's details as the test chat holds them: code that
+ * uses kv reads them, and `kv_change` ({ set, remove }) is what it wrote to
+ * them (api/_toolKv.js). Without `kv`, such code starts from an empty one.
  *
  * The browser used to send code straight to the Python runner, and any signed
  * in account could. Now the runner takes only the platform, and this decides
@@ -70,9 +76,12 @@ export default async function handler(req, res) {
 
   const baseUrl = appBaseUrl(req);
   try {
-    const data = await runToolCode({ code, inputs, packages, envVars, baseUrl });
+    const wrapped = usesKv(code);
+    const data = await runToolCode({ code: wrapped ? withKv(code, cleanDetails(body.kv)) : code, inputs, packages, envVars, baseUrl });
     if (data.error !== undefined) return res.json({ error: String(data.error) });
-    return res.json({ result: data.result ?? null });
+    if (!wrapped) return res.json({ result: data.result ?? null });
+    const { result, change } = kvResult(data.result);
+    return res.json({ result, ...(change ? { kv_change: change } : {}) });
   } catch (err) {
     console.error('[tool-run]', err);
     return res.status(502).json({ error: 'The code runner could not be reached. Try again.' });
