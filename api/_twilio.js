@@ -109,8 +109,9 @@ export function sipHeaders(fields = {}) {
 
 const passKey = (token) => crypto.createHash('sha256').update(`8legs-phone-stream:${token}`).digest();
 const passSig = (token, fields) => crypto.createHmac('sha256', passKey(token)).update(fields.join('|')).digest('base64url');
-/* What the pass vouches for; `sip` (the call's SIP headers as sent on to the stream) only when there are any. */
-const passFields = (callSid, numberId, from, exp, sip) => [callSid, numberId, from, exp, ...(sip ? [sip] : [])];
+/* What the pass vouches for; `sip` (the call's SIP headers as sent on to the stream) only when there are any,
+   and `target` (the campaign target an outbound call is to, api/_campaigns.js) only on such a call. */
+const passFields = (callSid, numberId, from, exp, sip, target) => [callSid, numberId, from, exp, ...(sip ? [sip] : []), ...(target ? [`t:${target}`] : [])];
 
 /**
  * The pass api/phone/twilio.js puts in a call's TwiML, and the stream checks
@@ -118,19 +119,19 @@ const passFields = (callSid, numberId, from, exp, sip) => [callSid, numberId, fr
  * for this call only, and only for `ttl` seconds. Nobody but Twilio sees the
  * TwiML.
  */
-export function streamPass(token, { callSid, numberId, from = '', sip = '' }, ttl = 120, now = Date.now()) {
+export function streamPass(token, { callSid, numberId, from = '', sip = '', target = '' }, ttl = 120, now = Date.now()) {
   const exp = Math.floor(now / 1000) + ttl;
-  return `${numberId}.${exp}.${passSig(token, passFields(callSid, numberId, from, exp, sip))}`;
+  return `${numberId}.${exp}.${passSig(token, passFields(callSid, numberId, from, exp, sip, target))}`;
 }
 
 /** The number id a pass is for, when it is good for this call (this caller, these SIP headers); otherwise null. */
-export function checkPass(token, pass, { callSid, from = '', sip = '' }, now = Date.now()) {
+export function checkPass(token, pass, { callSid, from = '', sip = '', target = '' }, now = Date.now()) {
   if (!token || typeof pass !== 'string' || !callSid) return null;
   const m = /^([\w-]{1,80})\.(\d{1,12})\.([\w-]{20,})$/.exec(pass);
   if (!m) return null;
   const [, numberId, exp, sig] = m;
   if (Number(exp) * 1000 < now) return null;
-  return same(passSig(token, passFields(callSid, numberId, from, Number(exp), sip)), sig) ? numberId : null;
+  return same(passSig(token, passFields(callSid, numberId, from, Number(exp), sip, target)), sig) ? numberId : null;
 }
 
 /* ─────────────────── TwiML ─────────────────── */
@@ -271,6 +272,27 @@ export async function recordingAudio(account, recordingSid, { range = '', fetchI
     },
     signal: AbortSignal.timeout(20000),
   });
+}
+
+/* ─────────────────── calls we place ─────────────────── */
+
+/**
+ * Calls `to` from one of the account's numbers (`from`). When it is answered,
+ * Twilio asks `url` what to do; `statusCallback` hears when it ends (however:
+ * answered, busy, no answer, failed), and `amdCallback` whether a person or a
+ * machine answered (answering machine detection, told while the call goes on,
+ * so a person is not kept waiting for it). Returns `{ sid, status }`.
+ */
+export async function placeCall(account, { to, from, url, statusCallback, amdCallback = '', timeout = 25 }, { fetchImpl } = {}) {
+  if (!e164(to) || !e164(from)) throw new Error('Not a phone number.');
+  const form = {
+    To: e164(to), From: e164(from), Url: url, Method: 'POST',
+    StatusCallback: statusCallback, StatusCallbackMethod: 'POST',
+    Timeout: String(Math.min(Math.max(Number(timeout) || 25, 10), 60)),
+  };
+  if (amdCallback) Object.assign(form, { MachineDetection: 'Enable', AsyncAmd: 'true', AsyncAmdStatusCallback: amdCallback, AsyncAmdStatusCallbackMethod: 'POST' });
+  const r = await rest(account, '/Calls.json', { method: 'POST', fetchImpl, form });
+  return { sid: r.sid || '', status: r.status || '' };
 }
 
 /** Gives a call that is on new TwiML to follow from here (its stream, if any, ends). */

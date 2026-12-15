@@ -21,7 +21,7 @@ export const SERVER_INSTRUCTIONS = [
   '- Tables: rows the organization keeps (leads, orders, prices), shared by its chatbots, apps and automations.',
   '- Automations: a trigger and steps the platform runs (webhook, schedule, WhatsApp, email, table rows; HTTP, code, AI, approvals…).',
   '- Apps: small web pages the platform hosts that talk to the chatbots, tables, automations and models through a `legs` object.',
-  '- Conversations (real users, by channel), test conversations, phone numbers and calls, errors, and model usage with monthly limits.',
+  '- Conversations (real users, by channel), test conversations, phone numbers and calls, outbound call campaigns (a number calls the people in a table), errors, and model usage with monthly limits.',
   '- Personal agents: the person\'s own group of agents (a chief and a team) with schedules and memory; only they reach it.',
   '- Tags (labels the model puts on conversations and automation runs by their description), issues (ISS-0001: things to fix, with a severity and a status) and dashboards (widgets over conversations, runs and issues).',
   '',
@@ -70,6 +70,10 @@ connected you.
 - **Phone numbers** — added by the platform; the organization's admin picks
   which chatbot answers each (list_phone_numbers, set_phone_number).
   list_phone_calls and get_phone_call show calls, live ones too.
+- **Call campaigns** — a number calls the people in a table, a chatbot talks to
+  each, and what came of it goes back into the row (create_call_campaign,
+  start_call_campaign…; see "Outbound call campaigns" in the \`chatbots\`
+  guide).
 - **Conversations** — every conversation real users had, by channel
   (widget, whatsapp, app…), kept apart from the builder's own test
   conversations.
@@ -245,6 +249,34 @@ speak Hebrew; \`""\` puts one back to the default). And how it behaves:
 - A tool's \`announce\` is what the chatbot says when that tool is still running
   after a few seconds on a call (\`fixed\` text, or \`ai\` writes it), so the
   caller does not wait in silence. Give one to every slow tool.
+
+### Outbound call campaigns
+
+A call campaign calls the people in a table from one of the organization's
+numbers, and one of its chatbots talks to each; what came of each call goes
+back into the person's row (status, outcome, summary, attempts, the time of the
+last call, and one column per detail to find out). create_call_campaign makes a
+draft: the number, the chatbot, the table (and which column has the phone
+numbers), the goal (English), and the opening (word for word, in the people's
+language: who is calling, that it is an AI agent, and that the call is
+recorded). The chatbot keeps its own prompt, knowledge and voice; the campaign
+tells it it placed the call, what for, what it knows of the person from the
+row, the outcomes to choose from, and the details to find out. It always says
+it is an AI agent when asked, and if the person asks not to be called again
+their number goes on the organization's do-not-call list.
+- It calls only within its hours (default Sunday–Thursday 09:00–20:00 and
+  Friday 09:00–13:00, Israel time), 3 at a time (10 at most for the whole
+  organization). A voicemail is hung up on and tried the next day; no answer
+  or busy, 2 hours later; 3 attempts at most.
+- \`kind\`: \`service\` for calls the people expect (a reminder, a follow-up
+  on their request); \`marketing\` for selling or promoting, which in Israel
+  needs each person's prior written consent: the campaign does not start until
+  the person declares that everyone in the table gave it.
+- start_call_campaign without confirm says how many it would call and roughly
+  what it costs (about $0.19 a call); ask the person before confirming.
+  pause_call_campaign stops new calls. Calls do not transfer.
+- Before a real campaign, try it on a table with one row: the person's own
+  number.
 
 ## Draft, test, publish
 

@@ -59,6 +59,7 @@ import agentWhatsapp from './agents/[id]/whatsapp.js';
 import voice from './voice.js';
 import phoneNumbers from './phone/numbers.js';
 import phoneCalls from './phone/calls.js';
+import campaigns from './campaigns.js';
 import connectionOne from './connections/[id].js';
 import psa from './psa/index.js';
 import psaTasks from './psa/tasks.js';
@@ -93,6 +94,7 @@ const ROUTES = [
   ['assistant-sessions', assistantSessions],
   ['phone/numbers', phoneNumbers],
   ['phone/calls', phoneCalls],
+  ['campaigns', campaigns],
   ['org/members', orgMembers],
   ['org/billing', orgBilling],
   ['org/tools', orgTools],

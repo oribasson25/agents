@@ -1051,6 +1051,7 @@
     automations: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="7" height="6" rx="1.5"/><rect x="15" y="4" width="7" height="6" rx="1.5"/><rect x="8.5" y="15" width="7" height="6" rx="1.5"/><path d="M9 7h6"/><path d="M18.5 10v2.5a2 2 0 0 1-2 2H12"/></svg>,
     apps: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>,
     psa: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1"/><path d="M18 3l.9 1.9L21 6l-2.1.9L18 9l-.9-2.1L15 6l2.1-1.1z"/></svg>,
+    campaigns: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 7 23 1 17 1"/><line x1="16" y1="8" x2="23" y2="1"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>,
     variables: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 21s-4-3-4-9 4-9 4-9"/><path d="M16 3s4 3 4 9-4 9-4 9"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>,
     tag: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.4"/></svg>,
     flag: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 21V4"/><path d="M5 4h12l-2.5 4.5L17 13H5"/></svg>,
@@ -2069,7 +2070,7 @@
       ['home', 'Home', Icons.home], ['psa', PSA_NAME, Icons.psa], ['agents', 'AI Agents', Icons.agents], orgAdmin && ['jarvis', 'WhatsApp agent', Icons.jarvis],
       ['apps', 'Apps', Icons.apps], ['automations', 'Automations', Icons.automations], ['tables', 'Tables', Icons.rows],
       ['variables', L('Global variables', 'משתנים גלובליים'), Icons.variables],
-      ['connections', 'Connections', Icons.connections], ['interactions', 'Interactions', Icons.interactions],
+      ['connections', 'Connections', Icons.connections], ['campaigns', L('Call campaigns', 'קמפייני שיחות'), Icons.campaigns], ['interactions', 'Interactions', Icons.interactions],
       ['dashboards', 'Dashboards', Icons.dashboards], ['issues', 'Issues', Icons.flag], ['tags', 'Tags', Icons.tag],
       ['assistant', L('All conversations', 'כל השיחות'), Icons.chat],
       orgAdmin && ['team', teamNavLabel(), Icons.users], ['settings', 'Settings', Icons.settings],
@@ -20281,6 +20282,517 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /* ─────────────────── CALL CAMPAIGNS ─────────────────── */
+
+  /*
+   * Outbound call campaigns (api/campaigns.js): one of the organization's
+   * numbers calls the people in one of its tables, one of its AI Agents talks
+   * to each, and what came of each call goes back into the person's row.
+   * Everyone sees them; only the organization's admin runs them.
+   */
+  const apiCampaigns = () => appsCall('/api/campaigns', {}, 'load the call campaigns');
+  const apiCampaign = (id) => appsCall(`/api/campaigns?${new URLSearchParams({ id })}`, {}, 'load the campaign');
+  const apiOptOuts = () => appsCall('/api/campaigns?optOuts=1', {}, 'load the do-not-call list');
+  const apiCampaignsDo = (body, what) => appsCall('/api/campaigns', { method: 'POST', body: JSON.stringify(body) }, what);
+
+  const CAMPAIGN_DEFAULT_DAYS = ['09:00-20:00', '09:00-20:00', '09:00-20:00', '09:00-20:00', '09:00-20:00', '09:00-13:00', ''];
+  const campaignStatusText = (s) => ({ draft: L('Draft', 'טיוטה'), running: L('Calling', 'מחייג'), paused: L('Paused', 'מושהה'), done: L('Done', 'הסתיים') }[s] || s);
+  const campaignStatusTone = (s) => ({ running: 'live', paused: 'draft', done: 'teal' }[s] || 'neutral');
+  const targetStatusText = (t) => ({
+    pending: t.attempts ? L('Will try again', 'ננסה שוב') : L('Waiting', 'ממתין'),
+    calling: L('On a call', 'בשיחה'),
+    done: L('Talked', 'דיבר'),
+    failed: L('Not reached', 'לא הושג'),
+    skipped: t.outcome === 'opted_out' ? L('Do not call', 'לא להתקשר') : L('Skipped', 'דולג'),
+  }[t.status] || t.status);
+  const targetTone = (s) => ({ calling: 'live', done: 'teal', failed: 'danger', skipped: 'neutral', pending: 'neutral' }[s] || 'neutral');
+  const hoursText = (days) => {
+    const d = Array.isArray(days) && days.length === 7 ? days : CAMPAIGN_DEFAULT_DAYS;
+    const names = [L('Sun', 'א׳'), L('Mon', 'ב׳'), L('Tue', 'ג׳'), L('Wed', 'ד׳'), L('Thu', 'ה׳'), L('Fri', 'ו׳'), L('Sat', 'ש׳')];
+    const parts = [];
+    for (let i = 0; i < 7;) {
+      let j = i;
+      while (j + 1 < 7 && d[j + 1] === d[i]) j++;
+      if (d[i]) parts.push(`${names[i]}${j > i ? `–${names[j]}` : ''} ${d[i].replace('-', '–')}`);
+      i = j + 1;
+    }
+    return parts.join(' · ') || L('No calling hours', 'אין שעות חיוג');
+  };
+
+  function CampaignsView({ stacked }) {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState('');
+    const [openId, setOpenId] = useState(null);
+    const [editing, setEditing] = useState(null);     // a campaign, or 'new'
+    const [dnc, setDnc] = useState(false);
+    const load = useCallback(() => apiCampaigns().then((d) => { setData(d); setError(''); }).catch((e) => { setError(e.message); setData((x) => x || { campaigns: [] }); }), []);
+    useEffect(() => { load(); }, [load]);
+    const list = (data && data.campaigns) || [];
+    const canEdit = !!(data && data.canEdit);
+    usePoll(load, !openId && list.some((c) => c.status === 'running') ? 6000 : 0);
+
+    if (openId) {
+      return <CampaignDetail id={openId} stacked={stacked} canEdit={canEdit} onBack={() => { setOpenId(null); load(); }} />;
+    }
+    return (
+      <div>
+        <PageHeader title={L('Call campaigns', 'קמפייני שיחות')}
+          subtitle={L('One of your phone numbers calls the people in a table, an AI Agent talks to each of them, and what came of every call is written back into their row. Calls go out only within the hours you set, and the agent always says it is an AI.',
+            'אחד ממספרי הטלפון שלכם מתקשר לאנשים בטבלה, AI Agent מדבר עם כל אחד מהם, ומה שיצא מכל שיחה נכתב בחזרה לשורה שלו. השיחות יוצאות רק בשעות שקבעתם, והסוכן תמיד אומר שהוא AI.')}
+          actions={<span style={{ display: 'flex', gap: 8 }}>
+            <Btn icon={Icons.phoneOff} onClick={() => setDnc(true)}>{L('Do not call', 'לא להתקשר')}</Btn>
+            {canEdit && <Btn variant="primary" icon={iconAt(Icons.plus, 14)} onClick={() => setEditing('new')}>{L('New campaign', 'קמפיין חדש')}</Btn>}
+          </span>} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <MonError>{error}</MonError>
+          {data === null ? (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 4px' }}>{L('Loading…', 'טוען…')}</div>
+          ) : list.length === 0 ? (
+            <div style={{ background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)' }}>
+              <EmptyState icon={Icons.campaigns} title={L('No call campaigns yet', 'עוד אין קמפייני שיחות')}
+                subtitle={canEdit ? L('Pick a number, an AI Agent and a table of people, write what the call is for, and start. Try it first on a table with just your own number.', 'בוחרים מספר, AI Agent וטבלה של אנשים, כותבים מה מטרת השיחה, ומתחילים. כדאי לנסות קודם על טבלה עם המספר שלכם בלבד.')
+                  : L('Your organization\'s admin creates them.', 'האדמין של הארגון יוצר אותם.')} />
+            </div>
+          ) : (
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }}>
+              {list.map((c, i) => {
+                const n = c.counts || {};
+                const reached = (n.done || 0) + (n.failed || 0) + (n.skipped || 0);
+                return (
+                  <button key={c.id} onClick={() => setOpenId(c.id)} style={{
+                    display: 'grid', width: '100%', textAlign: 'start', alignItems: 'center', gap: stacked ? 8 : 16, padding: '13px 16px',
+                    gridTemplateColumns: stacked ? '1fr' : 'minmax(220px, 1.4fr) minmax(180px, 1fr) 160px',
+                    borderTop: i ? '1px solid var(--border)' : 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text)',
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+                      <span style={tileStyle(32, 9)}>{iconAt(Icons.campaigns, 15)}</span>
+                      <div style={{ minWidth: 0 }}>
+                        <div dir="auto" style={{ fontWeight: 650, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                          {c.kind === 'marketing' ? L('Marketing', 'שיווקי') : L('Service', 'שירות')} · {timeAgo(c.updatedAt)}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, paddingInlineStart: stacked ? 43 : 0 }}>
+                      <div style={{ height: 6, borderRadius: 3, background: 'var(--bg-hover)', overflow: 'hidden' }}>
+                        <div style={{ width: `${n.total ? Math.round((reached / n.total) * 100) : 0}%`, height: '100%', background: 'var(--primary)' }} />
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
+                        {n.total ? L(`${n.done || 0} talked · ${n.failed || 0} not reached · ${n.pending || 0} to call, of ${n.total}`, `${n.done || 0} דיברו · ${n.failed || 0} לא הושגו · ${n.pending || 0} בתור, מתוך ${n.total}`) : L('Not started', 'עוד לא התחיל')}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: stacked ? 'flex-start' : 'flex-end', gap: 6, paddingInlineStart: stacked ? 43 : 0 }}>
+                      {c.status === 'running' && n.calling ? <Chip tone="live"><LiveDot color="var(--success)" size={7} />{L(`${n.calling} on a call`, `${n.calling} בשיחה`)}</Chip> : null}
+                      <Chip tone={campaignStatusTone(c.status)}>{campaignStatusText(c.status)}</Chip>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        {editing && <CampaignEditor campaign={editing === 'new' ? null : editing} onClose={(saved) => { setEditing(null); if (saved) { load(); setOpenId(saved.id); } }} />}
+        {dnc && <DoNotCallDialog canEdit={canEdit} onClose={() => setDnc(false)} />}
+      </div>
+    );
+  }
+
+  function CampaignDetail({ id, stacked, canEdit, onBack }) {
+    const [c, setC] = useState(null);
+    const [error, setError] = useState('');
+    const [editing, setEditing] = useState(false);
+    const [starting, setStarting] = useState(false);
+    const [removing, setRemoving] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [watching, setWatching] = useState(null);
+    const [parts, setParts] = useState({ numbers: [], agents: [], tables: [] });
+    const load = useCallback(() => apiCampaign(id).then((d) => { setC(d.campaign); setError(''); }).catch((e) => setError(e.message)), [id]);
+    useEffect(() => { load(); }, [load]);
+    useEffect(() => {
+      Promise.all([
+        apiPhoneNumbers().then((d) => d.numbers || []).catch(() => []),
+        apiList().catch(() => []),
+        apiListTables().then((r) => (r && r.tables) || []).catch(() => []),
+      ]).then(([numbers, agents, tables]) => setParts({ numbers, agents, tables }));
+    }, []);
+    usePoll(load, c && (c.status === 'running' || (c.counts && c.counts.calling)) ? 4000 : 0);
+
+    async function pause() {
+      setBusy(true);
+      try { await apiCampaignsDo({ op: 'pause', id }, 'pause the campaign'); await load(); } catch (e) { setError(e.message); }
+      setBusy(false);
+    }
+    async function remove() {
+      setBusy(true);
+      try { await apiCampaignsDo({ op: 'delete', id }, 'delete the campaign'); onBack(); } catch (e) { setError(e.message); setRemoving(false); setBusy(false); }
+    }
+
+    if (!c) {
+      return (
+        <div>
+          <Btn icon={Icons.back} onClick={onBack}>{L('Call campaigns', 'קמפייני שיחות')}</Btn>
+          <div style={{ marginTop: 14 }}><MonError>{error}</MonError></div>
+          {!error && <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 4px' }}>{L('Loading…', 'טוען…')}</div>}
+        </div>
+      );
+    }
+    const s = c.settings || {};
+    const n = c.counts || {};
+    const nameOf = (list, key) => { const x = list.find((y) => String(y.id) === String(key)); return x ? (x.label ? `${x.label} (${x.number})` : x.number || x.name) : ''; };
+    const stats = [
+      [L('People', 'אנשים'), n.total || 0], [L('To call', 'בתור'), n.pending || 0], [L('On a call', 'בשיחה'), n.calling || 0],
+      [L('Talked', 'דיברו'), n.done || 0], [L('Not reached', 'לא הושגו'), n.failed || 0], [L('Skipped', 'דולגו'), n.skipped || 0],
+    ];
+    const facts = [
+      [L('Calls from', 'מתקשר מ'), nameOf(parts.numbers, c.numberId) || '—'],
+      [L('AI Agent', 'AI Agent'), nameOf(parts.agents, c.agentId) || '—'],
+      [L('Table', 'טבלה'), nameOf(parts.tables, c.tableId) || '—'],
+      [L('Hours', 'שעות'), `${hoursText(s.hours && s.hours.days)} (${(s.hours && s.hours.tz) || 'Asia/Jerusalem'})`],
+      [L('Attempts', 'ניסיונות'), L(`Up to ${s.maxAttempts || 3}, ${s.maxConcurrent || 3} calls at once`, `עד ${s.maxAttempts || 3}, ${s.maxConcurrent || 3} שיחות במקביל`)],
+    ];
+    return (
+      <div>
+        <div style={{ marginBottom: 12 }}><Btn size="sm" icon={Icons.back} onClick={onBack}>{L('Call campaigns', 'קמפייני שיחות')}</Btn></div>
+        <PageHeader title={c.name}
+          subtitle={<span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Chip tone={campaignStatusTone(c.status)}>{c.status === 'running' && <LiveDot color="var(--success)" size={7} />}{campaignStatusText(c.status)}</Chip>
+            <Chip>{c.kind === 'marketing' ? L('Marketing', 'שיווקי') : L('Service', 'שירות')}</Chip>
+            {c.kind === 'marketing' && c.consent && <Chip tone="teal">{iconAt(Icons.check, 11)}{L('Consent declared', 'הוצהרה הסכמה')}</Chip>}
+          </span>}
+          actions={canEdit && <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {c.status === 'running'
+              ? <Btn icon={Icons.stopSq} disabled={busy} onClick={pause}>{L('Pause', 'השהיה')}</Btn>
+              : <Btn variant="primary" icon={Icons.play} disabled={busy} onClick={() => setStarting(true)}>{c.status === 'draft' ? L('Start calling', 'להתחיל לחייג') : L('Resume', 'להמשיך')}</Btn>}
+            {c.status !== 'running' && <Btn icon={Icons.edit} onClick={() => setEditing(true)}>{L('Edit', 'עריכה')}</Btn>}
+            {c.status !== 'running' && <Btn danger icon={Icons.trash} title={L('Delete', 'מחיקה')} onClick={() => setRemoving(true)} />}
+          </span>} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <MonError>{error}</MonError>
+          {c.note && <div style={{ background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.32)', color: 'var(--text)', padding: '9px 12px', borderRadius: 'var(--r-md)', fontSize: 13 }}>
+            {L('Paused by the platform: ', 'הושהה על ידי הפלטפורמה: ')}<span dir="auto">{c.note}</span></div>}
+          <div style={{ display: 'grid', gridTemplateColumns: stacked ? 'repeat(3, 1fr)' : 'repeat(6, 1fr)', gap: 1, background: 'var(--border)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }}>
+            {stats.map(([label, v]) => (
+              <div key={label} style={{ background: 'var(--bg-card)', padding: '12px 14px' }}>
+                <div style={{ fontSize: 22, fontWeight: 800 }}>{v}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{label}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : '1fr 1fr', gap: 14 }}>
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {facts.map(([k, v]) => (
+                <div key={k} style={{ display: 'flex', gap: 10, fontSize: 13 }}>
+                  <span style={{ color: 'var(--text-muted)', minWidth: 90 }}>{k}</span><span dir="auto" style={{ minWidth: 0 }}>{v}</span>
+                </div>
+              ))}
+            </div>
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+              <div><span style={{ color: 'var(--text-muted)' }}>{L('Goal', 'מטרה')}: </span><span dir="auto">{s.goal || '—'}</span></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>{L('Opening', 'פתיחה')}: </span><span dir="auto">{s.opening || '—'}</span></div>
+              <div><span style={{ color: 'var(--text-muted)' }}>{L('Outcomes', 'תוצאות')}: </span><span dir="auto">{(s.outcomes || []).join(' · ')}</span></div>
+              {(s.fields || []).length > 0 && <div><span style={{ color: 'var(--text-muted)' }}>{L('Finds out', 'אוסף')}: </span><span dir="auto">{s.fields.map((f) => f.name).join(' · ')}</span></div>}
+            </div>
+          </div>
+          <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }}>
+            {(c.targets || []).length === 0 && <div style={{ padding: '18px 16px', fontSize: 13, color: 'var(--text-muted)' }}>
+              {L('Nobody on the list yet: starting the campaign reads the people from the table.', 'עוד אין אף אחד ברשימה: התחלת הקמפיין קוראת את האנשים מהטבלה.')}</div>}
+            {(c.targets || []).map((t, i) => (
+              <div key={t.id} style={{
+                display: 'grid', alignItems: 'start', gap: stacked ? 6 : 14, padding: '11px 16px', fontSize: 13,
+                gridTemplateColumns: stacked ? '1fr' : 'minmax(150px, 0.9fr) 130px minmax(200px, 2fr) 90px',
+                borderTop: i ? '1px solid var(--border)' : 'none',
+              }}>
+                <div style={{ minWidth: 0 }}>
+                  <div dir="auto" style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name || t.phone}</div>
+                  {t.name && <div dir="ltr" style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'start' }}>{t.phone}</div>}
+                </div>
+                <div><Chip tone={targetTone(t.status)} style={{ padding: '2px 9px', fontSize: 11.5 }}>{t.status === 'calling' && <LiveDot color="var(--success)" size={6} />}{targetStatusText(t)}</Chip></div>
+                <div dir="auto" style={{ minWidth: 0, color: 'var(--text-2)', lineHeight: 1.5 }}>
+                  {t.outcome && t.outcome !== 'opted_out' && <strong style={{ color: 'var(--text)' }}>{t.outcome}. </strong>}
+                  {t.summary || (t.status === 'pending' && t.attempts ? L(`Tried ${t.attempts} time(s); next ${new Date(t.nextAt).toLocaleString()}`, `נוסה ${t.attempts} פעמים; הבא ${new Date(t.nextAt).toLocaleString('he-IL')}`) : '')}
+                  {t.details && Object.keys(t.details).length > 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>{Object.entries(t.details).map(([k, v]) => `${k}: ${v}`).join(' · ')}</div>}
+                </div>
+                <div style={{ display: 'flex', justifyContent: stacked ? 'flex-start' : 'flex-end' }}>
+                  {t.sessionId && <Btn size="sm" onClick={() => setWatching(t.sessionId)}>{L('Call', 'שיחה')}</Btn>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        {editing && <CampaignEditor campaign={c} onClose={(saved) => { setEditing(false); if (saved) load(); }} />}
+        {starting && <CampaignStartDialog campaign={c} onClose={(started) => { setStarting(false); if (started) load(); }} />}
+        {removing && <ConfirmDialog title={L(`Delete ${c.name}?`, `למחוק את ${c.name}?`)}
+          body={L('The campaign and its list of calls are deleted. What it wrote into the table stays.', 'הקמפיין ורשימת השיחות שלו יימחקו. מה שהוא כתב בטבלה יישאר.')}
+          busy={busy} onConfirm={remove} onCancel={() => setRemoving(false)} />}
+        {watching && <PhoneCallDialog id={watching} onClose={() => setWatching(null)} />}
+      </div>
+    );
+  }
+
+  /** What starting would do, and for a marketing campaign the organization's declaration. */
+  function CampaignStartDialog({ campaign, onClose }) {
+    const [p, setP] = useState(null);
+    const [error, setError] = useState('');
+    const [agreed, setAgreed] = useState(false);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => { apiCampaignsDo({ op: 'preview', id: campaign.id }, 'check the campaign').then((d) => setP(d.preview)).catch((e) => setError(e.message)); }, [campaign.id]);
+    const needsConsent = campaign.kind === 'marketing' && !campaign.consent;
+    const consentText = L('I declare that every person in this table gave the organization their express prior consent, in writing, to receive marketing calls from it, and that they may withdraw it at any time.',
+      'אני מצהיר/ה שכל אחד מהאנשים בטבלה נתן לארגון מראש הסכמה מפורשת בכתב לקבל ממנו שיחות שיווקיות, ושהוא יכול לבטל אותה בכל עת.');
+    const missingText = { number: L('a number to call from', 'מספר לחייג ממנו'), chatbot: L('an AI Agent', 'AI Agent'), table: L('a table', 'טבלה'), goal: L('the goal', 'מטרה'), opening: L('the opening', 'פתיחה'), phoneColumn: L('a phone column in the table', 'עמודת טלפון בטבלה') };
+    const missing = p ? (p.missing || []).filter((m) => m !== 'consent') : [];
+    async function start() {
+      setBusy(true); setError('');
+      try {
+        await apiCampaignsDo({ op: 'start', id: campaign.id, consent: needsConsent ? { confirmed: true, text: consentText } : null }, 'start the campaign');
+        onClose(true);
+      } catch (e) { setError(e.message); setBusy(false); }
+    }
+    return (
+      <MonDialog width={540} onClose={() => onClose(false)} title={L(`Start calling: ${campaign.name}`, `להתחיל לחייג: ${campaign.name}`)}
+        subtitle={L('Real people get these calls, in your organization\'s name, and every call costs money.', 'אנשים אמיתיים יקבלו את השיחות האלה בשם הארגון, וכל שיחה עולה כסף.')}
+        footer={<>
+          <Btn onClick={() => onClose(false)}>{L('Cancel', 'ביטול')}</Btn>
+          <Btn variant="primary" icon={Icons.play} onClick={start} disabled={busy || !p || missing.length > 0 || !p.toCall || (needsConsent && !agreed)}>{busy ? '…' : L('Start calling', 'להתחיל לחייג')}</Btn>
+        </>}>
+        {!p && !error && <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('Checking…', 'בודק…')}</div>}
+        {p && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13.5, lineHeight: 1.55 }}>
+            <div><strong>{L(`${p.toCall} people to call`, `${p.toCall} אנשים לחייג אליהם`)}</strong>{p.phoneColumn ? L(` (numbers from "${p.phoneColumn}")`, ` (מספרים מהעמודה "${p.phoneColumn}")`) : ''}</div>
+            {(p.optedOut > 0 || p.alreadyCalled > 0 || p.unreadable > 0) && <div style={{ color: 'var(--text-2)' }}>
+              {[p.optedOut ? L(`${p.optedOut} on the do-not-call list`, `${p.optedOut} ברשימת "לא להתקשר"`) : '', p.alreadyCalled ? L(`${p.alreadyCalled} already called`, `${p.alreadyCalled} כבר טופלו`) : '', p.unreadable ? L(`${p.unreadable} numbers could not be read`, `${p.unreadable} מספרים לא קריאים`) : ''].filter(Boolean).join(' · ')}</div>}
+            {p.tooMany && <div style={{ color: 'var(--warning)' }}>{L('Only the first 2,000 rows are called.', 'רק 2,000 השורות הראשונות ייכללו.')}</div>}
+            <div>{L(`About $${p.estimateUsd} in all (roughly $${p.perCallUsd} a call).`, `בערך $${p.estimateUsd} בסך הכול (בערך $${p.perCallUsd} לשיחה).`)}</div>
+            <div style={{ color: 'var(--text-2)' }}>{p.inHoursNow ? L('It is within the calling hours now: the first calls go out within a minute.', 'עכשיו בתוך שעות החיוג: השיחות הראשונות יוצאות תוך דקה.')
+              : p.nextWindow ? L(`Outside the calling hours now: it starts ${new Date(p.nextWindow).toLocaleString()}.`, `עכשיו מחוץ לשעות החיוג: יתחיל ב-${new Date(p.nextWindow).toLocaleString('he-IL')}.`) : ''}</div>
+            {missing.length > 0 && <MonError>{L('Still missing: ', 'עוד חסר: ')}{missing.map((m) => missingText[m] || m).join(', ')}</MonError>}
+          </div>
+        )}
+        {needsConsent && (
+          <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 13, lineHeight: 1.55, background: 'var(--bg-hover)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: '10px 12px', cursor: 'pointer' }}>
+            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} style={{ marginTop: 3 }} />
+            <span>{consentText}<span style={{ display: 'block', color: 'var(--text-muted)', fontSize: 12, marginTop: 4 }}>{L('Israeli law (Communications Law, section 30A) requires this for marketing calls made by an automated system.', 'החוק בישראל (חוק התקשורת, סעיף 30א) מחייב זאת בשיחות שיווק שמבוצעות במערכת אוטומטית.')}</span></span>
+          </label>
+        )}
+        <MonError>{error}</MonError>
+      </MonDialog>
+    );
+  }
+
+  /** A new campaign, or changing one that is not calling. */
+  function CampaignEditor({ campaign, onClose }) {
+    const s0 = (campaign && campaign.settings) || {};
+    const days0 = (s0.hours && Array.isArray(s0.hours.days) && s0.hours.days.length === 7) ? s0.hours.days : CAMPAIGN_DEFAULT_DAYS;
+    const split = (r) => (r ? r.split('-') : ['', '']);
+    const [name, setName] = useState(campaign ? campaign.name : '');
+    const [kind, setKind] = useState(campaign ? campaign.kind : 'service');
+    const [numberId, setNumberId] = useState(campaign ? campaign.numberId || '' : '');
+    const [agentId, setAgentId] = useState(campaign ? campaign.agentId || '' : '');
+    const [tableId, setTableId] = useState(campaign ? campaign.tableId || '' : '');
+    const [phoneColumn, setPhoneColumn] = useState(s0.phoneColumn || '');
+    const [nameColumn, setNameColumn] = useState(s0.nameColumn || '');
+    const [language, setLanguage] = useState(s0.language || (uiLang() === 'en' ? 'en' : 'he'));
+    const [goal, setGoal] = useState(s0.goal || '');
+    const [opening, setOpening] = useState(s0.opening || '');
+    const [script, setScript] = useState(s0.script || '');
+    const [outcomes, setOutcomes] = useState((s0.outcomes || []).join('\n'));
+    const [fields, setFields] = useState((s0.fields || []).map((f) => ({ ...f })));
+    const [week, setWeek] = useState(split(days0[0]));
+    const [fri, setFri] = useState(split(days0[5]));
+    const [sat, setSat] = useState(split(days0[6]));
+    const [maxConcurrent, setMaxConcurrent] = useState(s0.maxConcurrent || 3);
+    const [maxAttempts, setMaxAttempts] = useState(s0.maxAttempts || 3);
+    const [parts, setParts] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    useEffect(() => {
+      Promise.all([
+        apiPhoneNumbers().then((d) => d.numbers || []).catch(() => []),
+        apiList().catch(() => []),
+        apiListTables().then((r) => (r && r.tables) || []).catch(() => []),
+      ]).then(([numbers, agents, tables]) => setParts({ numbers, agents, tables }));
+    }, []);
+    const table = parts && parts.tables.find((t) => String(t.id) === String(tableId));
+    const columns = (table && table.columns) || [];
+
+    const range = ([a, b]) => (a && b && a < b ? `${a}-${b}` : '');
+    async function save() {
+      if (!name.trim()) { setError(L('Give the campaign a name.', 'תנו לקמפיין שם.')); return; }
+      setBusy(true); setError('');
+      const outs = outcomes.split('\n').map((x) => x.trim()).filter(Boolean);
+      const body = {
+        name: name.trim(), kind, numberId: numberId || null, agentId: agentId || null, tableId: tableId || null,
+        settings: {
+          phoneColumn, nameColumn, language, goal, opening, script,
+          ...(outs.length ? { outcomes: outs } : { outcomes: [] }),
+          fields: fields.filter((f) => f.name.trim()).map((f) => ({ name: f.name.trim(), description: (f.description || '').trim() })),
+          hours: { tz: (s0.hours && s0.hours.tz) || 'Asia/Jerusalem', days: [range(week), range(week), range(week), range(week), range(week), range(fri), range(sat)] },
+          maxConcurrent: Number(maxConcurrent) || 3, maxAttempts: Number(maxAttempts) || 3,
+        },
+      };
+      try {
+        const d = campaign
+          ? await apiCampaignsDo({ op: 'update', id: campaign.id, campaign: body }, 'save the campaign')
+          : await apiCampaignsDo({ op: 'create', campaign: body }, 'create the campaign');
+        onClose(d.campaign);
+      } catch (e) { setError(e.message); setBusy(false); }
+    }
+
+    const sel = { ...monInput, padding: '0 8px' };
+    const time = (v, set, i) => <input type="time" value={v[i] || ''} onChange={(e) => { const n = [...v]; n[i] = e.target.value; set(n); }} style={{ ...monInput, width: 120 }} />;
+    const hoursRow = (label, v, set) => (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13 }}>
+        <span style={{ minWidth: 90, color: 'var(--text-2)' }}>{label}</span>{time(v, set, 0)}<span>–</span>{time(v, set, 1)}
+        {(v[0] || v[1]) && <Btn size="sm" onClick={() => set(['', ''])}>{L('No calls', 'בלי שיחות')}</Btn>}
+      </div>
+    );
+    return (
+      <MonDialog width={680} onClose={() => onClose(null)} title={campaign ? L(`Edit ${campaign.name}`, `עריכת ${campaign.name}`) : L('New call campaign', 'קמפיין שיחות חדש')}
+        subtitle={!campaign && L('It is saved as a draft: nobody is called until you start it.', 'הוא נשמר כטיוטה: אף אחד לא מקבל שיחה עד שתתחילו אותו.')}
+        footer={<>
+          <Btn onClick={() => onClose(null)}>{L('Cancel', 'ביטול')}</Btn>
+          <Btn variant="primary" onClick={save} disabled={busy}>{busy ? '…' : campaign ? L('Save', 'שמירה') : L('Create draft', 'יצירת טיוטה')}</Btn>
+        </>}>
+        <MonField label={L('Name', 'שם')}>
+          <input autoFocus={!campaign} dir="auto" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} style={monInput} placeholder={L('Appointment reminders, December', 'תזכורות לתורים, דצמבר')} />
+        </MonField>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Kind of call', 'סוג השיחה')}</span>
+          <SegTabs value={kind} onChange={setKind} items={[{ id: 'service', label: L('Service', 'שירות') }, { id: 'marketing', label: L('Marketing', 'שיווק') }]} />
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>{kind === 'marketing'
+            ? L('Selling or promoting. In Israel every person must have agreed in writing beforehand; you will be asked to declare that before it starts.', 'מכירה או קידום. בישראל כל אדם צריך להסכים מראש ובכתב; תתבקשו להצהיר על כך לפני ההתחלה.')
+            : L('A call the people expect: a reminder, a follow-up on their request, a question about their service.', 'שיחה שהאנשים מצפים לה: תזכורת, מעקב אחרי פנייה שלהם, שאלה על השירות שהם מקבלים.')}</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+          <MonField label={L('Call from', 'להתקשר מ')}>
+            <select value={numberId} onChange={(e) => setNumberId(e.target.value)} style={sel}>
+              <option value="">{parts && !parts.numbers.length ? L('No numbers yet', 'אין עדיין מספרים') : L('Choose a number', 'בחרו מספר')}</option>
+              {(parts ? parts.numbers : []).map((x) => <option key={x.id} value={x.id}>{x.label ? `${x.label} · ${x.number}` : x.number}</option>)}
+            </select>
+          </MonField>
+          <MonField label={L('AI Agent that talks', 'ה-AI Agent שמדבר')}>
+            <select value={agentId} onChange={(e) => setAgentId(e.target.value)} style={sel}>
+              <option value="">{L('Choose an agent', 'בחרו סוכן')}</option>
+              {(parts ? parts.agents : []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </MonField>
+          <MonField label={L('People to call (table)', 'למי להתקשר (טבלה)')}>
+            <select value={tableId} onChange={(e) => { setTableId(e.target.value); setPhoneColumn(''); setNameColumn(''); }} style={sel}>
+              <option value="">{L('Choose a table', 'בחרו טבלה')}</option>
+              {(parts ? parts.tables : []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.row_count !== undefined ? ` (${t.row_count})` : ''}</option>)}
+            </select>
+          </MonField>
+        </div>
+        {tableId && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+            <MonField label={L('Phone column', 'עמודת טלפון')}>
+              <select value={phoneColumn} onChange={(e) => setPhoneColumn(e.target.value)} style={sel}>
+                <option value="">{L('Find it by its name', 'לזהות לפי השם')}</option>
+                {columns.map((col) => <option key={col.key} value={col.key}>{col.name}</option>)}
+              </select>
+            </MonField>
+            <MonField label={L('Name column (optional)', 'עמודת שם (לא חובה)')}>
+              <select value={nameColumn} onChange={(e) => setNameColumn(e.target.value)} style={sel}>
+                <option value="">{L('None', 'בלי')}</option>
+                {columns.map((col) => <option key={col.key} value={col.key}>{col.name}</option>)}
+              </select>
+            </MonField>
+            <MonField label={L('Language', 'שפה')}>
+              <select value={language} onChange={(e) => setLanguage(e.target.value)} style={sel}>
+                <option value="he">עברית</option><option value="en">English</option>
+              </select>
+            </MonField>
+          </div>
+        )}
+        <MonField label={L('What the call is for', 'מה מטרת השיחה')} hint={L('In a sentence or two: what the agent should achieve. The agent keeps its own prompt and knowledge.', 'במשפט או שניים: מה הסוכן צריך להשיג. הסוכן שומר על הפרומפט והידע שלו.')}>
+          <textarea dir="auto" rows={2} value={goal} maxLength={1500} onChange={(e) => setGoal(e.target.value)} style={monArea}
+            placeholder={L('Remind them of tomorrow\'s appointment and confirm they are coming, or offer another time.', 'להזכיר להם את התור של מחר ולוודא שהם מגיעים, או להציע מועד אחר.')} />
+        </MonField>
+        <MonField label={L('Opening, word for word', 'משפט פתיחה, מילה במילה')} hint={L('Said the moment they answer, and they cannot talk over it. Say who is calling, that it is an AI agent, and that the call is recorded.', 'נאמר ברגע שעונים, ואי אפשר לקטוע אותו. ציינו מי מתקשר, שזה סוכן AI, ושהשיחה מוקלטת.')}>
+          <textarea dir="auto" rows={2} value={opening} maxLength={400} onChange={(e) => setOpening(e.target.value)} style={monArea}
+            placeholder={L('Hi, this is the AI assistant of Dr. Levi\'s clinic, on a recorded line. Is this a good moment?', 'שלום, כאן העוזרת הדיגיטלית של מרפאת ד״ר לוי, השיחה מוקלטת. זה זמן טוב לדבר?')} />
+        </MonField>
+        <MonField label={L('How to run the call (optional)', 'איך לנהל את השיחה (לא חובה)')}>
+          <textarea dir="auto" rows={3} value={script} maxLength={4000} onChange={(e) => setScript(e.target.value)} style={monArea}
+            placeholder={L('Points to cover, answers to likely questions…', 'נקודות לכסות, תשובות לשאלות צפויות…')} />
+        </MonField>
+        <MonField label={L('Outcomes, one per line (optional)', 'תוצאות אפשריות, אחת בכל שורה (לא חובה)')} hint={L('The agent picks one for each call. Leave empty for the usual ones.', 'הסוכן בוחר אחת לכל שיחה. השאירו ריק לרשימה הרגילה.')}>
+          <textarea dir="auto" rows={3} value={outcomes} onChange={(e) => setOutcomes(e.target.value)} style={monArea}
+            placeholder={language === 'en' ? 'Goal reached\nInterested\nNot interested\nCall back later\nWrong person' : 'הושגה המטרה\nמעוניין\nלא מעוניין\nלחזור אליו מאוחר יותר\nלא האדם הנכון'} />
+        </MonField>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Details to find out (each gets a column in the table)', 'פרטים לאסוף (כל אחד מקבל עמודה בטבלה)')}</span>
+          {fields.map((f, i) => (
+            <div key={i} style={{ display: 'flex', gap: 8 }}>
+              <input dir="auto" value={f.name} maxLength={40} placeholder={L('Preferred day', 'יום מועדף')} onChange={(e) => setFields(fields.map((g, j) => (j === i ? { ...g, name: e.target.value } : g)))} style={{ ...monInput, flex: 1 }} />
+              <input dir="auto" value={f.description || ''} maxLength={200} placeholder={L('What it is (optional)', 'מה זה (לא חובה)')} onChange={(e) => setFields(fields.map((g, j) => (j === i ? { ...g, description: e.target.value } : g)))} style={{ ...monInput, flex: 2 }} />
+              <Btn danger icon={Icons.trash} title={L('Remove', 'הסרה')} onClick={() => setFields(fields.filter((_, j) => j !== i))} />
+            </div>
+          ))}
+          {fields.length < 10 && <div><Btn size="sm" icon={iconAt(Icons.plus, 13)} onClick={() => setFields([...fields, { name: '', description: '' }])}>{L('Add a detail', 'הוספת פרט')}</Btn></div>}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Calling hours (Israel time)', 'שעות חיוג (שעון ישראל)')}</span>
+          {hoursRow(L('Sun–Thu', 'א׳–ה׳'), week, setWeek)}
+          {hoursRow(L('Friday', 'שישי'), fri, setFri)}
+          {hoursRow(L('Saturday', 'שבת'), sat, setSat)}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+          <MonField label={L('Calls at once', 'שיחות במקביל')}>
+            <input type="number" min={1} max={10} value={maxConcurrent} onChange={(e) => setMaxConcurrent(e.target.value)} style={monInput} />
+          </MonField>
+          <MonField label={L('Attempts per person', 'ניסיונות לכל אדם')} hint={L('Voicemail: tried again the next day. No answer: two hours later.', 'משיבון: ננסה שוב למחרת. אין מענה: אחרי שעתיים.')}>
+            <input type="number" min={1} max={5} value={maxAttempts} onChange={(e) => setMaxAttempts(e.target.value)} style={monInput} />
+          </MonField>
+        </div>
+        <MonError>{error}</MonError>
+      </MonDialog>
+    );
+  }
+
+  /** Numbers the organization never calls again: added by the agent when someone asks on a call, or by hand. */
+  function DoNotCallDialog({ canEdit, onClose }) {
+    const [list, setList] = useState(null);
+    const [phone, setPhone] = useState('');
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState(false);
+    const load = useCallback(() => apiOptOuts().then((d) => setList(d.optOuts || [])).catch((e) => { setError(e.message); setList([]); }), []);
+    useEffect(() => { load(); }, [load]);
+    async function run(body, what) {
+      setBusy(true); setError('');
+      try { await apiCampaignsDo(body, what); if (body.op === 'optOut') setPhone(''); await load(); } catch (e) { setError(e.message); }
+      setBusy(false);
+    }
+    return (
+      <MonDialog width={520} onClose={onClose} title={L('Do not call', 'לא להתקשר')}
+        subtitle={L('No campaign calls these numbers again. When someone asks on a call, the agent adds them itself.', 'אף קמפיין לא יתקשר למספרים האלה שוב. כשמישהו מבקש את זה בשיחה, הסוכן מוסיף אותו בעצמו.')}
+        footer={<Btn onClick={onClose}>{L('Close', 'סגירה')}</Btn>}>
+        {canEdit && (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input dir="ltr" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="050-1234567" style={{ ...monInput, flex: 1 }} />
+            <Btn variant="primary" disabled={busy || !phone.trim()} onClick={() => run({ op: 'optOut', phone, reason: '' }, 'add the number')}>{L('Add', 'הוספה')}</Btn>
+          </div>
+        )}
+        <MonError>{error}</MonError>
+        {list === null ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('Loading…', 'טוען…')}</div>
+          : list.length === 0 ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('No numbers yet.', 'אין עדיין מספרים.')}</div>
+          : (
+            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-md)', overflow: 'hidden' }}>
+              {list.map((o, i) => (
+                <div key={o.phone} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderTop: i ? '1px solid var(--border)' : 'none', fontSize: 13 }}>
+                  <span dir="ltr" style={{ fontFamily: MONO }}>{o.phone}</span>
+                  <span dir="auto" style={{ flex: 1, minWidth: 0, color: 'var(--text-muted)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {o.source === 'call' ? L('Asked on a call', 'ביקש בשיחה') : L('Added by hand', 'נוסף ידנית')}{o.reason ? ` · ${o.reason}` : ''} · {timeAgo(o.created_at)}
+                  </span>
+                  {canEdit && <Btn size="sm" disabled={busy} onClick={() => run({ op: 'optIn', phone: o.phone }, 'remove the number')}>{L('Remove', 'הסרה')}</Btn>}
+                </div>
+              ))}
+            </div>
+          )}
+      </MonDialog>
+    );
+  }
+
   /* ─────────────────── DASHBOARDS ─────────────────── */
 
   /* What each source can be grouped, filtered and averaged by — the same
@@ -23680,6 +24192,7 @@ npm run migrate            # run it`}</Block>
       tables:       { label: 'Tables',                          icon: Icons.rows },
       variables:    { label: 'Global variables',                icon: Icons.variables },
       connections:  { label: 'Connections',                     icon: Icons.connections },
+      campaigns:    { label: 'Call campaigns',                  icon: Icons.campaigns },
       interactions: { label: 'Interactions',                    icon: Icons.interactions },
       dashboards:   { label: 'Dashboards',                      icon: Icons.dashboards },
       issues:       { label: 'Issues',                          icon: Icons.flag },
@@ -23697,7 +24210,7 @@ npm run migrate            # run it`}</Block>
     const groups = [
       { id: 'top', items: ['home', 'psa'] },
       { id: 'build', label: L('Build', 'בנייה'), items: ['agents', 'automations', 'apps', 'tables', 'variables'] },
-      { id: 'channels', label: L('Channels', 'ערוצים'), items: [...(orgAdmin ? ['jarvis'] : []), 'connections'] },
+      { id: 'channels', label: L('Channels', 'ערוצים'), items: [...(orgAdmin ? ['jarvis'] : []), 'connections', 'campaigns'] },
       { id: 'monitor', label: L('Monitor', 'בקרה'), items: ['interactions', 'dashboards', 'issues', 'tags'] },
       { id: 'org', label: isPersonalNow() ? L('Account', 'חשבון') : L('Organization', 'ארגון'), items: [...(orgAdmin ? ['team'] : []), ...(platformAdmin ? ['admin'] : [])] },
     ].filter(g => g.items.length);
@@ -29749,6 +30262,7 @@ npm run migrate            # run it`}</Block>
         <Row icon={Icons.flag} label="Issues" mark={marks.issues} hint={L('What somebody has to fix', 'מה שמישהו צריך לתקן')} onClick={() => onOpen('issues')} />
         <Row icon={Icons.tag} label="Tags" mark={marks.tags} hint={L('Labels the model puts on conversations', 'תוויות שהמודל מצמיד לשיחות')} onClick={() => onOpen('tags')} />
         <Row icon={Icons.connections} label="Connections" mark={marks.connections} hint={L('Mailboxes and WhatsApp numbers your automations use', 'תיבות מייל ומספרי וואטסאפ שהאוטומציות משתמשות בהם')} onClick={() => onOpen('connections')} />
+        <Row icon={Icons.campaigns} label="Call campaigns" hint={L('Your AI Agent calls the people in a table', 'ה-AI Agent מתקשר לאנשים בטבלה')} onClick={() => onOpen('campaigns')} />
         {isOrgAdminNow() && <Row icon={Icons.users} label={teamNavLabel()} mark={marks.team}
           hint={isPersonalNow() ? L('What your models cost, and the limits on them', 'כמה המודלים עולים, והמגבלות עליהם')
             : L('People, what each may do, and usage and limits', 'אנשים, מה כל אחד רשאי, ושימוש ומגבלות')} onClick={() => onOpen('team')} />}
@@ -30208,6 +30722,15 @@ npm run migrate            # run it`}</Block>
           <MobileTopBar title={page ? page.title : 'Tables'} onBack={page ? page.onBack : () => go('home')} />
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
             <TablesView agents={state.agents} onChanged={onReload} />
+          </div>
+        </div>
+      );
+    } else if (nav === 'campaigns') {
+      screen = (
+        <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+          <MobileTopBar title="Call campaigns" onBack={() => go('home')} />
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
+            <CampaignsView stacked />
           </div>
         </div>
       );
@@ -30981,6 +31504,7 @@ npm run migrate            # run it`}</Block>
       apps: ['Workspace', 'Apps'],
       automations: ['Workspace', 'Automations'],
       connections: ['Workspace', 'Connections'],
+      campaigns: ['Workspace', 'Call campaigns'],
       assistant: ['Workspace', 'Assistant'],
       interactions: ['Workspace', 'Interactions'],
       dashboards: ['Workspace', 'Dashboards'],
@@ -31082,6 +31606,8 @@ npm run migrate            # run it`}</Block>
             <TablesView agents={state.agents} onChanged={hydrate} />
           ) : nav === 'variables' ? (
             <VariablesView />
+          ) : nav === 'campaigns' ? (
+            <CampaignsView />
           ) : nav === 'apps' ? (
             <AppsView agents={state.agents} />
           ) : nav === 'automations' ? (

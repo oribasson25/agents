@@ -2281,6 +2281,147 @@ def('get_phone_call', 'Read a phone call', R,
     return `${json(head)}\n\n` + untrusted('phone call transcript', lines || '(nothing said yet)') + (log ? `\n\n` + untrusted('call log', log) : '');
   });
 
+/* ── outbound call campaigns ── */
+
+const campaignsOf = async (ctx) => (await ctx.call('GET', 'campaigns')).campaigns || [];
+const findCampaign = async (ctx, ref) => pick(await campaignsOf(ctx), ref, 'call campaign');
+
+const CAMPAIGN_FIELDS = {
+  name: S('The campaign\'s name, e.g. "Appointment reminders December"'),
+  kind: S('"service": a call the people expect (a reminder, a follow-up on their request, a survey of customers). "marketing": selling or promoting; it needs the organization\'s declaration that everyone in the table agreed in writing to be called', { enum: ['service', 'marketing'] }),
+  number: S('The organization\'s phone number to call from (as dialled, its last digits, its label or its id)'),
+  chatbot: S('The AI Chatbot that talks on the calls (id or name). Its prompt, knowledge and voice are used; the campaign adds the goal'),
+  table: S('The table of people to call (id or name), one row per person'),
+  phone_column: S('The table\'s column with the phone numbers (default: the first one that looks like a phone column)'),
+  name_column: S('The column with the person\'s name, if any'),
+  goal: S('What the call is for, in one or two sentences, in English: what the chatbot should achieve'),
+  opening: S('What the chatbot says first, word for word, in the people\'s language. Say who is calling, that it is an AI agent, and (when recordings are on) that the call is recorded'),
+  script: S('How to run the call: the points to cover, answers to likely questions (optional, English)'),
+  outcomes: Arr(S('An outcome'), 'The outcomes a call can have, in the table\'s language (default: goal reached, interested, not interested, call back later, wrong person)'),
+  fields: Arr(Obj('{ name, description }'), 'Details to find out on the call, each written to its own column of the table, e.g. [{ "name": "Preferred date", "description": "the day they prefer" }]'),
+  language: S('"he" or "en": the language of the calls and of the result columns', { enum: ['he', 'en'] }),
+  hours: Obj('Calling hours: { tz: "Asia/Jerusalem", days: ["09:00-20:00", … seven ranges, Sunday first, "" for a day it does not call] }. Default Sunday–Thursday 09:00–20:00, Friday 09:00–13:00'),
+  max_concurrent: I('Calls at once, 1–10 (default 3)'),
+  max_attempts: I('Attempts per person, 1–5 (default 3)'),
+  retry_minutes: I('Wait after no answer or busy before trying again, in minutes (default 120). After a voicemail it tries the next day'),
+};
+
+async function campaignBody(ctx, a) {
+  const body = {};
+  if (a.name !== undefined) body.name = a.name;
+  if (a.kind !== undefined) body.kind = a.kind;
+  if (a.number !== undefined) body.numberId = a.number === '' ? null : String((await findPhoneNumber(ctx, a.number)).id);
+  if (a.chatbot !== undefined) body.agentId = a.chatbot === '' ? null : (await findChatbot(ctx, a.chatbot)).id;
+  if (a.table !== undefined) body.tableId = a.table === '' ? null : (await findTable(ctx, a.table)).id;
+  const settings = drop({
+    phoneColumn: a.phone_column, nameColumn: a.name_column, goal: a.goal, opening: a.opening, script: a.script,
+    outcomes: a.outcomes, fields: a.fields, language: a.language, hours: a.hours,
+    maxConcurrent: a.max_concurrent, maxAttempts: a.max_attempts, retryMinutes: a.retry_minutes,
+  });
+  if (Object.keys(settings).length) body.settings = settings;
+  return body;
+}
+
+const campaignLine = (c) => drop({
+  id: c.id, name: c.name, status: c.status, kind: c.kind,
+  people: c.counts ? c.counts.total : undefined,
+  to_call: c.counts ? c.counts.pending : undefined, on_a_call: c.counts && c.counts.calling ? c.counts.calling : undefined,
+  talked: c.counts ? c.counts.done : undefined, not_reached: c.counts ? c.counts.failed : undefined, skipped: c.counts && c.counts.skipped ? c.counts.skipped : undefined,
+  paused_because: c.note || undefined,
+});
+
+def('list_call_campaigns', 'List call campaigns', R,
+  'The organization\'s outbound call campaigns: each calls the people in a table from one of its phone numbers, with one of its AI Chatbots, and writes what came of each call back into the row. With how many it has called and reached.',
+  input(),
+  async (ctx) => {
+    const list = await campaignsOf(ctx);
+    return list.length ? json(list.map(campaignLine)) : 'No call campaigns yet. create_call_campaign makes one (a draft: nothing is called until it is started).';
+  });
+
+def('get_call_campaign', 'Read a call campaign', R,
+  'One call campaign: its number, chatbot, table, goal, opening, hours and limits, and the people it called with what came of each call (outcome, summary, details found out).',
+  input({ campaign: S('The campaign: its name or id') }, ['campaign']),
+  async (ctx, a) => {
+    const hit = await findCampaign(ctx, a.campaign);
+    const { campaign: c } = await ctx.call('GET', 'campaigns', { query: { id: hit.id } });
+    const s = c.settings || {};
+    const head = drop({
+      ...campaignLine(c), number_id: c.numberId, chatbot_id: c.agentId, table_id: c.tableId,
+      goal: s.goal, opening: s.opening, script: s.script || undefined, outcomes: s.outcomes, fields: s.fields && s.fields.length ? s.fields : undefined,
+      language: s.language, hours: s.hours, max_concurrent: s.maxConcurrent, max_attempts: s.maxAttempts, retry_minutes: s.retryMinutes,
+      consent: c.consent ? `declared ${c.consent.at}` : c.kind === 'marketing' ? 'not declared yet' : undefined,
+    });
+    const people = (c.targets || []).slice(0, 100).map(t => drop({
+      phone: t.phone, name: t.name || undefined, status: t.status, attempts: t.attempts,
+      outcome: t.outcome || undefined, note: t.note || undefined, summary: t.summary || undefined,
+      details: t.details && Object.keys(t.details).length ? t.details : undefined, conversation_id: t.sessionId || undefined,
+    }));
+    return `${json(head)}\n\n` + (people.length ? untrusted('call results', people) : 'Nobody called yet.');
+  });
+
+def('create_call_campaign', 'Create a call campaign', W,
+  'Creates an outbound call campaign as a draft: nothing is called until start_call_campaign. Read "Outbound call campaigns" in get_platform_guide "chatbots" first. The organization\'s admin only.',
+  input(CAMPAIGN_FIELDS, ['name', 'number', 'chatbot', 'table', 'goal', 'opening']),
+  async (ctx, a) => {
+    const { campaign } = await ctx.call('POST', 'campaigns', { body: { op: 'create', campaign: await campaignBody(ctx, a) } });
+    return `Created the draft "${campaign.name}" (${campaign.id}). Nothing is called yet: start_call_campaign shows who it would call and what it costs first.`;
+  });
+
+def('update_call_campaign', 'Change a call campaign', W,
+  'Changes a call campaign that is a draft or paused (pause it first if it is running). Changing its kind or table asks for the consent declaration again. The organization\'s admin only.',
+  input({ campaign: S('The campaign: its name or id'), ...CAMPAIGN_FIELDS }, ['campaign']),
+  async (ctx, a) => {
+    const hit = await findCampaign(ctx, a.campaign);
+    const { campaign } = await ctx.call('POST', 'campaigns', { body: { op: 'update', id: hit.id, campaign: await campaignBody(ctx, a) } });
+    return `"${campaign.name}" changed. It is ${campaign.status}.`;
+  });
+
+def('start_call_campaign', 'Start a call campaign', OUT,
+  'Starts (or resumes) a call campaign: it calls real people in the organization\'s name, within its hours, and every call costs money. Without confirm it only says how many people it would call, about what it costs and what is missing; tell the person and ask before calling again with confirm: true. A marketing campaign also needs consent_confirmed: true, which you may pass only when the person told you in this conversation that everyone in the table agreed in writing to be called. The organization\'s admin only.',
+  input({
+    campaign: S('The campaign: its name or id'),
+    confirm: Bo('true to start calling; otherwise only the count, the estimate and what is missing'),
+    consent_confirmed: Bo('Marketing only: the person declared that everyone in the table agreed in writing to be called'),
+  }, ['campaign']),
+  async (ctx, a) => {
+    const hit = await findCampaign(ctx, a.campaign);
+    const { preview: p } = await ctx.call('POST', 'campaigns', { body: { op: 'preview', id: hit.id } });
+    const missingText = { number: 'a number to call from', chatbot: 'a chatbot', table: 'a table', goal: 'the goal', opening: 'the opening', phoneColumn: 'a phone column in the table', consent: 'the written-consent declaration (marketing)' };
+    const missing = (p.missing || []).filter(m => !(m === 'consent' && a.consent_confirmed === true));
+    const summary = `It would call ${p.toCall} people (${p.optedOut} asked not to be called, ${p.alreadyCalled} already called, ${p.unreadable} numbers could not be read${p.tooMany ? `, and only the first 2000 rows are taken` : ''}), from column "${p.phoneColumn || '?'}". Roughly $${p.estimateUsd} (about $${p.perCallUsd} a call). ${p.inHoursNow ? 'It is within its calling hours now.' : `Its next calling window opens ${p.nextWindow || 'never: it has no calling hours'}.`}`;
+    if (missing.length) return `"${hit.name}" cannot start yet: it needs ${missing.map(m => missingText[m] || m).join(', ')}. ${summary}`;
+    if (a.confirm !== true) return `"${hit.name}": ${summary} Ask the person, then call again with confirm: true to start.`;
+    const consent = a.consent_confirmed === true ? { confirmed: true, text: 'Declared through the 8Legs MCP: everyone in the table agreed in writing to be called.' } : null;
+    const { campaign } = await ctx.call('POST', 'campaigns', { body: { op: 'start', id: hit.id, consent } });
+    return `"${campaign.name}" is running. ${p.inHoursNow ? 'The first calls go out within a minute.' : 'It starts calling when its hours begin.'} pause_call_campaign stops new calls.`;
+  });
+
+def('pause_call_campaign', 'Pause a call campaign', WI,
+  'Stops a running call campaign from placing new calls (a call that is on finishes). start_call_campaign resumes it. The organization\'s admin only.',
+  input({ campaign: S('The campaign: its name or id') }, ['campaign']),
+  async (ctx, a) => {
+    const hit = await findCampaign(ctx, a.campaign);
+    const { campaign } = await ctx.call('POST', 'campaigns', { body: { op: 'pause', id: hit.id } });
+    return `"${campaign.name}" is ${campaign.status}.`;
+  });
+
+def('delete_call_campaign', 'Delete a call campaign', D,
+  'Deletes a call campaign that is not running, with its list of whom it called. What it wrote into the table stays. Ask the person first. The organization\'s admin only.',
+  input({ campaign: S('The campaign: its name or id') }, ['campaign']),
+  async (ctx, a) => {
+    const hit = await findCampaign(ctx, a.campaign);
+    await ctx.call('POST', 'campaigns', { body: { op: 'delete', id: hit.id } });
+    return `Deleted "${hit.name}".`;
+  });
+
+def('add_do_not_call', 'Never call a number again', WI,
+  'Adds a phone number to the organization\'s do-not-call list: no call campaign of it calls that number again. Someone who asks on a call is added by the chatbot itself. The organization\'s admin only.',
+  input({ phone: S('The phone number'), reason: S('Why, briefly') }, ['phone']),
+  async (ctx, a) => {
+    const r = await ctx.call('POST', 'campaigns', { body: { op: 'optOut', phone: a.phone, reason: a.reason } });
+    return `${r.phone} will not be called again.`;
+  });
+
 /* ── connections, language, spending limits ── */
 
 const findConnection = async (ctx, ref) => pick((await ctx.call('GET', 'connections')).connections || [], ref, 'connection');
