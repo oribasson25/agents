@@ -111,6 +111,8 @@ export function cleanSettings(input = {}, prev = {}) {
     .filter((f, n, all) => all.findIndex((g) => g.name === f.name) === n)
     .slice(0, 10);
   return {
+    /* Whom it calls: the rows of a table ('table'), or a list of its own, from a file or typed in ('list'). */
+    source: (has('source') ? i.source : p.source) === 'list' ? 'list' : 'table',
     phoneColumn: clip(has('phoneColumn') ? i.phoneColumn : p.phoneColumn, 60),
     nameColumn: clip(has('nameColumn') ? i.nameColumn : p.nameColumn, 60),
     goal: clip(has('goal') ? i.goal : p.goal, 1500),
@@ -253,16 +255,17 @@ async function checkParts(orgId, { numberId, agentId, tableId }) {
 /** A new campaign, as a draft. */
 export async function createCampaign(orgId, userId, input = {}) {
   const kind = KINDS.includes(input.kind) ? input.kind : 'service';
-  const parts = { numberId: input.numberId || null, agentId: input.agentId || null, tableId: input.tableId || null };
-  await checkParts(orgId, parts);
   const settings = cleanSettings(input.settings || {});
+  const parts = { numberId: input.numberId || null, agentId: input.agentId || null, tableId: settings.source === 'list' ? null : (input.tableId || null) };
+  await checkParts(orgId, parts);
   const id = crypto.randomUUID();
   const name = clip(input.name, 80) || (settings.language === 'en' ? 'Call campaign' : 'קמפיין שיחות');
   const [c] = await sql`
     insert into call_campaigns (id, org_id, name, kind, number_id, agent_id, table_id, settings, created_by)
     values (${id}, ${orgId}, ${name}, ${kind}, ${parts.numberId}, ${parts.agentId}, ${parts.tableId}, ${JSON.stringify(settings)}::jsonb, ${userId || null})
     returning *`;
-  return pub(c);
+  const added = settings.source === 'list' && Array.isArray(input.contacts) ? await setContacts(c.id, input.contacts) : null;
+  return { ...pub(c), ...(added ? { contacts: added } : {}) };
 }
 
 /** Changes a campaign that is not calling (a draft, or paused). Changing its kind or table asks for consent again. */
@@ -270,17 +273,22 @@ export async function updateCampaign(orgId, id, input = {}) {
   const c = await own(orgId, id);
   if (!c) throw fail('No such campaign.', 404);
   if (c.status === 'running') throw fail('Pause the campaign before changing it.', 409);
+  const settings = cleanSettings(input.settings || {}, c.settings);
+  const prevSource = cleanSettings({}, c.settings).source;
   const parts = {
     numberId: input.numberId !== undefined ? (input.numberId || null) : c.number_id,
     agentId: input.agentId !== undefined ? (input.agentId || null) : c.agent_id,
-    tableId: input.tableId !== undefined ? (input.tableId || null) : c.table_id,
+    tableId: settings.source === 'list' ? null : input.tableId !== undefined ? (input.tableId || null) : c.table_id,
   };
   await checkParts(orgId, parts);
   const kind = KINDS.includes(input.kind) ? input.kind : c.kind;
-  const settings = cleanSettings(input.settings || {}, c.settings);
   /* Results go where the table's columns are; another table gets its own. */
   if (parts.tableId !== c.table_id) delete settings.columns;
-  const consent = kind !== c.kind || parts.tableId !== c.table_id ? null : c.consent;
+  /* Other people to call: those not called yet are replaced, and a marketing campaign asks for consent again. */
+  const newPeople = settings.source !== prevSource || parts.tableId !== c.table_id || (settings.source === 'list' && Array.isArray(input.contacts));
+  if (newPeople) await sql`delete from call_campaign_targets where campaign_id = ${c.id} and status = 'pending' and attempts = 0`;
+  const added = settings.source === 'list' && Array.isArray(input.contacts) ? await setContacts(c.id, input.contacts) : null;
+  const consent = kind !== c.kind || newPeople ? null : c.consent;
   const name = input.name !== undefined ? (clip(input.name, 80) || c.name) : c.name;
   const [row] = await sql`
     update call_campaigns
@@ -289,7 +297,7 @@ export async function updateCampaign(orgId, id, input = {}) {
         status = case when status = 'done' then 'paused' else status end, updated_at = now()
     where id = ${c.id} and org_id = ${orgId}
     returning *`;
-  return pub(row);
+  return { ...pub(row), ...(added ? { contacts: added } : {}) };
 }
 
 export async function deleteCampaign(orgId, id) {
@@ -325,7 +333,7 @@ export function peopleOf(columns, rows, settings) {
   let bad = 0;
   for (const r of rows) {
     const data = r.data || {};
-    const phone = e164(data[phoneCol.key]);
+    const phone = phoneOf(data[phoneCol.key]);
     if (!phone) { if (String(data[phoneCol.key] ?? '').trim()) bad++; continue; }
     if (seen.has(phone)) continue;
     seen.add(phone);
@@ -345,6 +353,63 @@ export function peopleOf(columns, rows, settings) {
   return { phoneCol, nameCol, people, bad };
 }
 
+/*
+ * A number as spreadsheets keep it: 972501234567 (no plus), or 501234567 (the
+ * leading zero dropped by a number cell), read as an Israeli number.
+ */
+export function phoneOf(v) {
+  let x = typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v)) : String(v ?? '').trim();
+  const digits = x.replace(/[\s().-]/g, '');
+  if (/^972\d{8,9}$/.test(digits)) x = `+${digits}`;
+  else if (/^[2-9]\d{7,8}$/.test(digits)) x = `0${digits}`;
+  return e164(x);
+}
+
+/*
+ * A list of people given with the campaign (a file's rows, or numbers typed
+ * in): each { phone, name?, ...anything else known of them } or a plain
+ * number. Each number once (E.164); the rest of what is known is context.
+ */
+export function cleanContacts(list) {
+  const seen = new Set();
+  const people = [];
+  let bad = 0;
+  const all = Array.isArray(list) ? list : [];
+  for (const x of all.slice(0, MAX_TARGETS * 2)) {
+    const item = x && typeof x === 'object' ? x : { phone: x };
+    const phone = phoneOf(item.phone);
+    if (!phone) { if (String(item.phone ?? '').trim()) bad++; continue; }
+    if (seen.has(phone)) continue;
+    if (people.length >= MAX_TARGETS) break;
+    seen.add(phone);
+    const context = {};
+    let size = 0;
+    for (const [k, v] of Object.entries(item)) {
+      if (k === 'phone' || k === 'name' || v === null || v === undefined || v === '' || typeof v === 'object') continue;
+      const key = clip(k, 60);
+      const val = clip(v, 200);
+      if (!key || !val || size + val.length > CONTEXT_MAX) continue;
+      size += val.length;
+      context[key] = val;
+    }
+    people.push({ id: crypto.randomUUID(), row_id: null, phone, name: clip(item.name, 80), context });
+  }
+  return { people, bad, tooMany: all.length > people.length + bad && people.length >= MAX_TARGETS };
+}
+
+/* Puts a list of people on the campaign (alongside anyone already called). */
+async function setContacts(campaignId, list) {
+  const { people, bad, tooMany } = cleanContacts(list);
+  if (people.length) {
+    await sql`
+      insert into call_campaign_targets (id, campaign_id, row_id, phone, name, context)
+      select x.id, ${campaignId}, null, x.phone, x.name, coalesce(x.context, '{}'::jsonb)
+      from json_to_recordset(${JSON.stringify(people)}::json) as x(id text, phone text, name text, context jsonb)
+      on conflict (campaign_id, phone) do nothing`;
+  }
+  return { added: people.length, unreadable: bad, tooMany };
+}
+
 async function tableRows(tableId) {
   return sql`select id, data from data_table_rows where table_id = ${tableId} order by created_at limit ${MAX_TARGETS + 1}`;
 }
@@ -361,14 +426,15 @@ export async function previewCampaign(orgId, id) {
   const missing = [];
   if (!c.number_id) missing.push('number');
   if (!c.agent_id) missing.push('chatbot');
-  if (!c.table_id) missing.push('table');
-  if (!s.goal) missing.push('goal');
-  if (!s.opening) missing.push('opening');
+  if (s.source === 'table' && !c.table_id) missing.push('table');
   let people = [];
   let bad = 0;
   let phoneColumn = null;
   let tooMany = false;
-  if (c.table_id) {
+  if (s.source === 'list') {
+    people = await sql`select phone from call_campaign_targets where campaign_id = ${c.id}`;
+    if (!people.length) missing.push('contacts');
+  } else if (c.table_id) {
     const [t] = await sql`select columns from data_tables where id = ${c.table_id} and org_id = ${orgId}`;
     if (t) {
       const rows = await tableRows(c.table_id);
@@ -430,9 +496,8 @@ export async function startCampaign(orgId, userId, id, { consent = null } = {}) 
   if (!c) throw fail('No such campaign.', 404);
   if (c.status === 'running') return pub(c);
   const s = cleanSettings({}, c.settings);
-  if (!c.number_id || !c.agent_id || !c.table_id) throw fail('Choose the number to call from, the chatbot that talks, and the table of people to call.');
-  if (!s.goal) throw fail('Write what the call is for (the goal).');
-  if (!s.opening) throw fail('Write the opening the chatbot says when the person answers.');
+  if (!c.number_id || !c.agent_id) throw fail('Choose the number to call from and the chatbot that talks.');
+  if (s.source === 'table' && !c.table_id) throw fail('Choose the table of people to call, or give the campaign a list of numbers.');
   if (!nextWindow(s)) throw fail('The campaign has no calling hours.');
   let agreed = c.consent;
   if (c.kind === 'marketing' && !agreed) {
@@ -445,11 +510,16 @@ export async function startCampaign(orgId, userId, id, { consent = null } = {}) 
   const ready = await voiceReady(setup.cfg, setup.meta);
   if (!ready.ok) throw fail(ready.why, 402);
 
-  const columns = await ensureColumns(orgId, c.table_id, s);
-  const [t] = await sql`select columns from data_tables where id = ${c.table_id}`;
-  const rows = await tableRows(c.table_id);
-  const { phoneCol, people } = peopleOf(t.columns || [], rows.slice(0, MAX_TARGETS), { ...s, columns });
-  if (!phoneCol) throw fail('The table has no phone column. Say which column holds the phone numbers.');
+  let columns = s.columns || null;
+  let people = [];
+  if (s.source === 'table') {
+    columns = await ensureColumns(orgId, c.table_id, s);
+    const [t] = await sql`select columns from data_tables where id = ${c.table_id}`;
+    const rows = await tableRows(c.table_id);
+    const p = peopleOf(t.columns || [], rows.slice(0, MAX_TARGETS), { ...s, columns });
+    if (!p.phoneCol) throw fail('The table has no phone column. Say which column holds the phone numbers.');
+    people = p.people;
+  }
   if (people.length) {
     await sql`
       insert into call_campaign_targets (id, campaign_id, row_id, phone, name, context)
@@ -458,10 +528,10 @@ export async function startCampaign(orgId, userId, id, { consent = null } = {}) 
       on conflict (campaign_id, phone) do nothing`;
   }
   const [{ n }] = await sql`select count(*)::int as n from call_campaign_targets where campaign_id = ${c.id}`;
-  if (!n) throw fail('Nobody in the table has a phone number that can be called.');
+  if (!n) throw fail(s.source === 'list' ? 'The campaign has no phone numbers to call.' : 'Nobody in the table has a phone number that can be called.');
   const [row] = await sql`
     update call_campaigns
-    set status = 'running', settings = ${JSON.stringify({ ...s, columns })}::jsonb,
+    set status = 'running', settings = ${JSON.stringify(columns ? { ...s, columns } : s)}::jsonb,
         consent = ${agreed ? JSON.stringify(agreed) : null}::jsonb, note = '',
         started_at = coalesce(started_at, now()), finished_at = null, updated_at = now()
     where id = ${c.id} and org_id = ${orgId}
@@ -693,7 +763,7 @@ export async function callEnded(targetId, { callSid, status, duration }) {
 }
 
 /* What the chatbot is told on a campaign's call, on every turn. */
-function campaignPrompt(campaign, target, s) {
+function campaignPrompt(campaign, target, s, opening = '') {
   const he = s.language !== 'en';
   const outcomes = [...s.outcomes].map((o) => `"${o}"`).join(', ');
   const fields = s.fields.map((f) => `- ${f.name}${f.description ? `: ${f.description}` : ''}`).join('\n');
@@ -702,8 +772,8 @@ function campaignPrompt(campaign, target, s) {
   return [
     '## Outbound call',
     'You placed this call: the organization is calling this person, they did not call you. Treat it as a short, polite call that has one purpose.',
-    `- The purpose of the call: ${s.goal}`,
-    `- When they answered, you said: "${s.opening}"`,
+    s.goal ? `- The purpose of the call: ${s.goal}` : '- What the call is for, and how to run it, is in your instructions above: follow them as the one who placed the call, not as someone answering one.',
+    opening ? `- When they answered, you said: "${opening}"` : '- Wait for them to answer, then greet them, say who you are calling for and why.',
     '- You are an AI agent. If the opening did not say so, say it in your first reply. If they ask whether you are a person, a recording or a machine, say truthfully that you are an AI agent calling on behalf of the organization. Never claim or imply that you are human.',
     s.recordingNotice ? '- The call is recorded. If the opening did not say so, say it briefly in your first reply.' : '',
     '- If now is not a good time, ask when would be better, set the outcome to the call-back one with that time in the note, say goodbye and hang up.',
@@ -721,9 +791,10 @@ function campaignPrompt(campaign, target, s) {
 
 /**
  * What a campaign's answered call runs (api/phone/stream.js): the campaign's
- * chatbot, as on a call to the number, told it placed this call and what for,
- * with two tools of its own (set_call_outcome, opt_out). It greets with the
- * campaign's opening, which the person cannot talk over, hangs up when done,
+ * chatbot, as on a call to the number, told it placed this call, with two
+ * tools of its own (set_call_outcome, opt_out). It greets with its own opening
+ * message (or the campaign's, if it has one), which the person cannot talk
+ * over; what the call is for comes from its own instructions. It hangs up when done,
  * and does not transfer the call. `state` is where the tools write, for
  * finish(). Null when the call is not one of a campaign's (any more).
  */
@@ -769,9 +840,10 @@ export async function outboundSetup(targetId, { callSid }) {
       return 'Done: this number will not be called again. Apologize briefly, say goodbye and hang up.';
     },
   };
+  /* The chatbot's own opening message (from its settings), unless the campaign has one of its own. */
+  const opening = s.opening || (typeof setup.agent.openingMessage === 'string' ? setup.agent.openingMessage.trim() : '');
   const settings = {
     ...setup.settings,
-    language: s.language,
     hangUp: true,
     transfer: { on: false, targets: [] },
     skipOpening: false,
@@ -788,10 +860,10 @@ export async function outboundSetup(targetId, { callSid }) {
       settings,
       agent: { ...setup.agent, voice: { ...(setup.agent.voice || {}), ...settings } },
       meta: { ...setup.meta, source: 'phone' },
-      opening: s.opening,
+      opening,
       turnExtras: {
         ...extras,
-        context: [extras.context, campaignPrompt(c, t, s)].filter(Boolean).join('\n\n'),
+        context: [extras.context, campaignPrompt(c, t, s, opening)].filter(Boolean).join('\n\n'),
         extraTools: [...(extras.extraTools || []), outcomeTool, optOutTool],
       },
     },

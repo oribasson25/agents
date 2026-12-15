@@ -37,7 +37,7 @@ export default async function handler(req, res) {
   try {
     if (req.method === 'GET') {
       if (q.id) {
-        const campaign = await getCampaign(me.orgId, String(q.id));
+        const campaign = await getCampaign(me.orgId, String(q.id), { limit: q.limit });
         return campaign ? res.json({ campaign, canEdit }) : res.status(404).json({ error: 'No such campaign.' });
       }
       if (q.optOuts) return res.json({ optOuts: await listOptOuts(me.orgId), canEdit });

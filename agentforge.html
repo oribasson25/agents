@@ -20422,6 +20422,27 @@ npm run migrate            # run it`}</Block>
       try { await apiCampaignsDo({ op: 'pause', id }, 'pause the campaign'); await load(); } catch (e) { setError(e.message); }
       setBusy(false);
     }
+    const [downloading, setDownloading] = useState(false);
+    /* Everyone on the campaign and what came of their call, as a CSV that opens in Excel. */
+    async function download() {
+      setDownloading(true);
+      try {
+        const d = await appsCall(`/api/campaigns?${new URLSearchParams({ id, limit: 2000 })}`, {}, 'load the campaign');
+        const all = (d.campaign && d.campaign.targets) || [];
+        const keys = [...new Set(all.flatMap((t) => Object.keys(t.details || {})))];
+        const head = [L('Name', 'שם'), L('Phone', 'טלפון'), L('Status', 'סטטוס'), L('Outcome', 'תוצאה'), L('Summary', 'סיכום'), ...keys, L('Attempts', 'ניסיונות'), L('Updated', 'עודכן')];
+        const q = (v) => { const x = String(v ?? ''); return /[",\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+        const lines = [head, ...all.map((t) => [t.name || '', t.phone, targetStatusText(t), t.outcome || '', t.summary || '',
+          ...keys.map((k) => (t.details || {})[k] ?? ''), t.attempts || 0, t.updatedAt ? new Date(t.updatedAt).toLocaleString('he-IL') : ''])];
+        const blob = new Blob(['\ufeff' + lines.map((r) => r.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${(c && c.name) || 'campaign'}.csv`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      } catch (e) { setError(e.message); }
+      setDownloading(false);
+    }
     async function remove() {
       setBusy(true);
       try { await apiCampaignsDo({ op: 'delete', id }, 'delete the campaign'); onBack(); } catch (e) { setError(e.message); setRemoving(false); setBusy(false); }
@@ -20446,7 +20467,9 @@ npm run migrate            # run it`}</Block>
     const facts = [
       [L('Calls from', 'מתקשר מ'), nameOf(parts.numbers, c.numberId) || '—'],
       [L('AI Agent', 'AI Agent'), nameOf(parts.agents, c.agentId) || '—'],
-      [L('Table', 'טבלה'), nameOf(parts.tables, c.tableId) || '—'],
+      [L('Calls', 'מתקשר ל'), s.source === 'list'
+        ? L(`A list of ${n.total || 0} numbers`, `רשימה של ${n.total || 0} מספרים`)
+        : (nameOf(parts.tables, c.tableId) ? L(`People in the table ${nameOf(parts.tables, c.tableId)}`, `האנשים בטבלה ${nameOf(parts.tables, c.tableId)}`) : '—')],
       [L('Hours', 'שעות'), `${hoursText(s.hours && s.hours.days)} (${(s.hours && s.hours.tz) || 'Asia/Jerusalem'})`],
       [L('Attempts', 'ניסיונות'), L(`Up to ${s.maxAttempts || 3}, ${s.maxConcurrent || 3} calls at once`, `עד ${s.maxAttempts || 3}, ${s.maxConcurrent || 3} שיחות במקביל`)],
     ];
@@ -20486,16 +20509,23 @@ npm run migrate            # run it`}</Block>
                 </div>
               ))}
             </div>
-            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
-              <div><span style={{ color: 'var(--text-muted)' }}>{L('Goal', 'מטרה')}: </span><span dir="auto">{s.goal || '—'}</span></div>
-              <div><span style={{ color: 'var(--text-muted)' }}>{L('Opening', 'פתיחה')}: </span><span dir="auto">{s.opening || '—'}</span></div>
-              <div><span style={{ color: 'var(--text-muted)' }}>{L('Outcomes', 'תוצאות')}: </span><span dir="auto">{(s.outcomes || []).join(' · ')}</span></div>
-              {(s.fields || []).length > 0 && <div><span style={{ color: 'var(--text-muted)' }}>{L('Finds out', 'אוסף')}: </span><span dir="auto">{s.fields.map((f) => f.name).join(' · ')}</span></div>}
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, lineHeight: 1.55 }}>
+              <div style={{ color: 'var(--text-2)' }}>
+                {L('The agent runs each call as it is set up: its opening message, and what its prompt says the call is for. To change what it says, change the agent.',
+                  'הסוכן מנהל כל שיחה כמו שהוא מוגדר: הודעת הפתיחה שלו, ומה שהפרומפט שלו אומר על מטרת השיחה. כדי לשנות מה הוא אומר, משנים את הסוכן.')}
+                {(s.goal || s.opening) && <div style={{ marginTop: 6 }}>
+                  {s.goal && <div><span style={{ color: 'var(--text-muted)' }}>{L('Added for this campaign', 'תוספת לקמפיין')}: </span><span dir="auto">{s.goal}</span></div>}
+                  {s.opening && <div><span style={{ color: 'var(--text-muted)' }}>{L('Opening for this campaign', 'פתיחה לקמפיין')}: </span><span dir="auto">{s.opening}</span></div>}
+                </div>}
+              </div>
+              {n.total > 0 && <div><Btn size="sm" icon={iconAt(Icons.rows, 13)} disabled={downloading} onClick={download}>{downloading ? '…' : L('Download results (CSV)', 'הורדת תוצאות (CSV)')}</Btn></div>}
             </div>
           </div>
           <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }}>
             {(c.targets || []).length === 0 && <div style={{ padding: '18px 16px', fontSize: 13, color: 'var(--text-muted)' }}>
-              {L('Nobody on the list yet: starting the campaign reads the people from the table.', 'עוד אין אף אחד ברשימה: התחלת הקמפיין קוראת את האנשים מהטבלה.')}</div>}
+              {s.source === 'list'
+                ? L('No numbers yet: edit the campaign to upload a file or type them in.', 'עוד אין מספרים: ערכו את הקמפיין כדי להעלות קובץ או להקליד אותם.')
+                : L('Nobody on the list yet: starting the campaign reads the people from the table.', 'עוד אין אף אחד ברשימה: התחלת הקמפיין קוראת את האנשים מהטבלה.')}</div>}
             {(c.targets || []).map((t, i) => (
               <div key={t.id} style={{
                 display: 'grid', alignItems: 'start', gap: stacked ? 6 : 14, padding: '11px 16px', fontSize: 13,
@@ -20537,9 +20567,9 @@ npm run migrate            # run it`}</Block>
     const [busy, setBusy] = useState(false);
     useEffect(() => { apiCampaignsDo({ op: 'preview', id: campaign.id }, 'check the campaign').then((d) => setP(d.preview)).catch((e) => setError(e.message)); }, [campaign.id]);
     const needsConsent = campaign.kind === 'marketing' && !campaign.consent;
-    const consentText = L('I declare that every person in this table gave the organization their express prior consent, in writing, to receive marketing calls from it, and that they may withdraw it at any time.',
-      'אני מצהיר/ה שכל אחד מהאנשים בטבלה נתן לארגון מראש הסכמה מפורשת בכתב לקבל ממנו שיחות שיווקיות, ושהוא יכול לבטל אותה בכל עת.');
-    const missingText = { number: L('a number to call from', 'מספר לחייג ממנו'), chatbot: L('an AI Agent', 'AI Agent'), table: L('a table', 'טבלה'), goal: L('the goal', 'מטרה'), opening: L('the opening', 'פתיחה'), phoneColumn: L('a phone column in the table', 'עמודת טלפון בטבלה') };
+    const consentText = L('I declare that every person this campaign calls gave the organization their express prior consent, in writing, to receive marketing calls from it, and that they may withdraw it at any time.',
+      'אני מצהיר/ה שכל אחד מהאנשים שהקמפיין מתקשר אליהם נתן לארגון מראש הסכמה מפורשת בכתב לקבל ממנו שיחות שיווקיות, ושהוא יכול לבטל אותה בכל עת.');
+    const missingText = { number: L('a number to call from', 'מספר לחייג ממנו'), chatbot: L('an AI Agent', 'AI Agent'), table: L('a table', 'טבלה'), contacts: L('phone numbers to call', 'מספרי טלפון לחייג אליהם'), phoneColumn: L('a phone column in the table', 'עמודת טלפון בטבלה') };
     const missing = p ? (p.missing || []).filter((m) => m !== 'consent') : [];
     async function start() {
       setBusy(true); setError('');
@@ -20561,7 +20591,7 @@ npm run migrate            # run it`}</Block>
             <div><strong>{L(`${p.toCall} people to call`, `${p.toCall} אנשים לחייג אליהם`)}</strong>{p.phoneColumn ? L(` (numbers from "${p.phoneColumn}")`, ` (מספרים מהעמודה "${p.phoneColumn}")`) : ''}</div>
             {(p.optedOut > 0 || p.alreadyCalled > 0 || p.unreadable > 0) && <div style={{ color: 'var(--text-2)' }}>
               {[p.optedOut ? L(`${p.optedOut} on the do-not-call list`, `${p.optedOut} ברשימת "לא להתקשר"`) : '', p.alreadyCalled ? L(`${p.alreadyCalled} already called`, `${p.alreadyCalled} כבר טופלו`) : '', p.unreadable ? L(`${p.unreadable} numbers could not be read`, `${p.unreadable} מספרים לא קריאים`) : ''].filter(Boolean).join(' · ')}</div>}
-            {p.tooMany && <div style={{ color: 'var(--warning)' }}>{L('Only the first 2,000 rows are called.', 'רק 2,000 השורות הראשונות ייכללו.')}</div>}
+            {p.tooMany && <div style={{ color: 'var(--warning)' }}>{L('Only the first 2,000 people are called.', 'רק 2,000 האנשים הראשונים ייכללו.')}</div>}
             <div>{L(`About $${p.estimateUsd} in all (roughly $${p.perCallUsd} a call).`, `בערך $${p.estimateUsd} בסך הכול (בערך $${p.perCallUsd} לשיחה).`)}</div>
             <div style={{ color: 'var(--text-2)' }}>{p.inHoursNow ? L('It is within the calling hours now: the first calls go out within a minute.', 'עכשיו בתוך שעות החיוג: השיחות הראשונות יוצאות תוך דקה.')
               : p.nextWindow ? L(`Outside the calling hours now: it starts ${new Date(p.nextWindow).toLocaleString()}.`, `עכשיו מחוץ לשעות החיוג: יתחיל ב-${new Date(p.nextWindow).toLocaleString('he-IL')}.`) : ''}</div>
@@ -20579,24 +20609,84 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  /** A new campaign, or changing one that is not calling. */
+  /*
+   * Phone-like cells: the same reading the server does (api/_campaigns.js
+   * phoneOf), to count what a file or a typed list holds before saving.
+   */
+  const campaignPhone = (v) => {
+    let x = typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v)) : String(v ?? '').trim();
+    let d = x.replace(/[\s().-]/g, '');
+    if (d.startsWith('00')) d = `+${d.slice(2)}`;
+    if (/^972\d{8,9}$/.test(d)) d = `+${d}`;
+    else if (/^[2-9]\d{7,8}$/.test(d)) d = `0${d}`;
+    if (/^0\d{8,9}$/.test(d)) d = `+972${d.slice(1)}`;
+    return /^\+[1-9]\d{6,14}$/.test(d) ? d : '';
+  };
+  const cellText = (v) => (v instanceof Date && !isNaN(v) ? v.toLocaleDateString('he-IL') : String(v ?? '').trim());
+
+  /* A spreadsheet's rows as people: the phone column found by its title or its cells, the name column by its title. */
+  function contactsFromSheet(rows, phoneIdx, nameIdx) {
+    const head = rows[0].cells.map((c, i) => cellText(c) || `${L('Column', 'עמודה')} ${i + 1}`);
+    const people = [];
+    let bad = 0;
+    for (const r of rows.slice(1)) {
+      const raw = r.cells[phoneIdx];
+      if (!campaignPhone(raw)) { if (cellText(raw)) bad++; continue; }
+      const p = { phone: typeof raw === 'number' ? String(Math.round(raw)) : cellText(raw) };
+      if (nameIdx >= 0) p.name = cellText(r.cells[nameIdx]);
+      head.forEach((h, i) => { if (i !== phoneIdx && i !== nameIdx && cellText(r.cells[i])) p[h] = cellText(r.cells[i]); });
+      people.push(p);
+    }
+    return { people, bad, head };
+  }
+  function guessColumns(rows) {
+    const head = rows[0].cells.map(cellText);
+    let phoneIdx = head.findIndex((h) => /phone|mobile|tel|טלפון|נייד|פלאפון|סלולר/i.test(h));
+    if (phoneIdx < 0) {
+      const body = rows.slice(1, 50);
+      let best = -1; let bestN = 0;
+      for (let i = 0; i < head.length; i++) {
+        const n = body.filter((r) => campaignPhone(r.cells[i])).length;
+        if (n > bestN) { best = i; bestN = n; }
+      }
+      phoneIdx = best;
+    }
+    const nameIdx = head.findIndex((h, i) => i !== phoneIdx && /^(name|full ?name|שם|שם מלא|שם הלקוח|לקוח)$/i.test(h.trim()));
+    return { phoneIdx, nameIdx };
+  }
+  /* Typed in: one person a line, the number alone or with a name beside it ("Dana, 050-1234567"). */
+  function contactsFromText(text) {
+    const people = [];
+    let bad = 0;
+    for (const line of String(text || '').split('\n')) {
+      if (!line.trim()) continue;
+      const parts = line.split(/[,\t;]/).map((x) => x.trim()).filter(Boolean);
+      const i = parts.findIndex((x) => campaignPhone(x));
+      if (i < 0) { bad++; continue; }
+      const name = parts.filter((_, j) => j !== i).join(' ');
+      people.push(name ? { phone: parts[i], name } : { phone: parts[i] });
+    }
+    return { people, bad };
+  }
+
+  /** A new campaign, or changing one that is not calling: whom to call, from which number, with which AI Agent. */
   function CampaignEditor({ campaign, onClose }) {
     const s0 = (campaign && campaign.settings) || {};
     const days0 = (s0.hours && Array.isArray(s0.hours.days) && s0.hours.days.length === 7) ? s0.hours.days : CAMPAIGN_DEFAULT_DAYS;
     const split = (r) => (r ? r.split('-') : ['', '']);
+    const listed = campaign && s0.source === 'list' ? ((campaign.counts && campaign.counts.total) || 0) : 0;
     const [name, setName] = useState(campaign ? campaign.name : '');
     const [kind, setKind] = useState(campaign ? campaign.kind : 'service');
     const [numberId, setNumberId] = useState(campaign ? campaign.numberId || '' : '');
     const [agentId, setAgentId] = useState(campaign ? campaign.agentId || '' : '');
+    const [source, setSource] = useState(campaign && s0.source !== 'list' && campaign.tableId ? 'table' : 'file');
     const [tableId, setTableId] = useState(campaign ? campaign.tableId || '' : '');
     const [phoneColumn, setPhoneColumn] = useState(s0.phoneColumn || '');
     const [nameColumn, setNameColumn] = useState(s0.nameColumn || '');
-    const [language, setLanguage] = useState(s0.language || (uiLang() === 'en' ? 'en' : 'he'));
-    const [goal, setGoal] = useState(s0.goal || '');
-    const [opening, setOpening] = useState(s0.opening || '');
-    const [script, setScript] = useState(s0.script || '');
-    const [outcomes, setOutcomes] = useState((s0.outcomes || []).join('\n'));
-    const [fields, setFields] = useState((s0.fields || []).map((f) => ({ ...f })));
+    const [sheet, setSheet] = useState(null);          // { fileName, rows, phoneIdx, nameIdx }
+    const [reading, setReading] = useState(false);
+    const [typed, setTyped] = useState('');
+    const [advanced, setAdvanced] = useState(false);
     const [week, setWeek] = useState(split(days0[0]));
     const [fri, setFri] = useState(split(days0[5]));
     const [sat, setSat] = useState(split(days0[6]));
@@ -20605,6 +20695,7 @@ npm run migrate            # run it`}</Block>
     const [parts, setParts] = useState(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const fileRef = useRef(null);
     useEffect(() => {
       Promise.all([
         apiPhoneNumbers().then((d) => d.numbers || []).catch(() => []),
@@ -20614,18 +20705,41 @@ npm run migrate            # run it`}</Block>
     }, []);
     const table = parts && parts.tables.find((t) => String(t.id) === String(tableId));
     const columns = (table && table.columns) || [];
+    const fromSheet = sheet && sheet.phoneIdx >= 0 ? contactsFromSheet(sheet.rows, sheet.phoneIdx, sheet.nameIdx) : null;
+    const fromText = source === 'manual' ? contactsFromText(typed) : null;
+
+    async function readFile(file) {
+      if (!file) return;
+      setReading(true); setError('');
+      try {
+        const rows = await DateSheet.read(file);
+        if (rows.length < 2) throw new Error(L('The file needs a title row and at least one person under it.', 'בקובץ צריכה להיות שורת כותרות ולפחות שורה אחת מתחתיה.'));
+        setSheet({ fileName: file.name, rows, ...guessColumns(rows) });
+      } catch (e) { setError(e.message); setSheet(null); }
+      setReading(false);
+    }
 
     const range = ([a, b]) => (a && b && a < b ? `${a}-${b}` : '');
     async function save() {
       if (!name.trim()) { setError(L('Give the campaign a name.', 'תנו לקמפיין שם.')); return; }
+      let contacts;
+      if (source === 'file' && sheet) {
+        if (!fromSheet || !fromSheet.people.length) { setError(L('No phone numbers were found in the file. Choose the column that has them.', 'לא נמצאו מספרי טלפון בקובץ. בחרו את העמודה שבה הם נמצאים.')); return; }
+        contacts = fromSheet.people;
+      } else if (source === 'manual' && typed.trim()) {
+        if (!fromText.people.length) { setError(L('No phone numbers were found in what you typed.', 'לא נמצאו מספרי טלפון במה שהקלדתם.')); return; }
+        contacts = fromText.people;
+      }
+      const list = source !== 'table';
       setBusy(true); setError('');
-      const outs = outcomes.split('\n').map((x) => x.trim()).filter(Boolean);
       const body = {
-        name: name.trim(), kind, numberId: numberId || null, agentId: agentId || null, tableId: tableId || null,
+        name: name.trim(), kind, numberId: numberId || null, agentId: agentId || null,
+        ...(list ? {} : { tableId: tableId || null }),
+        ...(contacts ? { contacts } : {}),
         settings: {
-          phoneColumn, nameColumn, language, goal, opening, script,
-          ...(outs.length ? { outcomes: outs } : { outcomes: [] }),
-          fields: fields.filter((f) => f.name.trim()).map((f) => ({ name: f.name.trim(), description: (f.description || '').trim() })),
+          source: list ? 'list' : 'table',
+          ...(list ? {} : { phoneColumn, nameColumn }),
+          ...(campaign ? {} : { language: uiLang() === 'en' ? 'en' : 'he' }),
           hours: { tz: (s0.hours && s0.hours.tz) || 'Asia/Jerusalem', days: [range(week), range(week), range(week), range(week), range(week), range(fri), range(sat)] },
           maxConcurrent: Number(maxConcurrent) || 3, maxAttempts: Number(maxAttempts) || 3,
         },
@@ -20639,6 +20753,7 @@ npm run migrate            # run it`}</Block>
     }
 
     const sel = { ...monInput, padding: '0 8px' };
+    const note = (text, tone) => <div style={{ fontSize: 12.5, color: tone === 'bad' ? 'var(--danger)' : 'var(--text-muted)', lineHeight: 1.5 }}>{text}</div>;
     const time = (v, set, i) => <input type="time" value={v[i] || ''} onChange={(e) => { const n = [...v]; n[i] = e.target.value; set(n); }} style={{ ...monInput, width: 120 }} />;
     const hoursRow = (label, v, set) => (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13 }}>
@@ -20646,105 +20761,140 @@ npm run migrate            # run it`}</Block>
         {(v[0] || v[1]) && <Btn size="sm" onClick={() => set(['', ''])}>{L('No calls', 'בלי שיחות')}</Btn>}
       </div>
     );
+    const sheetHead = sheet ? sheet.rows[0].cells.map((c, i) => cellText(c) || `${L('Column', 'עמודה')} ${i + 1}`) : [];
     return (
-      <MonDialog width={680} onClose={() => onClose(null)} title={campaign ? L(`Edit ${campaign.name}`, `עריכת ${campaign.name}`) : L('New call campaign', 'קמפיין שיחות חדש')}
+      <MonDialog width={620} onClose={() => onClose(null)} title={campaign ? L(`Edit ${campaign.name}`, `עריכת ${campaign.name}`) : L('New call campaign', 'קמפיין שיחות חדש')}
         subtitle={!campaign && L('It is saved as a draft: nobody is called until you start it.', 'הוא נשמר כטיוטה: אף אחד לא מקבל שיחה עד שתתחילו אותו.')}
         footer={<>
           <Btn onClick={() => onClose(null)}>{L('Cancel', 'ביטול')}</Btn>
-          <Btn variant="primary" onClick={save} disabled={busy}>{busy ? '…' : campaign ? L('Save', 'שמירה') : L('Create draft', 'יצירת טיוטה')}</Btn>
+          <Btn variant="primary" onClick={save} disabled={busy || reading}>{busy ? '…' : campaign ? L('Save', 'שמירה') : L('Create draft', 'יצירת טיוטה')}</Btn>
         </>}>
         <MonField label={L('Name', 'שם')}>
           <input autoFocus={!campaign} dir="auto" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} style={monInput} placeholder={L('Appointment reminders, December', 'תזכורות לתורים, דצמבר')} />
         </MonField>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Kind of call', 'סוג השיחה')}</span>
-          <SegTabs value={kind} onChange={setKind} items={[{ id: 'service', label: L('Service', 'שירות') }, { id: 'marketing', label: L('Marketing', 'שיווק') }]} />
-          <span style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>{kind === 'marketing'
-            ? L('Selling or promoting. In Israel every person must have agreed in writing beforehand; you will be asked to declare that before it starts.', 'מכירה או קידום. בישראל כל אדם צריך להסכים מראש ובכתב; תתבקשו להצהיר על כך לפני ההתחלה.')
-            : L('A call the people expect: a reminder, a follow-up on their request, a question about their service.', 'שיחה שהאנשים מצפים לה: תזכורת, מעקב אחרי פנייה שלהם, שאלה על השירות שהם מקבלים.')}</span>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Whom to call', 'למי להתקשר')}</span>
+          <SegTabs value={source} onChange={setSource} items={[
+            { id: 'file', label: L('Upload Excel', 'העלאת אקסל') },
+            { id: 'table', label: L('Table', 'טבלה בפלטפורמה') },
+            { id: 'manual', label: L('Type numbers', 'הקלדת מספרים') },
+          ]} />
+          {listed > 0 && source !== 'table' && note(L(`The campaign has ${listed} numbers. A new file or list replaces the ones not called yet.`, `בקמפיין יש ${listed} מספרים. קובץ או רשימה חדשים יחליפו את אלה שעוד לא חויגו.`))}
+          {source === 'file' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" style={{ display: 'none' }}
+                onChange={(e) => { readFile(e.target.files && e.target.files[0]); e.target.value = ''; }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <Btn icon={iconAt(Icons.rows, 14)} disabled={reading} onClick={() => fileRef.current && fileRef.current.click()}>{reading ? L('Reading…', 'קורא…') : sheet ? L('Choose another file', 'בחירת קובץ אחר') : L('Choose a file', 'בחירת קובץ')}</Btn>
+                {sheet && <span dir="auto" style={{ fontSize: 13, color: 'var(--text-2)' }}>{sheet.fileName}</span>}
+              </div>
+              {!sheet && note(L('Excel or CSV, with a title row. One person a row, with a column of phone numbers; anything else in the row is given to the agent.', 'אקסל או CSV עם שורת כותרות. אדם אחד בכל שורה, עם עמודת טלפון; כל שאר הפרטים בשורה יימסרו לסוכן.'))}
+              {sheet && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  <MonField label={L('Phone column', 'עמודת טלפון')}>
+                    <select value={sheet.phoneIdx} onChange={(e) => setSheet({ ...sheet, phoneIdx: Number(e.target.value) })} style={sel}>
+                      {sheet.phoneIdx < 0 && <option value={-1}>{L('Choose', 'בחרו')}</option>}
+                      {sheetHead.map((h, i) => <option key={i} value={i}>{h}</option>)}
+                    </select>
+                  </MonField>
+                  <MonField label={L('Name column (optional)', 'עמודת שם (לא חובה)')}>
+                    <select value={sheet.nameIdx} onChange={(e) => setSheet({ ...sheet, nameIdx: Number(e.target.value) })} style={sel}>
+                      <option value={-1}>{L('None', 'בלי')}</option>
+                      {sheetHead.map((h, i) => (i === sheet.phoneIdx ? null : <option key={i} value={i}>{h}</option>))}
+                    </select>
+                  </MonField>
+                </div>
+              )}
+              {fromSheet && note(
+                L(`${fromSheet.people.length} people to call${fromSheet.bad ? `, ${fromSheet.bad} numbers could not be read` : ''}.`, `${fromSheet.people.length} אנשים לחייג אליהם${fromSheet.bad ? `, ${fromSheet.bad} מספרים לא קריאים` : ''}.`),
+                fromSheet.people.length ? '' : 'bad')}
+            </div>
+          )}
+          {source === 'table' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+              <MonField label={L('Table', 'טבלה')}>
+                <select value={tableId} onChange={(e) => { setTableId(e.target.value); setPhoneColumn(''); setNameColumn(''); }} style={sel}>
+                  <option value="">{L('Choose a table', 'בחרו טבלה')}</option>
+                  {(parts ? parts.tables : []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.row_count !== undefined ? ` (${t.row_count})` : ''}</option>)}
+                </select>
+              </MonField>
+              {tableId && <MonField label={L('Phone column', 'עמודת טלפון')}>
+                <select value={phoneColumn} onChange={(e) => setPhoneColumn(e.target.value)} style={sel}>
+                  <option value="">{L('Find it by its name', 'לזהות לפי השם')}</option>
+                  {columns.map((col) => <option key={col.key} value={col.key}>{col.name}</option>)}
+                </select>
+              </MonField>}
+              {tableId && <MonField label={L('Name column (optional)', 'עמודת שם (לא חובה)')}>
+                <select value={nameColumn} onChange={(e) => setNameColumn(e.target.value)} style={sel}>
+                  <option value="">{L('None', 'בלי')}</option>
+                  {columns.map((col) => <option key={col.key} value={col.key}>{col.name}</option>)}
+                </select>
+              </MonField>}
+            </div>
+          )}
+          {source === 'table' && tableId && note(L('What came of each call is also written into the person\'s row.', 'מה שיצא מכל שיחה נכתב גם לשורה של האדם בטבלה.'))}
+          {source === 'manual' && (
+            <>
+              <textarea dir="auto" rows={5} value={typed} onChange={(e) => setTyped(e.target.value)} style={monArea}
+                placeholder={L('One a line, the number alone or with a name:\n050-1234567\nDana, 052-7654321', 'אחד בכל שורה, מספר לבד או עם שם:\n050-1234567\nדנה, 052-7654321')} />
+              {typed.trim() && note(
+                L(`${fromText.people.length} numbers${fromText.bad ? `, ${fromText.bad} lines could not be read` : ''}.`, `${fromText.people.length} מספרים${fromText.bad ? `, ${fromText.bad} שורות לא קריאות` : ''}.`),
+                fromText.people.length ? '' : 'bad')}
+            </>
+          )}
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+          <MonField label={L('AI Agent', 'AI Agent')}>
+            <select value={agentId} onChange={(e) => setAgentId(e.target.value)} style={sel}>
+              <option value="">{L('Choose an agent', 'בחרו סוכן')}</option>
+              {(parts ? parts.agents : []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </MonField>
           <MonField label={L('Call from', 'להתקשר מ')}>
             <select value={numberId} onChange={(e) => setNumberId(e.target.value)} style={sel}>
               <option value="">{parts && !parts.numbers.length ? L('No numbers yet', 'אין עדיין מספרים') : L('Choose a number', 'בחרו מספר')}</option>
               {(parts ? parts.numbers : []).map((x) => <option key={x.id} value={x.id}>{x.label ? `${x.label} · ${x.number}` : x.number}</option>)}
             </select>
           </MonField>
-          <MonField label={L('AI Agent that talks', 'ה-AI Agent שמדבר')}>
-            <select value={agentId} onChange={(e) => setAgentId(e.target.value)} style={sel}>
-              <option value="">{L('Choose an agent', 'בחרו סוכן')}</option>
-              {(parts ? parts.agents : []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-          </MonField>
-          <MonField label={L('People to call (table)', 'למי להתקשר (טבלה)')}>
-            <select value={tableId} onChange={(e) => { setTableId(e.target.value); setPhoneColumn(''); setNameColumn(''); }} style={sel}>
-              <option value="">{L('Choose a table', 'בחרו טבלה')}</option>
-              {(parts ? parts.tables : []).map((t) => <option key={t.id} value={t.id}>{t.name}{t.row_count !== undefined ? ` (${t.row_count})` : ''}</option>)}
-            </select>
-          </MonField>
         </div>
-        {tableId && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
-            <MonField label={L('Phone column', 'עמודת טלפון')}>
-              <select value={phoneColumn} onChange={(e) => setPhoneColumn(e.target.value)} style={sel}>
-                <option value="">{L('Find it by its name', 'לזהות לפי השם')}</option>
-                {columns.map((col) => <option key={col.key} value={col.key}>{col.name}</option>)}
-              </select>
-            </MonField>
-            <MonField label={L('Name column (optional)', 'עמודת שם (לא חובה)')}>
-              <select value={nameColumn} onChange={(e) => setNameColumn(e.target.value)} style={sel}>
-                <option value="">{L('None', 'בלי')}</option>
-                {columns.map((col) => <option key={col.key} value={col.key}>{col.name}</option>)}
-              </select>
-            </MonField>
-            <MonField label={L('Language', 'שפה')}>
-              <select value={language} onChange={(e) => setLanguage(e.target.value)} style={sel}>
-                <option value="he">עברית</option><option value="en">English</option>
-              </select>
-            </MonField>
-          </div>
-        )}
-        <MonField label={L('What the call is for', 'מה מטרת השיחה')} hint={L('In a sentence or two: what the agent should achieve. The agent keeps its own prompt and knowledge.', 'במשפט או שניים: מה הסוכן צריך להשיג. הסוכן שומר על הפרומפט והידע שלו.')}>
-          <textarea dir="auto" rows={2} value={goal} maxLength={1500} onChange={(e) => setGoal(e.target.value)} style={monArea}
-            placeholder={L('Remind them of tomorrow\'s appointment and confirm they are coming, or offer another time.', 'להזכיר להם את התור של מחר ולוודא שהם מגיעים, או להציע מועד אחר.')} />
-        </MonField>
-        <MonField label={L('Opening, word for word', 'משפט פתיחה, מילה במילה')} hint={L('Said the moment they answer, and they cannot talk over it. Say who is calling, that it is an AI agent, and that the call is recorded.', 'נאמר ברגע שעונים, ואי אפשר לקטוע אותו. ציינו מי מתקשר, שזה סוכן AI, ושהשיחה מוקלטת.')}>
-          <textarea dir="auto" rows={2} value={opening} maxLength={400} onChange={(e) => setOpening(e.target.value)} style={monArea}
-            placeholder={L('Hi, this is the AI assistant of Dr. Levi\'s clinic, on a recorded line. Is this a good moment?', 'שלום, כאן העוזרת הדיגיטלית של מרפאת ד״ר לוי, השיחה מוקלטת. זה זמן טוב לדבר?')} />
-        </MonField>
-        <MonField label={L('How to run the call (optional)', 'איך לנהל את השיחה (לא חובה)')}>
-          <textarea dir="auto" rows={3} value={script} maxLength={4000} onChange={(e) => setScript(e.target.value)} style={monArea}
-            placeholder={L('Points to cover, answers to likely questions…', 'נקודות לכסות, תשובות לשאלות צפויות…')} />
-        </MonField>
-        <MonField label={L('Outcomes, one per line (optional)', 'תוצאות אפשריות, אחת בכל שורה (לא חובה)')} hint={L('The agent picks one for each call. Leave empty for the usual ones.', 'הסוכן בוחר אחת לכל שיחה. השאירו ריק לרשימה הרגילה.')}>
-          <textarea dir="auto" rows={3} value={outcomes} onChange={(e) => setOutcomes(e.target.value)} style={monArea}
-            placeholder={language === 'en' ? 'Goal reached\nInterested\nNot interested\nCall back later\nWrong person' : 'הושגה המטרה\nמעוניין\nלא מעוניין\nלחזור אליו מאוחר יותר\nלא האדם הנכון'} />
-        </MonField>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Details to find out (each gets a column in the table)', 'פרטים לאסוף (כל אחד מקבל עמודה בטבלה)')}</span>
-          {fields.map((f, i) => (
-            <div key={i} style={{ display: 'flex', gap: 8 }}>
-              <input dir="auto" value={f.name} maxLength={40} placeholder={L('Preferred day', 'יום מועדף')} onChange={(e) => setFields(fields.map((g, j) => (j === i ? { ...g, name: e.target.value } : g)))} style={{ ...monInput, flex: 1 }} />
-              <input dir="auto" value={f.description || ''} maxLength={200} placeholder={L('What it is (optional)', 'מה זה (לא חובה)')} onChange={(e) => setFields(fields.map((g, j) => (j === i ? { ...g, description: e.target.value } : g)))} style={{ ...monInput, flex: 2 }} />
-              <Btn danger icon={Icons.trash} title={L('Remove', 'הסרה')} onClick={() => setFields(fields.filter((_, j) => j !== i))} />
+        {note(L('The agent runs the call as it is set up: it says its own opening message when they answer, and its prompt says what the call is for. Make sure the opening says it is an AI agent and that the call is recorded.',
+          'הסוכן מנהל את השיחה כמו שהוא מוגדר: הוא אומר את הודעת הפתיחה שלו כשעונים, והפרומפט שלו קובע מה מטרת השיחה. כדאי לוודא שהפתיחה אומרת שזה סוכן AI ושהשיחה מוקלטת.'))}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Kind of call', 'סוג השיחה')}</span>
+          <SegTabs value={kind} onChange={setKind} items={[{ id: 'service', label: L('Service', 'שירות') }, { id: 'marketing', label: L('Marketing', 'שיווק') }]} />
+          {note(kind === 'marketing'
+            ? L('Selling or promoting. In Israel every person must have agreed in writing beforehand; you will be asked to declare that before it starts.', 'מכירה או קידום. בישראל כל אדם צריך להסכים מראש ובכתב; תתבקשו להצהיר על כך לפני ההתחלה.')
+            : L('A call the people expect: a reminder, a follow-up on their request, a question about their service.', 'שיחה שהאנשים מצפים לה: תזכורת, מעקב אחרי פנייה שלהם, שאלה על השירות שהם מקבלים.'))}
+        </div>
+
+        <div>
+          <button onClick={() => setAdvanced(!advanced)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-2)', fontSize: 13, fontWeight: 600 }}>
+            {advanced ? '▾ ' : '▸ '}{L('Calling hours and attempts', 'שעות חיוג וניסיונות')}
+          </button>
+          {!advanced && note(L(`${hoursText([range(week), range(week), range(week), range(week), range(week), range(fri), range(sat)])} · up to ${maxAttempts} attempts · ${maxConcurrent} at once`,
+            `${hoursText([range(week), range(week), range(week), range(week), range(week), range(fri), range(sat)])} · עד ${maxAttempts} ניסיונות · ${maxConcurrent} במקביל`))}
+        </div>
+        {advanced && (
+          <>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {hoursRow(L('Sun–Thu', 'א׳–ה׳'), week, setWeek)}
+              {hoursRow(L('Friday', 'שישי'), fri, setFri)}
+              {hoursRow(L('Saturday', 'שבת'), sat, setSat)}
+              {note(L('Israel time.', 'שעון ישראל.'))}
             </div>
-          ))}
-          {fields.length < 10 && <div><Btn size="sm" icon={iconAt(Icons.plus, 13)} onClick={() => setFields([...fields, { name: '', description: '' }])}>{L('Add a detail', 'הוספת פרט')}</Btn></div>}
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Calling hours (Israel time)', 'שעות חיוג (שעון ישראל)')}</span>
-          {hoursRow(L('Sun–Thu', 'א׳–ה׳'), week, setWeek)}
-          {hoursRow(L('Friday', 'שישי'), fri, setFri)}
-          {hoursRow(L('Saturday', 'שבת'), sat, setSat)}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
-          <MonField label={L('Calls at once', 'שיחות במקביל')}>
-            <input type="number" min={1} max={10} value={maxConcurrent} onChange={(e) => setMaxConcurrent(e.target.value)} style={monInput} />
-          </MonField>
-          <MonField label={L('Attempts per person', 'ניסיונות לכל אדם')} hint={L('Voicemail: tried again the next day. No answer: two hours later.', 'משיבון: ננסה שוב למחרת. אין מענה: אחרי שעתיים.')}>
-            <input type="number" min={1} max={5} value={maxAttempts} onChange={(e) => setMaxAttempts(e.target.value)} style={monInput} />
-          </MonField>
-        </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+              <MonField label={L('Calls at once', 'שיחות במקביל')}>
+                <input type="number" min={1} max={10} value={maxConcurrent} onChange={(e) => setMaxConcurrent(e.target.value)} style={monInput} />
+              </MonField>
+              <MonField label={L('Attempts per person', 'ניסיונות לכל אדם')} hint={L('Voicemail: tried again the next day. No answer: two hours later.', 'משיבון: ננסה שוב למחרת. אין מענה: אחרי שעתיים.')}>
+                <input type="number" min={1} max={5} value={maxAttempts} onChange={(e) => setMaxAttempts(e.target.value)} style={monInput} />
+              </MonField>
+            </div>
+          </>
+        )}
         <MonError>{error}</MonError>
       </MonDialog>
     );

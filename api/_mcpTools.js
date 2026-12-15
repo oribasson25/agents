@@ -2290,13 +2290,14 @@ const CAMPAIGN_FIELDS = {
   name: S('The campaign\'s name, e.g. "Appointment reminders December"'),
   kind: S('"service": a call the people expect (a reminder, a follow-up on their request, a survey of customers). "marketing": selling or promoting; it needs the organization\'s declaration that everyone in the table agreed in writing to be called', { enum: ['service', 'marketing'] }),
   number: S('The organization\'s phone number to call from (as dialled, its last digits, its label or its id)'),
-  chatbot: S('The AI Chatbot that talks on the calls (id or name). Its prompt, knowledge and voice are used; the campaign adds the goal'),
-  table: S('The table of people to call (id or name), one row per person'),
+  chatbot: S('The AI Chatbot that talks on the calls (id or name). Its prompt, opening message, knowledge and voice are used as they are: what the call is for and what it says first belong in the chatbot'),
+  table: S('Whom to call, option 1: a table of people (id or name), one row per person; what came of each call is written back into its row'),
+  people: Arr(Obj('{ phone, name?, …anything else known of the person }'), 'Whom to call, option 2, instead of a table: the people themselves (from a file, or numbers the person gave), up to 2000. Replaces anyone on the campaign not called yet. Results stay on the campaign'),
   phone_column: S('The table\'s column with the phone numbers (default: the first one that looks like a phone column)'),
   name_column: S('The column with the person\'s name, if any'),
-  goal: S('What the call is for, in one or two sentences, in English: what the chatbot should achieve'),
-  opening: S('What the chatbot says first, word for word, in the people\'s language. Say who is calling, that it is an AI agent, and (when recordings are on) that the call is recorded'),
-  script: S('How to run the call: the points to cover, answers to likely questions (optional, English)'),
+  goal: S('Usually leave it out: the chatbot\'s own prompt says what the call is for. Only to add a purpose for this campaign alone, in English'),
+  opening: S('Usually leave it out: the chatbot\'s own opening message is said. Only to say something else first on this campaign, word for word'),
+  script: S('Optional, rarely needed: how to run the call on this campaign alone (English)'),
   outcomes: Arr(S('An outcome'), 'The outcomes a call can have, in the table\'s language (default: goal reached, interested, not interested, call back later, wrong person)'),
   fields: Arr(Obj('{ name, description }'), 'Details to find out on the call, each written to its own column of the table, e.g. [{ "name": "Preferred date", "description": "the day they prefer" }]'),
   language: S('"he" or "en": the language of the calls and of the result columns', { enum: ['he', 'en'] }),
@@ -2313,7 +2314,10 @@ async function campaignBody(ctx, a) {
   if (a.number !== undefined) body.numberId = a.number === '' ? null : String((await findPhoneNumber(ctx, a.number)).id);
   if (a.chatbot !== undefined) body.agentId = a.chatbot === '' ? null : (await findChatbot(ctx, a.chatbot)).id;
   if (a.table !== undefined) body.tableId = a.table === '' ? null : (await findTable(ctx, a.table)).id;
+  if (a.people !== undefined) body.contacts = Array.isArray(a.people) ? a.people : [];
+  const source = a.people !== undefined ? 'list' : a.table ? 'table' : undefined;
   const settings = drop({
+    source,
     phoneColumn: a.phone_column, nameColumn: a.name_column, goal: a.goal, opening: a.opening, script: a.script,
     outcomes: a.outcomes, fields: a.fields, language: a.language, hours: a.hours,
     maxConcurrent: a.max_concurrent, maxAttempts: a.max_attempts, retryMinutes: a.retry_minutes,
@@ -2331,7 +2335,7 @@ const campaignLine = (c) => drop({
 });
 
 def('list_call_campaigns', 'List call campaigns', R,
-  'The organization\'s outbound call campaigns: each calls the people in a table from one of its phone numbers, with one of its AI Chatbots, and writes what came of each call back into the row. With how many it has called and reached.',
+  'The organization\'s outbound call campaigns: each calls a list of people (a table, or numbers of its own) from one of its phone numbers, and one of its AI Chatbots talks to each. With how many it has called and reached.',
   input(),
   async (ctx) => {
     const list = await campaignsOf(ctx);
@@ -2339,15 +2343,16 @@ def('list_call_campaigns', 'List call campaigns', R,
   });
 
 def('get_call_campaign', 'Read a call campaign', R,
-  'One call campaign: its number, chatbot, table, goal, opening, hours and limits, and the people it called with what came of each call (outcome, summary, details found out).',
+  'One call campaign: its number, chatbot, whom it calls (a table or its own list), hours and limits, and the people it called with what came of each call (outcome, summary, details found out).',
   input({ campaign: S('The campaign: its name or id') }, ['campaign']),
   async (ctx, a) => {
     const hit = await findCampaign(ctx, a.campaign);
     const { campaign: c } = await ctx.call('GET', 'campaigns', { query: { id: hit.id } });
     const s = c.settings || {};
     const head = drop({
-      ...campaignLine(c), number_id: c.numberId, chatbot_id: c.agentId, table_id: c.tableId,
-      goal: s.goal, opening: s.opening, script: s.script || undefined, outcomes: s.outcomes, fields: s.fields && s.fields.length ? s.fields : undefined,
+      ...campaignLine(c), number_id: c.numberId, chatbot_id: c.agentId,
+      people_from: s.source === 'list' ? 'its own list' : 'a table', table_id: c.tableId || undefined,
+      goal: s.goal || undefined, opening: s.opening || undefined, script: s.script || undefined, outcomes: s.outcomes, fields: s.fields && s.fields.length ? s.fields : undefined,
       language: s.language, hours: s.hours, max_concurrent: s.maxConcurrent, max_attempts: s.maxAttempts, retry_minutes: s.retryMinutes,
       consent: c.consent ? `declared ${c.consent.at}` : c.kind === 'marketing' ? 'not declared yet' : undefined,
     });
@@ -2361,10 +2366,12 @@ def('get_call_campaign', 'Read a call campaign', R,
 
 def('create_call_campaign', 'Create a call campaign', W,
   'Creates an outbound call campaign as a draft: nothing is called until start_call_campaign. Read "Outbound call campaigns" in get_platform_guide "chatbots" first. The organization\'s admin only.',
-  input(CAMPAIGN_FIELDS, ['name', 'number', 'chatbot', 'table', 'goal', 'opening']),
+  input(CAMPAIGN_FIELDS, ['name', 'number', 'chatbot']),
   async (ctx, a) => {
     const { campaign } = await ctx.call('POST', 'campaigns', { body: { op: 'create', campaign: await campaignBody(ctx, a) } });
-    return `Created the draft "${campaign.name}" (${campaign.id}). Nothing is called yet: start_call_campaign shows who it would call and what it costs first.`;
+    const c = campaign.contacts;
+    const list = c ? ` It has ${c.added} numbers to call${c.unreadable ? ` (${c.unreadable} could not be read)` : ''}.` : '';
+    return `Created the draft "${campaign.name}" (${campaign.id}).${list} Nothing is called yet: start_call_campaign shows who it would call and what it costs first.`;
   });
 
 def('update_call_campaign', 'Change a call campaign', W,
@@ -2373,7 +2380,8 @@ def('update_call_campaign', 'Change a call campaign', W,
   async (ctx, a) => {
     const hit = await findCampaign(ctx, a.campaign);
     const { campaign } = await ctx.call('POST', 'campaigns', { body: { op: 'update', id: hit.id, campaign: await campaignBody(ctx, a) } });
-    return `"${campaign.name}" changed. It is ${campaign.status}.`;
+    const c = campaign.contacts;
+    return `"${campaign.name}" changed.${c ? ` It has ${c.added} new numbers to call${c.unreadable ? ` (${c.unreadable} could not be read)` : ''}.` : ''} It is ${campaign.status}.`;
   });
 
 def('start_call_campaign', 'Start a call campaign', OUT,
@@ -2386,9 +2394,9 @@ def('start_call_campaign', 'Start a call campaign', OUT,
   async (ctx, a) => {
     const hit = await findCampaign(ctx, a.campaign);
     const { preview: p } = await ctx.call('POST', 'campaigns', { body: { op: 'preview', id: hit.id } });
-    const missingText = { number: 'a number to call from', chatbot: 'a chatbot', table: 'a table', goal: 'the goal', opening: 'the opening', phoneColumn: 'a phone column in the table', consent: 'the written-consent declaration (marketing)' };
+    const missingText = { number: 'a number to call from', chatbot: 'a chatbot', table: 'a table', goal: 'the goal', opening: 'the opening', phoneColumn: 'a phone column in the table', contacts: 'people to call (a table or a list of numbers)', consent: 'the written-consent declaration (marketing)' };
     const missing = (p.missing || []).filter(m => !(m === 'consent' && a.consent_confirmed === true));
-    const summary = `It would call ${p.toCall} people (${p.optedOut} asked not to be called, ${p.alreadyCalled} already called, ${p.unreadable} numbers could not be read${p.tooMany ? `, and only the first 2000 rows are taken` : ''}), from column "${p.phoneColumn || '?'}". Roughly $${p.estimateUsd} (about $${p.perCallUsd} a call). ${p.inHoursNow ? 'It is within its calling hours now.' : `Its next calling window opens ${p.nextWindow || 'never: it has no calling hours'}.`}`;
+    const summary = `It would call ${p.toCall} people (${p.optedOut} asked not to be called, ${p.alreadyCalled} already called, ${p.unreadable} numbers could not be read${p.tooMany ? `, and only the first 2000 rows are taken` : ''})${p.phoneColumn ? `, from column "${p.phoneColumn}"` : ''}. Roughly $${p.estimateUsd} (about $${p.perCallUsd} a call). ${p.inHoursNow ? 'It is within its calling hours now.' : `Its next calling window opens ${p.nextWindow || 'never: it has no calling hours'}.`}`;
     if (missing.length) return `"${hit.name}" cannot start yet: it needs ${missing.map(m => missingText[m] || m).join(', ')}. ${summary}`;
     if (a.confirm !== true) return `"${hit.name}": ${summary} Ask the person, then call again with confirm: true to start.`;
     const consent = a.consent_confirmed === true ? { confirmed: true, text: 'Declared through the 8Legs MCP: everyone in the table agreed in writing to be called.' } : null;
