@@ -20622,25 +20622,25 @@ npm run migrate            # run it`}</Block>
     if (/^0\d{8,9}$/.test(d)) d = `+972${d.slice(1)}`;
     return /^\+[1-9]\d{6,14}$/.test(d) ? d : '';
   };
-  const cellText = (v) => (v instanceof Date && !isNaN(v) ? v.toLocaleDateString('he-IL') : String(v ?? '').trim());
+  const campaignCell = (v) => (v instanceof Date && !isNaN(v) ? v.toLocaleDateString('he-IL') : String(v ?? '').trim());
 
   /* A spreadsheet's rows as people: the phone column found by its title or its cells, the name column by its title. */
   function contactsFromSheet(rows, phoneIdx, nameIdx) {
-    const head = rows[0].cells.map((c, i) => cellText(c) || `${L('Column', 'עמודה')} ${i + 1}`);
+    const head = rows[0].cells.map((c, i) => campaignCell(c) || `${L('Column', 'עמודה')} ${i + 1}`);
     const people = [];
     let bad = 0;
     for (const r of rows.slice(1)) {
       const raw = r.cells[phoneIdx];
-      if (!campaignPhone(raw)) { if (cellText(raw)) bad++; continue; }
-      const p = { phone: typeof raw === 'number' ? String(Math.round(raw)) : cellText(raw) };
-      if (nameIdx >= 0) p.name = cellText(r.cells[nameIdx]);
-      head.forEach((h, i) => { if (i !== phoneIdx && i !== nameIdx && cellText(r.cells[i])) p[h] = cellText(r.cells[i]); });
+      if (!campaignPhone(raw)) { if (campaignCell(raw)) bad++; continue; }
+      const p = { phone: typeof raw === 'number' ? String(Math.round(raw)) : campaignCell(raw) };
+      if (nameIdx >= 0) p.name = campaignCell(r.cells[nameIdx]);
+      head.forEach((h, i) => { if (i !== phoneIdx && i !== nameIdx && campaignCell(r.cells[i])) p[h] = campaignCell(r.cells[i]); });
       people.push(p);
     }
     return { people, bad, head };
   }
   function guessColumns(rows) {
-    const head = rows[0].cells.map(cellText);
+    const head = rows[0].cells.map(campaignCell);
     let phoneIdx = head.findIndex((h) => /phone|mobile|tel|טלפון|נייד|פלאפון|סלולר/i.test(h));
     if (phoneIdx < 0) {
       const body = rows.slice(1, 50);
@@ -20761,7 +20761,7 @@ npm run migrate            # run it`}</Block>
         {(v[0] || v[1]) && <Btn size="sm" onClick={() => set(['', ''])}>{L('No calls', 'בלי שיחות')}</Btn>}
       </div>
     );
-    const sheetHead = sheet ? sheet.rows[0].cells.map((c, i) => cellText(c) || `${L('Column', 'עמודה')} ${i + 1}`) : [];
+    const sheetHead = sheet ? sheet.rows[0].cells.map((c, i) => campaignCell(c) || `${L('Column', 'עמודה')} ${i + 1}`) : [];
     return (
       <MonDialog width={620} onClose={() => onClose(null)} title={campaign ? L(`Edit ${campaign.name}`, `עריכת ${campaign.name}`) : L('New call campaign', 'קמפיין שיחות חדש')}
         subtitle={!campaign && L('It is saved as a draft: nobody is called until you start it.', 'הוא נשמר כטיוטה: אף אחד לא מקבל שיחה עד שתתחילו אותו.')}
