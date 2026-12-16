@@ -218,7 +218,7 @@ export function tokenEmail({ lang, orgId, orgName, username, phone, amount, note
   const subject = he ? `בקשה לרכישת טוקנים: ${orgName}` : `Token purchase request: ${orgName}`;
   const body = he
     ? [
-      'היי אורי,',
+      'היי,',
       '',
       'אני רוצה לרכוש טוקנים ל-8Legs.',
       '',
@@ -231,7 +231,7 @@ export function tokenEmail({ lang, orgId, orgName, username, phone, amount, note
       'תודה',
     ]
     : [
-      'Hi Ori,',
+      'Hi,',
       '',
       'I would like to buy tokens for 8Legs.',
       '',

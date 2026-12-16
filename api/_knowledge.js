@@ -123,7 +123,7 @@ const NORMALIZE_SYSTEM = [
   '   **Keywords:** word, word, word | מילים: מילה, מילה, מילה',
   '   The English half lists the words an English question would use. The Hebrew half lists the words a',
   '   Hebrew question would use for the SAME content — translate the terms, transliterate names',
-  '   ("Ori Basson — אורי בסון"). This is what lets a Hebrew speaker find an English document.',
+  '   ("Dana Levi — דנה לוי"). This is what lets a Hebrew speaker find an English document.',
   '7. Write the section bodies in the language of the source. Do not translate the material itself.',
   '8. Output only the rewritten document. No preamble, no explanation, no code fences.',
 ].join('\n');
