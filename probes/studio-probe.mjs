@@ -285,6 +285,44 @@ check('a deck\'s estimate counts its pictures before they are written', deckEst.
 const noPics = estimatePlan({ kind: 'presentation', plan: { slides: [{ layout: 'bullets' }] }, models: { image: [], video: [], music: [] }, spec: { settings: { pictures: false } } });
 check('a deck without pictures costs only the writing', noPics.parts.length === 1);
 
+/* The craft: strong models first, the best settings, words in the picture, keyframes, a voice. */
+const craft = await import('../api/_studioCraft.js');
+const vRow = (id, extra = {}) => ({ id, name: id, created: 1, durations: [4, 6, 8], resolutions: ['720p', '1080p'], aspects: ['16:9', '9:16'], frames: ['first_frame'], audio: true, about: '', ...extra });
+const vids = [vRow('x-ai/grok-imagine-video-1.5-lite', { created: 9 }), vRow('bytedance/seedance-2.0-mini', { created: 8 }), vRow('google/veo-3.1-lite'), vRow('google/veo-3.1-fast'), vRow('bytedance/seedance-2.5', { durations: [4, 30] }), vRow('tbc/mischief-1', { resolutions: ['480p', '720p'] }), vRow('alibaba/wan-3.0-prime', { created: 5 })];
+const vShelf = craft.shelf(vids, 'video');
+check('video: the strongest model is offered first, light ones are left out', vShelf[0].id === 'google/veo-3.1-fast' && vShelf[1].id === 'bytedance/seedance-2.5' && !vShelf.some(m => /lite|mini|mischief/.test(m.id)), vShelf.map(m => m.id).join(', '));
+check('video: asking for cheap brings the light ones back', craft.shelf(vids, 'video', { all: true }).length === vids.length && craft.wantsCheap('a cheap draft video') && craft.wantsCheap('סרטון זול') && !craft.wantsCheap('an amazing ad'));
+const imgs = [{ id: 'black-forest-labs/flux-3-image-klein', created: 9 }, { id: 'openai/gpt-image-2.6-flare', created: 5 }, { id: 'google/gemini-nano-banana-3', created: 4 }, { id: 'recraft/recraft-v4.1-flash', created: 8 }, { id: 'krea/krea-2-large', created: 3 }];
+const iShelf = craft.shelf(imgs, 'image');
+check('pictures: Nano Banana 3 and GPT Image first, Klein and Flash left out', iShelf[0].id === 'google/gemini-nano-banana-3' && iShelf[1].id === 'openai/gpt-image-2.6-flare' && !iShelf.some(m => /klein|flash/.test(m.id)), iShelf.map(m => m.id).join(', '));
+check('the planner is told what a model is known for', craft.modelNote('openai/gpt-image-2.6-flare', 'image').includes('typography') && craft.modelNote('google/veo-3.1-fast', 'video').includes('cinematic') && craft.modelNote('nobody/new-model', 'image') === '');
+check('a picture is made at 2K, in high quality', JSON.stringify(craft.bestImageSettings({ resolutions: ['1K', '2K', '4K', '8K'] })) === '{"resolution":"2K"}' && JSON.stringify(craft.bestImageSettings({ resolutions: [], quality: ['auto', 'low', 'high', 'max'] })) === '{"quality":"high"}' && craft.bestImageSettings({ resolutions: ['1K'] }).resolution === '1K' && craft.bestImageSettings({ resolutions: ['1K', '2K'] }, { resolution: '1K' }).resolution === '1K');
+check('a clip is made at 1080p, never 4K by default', craft.bestVideoResolution({ resolutions: ['720p', '1080p', '4K'] }) === '1080p' && craft.bestVideoResolution({ resolutions: ['480p', '720p'] }) === '720p' && craft.bestVideoResolution({ resolutions: ['2K'] }) === '2K' && craft.bestVideoResolution({ resolutions: [] }) === '');
+const eleven = { voices: [{ id: 'george', gender: 'male' }, { id: 'sarah', gender: 'female' }, { id: 'roger', gender: 'male' }] };
+check('a voiceover always has a voice', craft.pickVoice(eleven, {}) === 'sarah' && craft.pickVoice(eleven, { gender: 'male' }) === 'george' && craft.pickVoice(eleven, { want: 'roger' }) === 'roger' && craft.pickVoice(eleven, { want: 'nobody' }) === 'sarah' && craft.pickVoice({ voices: [{ id: 'v1' }] }, {}) === 'v1');
+
+const st = await import('../api/_studio.js');
+const heWords = [{ text: 'מאיה מתקשרת', role: 'headline' }, { text: 'נסו עכשיו', role: 'cta' }];
+const noKit = { ...theme, kitId: null };
+const pp = st.picturePrompt({ imagePrompt: 'A bold square poster of a plush toy on the phone.', words: heWords, textLayers: [] }, noKit);
+check('a picture\'s words are written into it, exactly, right to left', pp.includes('"מאיה מתקשרת"') && pp.includes('"נסו עכשיו"') && pp.includes('right to left') && pp.includes('No other words'), pp);
+check('without a brand kit the picture keeps its own colours', !/palette/i.test(pp) && st.lookLine(noKit) === '');
+check('with a brand kit its palette and look go in', /Brand palette: primary #/.test(st.picturePrompt({ imagePrompt: 'x', words: [] }, { ...theme, kitId: 'bk1', look: 'Calm' })));
+check('words asked for as layers stay out of the picture', st.picturePrompt({ imagePrompt: 'x', words: heWords, textLayers: [{ text: 'מאיה', role: 'headline' }] }, noKit).includes('No words, letters or text of any kind'));
+const kp1 = st.keyframePrompt({ keyframe: 'A tired man in a grey shirt answers a ringing phone at midnight.' }, { theme: noKit });
+const kp2 = st.keyframePrompt({ keyframe: 'The same man stares at a tower of toy boxes.' }, { theme: noKit, sameAs: true });
+check('a keyframe is a film still; later ones match the first', kp1.includes('film still') && !kp1.includes('reference picture') && kp2.includes('same people') && kp2.includes('reference picture') && kp1.includes('No words'));
+check('a shot under a score and a narrator keeps only its own sound', st.soundLine({ music: true, narrated: true }).includes('no music') && st.soundLine({ music: true, narrated: true }).includes('nobody on camera speaks') && !st.soundLine({ music: false, narrated: false }).includes('no music'));
+check('slides\' pictures have no words in them', st.stillPrompt('A sunrise over a clinic.', noKit).includes('No words'));
+
+const { cleanWords } = await import('../api/_studioPlan.js');
+check('the words in a picture: at most three, each short', cleanWords(['a', { text: 'b', role: 'cta' }, { text: '' }, { text: 'c', role: 'weird' }, { text: 'd' }]).length === 3 && cleanWords(['a'])[0].role === 'headline' && cleanWords([{ text: 'c', role: 'weird' }])[0].role === 'headline' && cleanWords(null).length === 0);
+const planSrc = (await import('node:fs')).readFileSync(new URL('../api/_studioPlan.js', import.meta.url), 'utf8');
+check('the planner no longer forbids words in a picture', !planSrc.includes('Never ask the picture model to write words') && planSrc.includes('${IMAGE_CRAFT}') && planSrc.includes('${VIDEO_CRAFT}'));
+
+const vEst = estimatePlan({ kind: 'video', plan: { scenes: [{ kind: 'ai', seconds: 8, keyframe: 'a man' }, { kind: 'ai', seconds: 6, keyframe: 'a box' }, { kind: 'brand', seconds: 3 }] }, models: { image: [{ id: 'google/gemini-nano-banana-3', name: 'Nano Banana 3', pricing: { image: '0.04' }, resolutions: ['1K', '2K'] }], video: [{ ...vRow('google/veo-3.1-fast'), name: 'Veo 3.1 Fast', pricingSkus: { duration_seconds_with_audio_1080p: '0.15', duration_seconds_without_audio_1080p: '0.1' } }], music: [] }, spec: { model: 'google/veo-3.1-fast', settings: { voiceover: false } } });
+check('a video\'s estimate: clips at 1080p with sound, and the keyframes they start from', vEst.parts.some(x => /1080p, with sound/.test(x.what) && Math.abs(x.usd - 0.15 * 14) < 1e-6) && vEst.parts.some(x => /2 keyframes/.test(x.what)), JSON.stringify(vEst.parts));
+
 const { sniffMedia, imageSize, wavOf } = await import('../api/_studioGen.js');
 const png = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png); png.write('IHDR', 12); png.writeUInt32BE(640, 16); png.writeUInt32BE(480, 20);
 check('a PNG is known, with its size', sniffMedia(png).mime === 'image/png' && imageSize(png).width === 640 && imageSize(png).height === 480);

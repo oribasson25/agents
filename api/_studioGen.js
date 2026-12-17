@@ -13,7 +13,9 @@ import { logError } from './_errorLog.js';
 import { sql } from './_db.js';
 import { speak } from './_voice.js';
 import { saveAsset, assetDataUrl, insertJob, updateCreation, fileUrl, fail } from './_studioStore.js';
-import { studioModels, imagePrice, videoPerSecond, fitDuration, fitAspect, fitResolution, PREFERRED, preferred } from './_studioModels.js';
+import { studioModels, imagePrice, videoPerSecond, fitDuration, fitAspect, PREFERRED, preferred } from './_studioModels.js';
+import { bestImageSettings, bestVideoResolution, pickVoice } from './_studioCraft.js';
+import { speechModels } from './_voice.js';
 
 const round6 = (v) => Math.round(Number(v) * 1e6) / 1e6;
 
@@ -104,18 +106,21 @@ export async function makeImages({ cfg, meta, orgId, userId, creationId = null, 
     else { const d = await assetDataUrl(r, orgId); if (d) refUrls.push(d); }
   }
   if (m.refsMin > refUrls.length) throw fail(`${m.name} changes a picture it is given: give it one.`, 400);
-  const each = imagePrice(m, { resolution }) ?? 0.06;
+  /* The best the model makes unless asked otherwise: its high quality, at 2K. */
+  const best = bestImageSettings(m, { resolution });
+  const each = imagePrice(m, { resolution: best.resolution }) ?? 0.06;
   const est = round6(each * count * 2 + 0.01);
   const { key, hold } = await holdMedia({ cfg, meta: { ...meta, orgId }, est });
 
   const body = { model: m.id, prompt: String(prompt || '').slice(0, 8000) };
   const a = aspect && m.aspects.length ? fitAspect(m, aspect) : '';
   if (a) body.aspect_ratio = a;
-  if (resolution && m.resolutions.includes(resolution)) body.resolution = resolution;
+  if (best.resolution) body.resolution = best.resolution;
   if (refUrls.length) body.input_references = refUrls.map((url) => ({ type: 'image_url', image_url: { url } }));
   if (markup && /^data:image\/png;base64,/.test(markup)) body.markup = markup;
   if (background && m.background.includes(background)) body.background = background;
   if (quality && m.quality.includes(quality)) body.quality = quality;
+  else if (best.quality) body.quality = best.quality;
   body.response_format = 'b64_json';
   const perCall = Math.min(count, m.maxN || 1);
   const calls = Math.ceil(count / perCall);
@@ -172,12 +177,12 @@ export async function makeImages({ cfg, meta, orgId, userId, creationId = null, 
  * Sends one clip to be made and records it as a job. The clip arrives later
  * (advanceJobs). Returns the job's id.
  */
-export async function startClip({ cfg, meta, orgId, userId, creationId, target, model, prompt, seconds = 6, aspect = '16:9', resolution = '720p', audio = false, firstFrame = '', fetchImpl = fetch }) {
+export async function startClip({ cfg, meta, orgId, userId, creationId, target, model, prompt, seconds = 6, aspect = '16:9', resolution = '1080p', audio = true, firstFrame = '', fetchImpl = fetch }) {
   const { video: list } = await studioModels({ fetchImpl });
   const m = list.find((x) => x.id === model && x.fromWords) || list.find((x) => x.id === preferred(list.filter((y) => y.fromWords), 'video'));
   if (!m) throw fail('No video model is available right now.', 503);
   const duration = fitDuration(m, seconds);
-  const res = fitResolution(m, resolution);
+  const res = bestVideoResolution(m, resolution || '1080p');
   const body = { model: m.id, prompt: String(prompt || '').slice(0, 4000) };
   if (m.durations.length) body.duration = duration;
   if (res) body.resolution = res;
@@ -310,12 +315,19 @@ export async function advanceJobs({ creationId = null, orgId = null, limit = 6, 
 
 /* ─────────────────── voiceovers ─────────────────── */
 
-/** Speaks one line and keeps it as a WAV. Returns `{ id, url, seconds }`. */
-export async function makeVoiceover({ cfg, meta, orgId, userId, creationId, text, model, voice, speed }) {
+/**
+ * Speaks one line and keeps it as a WAV. Returns `{ id, url, seconds }`.
+ * A voice is always sent: some speech models refuse without one, so when
+ * none was chosen the model's best voice of `gender` is.
+ */
+export async function makeVoiceover({ cfg, meta, orgId, userId, creationId, text, model, voice, speed, gender = '' }) {
   const chunks = [];
   let rate = 24000;
+  const modelId = model || PREFERRED.voice[0];
+  const info = (await speechModels().catch(() => [])).find((x) => x.id === modelId) || null;
+  voice = pickVoice(info, { want: voice || '', gender });
   const out = await speak({
-    cfg, meta: { ...meta, orgId }, model: model || PREFERRED.voice[0], voice, text, speed,
+    cfg, meta: { ...meta, orgId }, model: modelId, voice: voice || undefined, text, speed,
     onAudio: (buf, r) => { chunks.push(Buffer.from(buf)); rate = r || rate; },
   });
   const pcm = Buffer.concat(chunks);
@@ -326,7 +338,7 @@ export async function makeVoiceover({ cfg, meta, orgId, userId, creationId, text
     source: { model: model || PREFERRED.voice[0], voice: voice || '', text: String(text).slice(0, 2000) },
   });
   if (creationId && out.cost) await updateCreation(creationId, orgId, null, { addCost: out.cost });
-  return { id: asset.id, url: fileUrl(asset.id), seconds: Number(asset.seconds) || out.seconds || 0, cost: out.cost || 0 };
+  return { id: asset.id, url: fileUrl(asset.id), seconds: Number(asset.seconds) || out.seconds || 0, cost: out.cost || 0, voice: voice || '' };
 }
 
 /* ─────────────────── music ─────────────────── */

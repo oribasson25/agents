@@ -25,7 +25,7 @@ import { studioModels, estimatePlan, priceFactor, preferred, fitAspect, PREFERRE
 import { makeImages, startClip, advanceJobs, makeVoiceover, makeMusic, sniffMedia, imageSize } from './_studioGen.js';
 import {
   writerCfg, readPlatform, platformItems, planCreation, writeDeck, normalizeSlides, videoScenes, writeChat,
-  changeInWords, imageEditPrompt, readWebsite, proposeKit, writeSkill, newKey,
+  changeInWords, imageEditPrompt, readWebsite, proposeKit, writeSkill, newKey, cleanWords,
 } from './_studioPlan.js';
 import { readZip, skillFromFiles, skillFromText, filesFromGitHub, IMPORT_LIMITS } from './_studioSkills.js';
 
@@ -221,8 +221,8 @@ function cleanSettings(kind, s = {}) {
       out.voiceover = s.voiceover !== false;
       out.music = s.music !== false;
       out.captions = s.captions !== false;
-      out.clipSound = !!s.clipSound;
-      out.resolution = ['480p', '720p', '1080p'].includes(s.resolution) ? s.resolution : '720p';
+      out.clipSound = s.clipSound !== false;
+      out.resolution = ['480p', '720p', '1080p'].includes(s.resolution) ? s.resolution : '1080p';
       if (s.voice && typeof s.voice === 'object') out.voice = { model: clip(s.voice.model, 80), voice: clip(s.voice.voice, 60) };
     }
     if (kind === 'presentation') { out.slides = Math.max(3, Math.min(Number(s.slides) || 8, 25)); out.pictures = s.pictures !== false; }
@@ -254,7 +254,7 @@ export async function make(user, me, body) {
   const spec = { ...(r.spec || {}) };
   const p = { ...(r.plan || {}) };
   if (body.plan && typeof body.plan === 'object') {
-    for (const k of ['improved', 'imagePrompt', 'textLayers', 'count', 'scenes', 'slides', 'music', 'aspect', 'title']) if (body.plan[k] !== undefined) p[k] = body.plan[k];
+    for (const k of ['improved', 'imagePrompt', 'words', 'textLayers', 'count', 'scenes', 'slides', 'music', 'narrator', 'aspect', 'title']) if (body.plan[k] !== undefined) p[k] = body.plan[k];
   }
   if (body.useImproved === false) p.improved = spec.words;
   if (body.model && body.model !== 'auto') { spec.model = String(body.model); spec.modelAuto = false; }
@@ -275,13 +275,35 @@ export async function make(user, me, body) {
   return { creation: await creationFull(r.id, me, { advance: false }) };
 }
 
-const lookLine = (theme) => [theme.look ? `Look: ${theme.look}` : '', `Palette: ${Object.entries(theme.colors).filter(([k]) => ['primary', 'ink', 'page', 'accent'].includes(k)).map(([k, v]) => `${k} ${v}`).join(', ')}.`].filter(Boolean).join(' ');
+/* The brand's look and palette, for a model — only when a brand kit is used: without one, the picture keeps the colours its brief chose. */
+export const lookLine = (theme) => (!theme || !theme.kitId ? '' : [theme.look ? `Brand look: ${theme.look}` : '', `Brand palette: ${Object.entries(theme.colors).filter(([k]) => ['primary', 'ink', 'page', 'accent'].includes(k)).map(([k, v]) => `${k} ${v}`).join(', ')}.`].filter(Boolean).join(' '));
+
+/** A still for a slide or a scene: the brief, the brand, and no words in it (the slide or the video carries the words). */
+export const stillPrompt = (prompt, theme) => [prompt, lookLine(theme), 'A finished, professionally lit and colour-graded photograph or illustration. No words, letters, captions or logos in the picture.'].filter(Boolean).join('\n\n');
+
+/** What the picture model is told about the words it writes: each exactly, and nothing else. */
+export function wordsLine(words, language) {
+  const role = { headline: 'the headline', sub: 'the line under it', cta: 'the button', note: 'the small print' };
+  const rtl = words.some((w) => /[֐-׿؀-ۿ]/.test(w.text));
+  return `The words in the picture, spelled exactly, letter for letter${rtl ? ` (${/[֐-׿]/.test(words.map((w) => w.text).join('')) ? 'Hebrew' : 'Arabic'}, written right to left, each letter correct)` : ''}: ${words.map((w) => `${role[w.role] || 'a line'} "${w.text}"`).join('; ')}. No other words, letters or numbers anywhere in the picture.`;
+}
+
+/** The whole prompt for a picture creation: the brief, its words (or none), the brand. */
+export function picturePrompt(p, theme) {
+  const words = cleanWords(p.words);
+  const layers = (p.textLayers || []).filter((l) => l && l.text).length > 0;
+  return [
+    p.imagePrompt || p.improved,
+    layers ? 'No words, letters or text of any kind in the picture: the words are set on it afterwards.' : words.length ? wordsLine(words, p.language) : '',
+    lookLine(theme),
+  ].filter(Boolean).join('\n\n');
+}
 
 async function makeImage({ r, me, cfg, meta, p, spec, theme }) {
   const settings = spec.settings || {};
   const got = await makeImages({
     cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: spec.model,
-    prompt: `${p.imagePrompt || p.improved}\n\n${lookLine(theme)}`,
+    prompt: picturePrompt(p, theme),
     aspect: p.aspect || settings.aspect || '1:1', resolution: settings.resolution || '', n: p.count || settings.count || 4,
     background: settings.transparent ? 'transparent' : '',
   });
@@ -310,7 +332,7 @@ async function makeDeck({ r, me, user, cfg, meta, p, spec, theme, kit, skill }) 
     const imgModel = spec.model && models.image.some((m) => m.id === spec.model && !m.editOnly) ? spec.model : preferred(models.image.filter((m) => !m.editOnly), 'image');
     await inBatches(slides.filter((s) => s.image && s.image.prompt), 3, async (s) => {
       try {
-        const got = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: imgModel, prompt: `${s.image.prompt}\n\n${lookLine(theme)} No words, letters or logos in the picture.`, aspect: s.layout === 'image' ? '4:3' : '16:9', n: 1 });
+        const got = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: imgModel, prompt: stillPrompt(s.image.prompt, theme), aspect: s.layout === 'image' ? '4:3' : '16:9', n: 1 });
         s.image.assetId = got.assets[0].id;
       } catch (err) { s.image.error = errText(err); }
     });
@@ -319,6 +341,30 @@ async function makeDeck({ r, me, user, cfg, meta, p, spec, theme, kit, skill }) 
   await updateCreation(r.id, me.orgId, me.userId, { status: 'ready', doc });
 }
 
+/** What a shot's model is told about its sound: its own ambience and effects; music and narration are laid over it. */
+export function soundLine({ music, narrated }) {
+  const parts = ['Sound: rich, realistic ambience and sound effects that match the action'];
+  if (music) parts.push('no music (the score is added afterwards)');
+  if (narrated) parts.push('nobody on camera speaks (a narrator is added afterwards)');
+  return `${parts.join('; ')}.`;
+}
+
+/** The prompt for a shot's keyframe: a film still, the same people and world as the first one. */
+export function keyframePrompt(s, { theme, sameAs = false } = {}) {
+  return [
+    s.keyframe || s.prompt || s.what,
+    sameAs ? 'The same people (faces, hair, age, clothes), the same world, light and colour grade as the reference picture: this is another shot of the same film.' : '',
+    lookLine(theme),
+    'A single cinematic film still: photographic, sharp, professionally lit and colour graded. No words, letters, captions, subtitles, watermarks or logos.',
+  ].filter(Boolean).join('\n\n');
+}
+
+/**
+ * Makes a planned video: each model-made shot starts from a keyframe the
+ * best picture model makes (the first one, then the rest made to match it,
+ * so people and places stay the same), animated by the video model with its
+ * own sound; narration and music are made alongside, in parallel.
+ */
 async function makeVideo({ r, me, user, cfg, meta, p, spec, theme }) {
   const ready = await mediaReady(cfg, meta);
   if (!ready.ok) throw fail(ready.why, 402, ready.code);
@@ -326,47 +372,77 @@ async function makeVideo({ r, me, user, cfg, meta, p, spec, theme }) {
   const platform = await readPlatform(user, me, spec.about || [], spec.words).catch(() => null);
   const scenes = videoScenes(p, platform);
   const aspect = p.aspect || settings.aspect || '9:16';
-  const voice = settings.voice && settings.voice.model ? settings.voice : { model: PREFERRED.voice[0], voice: '' };
+  const voice = settings.voice && settings.voice.model ? { ...settings.voice } : { model: PREFERRED.voice[0], voice: '' };
+  const models = await studioModels();
+  const vm = models.video.find((m) => m.id === spec.model) || null;
+  const pictureModels = models.image.filter((m) => !m.editOnly);
+  const picModel = pictureModels.find((m) => m.id === preferred(pictureModels, 'image')) || null;
+  const withSound = settings.clipSound !== false && !!(vm && vm.audio);
+  const fromKeyframes = !!(vm && vm.frames.includes('first_frame') && picModel);
+  const hasMusic = settings.music !== false && !!p.music;
   for (const s of scenes) {
     if (s.kind === 'chat' && !(s.chat && s.chat.lines.length)) {
       try { s.chat = { ...(s.chat || {}), lines: await writeChat({ cfg, meta, scene: s, platform, language: p.language }), real: false }; }
       catch (err) { s.error = errText(err); }
     }
   }
-  /* Clips are sent first: they take the longest. */
-  await inBatches(scenes.filter((s) => s.kind === 'ai'), 3, async (s) => {
+
+  const shots = scenes.filter((s) => s.kind === 'ai');
+  const keyframe = async (s, refs) => {
     try {
-      await startClip({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, target: s.id, model: spec.model, prompt: `${s.prompt}\n\n${theme.look ? `Mood: ${theme.look}` : ''}`.trim(), seconds: s.seconds, aspect, resolution: settings.resolution || '720p', audio: !!settings.clipSound });
+      const got = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: picModel.id, prompt: keyframePrompt(s, { theme, sameAs: refs.length > 0 }), aspect, n: 1, refs });
+      s.imageId = got.assets[0].id;
+    } catch (err) { s.keyframeError = errText(err); }
+  };
+  const clipOf = async (s) => {
+    try {
+      const prompt = [s.prompt || s.what, withSound ? soundLine({ music: hasMusic, narrated: settings.voiceover !== false && !!s.voice }) : '', theme.kitId && theme.look ? `Mood: ${theme.look}` : ''].filter(Boolean).join('\n\n');
+      await startClip({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, target: s.id, model: spec.model, prompt, seconds: s.seconds, aspect, resolution: settings.resolution || '1080p', audio: withSound, firstFrame: fromKeyframes && s.imageId ? s.imageId : '' });
     } catch (err) { s.error = errText(err); }
-  });
+  };
+  /* Shots: the first keyframe, the others made to match it, then every clip sent (they take the longest). */
+  const shooting = (async () => {
+    if (fromKeyframes && shots.length) {
+      await keyframe(shots[0], []);
+      const ref = shots[0].imageId && picModel.refsMax > 0 ? [shots[0].imageId] : [];
+      await inBatches(shots.slice(1), 4, (s) => keyframe(s, ref));
+    }
+    await inBatches(shots, 3, clipOf);
+  })();
+
   const work = [];
   for (const s of scenes) {
     if (s.kind === 'image' && s.prompt) {
       work.push(async () => {
         try {
-          const got = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: preferred((await studioModels()).image.filter((m) => !m.editOnly), 'image'), prompt: `${s.prompt}\n\n${lookLine(theme)} No words or letters in the picture.`, aspect, n: 1 });
+          const got = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: picModel ? picModel.id : '', prompt: keyframePrompt(s, { theme }), aspect, n: 1 });
           s.imageId = got.assets[0].id;
         } catch (err) { s.error = errText(err); }
       });
     }
     if (settings.voiceover !== false && s.voice) {
       work.push(async () => {
-        try { const v = await makeVoiceover({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, text: s.voice, model: voice.model, voice: voice.voice || undefined }); s.voiceAsset = { id: v.id, seconds: v.seconds }; }
-        catch (err) { s.voiceError = errText(err); }
+        try {
+          const v = await makeVoiceover({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, text: s.voice, model: voice.model, voice: voice.voice || undefined, gender: p.narrator });
+          s.voiceAsset = { id: v.id, seconds: v.seconds };
+          if (!voice.voice && v.voice) voice.voice = v.voice;
+        } catch (err) { s.voiceError = errText(err); }
       });
     }
   }
   let music = null;
-  if (settings.music !== false && p.music) {
+  if (hasMusic) {
     work.push(async () => {
-      try { const m = await makeMusic({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, prompt: p.music, seconds: scenes.reduce((t, s) => t + s.seconds, 0) }); music = { assetId: m.id, prompt: p.music, volume: 0.22 }; }
-      catch (err) { music = { assetId: null, prompt: p.music, volume: 0.22, error: errText(err) }; }
+      const volume = withSound ? 0.2 : 0.24;
+      try { const m = await makeMusic({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, prompt: p.music, seconds: scenes.reduce((t, s) => t + s.seconds, 0) }); music = { assetId: m.id, prompt: p.music, volume }; }
+      catch (err) { music = { assetId: null, prompt: p.music, volume, error: errText(err) }; }
     });
   }
-  await inBatches(work, 4, (fn) => fn());
+  /* Every voiceover gets the same voice: pickVoice chooses the same one for the same narrator. */
+  await Promise.all([shooting, inBatches(work, 4, (fn) => fn())]);
   const jobs = await jobsOf(r.id, me.orgId);
   const open = jobs.some((j) => j.status === 'pending' || j.status === 'running');
-  const doc = { aspect, theme, scenes, music, voice, captions: settings.captions !== false, language: p.language || 'en' };
+  const doc = { aspect, theme, scenes, music, voice, captions: settings.captions !== false, clipSound: withSound, language: p.language || 'en' };
   await updateCreation(r.id, me.orgId, me.userId, { status: open ? 'making' : 'ready', doc });
 }
 
@@ -443,7 +519,7 @@ export async function change(user, me, body) {
         const cur = list.find((x) => x.id === item.id);
         if (!cur) return;
         if (r.kind === 'presentation' && cur.image && cur.image.prompt && (!cur.image.assetId || (was && was.image && was.image.prompt !== cur.image.prompt))) {
-          try { const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: imgModel, prompt: `${cur.image.prompt}\n\n${lookLine(theme)} No words in the picture.`, aspect: '16:9', n: 1 }); cur.image.assetId = g.assets[0].id; }
+          try { const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: imgModel, prompt: stillPrompt(cur.image.prompt, theme), aspect: '16:9', n: 1 }); cur.image.assetId = g.assets[0].id; }
           catch (err) { cur.image.error = errText(err); }
         }
         if (r.kind === 'video') {
@@ -452,7 +528,7 @@ export async function change(user, me, body) {
             catch (err) { cur.voiceError = errText(err); }
           }
           if (cur.kind === 'image' && cur.prompt && (!was || was.prompt !== cur.prompt || !cur.imageId)) {
-            try { const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: imgModel, prompt: `${cur.prompt}\n\n${lookLine(theme)} No words in the picture.`, aspect: doc.aspect, n: 1 }); cur.imageId = g.assets[0].id; }
+            try { const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: imgModel, prompt: stillPrompt(cur.prompt, theme), aspect: doc.aspect, n: 1 }); cur.imageId = g.assets[0].id; }
             catch (err) { cur.error = errText(err); }
           }
           if (cur.kind === 'ai' && (!was || was.prompt !== cur.prompt || was.kind !== 'ai')) cur.stale = true;
@@ -492,7 +568,7 @@ export async function remake(user, me, body) {
     if (!s) throw fail('No such slide.', 404);
     const prompt = String(body.prompt || (s.image && s.image.prompt) || s.title || '').trim();
     if (!prompt) throw fail('Say what the picture shows.');
-    const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: body.model || imgModel, prompt: `${prompt}\n\n${lookLine(theme)} No words in the picture.`, aspect: '16:9', n: 1 });
+    const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: body.model || imgModel, prompt: stillPrompt(prompt, theme), aspect: '16:9', n: 1 });
     s.image = { prompt, assetId: g.assets[0].id };
   } else if (r.kind === 'video') {
     const s = (doc.scenes || []).find((x) => x.id === body.sceneId);
@@ -500,12 +576,29 @@ export async function remake(user, me, body) {
     const part = body.part || (s.kind === 'ai' ? 'clip' : s.kind === 'image' ? 'image' : 'voice');
     if (part === 'clip') {
       const settings = (r.spec || {}).settings || {};
-      await startClip({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, target: s.id, model: body.model || (r.spec || {}).model, prompt: s.prompt || s.what, seconds: s.seconds, aspect: doc.aspect, resolution: settings.resolution || '720p', audio: !!settings.clipSound, firstFrame: body.firstFrame || '' });
+      const vm = models.video.find((m) => m.id === (body.model || (r.spec || {}).model)) || null;
+      const withSound = (doc.clipSound != null ? !!doc.clipSound : settings.clipSound !== false) && !!(vm && vm.audio);
+      const prompt = [s.prompt || s.what, withSound ? soundLine({ music: !!(doc.music && doc.music.assetId), narrated: !!s.voice }) : ''].filter(Boolean).join('\n\n');
+      /* The clip starts from the scene's keyframe; one that no longer fits the scene's words is made again, to match the film's first shot. */
+      let first = body.firstFrame || '';
+      if (!first && vm && vm.frames.includes('first_frame')) {
+        if (s.imageId && !s.stale) first = s.imageId;
+        else if (s.keyframe || s.prompt) {
+          const ref = (doc.scenes || []).find((x) => x.kind === 'ai' && x.id !== s.id && x.imageId && !x.videoId);
+          try {
+            const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: imgModel, prompt: keyframePrompt(s, { theme, sameAs: !!ref }), aspect: doc.aspect, n: 1, refs: ref ? [ref.imageId] : [] });
+            s.imageId = g.assets[0].id;
+            first = s.imageId;
+            delete s.keyframeError;
+          } catch (err) { s.keyframeError = errText(err); }
+        }
+      }
+      await startClip({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, target: s.id, model: body.model || (r.spec || {}).model, prompt, seconds: s.seconds, aspect: doc.aspect, resolution: settings.resolution || '1080p', audio: withSound, firstFrame: first });
       s.kind = 'ai';
       delete s.stale;
       await updateCreation(r.id, me.orgId, me.userId, { status: 'making' });
     } else if (part === 'image') {
-      const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: body.model || imgModel, prompt: `${s.prompt || s.what}\n\n${lookLine(theme)} No words in the picture.`, aspect: doc.aspect, n: 1 });
+      const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: body.model || imgModel, prompt: stillPrompt(s.prompt || s.what, theme), aspect: doc.aspect, n: 1 });
       s.imageId = g.assets[0].id;
     } else {
       if (!s.voice) throw fail('This scene has no voiceover line.');

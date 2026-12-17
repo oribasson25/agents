@@ -16,6 +16,7 @@ import { visible, accessTo, allows } from './_access.js';
 import { safeFetch } from './_netGuard.js';
 import { fail } from './_studioStore.js';
 import { modelLine, preferred, fitAspect } from './_studioModels.js';
+import { IMAGE_CRAFT, VIDEO_CRAFT, modelNote, shelf, wantsCheap } from './_studioCraft.js';
 
 const clip = (v, n) => { const t = String(v == null ? '' : v); return t.length > n ? `${t.slice(0, n)}…` : t; };
 const isHebrew = (t) => /[֐-׿]/.test(String(t || ''));
@@ -274,14 +275,19 @@ function skillText(s) {
 /* ─────────────────── the plan ─────────────────── */
 
 const KIND_RULES = {
-  image: `The creation is a PICTURE (one, or a few variations to choose from).
-Plan: "imagePrompt" — one rich English prompt for the picture model (subject, composition, light, palette from the brand kit, style from the skill, shape). Never ask the picture model to write words in Hebrew or any non-Latin script, and keep any English words in it to a short headline at most: text goes on as layers the Studio adds ("textLayers"), which the person can edit.
-"textLayers": [{ "text": in the person's language, "role": "headline"|"sub"|"cta"|"note", "position": "top"|"center"|"bottom" }] — none if the picture needs no words.
-"count": how many variations (1-4, default 4 unless they asked for one).`,
-  video: `The creation is a VIDEO, cut from scenes. Plan "scenes": [{ "kind", "seconds", "what", "prompt", "text", "voice", "conversation", "stat" }].
-kinds: "title" (words on the brand's colours), "ai" (a clip a video model makes from "prompt"), "chat" (a phone showing a real conversation with an AI Agent, scrolling as it happens — use when the video shows what an agent does; "conversation" is the index of a real conversation above, or -1 to write a short believable one), "stats" (numbers from Interactions counting up — only numbers given above), "image" (a still picture a picture model makes from "prompt", slowly zooming), "brand" (the logo and a closing line, last).
-Video models cannot draw real product screens: show the product with "chat" and "stats" scenes and use "ai" for people, places and mood (b-roll). "prompt" is English, cinematic and concrete (shot, subject, action, light, camera move), and never asks for text, logos or screens. "what" says in the person's language what happens. "text" is the words on screen (short, the person's language, or empty). "voice" is the voiceover line for that scene (the person's language, natural, short enough to say in "seconds"), or empty when there is no voiceover. Keep the whole video to the length asked (default 20-30 seconds, 4-7 scenes); a scene is 3-8 seconds.
-"music": a short English description of background music that suits it, or "" for none.`,
+  image: `The creation is a PICTURE: a finished design the picture model makes whole, words and all (one, or a few variations to choose from).
+Plan: "imagePrompt" — the brief for the picture model (below). "words": [{ "text": exactly as it must appear, in the person's language, "role": "headline"|"sub"|"cta"|"note" }] — the same words the prompt quotes, at most 3, short; [] when the picture has no words.
+"textLayers": [] — leave it empty unless they asked for text they can edit afterwards as separate layers; then the words go there instead of into the picture.
+"count": how many variations (1-4, default 4 unless they asked for one).
+
+${IMAGE_CRAFT}`,
+  video: `The creation is a VIDEO, cut from scenes. Plan "scenes": [{ "kind", "seconds", "what", "keyframe", "prompt", "text", "voice", "conversation", "stat" }].
+kinds: "ai" (a shot a video model makes: first its "keyframe" is made as a still by the best picture model, then the video model animates it from "prompt", with sound), "chat" (a phone showing a real conversation with an AI Agent, scrolling as it happens — use when the video must show what an agent says; "conversation" is the index of a real conversation above, or -1 to write a short believable one), "stats" (numbers from Interactions counting up — only numbers given above), "title" (words on the brand's colours: use sparingly, an opening or a reveal), "brand" (the logo and a closing line, last), "image" (a still picture, slowly zooming: only when a still is truly better than motion).
+Most of the video is "ai" shots: they are what makes it look like a real ad or film. "what" says in the person's language what happens. "text" is the words on screen (short, the person's language, often empty: let the pictures talk). "voice" is the narrator's line for that scene (the person's language, natural, short enough to say in its seconds), or empty. Keep the whole video to the length asked (default 20-30 seconds); 3-6 scenes.
+"narrator": "female"|"male" — the voice that suits the video.
+"music": a short English description of the score that suits it (genre, instruments, tempo, how it builds), or "" for none. With music, the shots' own sound is ambience and effects only.
+
+${VIDEO_CRAFT}`,
   presentation: `The creation is a PRESENTATION. Plan "slides": [{ "layout", "title", "point" }] — the outline, one line each of what the slide says (the person's language). layouts: "title", "bullets", "stats" (big numbers; only numbers given above or that they gave), "chart" (a bar or line chart from the numbers above), "image" (a picture beside words), "quote", "two" (two columns), "closing". Default 6-10 slides unless they asked otherwise.`,
 };
 
@@ -294,7 +300,10 @@ export async function planCreation({ cfg, meta, kind, words, improve = true, pla
   const candidates = kind === 'video'
     ? models.video.filter((m) => m.fromWords)
     : models.image.filter((m) => !m.editOnly);
-  const list = candidates.slice().sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, kind === 'video' ? 24 : 30);
+  const shelfKind = kind === 'video' ? 'video' : 'image';
+  const cheap = wantsCheap(words);
+  const good = shelf(candidates, shelfKind, { all: cheap });
+  const list = (good.length ? good : shelf(candidates, shelfKind, { all: true })).slice(0, kind === 'video' ? 18 : 20);
   const autoSkills = pinnedSkill ? [pinnedSkill] : skills.filter((s) => s.auto_pick && (s.kind === 'any' || s.kind === kind));
   const system = [
     'You are 8Legs Studio\'s planner. People describe in a few words a presentation, a video or a picture they want; you turn it into a plan the Studio carries out, and the person reviews the plan before anything is made or paid for.',
@@ -304,7 +313,7 @@ export async function planCreation({ cfg, meta, kind, words, improve = true, pla
       : 'Do not rewrite their words: "improved" is exactly what they wrote and "added" is [].',
     kind === 'presentation'
       ? 'Choose "model" only for the pictures in the slides, from the picture models listed (or "" when no slide needs a picture).'
-      : `Choose the best ${kind === 'video' ? 'video' : 'picture'} model for this job from the list (quality, what it is good at, shape it can make, price), unless one is pinned, and say why in one short sentence in the person's language.`,
+      : `Choose the ${kind === 'video' ? 'video' : 'picture'} model that will make this look best, from the list (what it is known for, the shape and length it can make${kind === 'video' ? ', whether it makes sound' : ', how well it writes words'}), unless one is pinned, and say why in one short sentence in the person's language. ${cheap ? 'They asked for it cheap or quick: weigh the price.' : 'Choose for quality: the person sees the price before anything is made, so never choose a model for being cheaper.'} The list starts with the strongest.`,
     'Choose the design skill that fits from the list (or none), and say why in a few words. Follow the chosen skill and the brand kit.',
     'Use what you are told about the platform (agents, automations, apps, tables, real conversations, numbers) so the person never has to explain what their things do. Never invent numbers; only use the numbers given.',
     'Answer as JSON: { "title": short title in their language, "improved", "added": [], "skill": { "id": id or null, "why" }, "model": { "id", "why" }, "aspect": "16:9"|"9:16"|"1:1"|"4:5"|"4:3", ...the fields for this kind }.',
@@ -317,7 +326,7 @@ export async function planCreation({ cfg, meta, kind, words, improve = true, pla
     autoSkills.length ? `Design skills to choose from:\n${autoSkills.map((s) => `- id ${s.id}: ${s.name} — ${clip(s.description, 300)}`).join('\n')}` : 'No design skills.',
     pinnedSkill ? `They chose the skill "${pinnedSkill.name}"; use it.\n${skillText(pinnedSkill)}` : '',
     modelPinned ? `The model is pinned: ${modelPinned}. Use it.` : '',
-    `${kind === 'video' ? 'Video' : 'Picture'} models (id | name | what it can make | price | about):\n${list.map((m) => modelLine(m, kind === 'video' ? 'video' : 'image')).join('\n')}`,
+    `${kind === 'video' ? 'Video' : 'Picture'} models (id | name | what it can make | price | known for | about):\n${list.map((m) => modelLine(m, shelfKind, modelNote(m.id, shelfKind))).join('\n')}`,
   ].filter(Boolean).join('\n\n');
   const plan = await askJson({ cfg, meta, system, prompt, maxTokens: kind === 'presentation' ? 3000 : 3500 });
 
@@ -337,7 +346,8 @@ export async function planCreation({ cfg, meta, kind, words, improve = true, pla
     aspect: aspects.includes(settings.aspect) ? settings.aspect : aspects.includes(plan.aspect) ? plan.aspect : (kind === 'presentation' ? '16:9' : kind === 'video' ? '9:16' : '1:1'),
   };
   if (kind === 'image') {
-    out.imagePrompt = String(plan.imagePrompt || out.improved).slice(0, 4000);
+    out.imagePrompt = String(plan.imagePrompt || out.improved).slice(0, 6000);
+    out.words = cleanWords(plan.words);
     out.textLayers = (Array.isArray(plan.textLayers) ? plan.textLayers : []).slice(0, 4).map((l) => ({ text: clip(l.text, 160), role: ['headline', 'sub', 'cta', 'note'].includes(l.role) ? l.role : 'headline', position: ['top', 'center', 'bottom'].includes(l.position) ? l.position : 'bottom' })).filter((l) => l.text);
     out.count = Math.max(1, Math.min(Number(settings.count || plan.count) || 4, 4));
   } else if (kind === 'video') {
@@ -345,13 +355,14 @@ export async function planCreation({ cfg, meta, kind, words, improve = true, pla
     out.scenes = (Array.isArray(plan.scenes) ? plan.scenes : []).slice(0, 12).map((s) => ({
       id: newKey(),
       kind: kinds.includes(s.kind) ? s.kind : 'ai',
-      seconds: Math.max(2, Math.min(Number(s.seconds) || 5, 10)),
-      what: clip(s.what, 400), prompt: clip(s.prompt, 1500), text: clip(s.text, 160), voice: clip(s.voice, 400),
+      seconds: Math.max(2, Math.min(Number(s.seconds) || 6, 30)),
+      what: clip(s.what, 400), keyframe: clip(s.keyframe, 1500), prompt: clip(s.prompt, 2500), text: clip(s.text, 160), voice: clip(s.voice, 400),
       conversation: Number.isInteger(s.conversation) ? s.conversation : -1,
       stat: s.stat ? clip(s.stat, 80) : '',
     }));
     if (!out.scenes.length) throw fail('The plan came back without scenes. Try again, or say a little more.', 502);
-    out.music = clip(plan.music || '', 300);
+    out.music = clip(plan.music || '', 400);
+    out.narrator = plan.narrator === 'male' ? 'male' : 'female';
   } else {
     const layouts = ['title', 'bullets', 'stats', 'chart', 'image', 'quote', 'two', 'closing'];
     out.slides = (Array.isArray(plan.slides) ? plan.slides : []).slice(0, 30).map((s) => ({
@@ -363,9 +374,18 @@ export async function planCreation({ cfg, meta, kind, words, improve = true, pla
   return out;
 }
 
+/** The words a picture model is asked to write: at most 3, each short. */
+export function cleanWords(words) {
+  return (Array.isArray(words) ? words : [])
+    .map((w) => (typeof w === 'string' ? { text: w, role: 'headline' } : w || {}))
+    .map((w) => ({ text: clip(String(w.text || '').trim(), 120), role: ['headline', 'sub', 'cta', 'note'].includes(w.role) ? w.role : 'headline' }))
+    .filter((w) => w.text)
+    .slice(0, 3);
+}
+
 /* ─────────────────── writing the slides ─────────────────── */
 
-const SLIDE_SHAPE = `Each slide: { "id" (keep it), "layout", "title", "subtitle", "bullets": [up to 5 short lines], "stats": [{ "value", "label", "note" }] (up to 4), "chart": { "type": "bar"|"line", "labels": [], "values": [numbers], "caption", "source": "interactions" or "" }, "image": { "prompt": English prompt for a picture with no words in it, or "" }, "quote": { "text", "who" }, "columns": [{ "title", "bullets": [] }, { ... }] (for "two"), "notes": what the speaker says (2-4 sentences) }. Leave out what a layout does not use.`;
+const SLIDE_SHAPE = `Each slide: { "id" (keep it), "layout", "title", "subtitle", "bullets": [up to 5 short lines], "stats": [{ "value", "label", "note" }] (up to 4), "chart": { "type": "bar"|"line", "labels": [], "values": [numbers], "caption", "source": "interactions" or "" }, "image": { "prompt": an art director's English prompt for the picture (60-140 words: subject, composition, lens, light, the brand's palette, style, mood; a finished photograph or illustration, never a stock-photo cliché) with no words, letters or logos in it, or "" }, "quote": { "text", "who" }, "columns": [{ "title", "bullets": [] }, { ... }] (for "two"), "notes": what the speaker says (2-4 sentences) }. Leave out what a layout does not use.`;
 
 /** The full deck from an agreed outline: every slide's words, numbers, charts and picture briefs. */
 export async function writeDeck({ cfg, meta, plan, platform, kit, skill }) {
@@ -418,6 +438,7 @@ export function videoScenes(plan, platform) {
   const stats = platform && platform.stats;
   return plan.scenes.map((s) => {
     const scene = { id: s.id || newKey(), kind: s.kind, seconds: s.seconds, what: s.what, prompt: s.prompt, text: s.text, voice: s.voice };
+    if (s.keyframe) scene.keyframe = s.keyframe;
     if (s.kind === 'chat') {
       const c = convs[s.conversation] || convs[0] || null;
       scene.chat = c

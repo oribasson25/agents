@@ -20796,7 +20796,7 @@ npm run migrate            # run it`}</Block>
     const skills = ((info && info.skills) || []).filter(s => s.kind === 'any' || s.kind === kind);
     const defaultKit = kits.find(k => k.isDefault) || kits[0];
     const set = (patch) => setSettings(s => ({ ...s, ...patch }));
-    const S = { aspect: kind === 'presentation' ? '16:9' : kind === 'video' ? '9:16' : '1:1', count: 4, seconds: 30, voiceover: true, music: true, captions: true, slides: 8, pictures: true, ...settings };
+    const S = { aspect: kind === 'presentation' ? '16:9' : kind === 'video' ? '9:16' : '1:1', count: 4, seconds: 30, voiceover: true, music: true, captions: true, clipSound: true, slides: 8, pictures: true, ...settings };
     const canMake = !info || info.canMake;
     const plan = async () => {
       if (words.trim().length < 3) return;
@@ -20858,6 +20858,7 @@ npm run migrate            # run it`}</Block>
                 {kind === 'video' && <StudioChip on={S.voiceover} onClick={() => set({ voiceover: !S.voiceover })} icon={StudioIcons.voice(13)}>{L('Voiceover', 'קריינות')}</StudioChip>}
                 {kind === 'video' && <StudioChip on={S.music} onClick={() => set({ music: !S.music })} icon={StudioIcons.music(13)}>{L('Music', 'מוזיקה')}</StudioChip>}
                 {kind === 'video' && <StudioChip on={S.captions} onClick={() => set({ captions: !S.captions })} icon={StudioIcons.text(13)}>{L('Captions', 'כתוביות')}</StudioChip>}
+                {kind === 'video' && <StudioChip on={S.clipSound} onClick={() => set({ clipSound: !S.clipSound })} icon={StudioIcons.voice(13)}>{L('Sound in the shots', 'סאונד בשוטים')}</StudioChip>}
                 {kind === 'image' && <StudioChip on={!!S.transparent} onClick={() => set({ transparent: !S.transparent })}>{L('Transparent background', 'רקע שקוף')}</StudioChip>}
               </div>
               {kind === 'video' && S.voiceover && voices.length > 0 && <>
@@ -20868,7 +20869,7 @@ npm run migrate            # run it`}</Block>
                   </select>
                   {voiceModel && voiceModel.voices.length > 0 && (
                     <select value={voice.voice} onChange={e => set({ voice: { ...voice, voice: e.target.value } })} style={{ ...studioInput, width: 'auto', padding: '5px 8px', fontSize: 12.5 }}>
-                      <option value="">{L('Default voice', 'קול ברירת מחדל')}</option>
+                      <option value="">{L('Chosen by Studio', 'נבחר ע״י Studio')}</option>
                       {voiceModel.voices.map(v => <option key={v.id} value={v.id}>{v.id}{v.gender ? ` · ${v.gender === 'female' ? L('female', 'נשי') : L('male', 'גברי')}` : ''}</option>)}
                     </select>
                   )}
@@ -21357,7 +21358,30 @@ npm run migrate            # run it`}</Block>
                 <div style={{ ...studioCard, padding: '16px 18px', display: 'grid', gap: 12 }}>
                   <Eyebrow>{L('What the picture shows', 'מה רואים בתמונה')}</Eyebrow>
                   <textarea value={plan.imagePrompt || ''} onChange={e => set({ imagePrompt: e.target.value })} dir="auto" rows={5} style={{ ...studioInput, lineHeight: 1.6 }} />
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Words go on top as text, in your brand\'s fonts, so they are always spelled right. Edit them here or in the editor.', 'המילים מונחות מעל כטקסט, בפונטים של המותג, כדי שתמיד ייכתבו נכון. אפשר לערוך אותן כאן או בעורך.')}</div>
+                  {!(plan.textLayers || []).length && (
+                    <>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Eyebrow>{L('Words in the picture', 'המילים בתמונה')}</Eyebrow>
+                        <div style={{ flex: 1 }} />
+                        {(plan.words || []).length > 0 && <Btn size="sm" onClick={() => set({ textLayers: (plan.words || []).map((w, i) => ({ text: w.text, role: w.role, position: i === 0 ? 'top' : w.role === 'cta' ? 'bottom' : 'center' })), words: [] })}>{L('Set them on top instead', 'להניח אותן מעל במקום')}</Btn>}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>{L('The model designs them into the picture, typography and all. Keep them short: three lines at most.', 'המודל מעצב אותן לתוך התמונה, כולל הטיפוגרפיה. כדאי לקצר: עד שלוש שורות.')}</div>
+                      {(plan.words || []).map((w, i) => (
+                        <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                          <select value={w.role} onChange={e => set({ words: plan.words.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)) })} style={{ ...studioInput, width: 120 }}>
+                            <option value="headline">{L('Headline', 'כותרת')}</option><option value="sub">{L('Line under it', 'שורת משנה')}</option><option value="cta">{L('Button', 'כפתור')}</option><option value="note">{L('Small print', 'הערה')}</option>
+                          </select>
+                          <input value={w.text} onChange={e => set({ words: plan.words.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)) })} dir="auto" style={studioInput} />
+                          <IconBtn danger title={L('Remove', 'הסרה')} onClick={() => set({ words: plan.words.filter((_, j) => j !== i) })} style={{ display: 'flex' }}>{StudioIcons.close(13)}</IconBtn>
+                        </div>
+                      ))}
+                      {(plan.words || []).length < 3 && <div><Btn size="sm" onClick={() => set({ words: [...(plan.words || []), { text: '', role: (plan.words || []).length ? 'sub' : 'headline' }] })}>+ {L('Add words', 'הוספת מילים')}</Btn></div>}
+                    </>
+                  )}
+                  {(plan.textLayers || []).length > 0 && <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ flex: 1, fontSize: 12, color: 'var(--text-muted)' }}>{L('Words go on top as text, in your brand\'s fonts, so they are always spelled right. Edit them here or in the editor.', 'המילים מונחות מעל כטקסט, בפונטים של המותג, כדי שתמיד ייכתבו נכון. אפשר לערוך אותן כאן או בעורך.')}</div>
+                    <Btn size="sm" onClick={() => set({ words: (plan.textLayers || []).filter(l => l.text).slice(0, 3).map(l => ({ text: l.text, role: l.role })), textLayers: [] })}>{L('Design them into the picture', 'לעצב אותן לתוך התמונה')}</Btn>
+                  </div>}
                   {(plan.textLayers || []).map((l, i) => (
                     <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <select value={l.role} onChange={e => set({ textLayers: plan.textLayers.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)) })} style={{ ...studioInput, width: 120 }}>
@@ -21370,7 +21394,7 @@ npm run migrate            # run it`}</Block>
                       <IconBtn danger title={L('Remove', 'הסרה')} onClick={() => set({ textLayers: plan.textLayers.filter((_, j) => j !== i) })} style={{ display: 'flex' }}>{StudioIcons.close(13)}</IconBtn>
                     </div>
                   ))}
-                  {(plan.textLayers || []).length < 4 && <div><Btn size="sm" onClick={() => set({ textLayers: [...(plan.textLayers || []), { text: '', role: 'headline', position: 'bottom' }] })}>+ {L('Add text', 'הוספת טקסט')}</Btn></div>}
+                  {(plan.textLayers || []).length > 0 && (plan.textLayers || []).length < 4 && <div><Btn size="sm" onClick={() => set({ textLayers: [...(plan.textLayers || []), { text: '', role: 'headline', position: 'bottom' }] })}>+ {L('Add text', 'הוספת טקסט')}</Btn></div>}
                 </div>
               )}
 
@@ -21416,13 +21440,24 @@ npm run migrate            # run it`}</Block>
                             <select value={s.kind} onChange={e => upd({ kind: e.target.value })} style={{ ...studioInput, width: 150, padding: '5px 8px' }}>
                               {SCENE_KINDS.map(k => <option key={k.id} value={k.id}>{k.label()}</option>)}
                             </select>
-                            <input type="number" min={2} max={10} value={s.seconds} onChange={e => upd({ seconds: Math.max(2, Math.min(10, Number(e.target.value) || 5)) })} style={{ ...studioInput, width: 58, padding: '5px 8px' }} />
+                            <input type="number" min={2} max={30} value={s.seconds} onChange={e => upd({ seconds: Math.max(2, Math.min(30, Number(e.target.value) || 6)) })} style={{ ...studioInput, width: 58, padding: '5px 8px' }} />
                             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('sec', 'שנ׳')}</span>
                             <div style={{ flex: 1 }} />
                             <StudioRowTools first={i === 0} last={i === scenes.length - 1} onUp={() => set({ scenes: moveIn(scenes, i, -1) })} onDown={() => set({ scenes: moveIn(scenes, i, 1) })} onRemove={() => set({ scenes: scenes.filter((_, j) => j !== i) })} />
                           </div>
                           <input value={s.what || ''} onChange={e => upd({ what: e.target.value })} dir="auto" style={{ ...studioInput, fontWeight: 600 }} placeholder={L('What happens', 'מה קורה')} />
-                          {(s.kind === 'ai' || s.kind === 'image') && <textarea value={s.prompt || ''} onChange={e => upd({ prompt: e.target.value })} dir="auto" rows={2} style={{ ...studioInput, fontSize: 12.5, color: 'var(--text-2)' }} placeholder={L('What the model is asked to make', 'מה מבקשים מהמודל')} />}
+                          {s.kind === 'ai' && (s.keyframe != null) && (
+                            <label style={{ display: 'grid', gap: 3 }}>
+                              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{L('The first frame (a picture the clip starts from)', 'הפריים הראשון (תמונה שהקליפ מתחיל ממנה)')}</span>
+                              <textarea value={s.keyframe || ''} onChange={e => upd({ keyframe: e.target.value })} dir="auto" rows={2} style={{ ...studioInput, fontSize: 12.5, color: 'var(--text-2)' }} />
+                            </label>
+                          )}
+                          {(s.kind === 'ai' || s.kind === 'image') && (
+                            <label style={{ display: 'grid', gap: 3 }}>
+                              {s.kind === 'ai' && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{L('What happens: the action, the camera and the sound', 'מה קורה: הפעולה, המצלמה והסאונד')}</span>}
+                              <textarea value={s.prompt || ''} onChange={e => upd({ prompt: e.target.value })} dir="auto" rows={s.kind === 'ai' ? 3 : 2} style={{ ...studioInput, fontSize: 12.5, color: 'var(--text-2)' }} placeholder={L('What the model is asked to make', 'מה מבקשים מהמודל')} />
+                            </label>
+                          )}
                           <div style={{ display: 'flex', gap: 7 }}>
                             <input value={s.text || ''} onChange={e => upd({ text: e.target.value })} dir="auto" style={{ ...studioInput, fontSize: 12.5 }} placeholder={L('Words on screen', 'טקסט על המסך')} />
                             <input value={s.voice || ''} onChange={e => upd({ voice: e.target.value })} dir="auto" style={{ ...studioInput, fontSize: 12.5 }} placeholder={L('Voiceover line', 'שורת קריינות')} />
@@ -21432,7 +21467,7 @@ npm run migrate            # run it`}</Block>
                     })}
                   </div>
                   <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <Btn size="sm" onClick={() => set({ scenes: [...scenes, { id: newKeyUi(), kind: 'ai', seconds: 5, what: '', prompt: '', text: '', voice: '' }] })}>+ {L('Add a scene', 'הוספת סצנה')}</Btn>
+                    <Btn size="sm" onClick={() => set({ scenes: [...scenes, { id: newKeyUi(), kind: 'ai', seconds: 6, what: '', keyframe: '', prompt: '', text: '', voice: '' }] })}>+ {L('Add a scene', 'הוספת סצנה')}</Btn>
                   </div>
                   {(spec.settings || {}).music !== false && (
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12 }}>

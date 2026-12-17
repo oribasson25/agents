@@ -2972,8 +2972,8 @@ function planReport(c, media) {
     model: p.model ? `${p.model.id}${p.model.auto ? ' (picked by the Studio)' : ' (pinned)'}${p.model.why ? ` — ${p.model.why}` : ''}` : undefined,
     shape: p.aspect,
   };
-  if (c.kind === 'image') Object.assign(out, { picture_brief: p.imagePrompt, text_layers: p.textLayers, variations: p.count });
-  if (c.kind === 'video') Object.assign(out, { scenes: (p.scenes || []).map((x, i) => drop({ n: i + 1, kind: x.kind, seconds: x.seconds, what: x.what, on_screen: x.text || undefined, voiceover: x.voice || undefined })), music: p.music || undefined });
+  if (c.kind === 'image') Object.assign(out, { picture_brief: p.imagePrompt, words_in_the_picture: (p.words || []).length ? p.words.map((w) => `${w.role}: ${w.text}`) : undefined, text_layers: (p.textLayers || []).length ? p.textLayers : undefined, variations: p.count });
+  if (c.kind === 'video') Object.assign(out, { scenes: (p.scenes || []).map((x, i) => drop({ n: i + 1, kind: x.kind, seconds: x.seconds, what: x.what, first_frame: x.keyframe || undefined, shot: x.kind === 'ai' ? x.prompt || undefined : undefined, on_screen: x.text || undefined, voiceover: x.voice || undefined })), narrator: p.narrator || undefined, music: p.music || undefined });
   if (c.kind === 'presentation') out.slides = (p.slides || []).map((x, i) => `${i + 1}. [${x.layout}] ${x.title} — ${x.point}`);
   if (p.estimate) out.cost_to_make = { total: usd(p.estimate.usd), parts: p.estimate.parts.map((x) => `${x.what}: ${usd(x.usd)}`), minutes: p.estimate.minutes };
   if (media && !media.ok) out.cannot_make_media = media.why;
@@ -3057,7 +3057,7 @@ def('studio_create', 'Plan a presentation, video or picture', W,
     skill: S('A design skill\'s name or id; leave out to let the Studio pick'),
     model: S('A picture or video model id (studio_list_models); leave out to let the Studio pick'),
     improve_prompt: Bo('false: use the words as they are (default true)'),
-    settings: Obj('Optional: { aspect: "16:9"|"9:16"|"1:1"|"4:5"|"4:3", count: 1-4 (pictures), seconds (video length), voiceover: bool, music: bool, captions: bool, clipSound: bool, resolution: "720p"|"1080p", slides: number, pictures: bool (presentation pictures), audience }'),
+    settings: Obj('Optional: { aspect: "16:9"|"9:16"|"1:1"|"4:5"|"4:3", count: 1-4 (pictures), seconds (video length), voiceover: bool, music: bool, captions: bool, clipSound: bool (sound made with the shots, on by default), resolution: "720p"|"1080p" (1080p by default), slides: number, pictures: bool (presentation pictures), audience }'),
     creation: S('Re-plan this creation (its id) instead of starting a new one'),
   }, ['kind', 'words']),
   async (ctx, a) => {

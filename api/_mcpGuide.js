@@ -497,8 +497,18 @@ The Studio makes three kinds of things from a few words: a **presentation**
 (slides with real charts, pictures and speaker notes; PowerPoint or PDF), a
 **video** (scenes cut together: AI clips, real conversations with a chatbot on
 a phone, live numbers, stills, the brand's end card, with a voiceover and
-music) and a **picture** (one, or up to four variations, with text layers on
-top). Each is edited afterwards in its own editor in 8Legs, or in words.
+music) and a **picture** (one, or up to four variations: a finished design the
+model makes whole, its words written into it). Each is edited afterwards in its
+own editor in 8Legs, or in words.
+
+It aims for the best the models can make: it writes each prompt as an art
+director or a film director would, picks the strongest model for the job (not
+the cheapest: the person sees the price first; say "cheap" or "draft" in the
+words to weigh price), makes pictures at 2K in the model's high quality, and
+makes a video's AI shots from a keyframe picture first, so people and places
+stay the same from shot to shot, with the shots' own sound at 1080p under a
+narrator and a score. A picture's words are designed into it by the model;
+to have them as separate text layers instead, ask for editable text.
 
 ## How a creation is made
 
@@ -544,7 +554,10 @@ with **studio_add_file** (a link) and put its file id where it belongs.
 - **Video**: \`scenes\` in order. A scene: \`kind\` (title, ai, image, chat,
   stats, brand), \`seconds\`, \`text\` (words on screen), \`textPos\` (top,
   middle, bottom), \`textSize\` (0.6–1.8), \`voice\` (voiceover words) and
-  \`voiceAsset\` {id, seconds}, \`imageId\` (a still) or \`videoId\` (a clip of
+  \`voiceAsset\` {id, seconds}, \`keyframe\` (an AI shot's first frame, in
+  words; its picture is \`imageId\`, which the clip starts from — change the
+  words and make the clip again to get a new one), \`imageId\` (a still) or
+  \`videoId\` (a clip of
   your own) with \`clipStart\` (seconds into the clip where the scene begins),
   \`motion\` ("still" stops a picture's slow zoom), \`transition\` ("cut" for a
   hard cut instead of a fade), \`chat\` {agent, lines: [{from: user|bot,
@@ -561,7 +574,8 @@ with **studio_add_file** (a link) and put its file id where it belongs.
 ## Models
 
 The Studio picks the model for each job from OpenRouter's picture and video
-models (quality, what the job needs, shape, price) and says why. To choose,
+models, strongest first (what each is known for, what the job needs, shape),
+and says why; light and cheap versions only when the words ask for cheap. To choose,
 call studio_list_models and pass \`model\`. Writing (plans, slides) runs on the
 organization's own model. Pictures, clips, voiceovers and music need 8Legs
 tokens: an organization on its own Claude or OpenAI key can still make

@@ -11,6 +11,7 @@
  */
 import { OPENROUTER_BASE } from './_llm.js';
 import { sql } from './_db.js';
+import { bestImageSettings, bestVideoResolution } from './_studioCraft.js';
 
 const TTL_MS = 30 * 60_000;
 let cache = null;   // { at, image, video, music }
@@ -208,7 +209,7 @@ export function estimatePlan({ kind, plan, models, spec }) {
   if (kind === 'image') {
     const m = byId(models.image, spec.model);
     const n = Math.max(1, Math.min(Number((spec.settings || {}).count) || 1, 4));
-    const each = imagePrice(m, { resolution: (spec.settings || {}).resolution }) ?? 0.05;
+    const each = imagePrice(m, { resolution: bestImageSettings(m, { resolution: (spec.settings || {}).resolution }).resolution }) ?? 0.05;
     parts.push({ what: `${n} picture${n > 1 ? 's' : ''} · ${m ? m.name : spec.model}`, usd: each * n });
     return { usd: sum(parts), parts, minutes: 0.5 };
   }
@@ -229,12 +230,17 @@ export function estimatePlan({ kind, plan, models, spec }) {
   /* video */
   const scenes = (plan && Array.isArray(plan.scenes)) ? plan.scenes : [];
   const m = byId(models.video, spec.model);
-  const res = (spec.settings || {}).resolution || '720p';
-  const audio = !!(spec.settings || {}).clipSound;
+  const res = bestVideoResolution(m, (spec.settings || {}).resolution || '1080p') || '720p';
+  const audio = (spec.settings || {}).clipSound !== false && !!(m && m.audio);
   const per = m ? (videoPerSecond(m, { resolution: res, audio }) ?? 0.2) : 0.2;
   const ai = scenes.filter((s) => s && s.kind === 'ai');
   const aiSeconds = ai.reduce((t, s) => t + fitDuration(m, s.seconds), 0);
-  if (ai.length) parts.push({ what: `${ai.length} AI clip${ai.length > 1 ? 's' : ''}, ${aiSeconds}s · ${m ? m.name : spec.model}`, usd: per * aiSeconds });
+  if (ai.length) parts.push({ what: `${ai.length} AI clip${ai.length > 1 ? 's' : ''}, ${aiSeconds}s, ${res}${audio ? ', with sound' : ''} · ${m ? m.name : spec.model}`, usd: per * aiSeconds });
+  const keyframes = m && m.frames && m.frames.includes('first_frame') ? ai.filter((s) => s.keyframe).length : 0;
+  if (keyframes) {
+    const pm = byId(models.image, preferred(models.image.filter((x) => !x.editOnly), 'image'));
+    parts.push({ what: `${keyframes} keyframe${keyframes > 1 ? 's' : ''} the clips start from · ${pm ? pm.name : 'picture model'}`, usd: (imagePrice(pm) ?? 0.05) * keyframes });
+  }
   const chars = scenes.reduce((t, s) => t + String((s && s.voice) || '').length, 0);
   if (chars && (spec.settings || {}).voiceover !== false) parts.push({ what: `Voiceover, ${chars} characters`, usd: chars * VOICE_PER_CHAR });
   if ((spec.settings || {}).music) {
@@ -250,9 +256,11 @@ export function estimatePlan({ kind, plan, models, spec }) {
 const sum = (parts) => Math.round(parts.reduce((t, p) => t + (Number(p.usd) || 0), 0) * 10000) / 10000;
 
 /** A model's line in the planner's list: id, what it is good at, and its price. */
-export function modelLine(m, kind) {
+export function modelLine(m, kind, note = '') {
+  const known = note ? ` | known for: ${note}` : '';
   if (kind === 'video') {
-    return `${m.id} | ${m.name} | ${m.durations.length ? `${m.durations[0]}-${m.durations[m.durations.length - 1]}s` : 'any length'} | ${m.resolutions.join('/')} | ${m.aspects.join(' ')}${m.audio ? ' | makes sound' : ''}${m.frames.includes('first_frame') ? ' | can start from a picture' : ''} | ~$${(m.perSecond ?? 0).toFixed(3)}/s | ${m.about.slice(0, 140)}`;
+    const ds = m.durations.filter((d) => d > 0);
+    return `${m.id} | ${m.name} | ${ds.length ? `${ds[0]}-${ds[ds.length - 1]}s` : 'any length'} | ${m.resolutions.join('/')} | ${m.aspects.join(' ')}${m.audio ? ' | makes sound' : ' | silent'}${m.frames.includes('first_frame') ? ' | can start from a picture' : ''} | ~$${(m.perSecond ?? 0).toFixed(3)}/s${known} | ${m.about.slice(0, 140)}`;
   }
-  return `${m.id} | ${m.name} | ${m.aspects.length ? m.aspects.slice(0, 8).join(' ') : 'any shape'}${m.resolutions.length ? ` | up to ${m.resolutions[m.resolutions.length - 1]}` : ''}${m.takesImages ? ' | takes reference pictures' : ''}${m.vector ? ' | vector/SVG' : ''}${m.background.includes('transparent') ? ' | transparent background' : ''} | ~$${(m.price ?? 0).toFixed(3)}/picture | ${m.about.slice(0, 140)}`;
+  return `${m.id} | ${m.name} | ${m.aspects.length ? m.aspects.slice(0, 8).join(' ') : 'any shape'}${m.resolutions.length ? ` | up to ${m.resolutions[m.resolutions.length - 1]}` : ''}${m.takesImages ? ' | takes reference pictures' : ''}${m.vector ? ' | vector/SVG' : ''}${m.background.includes('transparent') ? ' | transparent background' : ''} | ~$${(m.price ?? 0).toFixed(3)}/picture${known} | ${m.about.slice(0, 140)}`;
 }
