@@ -923,11 +923,11 @@ export const VOICE_NEEDS_TOKENS_MESSAGE = 'Voice calls run on 8Legs tokens. Your
  * OpenAI key reaches none of them. Returns `{ key, hold, orgId }` or throws
  * the refusal, as llmFetch does.
  */
-export async function holdAudio({ cfg, meta = {}, est }) {
+export async function holdAudio({ cfg, meta = {}, est, needs = [VOICE_NEEDS_TOKENS_MESSAGE, 'VOICE_NEEDS_TOKENS'] }) {
   const orgId = await orgFor(cfg, meta);
   const route = await orgRoute(orgId);
   if (!route.source) throw fail(NOT_SET_UP_MESSAGE, 'NOT_SET_UP', 402);
-  if (route.source !== 'platform') throw fail(VOICE_NEEDS_TOKENS_MESSAGE, 'VOICE_NEEDS_TOKENS', 402);
+  if (route.source !== 'platform') throw fail(needs[0], needs[1], 402);
   if (!route.platformEnabled) throw fail(PLATFORM_OFF_MESSAGE, 'PLATFORM_OFF', 402);
   const p = await platform();
   if (!p.key) throw fail('The platform has no OpenRouter key yet.', 'NO_PLATFORM_KEY', 503);
@@ -945,12 +945,33 @@ export async function releaseAudio(hold) {
   await release(hold);
 }
 
+/* ─────────────────── media (8Legs Studio) ─────────────────── */
+
+export const STUDIO_NEEDS_TOKENS_MESSAGE = 'Pictures, video clips, voiceovers and music are made on 8Legs tokens: those models are OpenRouter\'s, and your organization runs on its own model key, which reaches none of them. Its admin can switch to 8Legs tokens in Settings › Models. Presentations without pictures still work on your own key.';
+
+/**
+ * A hold for one picture, clip or track the Studio makes (api/_studioGen.js),
+ * like an audio call's: only on the platform's tokens. Returns
+ * `{ key, hold, orgId }` or throws the refusal (STUDIO_NEEDS_TOKENS when the
+ * organization runs on its own key).
+ */
+export function holdMedia({ cfg, meta = {}, est }) {
+  return holdAudio({ cfg, meta, est, needs: [STUDIO_NEEDS_TOKENS_MESSAGE, 'STUDIO_NEEDS_TOKENS'] });
+}
+export const settleMedia = (args) => settleAudio(args);
+export const releaseMedia = (hold) => releaseAudio(hold);
+
+/** Whether an organization can make pictures and clips right now: `{ ok, why, code }`. */
+export async function mediaReady(cfg, meta = {}) {
+  return voiceReady(cfg, meta, [STUDIO_NEEDS_TOKENS_MESSAGE, 'STUDIO_NEEDS_TOKENS']);
+}
+
 /** Whether an organization can make voice calls right now: `{ ok, why, code }`. */
-export async function voiceReady(cfg, meta = {}) {
+export async function voiceReady(cfg, meta = {}, needs = [VOICE_NEEDS_TOKENS_MESSAGE, 'VOICE_NEEDS_TOKENS']) {
   let route;
   try { route = await orgRoute(await orgFor(cfg, meta)); } catch { return { ok: false, why: BILLING_UNAVAILABLE_MESSAGE, code: 'BILLING_UNAVAILABLE' }; }
   if (!route.source) return { ok: false, why: NOT_SET_UP_MESSAGE, code: 'NOT_SET_UP' };
-  if (route.source !== 'platform') return { ok: false, why: VOICE_NEEDS_TOKENS_MESSAGE, code: 'VOICE_NEEDS_TOKENS' };
+  if (route.source !== 'platform') return { ok: false, why: needs[0], code: needs[1] };
   if (!route.platformEnabled) return { ok: false, why: PLATFORM_OFF_MESSAGE, code: 'PLATFORM_OFF' };
   const p = await platform();
   if (!p.key) return { ok: false, why: 'The platform has no OpenRouter key yet.', code: 'NO_PLATFORM_KEY' };

@@ -31,6 +31,10 @@
     {
       "path": "/api/cron/campaigns",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/studio",
+      "schedule": "* * * * *"
     }
   ],
   "functions": {
@@ -152,6 +156,12 @@
     },
     "api/cron/campaigns.js": {
       "maxDuration": 120
+    },
+    "api/studio.js": {
+      "maxDuration": 300
+    },
+    "api/cron/studio.js": {
+      "maxDuration": 300
     }
   },
   "headers": [

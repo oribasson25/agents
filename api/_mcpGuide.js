@@ -24,9 +24,10 @@ export const SERVER_INSTRUCTIONS = [
   '- Conversations (real users, by channel), test conversations, phone numbers and calls, outbound call campaigns (a number calls a list of people and a chatbot talks to each), errors, and model usage with monthly limits.',
   '- Personal agents: the person\'s own group of agents (a chief and a team) with schedules and memory; only they reach it.',
   '- Tags (labels the model puts on conversations and automation runs by their description), issues (ISS-0001: things to fix, with a severity and a status) and dashboards (widgets over conversations, runs and issues).',
+  '- 8Legs Studio: presentations, videos and pictures made from words, on models picked for the job, in the organization\'s brand kits and design skills; it reads the chatbots, automations, apps and tables a creation is about.',
   '',
   'How to work:',
-  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, apps, or monitoring for tags, issues and dashboards) unless you already did in this conversation.',
+  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, apps, monitoring for tags, issues and dashboards, or studio for presentations, videos and pictures) unless you already did in this conversation.',
   '- Tools take a name or an id wherever they take a chatbot, table, automation or app.',
   '- Chatbot edits land on a draft. Customers keep talking to the published version until publish_chatbot. test_chatbot talks to the draft. A named branch (create_chatbot_branch) is a second version to try, or to run as an experiment with a share of conversations.',
   '- save_automation saves a draft; test_automation runs it for real (requests are sent, messages go out, rows are written); publish_automation makes it what the trigger fires. Ask the person before running anything that contacts people or spends money, before publishing, and before deleting anything.',
@@ -490,6 +491,65 @@ get_dashboard reads every widget's numbers; get_dashboard "overview" shows the
 built-in one, a good start to copy from.
 `;
 
+const STUDIO = `# 8Legs Studio — presentations, videos and pictures
+
+The Studio makes three kinds of things from a few words: a **presentation**
+(slides with real charts, pictures and speaker notes; PowerPoint or PDF), a
+**video** (scenes cut together: AI clips, real conversations with a chatbot on
+a phone, live numbers, stills, the brand's end card, with a voiceover and
+music) and a **picture** (one, or up to four variations, with text layers on
+top). Each is edited afterwards in its own editor in 8Legs, or in words.
+
+## How a creation is made
+
+1. **studio_create** — say what you want (\`words\`, in the person's language)
+   and, when it is about something on the platform, name it in \`about\`
+   (chatbots, automations, apps, tables). The Studio reads them itself: what a
+   chatbot does, its real conversations (names and numbers hidden), the
+   numbers from Interactions. Don't explain them yourself. It improves the
+   prompt, picks the design skill and the model (unless you pin one) and
+   answers with the plan and what making it will cost. Only the plan is
+   written; nothing is made or paid for yet.
+2. Show the person the plan and the cost. Change it with studio_create again
+   (same \`creation\`), with other words or settings.
+3. **studio_generate** — makes it. This spends money (pictures and clips on
+   8Legs tokens): ask the person first, with the cost. Pictures and slides are
+   ready when it answers; a video's AI clips take a few minutes more — check
+   with studio_get.
+4. **studio_change** — change it in words ("make slide 3 a chart", "a warmer
+   colour", "shorter, with a stronger ending"). A picture is changed by a
+   model (it costs a picture); a slide's or a scene's words change at once,
+   with new pictures and voiceovers made as needed. An AI clip whose words
+   changed is marked to be made again: studio_generate with \`scene\` does it.
+5. **studio_export** — links to the files: the picture, the PowerPoint, the
+   clips and voiceovers. The finished video file (scenes cut together with
+   music) and a PDF of slides come from the editor in 8Legs (Export).
+
+## Models
+
+The Studio picks the model for each job from OpenRouter's picture and video
+models (quality, what the job needs, shape, price) and says why. To choose,
+call studio_list_models and pass \`model\`. Writing (plans, slides) runs on the
+organization's own model. Pictures, clips, voiceovers and music need 8Legs
+tokens: an organization on its own Claude or OpenAI key can still make
+presentations, without pictures.
+
+## Brand kits and design skills
+
+- A **brand kit** is a look: colours with roles, fonts (with a Hebrew one when
+  the main font has none), logos, the look and the voice. The default kit is
+  used unless another is named. Make one from a website (it reads its colours,
+  fonts and logo) or from a few words with studio_save_brand_kit.
+- A **design skill** is how to do one kind of job (a monthly report deck, a
+  product demo video, a launch post), in the SKILL.md format Claude and
+  ChatGPT use. Skills marked to be picked automatically are chosen by the
+  Studio when they fit. Write one from words with studio_save_skill, or bring
+  one in with studio_import_skill (a GitHub folder, a pasted SKILL.md, a
+  custom GPT's instructions, or a .zip in base64). An imported skill's scripts
+  are kept but never run; only an admin can let the Studio read them as
+  instructions.
+`;
+
 export const GUIDES = {
   overview: { title: 'The platform', text: OVERVIEW },
   chatbots: { title: 'Building AI Chatbots', text: CHATBOTS },
@@ -497,6 +557,7 @@ export const GUIDES = {
   automations: { title: 'Automations', text: AUTOMATIONS },
   apps: { title: 'Apps', text: APPS },
   monitoring: { title: 'Tags, issues and dashboards', text: MONITORING },
+  studio: { title: '8Legs Studio', text: STUDIO },
 };
 
 export const GUIDE_TOPICS = Object.keys(GUIDES);

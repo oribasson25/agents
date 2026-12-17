@@ -2934,6 +2934,346 @@ def('delete_assistant_conversation', 'Delete a conversation with the assistant',
     return `Deleted the assistant conversation ${a.conversation_id}.`;
   });
 
+/* ── 8Legs Studio: presentations, videos and pictures ── */
+
+const STUDIO_KIND = S('presentation, video or picture', { enum: ['presentation', 'video', 'picture'] });
+const CREATION = S('The creation: its id (studio_list), or its title');
+const kindOf = (k) => (k === 'picture' || k === 'image' ? 'image' : k);
+const kindWord = (k) => (k === 'image' ? 'picture' : k);
+const usd = (v) => (v === null || v === undefined ? '?' : `$${Number(v).toFixed(Number(v) < 1 ? 3 : 2)}`);
+const studioOf = (ctx) => ctx.call('GET', 'studio');
+const creationsOf = async (ctx) => (await ctx.call('GET', 'studio', { query: { list: '1', limit: 200 } })).creations || [];
+const findCreation = async (ctx, ref) => pick(await creationsOf(ctx), ref, 'creation', (c) => c.title);
+const kitsOf = async (ctx) => (await ctx.call('GET', 'studio', { query: { kits: '1' } })).kits || [];
+const skillsOf = async (ctx) => (await ctx.call('GET', 'studio', { query: { skills: '1' } })).skills || [];
+
+/* What a creation is about, as the Studio takes it: [{ kind, id }] from names. */
+async function aboutRefs(ctx, refs) {
+  if (!Array.isArray(refs) || !refs.length) return [];
+  const { items = [] } = await ctx.call('GET', 'studio', { query: { items: '1' } });
+  return refs.map((r) => {
+    const hit = items.find((i) => i.id === String(r)) || items.filter((i) => lower(i.name) === lower(r));
+    const one = Array.isArray(hit) ? hit : [hit];
+    if (!one[0]) throw new ToolError(`Nothing on the platform called "${r}". There is: ${items.slice(0, 30).map((i) => `${i.name} (${i.kind})`).join(', ')}.`);
+    if (one.length > 1) throw new ToolError(`More than one thing is called "${r}": ${one.map((i) => `${i.kind} ${i.id}`).join(', ')}. Use the id.`);
+    return { kind: one[0].kind, id: one[0].id };
+  });
+}
+
+function planReport(c, media) {
+  const p = c.plan || {};
+  const s = c.spec || {};
+  const out = {
+    creation: c.id, kind: kindWord(c.kind), title: c.title, status: c.status,
+    improved_prompt: p.improved, added_by_the_studio: (p.added || []).length ? p.added : undefined,
+    read_from_the_platform: (s.read || []).length ? s.read.map((i) => `${i.name} (${i.kind}${i.found ? ', found in the words' : ''})`) : undefined,
+    brand_kit: s.brandKitName || 'none',
+    design_skill: p.skill ? `${p.skill.name}${p.skill.auto ? ' (picked by the Studio)' : ''}${p.skill.why ? ` — ${p.skill.why}` : ''}` : 'none',
+    model: p.model ? `${p.model.id}${p.model.auto ? ' (picked by the Studio)' : ' (pinned)'}${p.model.why ? ` — ${p.model.why}` : ''}` : undefined,
+    shape: p.aspect,
+  };
+  if (c.kind === 'image') Object.assign(out, { picture_brief: p.imagePrompt, text_layers: p.textLayers, variations: p.count });
+  if (c.kind === 'video') Object.assign(out, { scenes: (p.scenes || []).map((x, i) => drop({ n: i + 1, kind: x.kind, seconds: x.seconds, what: x.what, on_screen: x.text || undefined, voiceover: x.voice || undefined })), music: p.music || undefined });
+  if (c.kind === 'presentation') out.slides = (p.slides || []).map((x, i) => `${i + 1}. [${x.layout}] ${x.title} — ${x.point}`);
+  if (p.estimate) out.cost_to_make = { total: usd(p.estimate.usd), parts: p.estimate.parts.map((x) => `${x.what}: ${usd(x.usd)}`), minutes: p.estimate.minutes };
+  if (media && !media.ok) out.cannot_make_media = media.why;
+  return out;
+}
+
+function creationReport(ctx, c) {
+  const doc = c.doc || {};
+  const a = c.assets || {};
+  const link = (id) => (id && a[id] ? absolute(ctx, a[id].url) : undefined);
+  const out = drop({
+    creation: c.id, kind: kindWord(c.kind), title: c.title, status: c.status, cost_so_far: usd(c.costUsd), error: c.error || undefined,
+    open_in_8legs: `${ctx.baseUrl}/app#studio/${c.id}`,
+  });
+  if (c.kind === 'image') {
+    out.picture = link(doc.base);
+    out.variations = (doc.variations || []).map(link).filter(Boolean);
+    out.text_layers = (doc.layers || []).filter((l) => l.type === 'text').map((l) => l.text);
+  } else if (c.kind === 'presentation') {
+    out.slides = (doc.slides || []).map((s, i) => drop({ n: i + 1, id: s.id, layout: s.layout, title: s.title, bullets: (s.bullets || []).length ? s.bullets : undefined, picture: s.image && s.image.assetId ? link(s.image.assetId) : undefined }));
+    if (doc.picturesSkipped) out.pictures_skipped = doc.picturesSkipped;
+  } else if (c.kind === 'video') {
+    const clips = c.clips || {};
+    out.scenes = (doc.scenes || []).map((s, i) => {
+      const cl = clips[s.id];
+      return drop({
+        n: i + 1, id: s.id, kind: s.kind, seconds: s.seconds, what: s.what, on_screen: s.text || undefined, voiceover: s.voice || undefined,
+        clip: s.kind === 'ai' ? (cl ? (cl.status === 'done' ? absolute(ctx, cl.url) : `${cl.status}${cl.progress ? ` ${cl.progress}%` : ''}${cl.error ? `: ${cl.error}` : ''}`) : (s.error || 'not made')) : undefined,
+        needs_making_again: s.stale || undefined,
+        picture: s.imageId ? link(s.imageId) : undefined,
+        voiceover_audio: s.voiceAsset ? link(s.voiceAsset.id) : undefined,
+      });
+    });
+    if (doc.music) out.music = doc.music.assetId ? link(doc.music.assetId) : (doc.music.error || 'none');
+  }
+  return out;
+}
+
+def('studio_list_models', 'Models for pictures and videos', R,
+  'The picture and video models 8Legs Studio can use (OpenRouter\'s), with what each can make and what it costs the organization. The Studio picks one for each job by itself; pass one of these as `model` to studio_create to choose instead.',
+  input({ kind: S('picture or video (leave out for both)', { enum: ['picture', 'video'] }) }),
+  async (ctx, a) => {
+    const d = await ctx.call('GET', 'studio', { query: { models: '1' } });
+    const out = {};
+    if (a.kind !== 'video') out.picture_models = (d.image || []).filter((m) => !m.editOnly).map((m) => `${m.id} | ${m.name} | ${usd(m.price)}/picture${m.takesImages ? ' | takes reference pictures' : ''}${m.vector ? ' | vector' : ''}${m.transparent ? ' | transparent background' : ''}${m.id === d.preferred.image ? ' | the default' : ''}`);
+    if (a.kind !== 'picture') out.video_models = (d.video || []).map((m) => `${m.id} | ${m.name} | ${usd(m.perSecond)}/second | ${m.durations.length ? `${m.durations[0]}-${m.durations[m.durations.length - 1]}s` : ''} | ${m.resolutions.join('/')}${m.audio ? ' | with sound' : ''}${m.id === d.preferred.video ? ' | the default' : ''}`);
+    return json(out);
+  });
+
+def('studio_list', 'List Studio creations', R,
+  'The organization\'s presentations, videos and pictures in 8Legs Studio, newest first: id, title, kind, status (planned, making, ready, failed) and what it cost.',
+  input({ kind: S('Only this kind', { enum: ['presentation', 'video', 'picture'] }), search: S('Only those whose title or words contain this') }),
+  async (ctx, a) => {
+    const d = await ctx.call('GET', 'studio', { query: { list: '1', kind: a.kind ? kindOf(a.kind) : undefined, q: a.search } });
+    const list = d.creations || [];
+    if (!list.length) return 'Nothing in the Studio yet. Make something with studio_create.';
+    return json(list.map((c) => drop({ id: c.id, kind: kindWord(c.kind), title: c.title, status: c.status, cost: usd(c.costUsd), updated: c.updatedAt, by: c.createdBy || undefined })));
+  });
+
+def('studio_get', 'Read a Studio creation', R,
+  'One presentation, video or picture: its plan, its slides or scenes, links to its pictures, clips and voiceovers, how far its clips are, and what it cost. A video\'s clips arrive a few minutes after studio_generate; this also moves them on.',
+  input({ creation: CREATION }, ['creation']),
+  async (ctx, a) => {
+    const hit = await findCreation(ctx, a.creation);
+    const { creation: c } = await ctx.call('GET', 'studio', { query: { id: hit.id } });
+    return json({ ...creationReport(ctx, c), plan: c.plan ? planReport(c) : undefined });
+  });
+
+def('studio_create', 'Plan a presentation, video or picture', W,
+  'Plans a presentation, a video or a picture in 8Legs Studio from a few words, as the Studio\'s Create screen does: reads the chatbots, automations, apps and tables it is about (name them in `about`; the Studio reads what they do, their real conversations and their numbers itself), improves the prompt, picks the design skill and the model (unless given), and answers with the plan and what making it will cost. Writing the plan is a small model call; nothing else is made or paid for until studio_generate. Read get_platform_guide "studio" first. To re-plan one, pass `creation`.',
+  input({
+    kind: STUDIO_KIND,
+    words: S('What to make, in the person\'s own words and language'),
+    about: Arr(S('A chatbot, automation, app or table: its name or id'), 'What on the platform it is about'),
+    brand_kit: S('A brand kit\'s name or id, or "none"; leave out for the default kit'),
+    skill: S('A design skill\'s name or id; leave out to let the Studio pick'),
+    model: S('A picture or video model id (studio_list_models); leave out to let the Studio pick'),
+    improve_prompt: Bo('false: use the words as they are (default true)'),
+    settings: Obj('Optional: { aspect: "16:9"|"9:16"|"1:1"|"4:5"|"4:3", count: 1-4 (pictures), seconds (video length), voiceover: bool, music: bool, captions: bool, clipSound: bool, resolution: "720p"|"1080p", slides: number, pictures: bool (presentation pictures), audience }'),
+    creation: S('Re-plan this creation (its id) instead of starting a new one'),
+  }, ['kind', 'words']),
+  async (ctx, a) => {
+    const kind = kindOf(a.kind);
+    const about = await aboutRefs(ctx, a.about);
+    let brandKitId;
+    if (a.brand_kit && lower(a.brand_kit) !== 'none') brandKitId = pick(await kitsOf(ctx), a.brand_kit, 'brand kit').id;
+    else if (a.brand_kit) brandKitId = 'none';
+    const skillId = a.skill ? pick(await skillsOf(ctx), a.skill, 'design skill').id : undefined;
+    const id = a.creation ? (await findCreation(ctx, a.creation)).id : undefined;
+    const d = await ctx.call('POST', 'studio', { body: drop({ do: 'plan', id, kind, words: a.words, about, brandKitId, skillId, model: a.model, improve: a.improve_prompt !== false, settings: a.settings }) });
+    return json(planReport(d.creation, d.media)) + '\n\nNothing is made yet. Show the person the plan and the cost; studio_generate makes it (ask first).';
+  });
+
+def('studio_generate', 'Make a planned creation', OUT,
+  'Makes a presentation, video or picture that studio_create planned: writes the slides and makes their pictures, makes the pictures, or makes a video\'s clips, stills, voiceovers and music. This spends the organization\'s money (pictures, clips, voice and music on 8Legs tokens): ask the person first, with the cost studio_create gave. A video\'s AI clips take a few minutes more; studio_get shows them arriving. With `scene` (a video) or `slide` (a presentation), makes just that one part again (a clip marked needs_making_again, a voiceover, a picture).',
+  input({
+    creation: CREATION,
+    model: S('Use this model instead of the one planned (studio_list_models)'),
+    use_my_words: Bo('true: make it from the person\'s own words, not the improved prompt'),
+    scene: S('A video scene\'s id (studio_get) to make again'),
+    slide: S('A slide\'s id (studio_get) whose picture to make again'),
+    part: S('With scene: "clip", "voice" or "image"', { enum: ['clip', 'voice', 'image'] }),
+  }, ['creation']),
+  async (ctx, a) => {
+    const hit = await findCreation(ctx, a.creation);
+    if (a.scene || a.slide) {
+      const d = await ctx.call('POST', 'studio', { body: drop({ do: 'remake', id: hit.id, sceneId: a.scene, slideId: a.slide, part: a.part, model: a.model }) });
+      return json(creationReport(ctx, d.creation));
+    }
+    const d = await ctx.call('POST', 'studio', { body: drop({ do: 'make', id: hit.id, model: a.model, useImproved: a.use_my_words ? false : undefined }) });
+    const c = d.creation;
+    return json(creationReport(ctx, c)) + (c.status === 'making' ? '\n\nThe AI clips are being made (a few minutes). Check with studio_get.' : '') + `\n\nOpen and edit it in 8Legs: ${ctx.baseUrl}/app#studio/${c.id}`;
+  });
+
+def('studio_change', 'Change a creation in words', OUT,
+  'Changes a presentation, video or picture as asked in words, as the ask bar in its editor does: "make the title shorter", "slide 4 as a chart", "a warmer, evening light", "replace the second scene with a close-up". A picture is changed by a picture model (it costs a picture); slides and scenes are rewritten, and their new pictures and voiceovers made. An AI clip whose words changed is marked needs_making_again (studio_generate with scene). Spends a little money: say so.',
+  input({ creation: CREATION, ask: S('What to change, in the person\'s words'), focus: S('A slide\'s or scene\'s id (studio_get) that "this" means') }, ['creation', 'ask']),
+  async (ctx, a) => {
+    const hit = await findCreation(ctx, a.creation);
+    const d = await ctx.call('POST', 'studio', { body: drop({ do: 'change', id: hit.id, ask: a.ask, focusId: a.focus }) });
+    return `${d.said || 'Changed.'}\n\n${json(creationReport(ctx, d.creation))}`;
+  });
+
+def('studio_export', 'Get a creation\'s files', R,
+  'Links to download a creation: a picture (and its variations), a presentation as PowerPoint (.pptx, editable, with real charts; the link works for a day), or a video\'s clips, stills and voiceovers. The finished video (scenes cut together with text, voiceover and music) and a PDF of the slides are exported from the editor in 8Legs.',
+  input({ creation: CREATION }, ['creation']),
+  async (ctx, a) => {
+    const hit = await findCreation(ctx, a.creation);
+    const { creation: c } = await ctx.call('GET', 'studio', { query: { id: hit.id } });
+    const out = creationReport(ctx, c);
+    if (c.kind === 'presentation') {
+      const { exportUrl } = await import('./_studioStore.js');
+      out.powerpoint = absolute(ctx, exportUrl('pptx', c.id));
+    }
+    if (c.kind === 'video') out.finished_video = `Exported from the editor: ${ctx.baseUrl}/app#studio/${c.id} (Export).`;
+    return json(out);
+  });
+
+def('studio_delete', 'Delete a creation', D,
+  'Deletes a presentation, video or picture from the Studio, with its files. Cannot be undone: ask the person first, naming it.',
+  input({ creation: CREATION }, ['creation']),
+  async (ctx, a) => {
+    const hit = await findCreation(ctx, a.creation);
+    await ctx.call('DELETE', 'studio', { query: { id: hit.id } });
+    return `Deleted "${hit.title}" from the Studio.`;
+  });
+
+def('studio_list_brand_kits', 'List brand kits', R,
+  'The organization\'s brand kits in 8Legs Studio: colours (with roles), fonts, logos, look and voice. The default one is used unless another is named.',
+  input(),
+  async (ctx) => {
+    const kits = await kitsOf(ctx);
+    if (!kits.length) return 'No brand kits yet. Make one with studio_save_brand_kit (from a website, or a few words).';
+    return json(kits.map((k) => drop({
+      id: k.id, name: k.name, default: k.isDefault || undefined,
+      colours: (k.colors || []).map((c) => `${c.name || c.role} ${c.hex} (${c.role})`),
+      fonts: (k.fonts || []).map((f) => `${f.role}: ${f.family}${f.weight ? ` ${f.weight}` : ''}`),
+      logos: (k.logos || []).map((l) => `${l.role}: ${absolute(ctx, (k.logoUrls || {})[l.assetId]) || l.assetId}`),
+      look: k.look || undefined, voice: k.voice || undefined,
+    })));
+  });
+
+def('studio_save_brand_kit', 'Make or change a brand kit', OUT,
+  'Makes a brand kit for 8Legs Studio, or changes one. With `website`, the Studio reads the site (its colours, fonts and logo) and the model writes the kit; with `describe`, it designs one from a few words; with the fields, it saves what you give. Fields given override what was read. Reading a site reaches the outside world.',
+  input({
+    kit: S('An existing kit to change: its name or id. Leave out to make a new one.'),
+    website: S('Read the brand from this site, e.g. https://example.com'),
+    describe: S('Or design the kit from these words'),
+    name: S('Its name'),
+    colours: Arr({ type: 'object', properties: { name: S('e.g. Primary'), hex: S('#RRGGBB'), role: S('primary, ink, page, card, quiet, accent, live or other') } }, 'Its colours'),
+    fonts: Arr({ type: 'object', properties: { role: S('heading, body, hebrew or mono'), family: S('A Google Fonts family'), weight: S('e.g. 800') } }, 'Its fonts'),
+    look: S('How things should look, in a few sentences'),
+    voice: S('How it should sound, in a few sentences'),
+    make_default: Bo('true: the kit the Studio uses unless another is named'),
+  }),
+  async (ctx, a) => {
+    const was = a.kit ? pick(await kitsOf(ctx), a.kit, 'brand kit') : null;
+    let base = was ? { id: was.id, name: was.name, colors: was.colors, fonts: was.fonts, logos: was.logos, look: was.look, voice: was.voice, source: was.source } : {};
+    let found;
+    if (a.website || a.describe) {
+      const d = await ctx.call('POST', 'studio', { body: drop({ do: 'kit-from', from: a.website ? 'website' : 'words', url: a.website, words: a.describe, name: a.name }) });
+      base = { ...base, ...d.kit, logos: (d.kit.logos || []).length ? d.kit.logos : base.logos || [] };
+      found = d.found;
+    }
+    const kit = drop({
+      ...base, name: a.name || base.name || 'Brand kit',
+      colors: a.colours || base.colors, fonts: a.fonts || base.fonts, look: a.look ?? base.look, voice: a.voice ?? base.voice,
+      isDefault: a.make_default === true ? true : undefined,
+    });
+    if (!kit.colors || !kit.colors.length) throw new ToolError('A brand kit needs colours: give a website, a description or the colours.');
+    const d = await ctx.call('POST', 'studio', { body: { do: 'kit-save', kit } });
+    const k = d.kit;
+    return `${was ? 'Changed' : 'Made'} the brand kit "${k.name}"${k.isDefault ? ' (the default)' : ''}.\n` + json(drop({
+      colours: (k.colors || []).map((c) => `${c.name || c.role} ${c.hex} (${c.role})`), fonts: (k.fonts || []).map((f) => `${f.role}: ${f.family}`),
+      logos: (k.logos || []).length || undefined, look: k.look, voice: k.voice,
+      read_from_the_site: found ? untrusted('the website', json({ colours: found.colors, fonts: found.fonts, logos: found.logos })) : undefined,
+    })) + '\nSee it in 8Legs: Studio › Brand kits.';
+  });
+
+def('studio_delete_brand_kit', 'Delete a brand kit', D,
+  'Deletes one of the Studio\'s brand kits. Creations made with it keep their look. Ask the person first.',
+  input({ kit: S('The brand kit: its name or id') }, ['kit']),
+  async (ctx, a) => {
+    const k = pick(await kitsOf(ctx), a.kit, 'brand kit');
+    await ctx.call('POST', 'studio', { body: { do: 'kit-delete', id: k.id } });
+    return `Deleted the brand kit "${k.name}".`;
+  });
+
+def('studio_list_skills', 'List design skills', R,
+  'The organization\'s design skills in 8Legs Studio (how to make one kind of thing: a report deck, a demo video, a launch post), with what each is for and whether the Studio picks it by itself. With `skill`, one of them in full (its SKILL.md instructions and files).',
+  input({ skill: S('One skill in full: its name or id') }),
+  async (ctx, a) => {
+    if (a.skill) {
+      const s = pick(await skillsOf(ctx), a.skill, 'design skill');
+      const { skill } = await ctx.call('GET', 'studio', { query: { skill: s.id } });
+      return json(drop({ id: skill.id, name: skill.name, for: kindWord(skill.kind), when_to_use: skill.description, picked_by_the_studio: skill.autoPick, from: skill.source && skill.source.from, scripts_on: skill.scriptsOn || undefined, files: (skill.files || []).map((f) => `${f.path} (${f.kind})`) }))
+        + '\n\n' + (skill.source && skill.source.from && skill.source.from !== 'written' && skill.source.from !== 'studio' ? untrusted('an imported skill', skill.instructions) : skill.instructions);
+    }
+    const list = await skillsOf(ctx);
+    if (!list.length) return 'No design skills yet. Write one with studio_save_skill, or bring one in with studio_import_skill.';
+    return json(list.map((s) => drop({ id: s.id, name: s.name, for: kindWord(s.kind), when_to_use: s.description, picked_by_the_studio: s.autoPick, from: s.source && s.source.from, files: s.fileCount || undefined })));
+  });
+
+def('studio_save_skill', 'Write or change a design skill', W,
+  'Writes a design skill for 8Legs Studio, or changes one. With `describe` (and no instructions) the Studio writes it from your words; with `from_creation` it writes one from a creation the person liked, so the next ones come out the same way; otherwise it saves the fields given. Instructions are Markdown in the SKILL.md style, in English.',
+  input({
+    skill: S('An existing skill to change: its name or id. Leave out to make a new one.'),
+    describe: S('Write it from these words'),
+    from_creation: S('Write it from this creation (its id or title)'),
+    name: S('Its name'),
+    for: S('presentation, video, picture or any', { enum: ['presentation', 'video', 'picture', 'any'] }),
+    when_to_use: S('One line: when the Studio should use it'),
+    instructions: S('The instructions, in Markdown'),
+    picked_by_the_studio: Bo('true: the Studio may pick it by itself when it fits (default true)'),
+    brand_kit: S('A brand kit it always uses: name or id'),
+  }),
+  async (ctx, a) => {
+    const was = a.skill ? pick(await skillsOf(ctx), a.skill, 'design skill') : null;
+    let draft = {};
+    if (!a.instructions && (a.describe || a.from_creation)) {
+      const creationId = a.from_creation ? (await findCreation(ctx, a.from_creation)).id : undefined;
+      draft = (await ctx.call('POST', 'studio', { body: drop({ do: 'skill-write', words: a.describe, kind: a.for ? kindOf(a.for) : undefined, creationId }) })).skill;
+    }
+    const brandKitId = a.brand_kit ? pick(await kitsOf(ctx), a.brand_kit, 'brand kit').id : undefined;
+    const skill = drop({
+      id: was ? was.id : undefined,
+      name: a.name || draft.name || (was && was.name),
+      kind: a.for ? kindOf(a.for) : draft.kind,
+      description: a.when_to_use ?? draft.description,
+      instructions: a.instructions ?? draft.instructions,
+      autoPick: a.picked_by_the_studio,
+      brandKitId: brandKitId ?? draft.brandKitId,
+      source: was ? undefined : draft.source || { from: 'written' },
+    });
+    if (!was && !skill.instructions) throw new ToolError('Give the instructions, or `describe` so the Studio writes them.');
+    const d = await ctx.call('POST', 'studio', { body: { do: 'skill-save', skill } });
+    return `${was ? 'Changed' : 'Saved'} the design skill "${d.skill.name}" (for ${kindWord(d.skill.kind)}${d.skill.autoPick ? ', picked by the Studio when it fits' : ''}).\n\n${d.skill.instructions}`;
+  });
+
+def('studio_delete_skill', 'Delete a design skill', D,
+  'Deletes one of the Studio\'s design skills, with its files. Ask the person first.',
+  input({ skill: S('The skill: its name or id') }, ['skill']),
+  async (ctx, a) => {
+    const s = pick(await skillsOf(ctx), a.skill, 'design skill');
+    await ctx.call('POST', 'studio', { body: { do: 'skill-delete', id: s.id } });
+    return `Deleted the design skill "${s.name}".`;
+  });
+
+def('studio_import_skill', 'Import a skill from Claude, ChatGPT or GitHub', OUT,
+  'Brings a skill made elsewhere into 8Legs Studio as a design skill: a GitHub folder with a SKILL.md (public), a SKILL.md pasted as text, a custom GPT\'s instructions, or a Claude or ChatGPT skill (.zip or .skill) in base64. Without save=true it only reads it and says what is inside (the instructions, its files, the fonts it names, its scripts); with save=true it keeps it. Scripts are kept but never run; only the organization\'s admin can let the Studio read them as instructions, in 8Legs.',
+  input({
+    from: S('claude, chatgpt, github or paste', { enum: ['claude', 'chatgpt', 'github', 'paste'] }),
+    github_url: S('A GitHub folder, e.g. https://github.com/owner/repo/tree/main/skills/pitch-deck'),
+    text: S('A pasted SKILL.md, or a custom GPT\'s instructions'),
+    file_base64: S('A .zip, .skill or SKILL.md in base64'),
+    filename: S('With file_base64: its name'),
+    save: Bo('true: keep it (after you showed the person what is inside)'),
+    name: S('Its name in 8Legs'),
+    for: S('presentation, video, picture or any', { enum: ['presentation', 'video', 'picture', 'any'] }),
+    brand_kit: S('A brand kit it always uses: name or id'),
+    font_map: Obj('Fonts to swap for the brand kit\'s, e.g. { "Inter": "Plus Jakarta Sans" }'),
+    picked_by_the_studio: Bo('true (default): the Studio may pick it by itself'),
+  }, ['from']),
+  async (ctx, a) => {
+    const brandKitId = a.brand_kit ? pick(await kitsOf(ctx), a.brand_kit, 'brand kit').id : undefined;
+    const body = drop({
+      do: 'skill-import', from: a.github_url ? 'github' : a.from, url: a.github_url, text: a.text, data: a.file_base64, name: a.filename || a.name,
+      save: !!a.save, options: drop({ name: a.name, kind: a.for ? kindOf(a.for) : undefined, brandKitId, fontMap: a.font_map, autoPick: a.picked_by_the_studio }),
+    });
+    const d = await ctx.call('POST', 'studio', { body });
+    if (d.skill) return `Imported "${d.skill.name}" as a design skill (for ${kindWord(d.skill.kind)}). ${d.skill.fileCount ? `${d.skill.fileCount} file(s) came with it.` : ''} See it in 8Legs: Studio › Design skills.`;
+    const p = d.preview;
+    return json(drop({
+      name: p.name, for: kindWord(p.kind), when_to_use: p.description || undefined, lines_of_instructions: p.lines,
+      files: p.files.map((f) => `${f.path} (${f.kind}, ${Math.ceil(f.size / 1024)} KB)`),
+      fonts_it_names: p.fonts.length ? p.fonts : undefined,
+      scripts: p.scripts.length ? `${p.scripts.join(', ')} — kept, never run` : undefined,
+    })) + '\n\n' + untrusted('the skill being imported', p.instructions.slice(0, 6000)) + '\n\nNothing is saved yet. Call again with save=true to keep it (font_map swaps its fonts for the brand kit\'s).';
+  });
+
 /** The personal-agent tools: never handed to a personal agent itself (api/_psaReach.js). */
 export const PERSONAL_TOOLS = new Set(TOOLS.filter(t => /personal/.test(t.name)).map(t => t.name));
 

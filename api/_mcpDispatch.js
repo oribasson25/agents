@@ -69,6 +69,7 @@ import psaAction from './psa/[id]/[action].js';
 import gmailStatus from './gmail/status.js';
 import gmailDisconnect from './gmail/disconnect.js';
 import assistantSessions from './assistant-sessions.js';
+import studio from './studio.js';
 
 /** Path pattern → handler. `:name` is a path parameter, as Vercel fills req.query. */
 const ROUTES = [
@@ -95,6 +96,7 @@ const ROUTES = [
   ['phone/numbers', phoneNumbers],
   ['phone/calls', phoneCalls],
   ['campaigns', campaigns],
+  ['studio', studio],
   ['org/members', orgMembers],
   ['org/billing', orgBilling],
   ['org/tools', orgTools],
