@@ -30,7 +30,8 @@ const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathn
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
 const exposed = ['StudioSlide', 'StudioThumb', 'StudioHomeCard', 'StudioView', 'StudioCreate', 'StudioReview', 'StudioMaking', 'StudioImageEditor', 'StudioDeckEditor',
   'StudioVideoEditor', 'StudioTimeline', 'StudioKits', 'StudioKitEditor', 'StudioKitStart', 'StudioSkills', 'StudioSkillEditor', 'StudioImport', 'StudioDescribeSkill',
-  'StudioCreations', 'StudioModelPanel', 'StudioAboutPicker', 'drawVideoFrame', 'themeFromKit', 'contrastRatio', 'hasHebrew', 'vCount', 'sceneStarts', 'highlightAdded', 'HomeChatView', 'StudioIcons'];
+  'StudioCreations', 'StudioModelPanel', 'StudioAboutPicker', 'drawVideoFrame', 'themeFromKit', 'contrastRatio', 'hasHebrew', 'vCount', 'sceneStarts', 'highlightAdded', 'HomeChatView', 'StudioIcons',
+  'SlideExtra', 'StudioMicButton', 'StudioSlider', 'applyAdjust', 'adjustFilter'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -85,6 +86,25 @@ const editSlide = render('StudioSlide (editable)', h(P.StudioSlide, { slide: sli
 check('an editable slide can be typed into', editSlide.includes('contenteditable'));
 check('a slide in Hebrew is right to left', render('StudioSlide (Hebrew)', h(P.StudioSlide, { slide: slides[0], theme, assets })).includes('dir="rtl"'));
 render('StudioSlide (no theme)', h(P.StudioSlide, { slide: slides[2] }));
+const extrasSlide = { ...slides[1], hideLogo: true, extras: [{ id: 'e1', type: 'text', text: 'Book now', x: 0.1, y: 0.7, w: 0.4, size: 36, color: '#0EA5E9', bg: '#FFFFFF', weight: 800 }, { id: 'e2', type: 'image', assetId: 'as_pic', x: 0.6, y: 0.1, w: 0.3, ar: 1, opacity: 0.8, round: true }, { id: 'e3', type: 'text', text: 'hidden', hidden: true, x: 0, y: 0, w: 0.2 }] };
+const ex = render('StudioSlide (text box and picture placed by hand)', h(P.StudioSlide, { slide: extrasSlide, theme, assets, width: 960 }));
+check('a text box and a picture are placed where they were put', ex.includes('Book now') && ex.includes('left:576px') && !ex.includes('hidden<'));
+check('a slide can leave the logo out', !ex.includes('file=as_logo'));
+const exEd = render('StudioSlide (editable, a box chosen)', h(P.StudioSlide, { slide: extrasSlide, theme, assets, width: 960, editable: true, onChange() {}, selExtra: 'e1', onSelectExtra() {} }));
+check('a chosen box shows its resize corner', exEd.includes('nwse-resize'));
+render('StudioSlide (two columns, editable)', h(P.StudioSlide, { slide: slides[6], theme, assets, width: 960, editable: true, onChange() {} }));
+render('StudioMicButton', h(P.StudioMicButton, { onDone() {}, onError() {} }));
+render('StudioSlider', h(P.StudioSlider, { label: 'Size', min: 0, max: 1, step: 0.1, value: 0.5, onChange() {}, format: v => `${v}` }));
+check('a picture adjusted is drawn with its filter', P.adjustFilter({ brightness: 1.2 }).includes('brightness(1.2)') && P.adjustFilter(null) === 'none' && P.adjustFilter({ brightness: 1, contrast: 1, saturation: 1 }) === 'none');
+check('adjusting pixels: brighter is brighter, no colour is grey', (() => {
+  const px = new Uint8ClampedArray([100, 150, 200, 255]);
+  const g = { getImageData: () => ({ data: px }), putImageData() {} };
+  P.applyAdjust(g, 1, 1, { brightness: 1.2 });
+  const bright = px[0] === 120 && px[1] === 180 && px[2] === 240;
+  const px2 = new Uint8ClampedArray([200, 50, 50, 255]);
+  P.applyAdjust({ getImageData: () => ({ data: px2 }), putImageData() {} }, 1, 1, { saturation: 0 });
+  return bright && Math.abs(px2[0] - px2[1]) <= 1 && Math.abs(px2[1] - px2[2]) <= 1;
+})());
 
 const creations = [
   { id: 'cr1', kind: 'presentation', title: 'November report', status: 'ready', costUsd: 0.31, updatedAt: new Date().toISOString(), preview: { aspect: '16:9', slide: slides[0], theme, imageUrl: null, logoUrl: '/x' } },
@@ -129,6 +149,8 @@ render('StudioMaking', h(P.StudioMaking, { c: { kind: 'presentation', title: 'Re
 const imgDoc = { aspect: '1:1', prompt: 'a phone', model: 'google/gemini-nano-banana-3', base: 'as_pic', history: [], variations: ['as_pic', 'as_logo'], theme,
   layers: [{ id: 'l1', type: 'text', text: 'הזמינו בוואטסאפ', role: 'headline', x: 0.08, y: 0.78, w: 0.84, size: 0.075, color: '#fff', bg: '', font: 'Heebo', weight: 800, align: 'right', shadow: true }, { id: 'l2', type: 'logo', assetId: 'as_logo', x: 0.78, y: 0.05, w: 0.16 }] };
 render('StudioImageEditor', h(P.StudioImageEditor, { c: { ...base, id: 'ci', kind: 'image', title: 'Post', status: 'ready', spec, doc: imgDoc }, setC() {}, onClose() {} }));
+const imgEd = render('StudioImageEditor (a picture on top, adjusted)', h(P.StudioImageEditor, { c: { ...base, id: 'ci', kind: 'image', title: 'Post', status: 'ready', spec, doc: { ...imgDoc, adjust: { brightness: 1.1, contrast: 1, saturation: 0.8 }, history: ['as_logo'], layers: [...imgDoc.layers, { id: 'l3', type: 'image', assetId: 'as_pic', x: 0.3, y: 0.3, w: 0.4, opacity: 0.6 }] } }, setC() {}, onClose() {} }));
+check('the picture editor shows the earlier versions', imgEd.includes('>Before<'));
 render('StudioDeckEditor', h(P.StudioDeckEditor, { c: { ...base, id: 'cp', kind: 'presentation', title: 'Report', status: 'ready', spec, doc: { aspect: '16:9', theme, slides, picturesSkipped: 'Buy 8Legs tokens' } }, setC() {}, onClose() {}, info }));
 const vDoc = { aspect: '9:16', theme, captions: true, language: 'he', voice: { model: 'elevenlabs/eleven-v4', voice: '' }, music: { assetId: 'as_v', prompt: 'warm piano', volume: 0.22 },
   scenes: [
@@ -142,6 +164,16 @@ const vDoc = { aspect: '9:16', theme, captions: true, language: 'he', voice: { m
 const clips = { v3: { jobId: 'j1', status: 'running', progress: 42, assetId: null, url: null, error: null, model: 'google/veo-3.1-fast' } };
 render('StudioVideoEditor', h(P.StudioVideoEditor, { c: { ...base, id: 'cv', kind: 'video', title: 'Maya demo', status: 'making', spec, doc: vDoc, clips }, setC() {}, onClose() {}, reload() {} }));
 render('StudioTimeline', h(P.StudioTimeline, { scenes: vDoc.scenes, starts: P.sceneStarts(vDoc.scenes), total: 29, time: 4, selId: 'v2', clips, doc: vDoc, assets, onSeek() {}, onSelect() {}, onAdd() {} }));
+const ownDoc = { ...vDoc, clipSound: true, music: { assetId: 'as_v', own: 'My track', volume: 0.3 },
+  scenes: [
+    { id: 'o1', kind: 'ai', videoId: 'as_v', clipStart: 1.5, seconds: 2, what: 'My clip', text: 'Look', textPos: 'bottom', textSize: 1.4, voice: 'Mine', voiceAsset: { id: 'as_v', seconds: 1.4, own: true } },
+    { id: 'o2', kind: 'ai', videoId: 'as_v', clipStart: 3.5, seconds: 3, what: 'My clip', text: 'Centre', textPos: 'middle', transition: 'cut' },
+    { id: 'o3', kind: 'image', imageId: 'as_pic', motion: 'still', seconds: 3, what: 'Still', text: '', transition: 'cut' },
+  ] };
+const vEd = render('StudioVideoEditor (own clips, cut, own music)', h(P.StudioVideoEditor, { c: { ...base, id: 'cv', kind: 'video', title: 'Mine', status: 'ready', spec, doc: ownDoc, clips: {} }, setC() {}, onClose() {}, reload() {} }));
+check('the video editor offers cutting, adding and its own music', vEd.includes('Cut here') && vEd.includes('My own music') && vEd.includes('My track') && vEd.includes('Starts at'));
+const tl = render('StudioTimeline (trim and move)', h(P.StudioTimeline, { scenes: ownDoc.scenes, starts: P.sceneStarts(ownDoc.scenes), total: 8, time: 1, selId: 'o1', clips: {}, doc: ownDoc, assets, onSeek() {}, onSelect() {}, onAdd() {}, onTrim() {}, onTrimStart() {}, onMove() {} }));
+check('timeline scenes have a trim edge', tl.includes('ew-resize'));
 
 render('StudioKits', h(P.StudioKits, { info, onChanged() {} }));
 render('StudioKits (none)', h(P.StudioKits, { info: { ...info, kits: [] }, onChanged() {} }));
@@ -195,6 +227,14 @@ const withClip = { ...media, videos: { v3: { tag: 'clip', readyState: 4, videoWi
 ops.length = 0;
 P.drawVideoFrame(fakeCtx(), 720, 1280, vDoc, 12.5, withClip, { v3: { status: 'done', url: '/x' } });
 check('a made clip is drawn into its scene', ops.includes('drawImage:clip'));
+try {
+  const own = { ...media, videos: { as_v: { tag: 'own', readyState: 4, videoWidth: 720, videoHeight: 1280 } } };
+  for (let t = 0; t <= 8; t += 0.25) P.drawVideoFrame(fakeCtx(), 720, 1280, ownDoc, t, own, {});
+  check('own clips, words at the bottom and middle, cuts and stills draw', true);
+} catch (e) { check('own clips draw', false, e.stack.split('\n').slice(0, 3).join(' | ')); }
+ops.length = 0;
+P.drawVideoFrame(fakeCtx(), 720, 1280, ownDoc, 2.1, { ...media, videos: { as_v: { tag: 'own', readyState: 4, videoWidth: 720, videoHeight: 1280 } } }, {});
+check('a hard cut does not fade in the scene before', ops.filter(o => o === 'drawImage:own').length === 1);
 
 /* ─────────────────── the server ─────────────────── */
 
@@ -253,6 +293,41 @@ const mp4 = Buffer.alloc(16); mp4.write('ftypisom', 4);
 check('an MP4 is known', sniffMedia(mp4).kind === 'video');
 check('a script is not a picture', !sniffMedia(Buffer.from('<script>alert(1)</script>')) || sniffMedia(Buffer.from('<script>alert(1)</script>')).kind !== 'image');
 
+const { uploadType } = await import('../api/_studio.js');
+const webmHead = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+check('a recording made in the browser is audio when sent as audio', uploadType('audio', webmHead).mime === 'audio/webm' && uploadType('video', webmHead).kind === 'video');
+check('a video is not taken as a picture', (() => { try { uploadType('image', mp4); return false; } catch (e) { return e.status === 415; } })());
+
+/* A file in parts, against a database that remembers. */
+const { startUpload, putUploadPart, finishUpload, PART_BYTES } = await import('../api/_studioStore.js');
+{
+  const rows = new Map(); const parts = new Map();
+  globalThis.__db = async (text, params) => {
+    if (/insert into studio_assets/.test(text)) { rows.set(params[0], { id: params[0], org_id: params[1], kind: params[3], mime: params[4], size: 0, parts: 0, source: JSON.parse(params[9]) }); return []; }
+    if (/from studio_assets where id = \? and org_id = \?/.test(text)) { const r = rows.get(params[0]); return r && r.org_id === params[1] ? [r] : []; }
+    if (/insert into studio_asset_parts/.test(text)) { parts.set(`${params[0]}:${params[1]}`, params[2]); return []; }
+    if (/count\(\*\)/.test(text)) return [{ count: [...parts.keys()].filter(k => k.startsWith(`${params[0]}:`)).length }];
+    if (/select data from studio_asset_parts/.test(text)) return [{ data: parts.get(`${params[0]}:${params[1]}`) }];
+    if (/update studio_assets set size/.test(text)) { const r = rows.get(params[3]); Object.assign(r, { size: params[0], parts: params[1], source: JSON.parse(params[2]) }); return []; }
+    return [];
+  };
+  const id = await startUpload({ orgId: 'o1', kind: 'video', mime: 'video/mp4', name: 'clip.mp4', total: 3 });
+  await putUploadPart(id, 'o1', 0, Buffer.alloc(PART_BYTES, 1));
+  const short = await putUploadPart(id, 'o1', 1, Buffer.alloc(100, 1)).then(() => false, e => /exactly 2 MB/.test(e.message));
+  check('a part in the middle must be whole', short);
+  const otherOrg = await putUploadPart(id, 'o2', 1, Buffer.alloc(PART_BYTES, 1)).then(() => false, e => e.status === 404);
+  check('another organization cannot add to an upload', otherOrg);
+  const early = await finishUpload(id, 'o1').then(() => false, e => /did not arrive/.test(e.message));
+  check('an upload with a part missing does not finish', early);
+  await putUploadPart(id, 'o1', 1, Buffer.alloc(PART_BYTES, 2));
+  await putUploadPart(id, 'o1', 2, Buffer.alloc(1234, 3));
+  const done = await finishUpload(id, 'o1');
+  check('a file in three parts is put together, its size exact', done.size === PART_BYTES * 2 + 1234 && done.parts === 3 && !done.source.uploading);
+  const beyond = await startUpload({ orgId: 'o1', kind: 'video', mime: 'video/mp4', total: 1 }).then(nid => putUploadPart(nid, 'o1', 1, Buffer.alloc(10))).then(() => false, e => e.status === 400);
+  check('a part past the end is refused', beyond);
+  globalThis.__db = async () => [];
+}
+
 const { cleanKit, fileUrl, fileAllowed } = await import('../api/_studioStore.js');
 const ck = cleanKit({ colors: [{ hex: '#abcdef', role: 'primary' }, { hex: 'red', role: 'ink' }, { hex: '#000000', role: 'evil' }], fonts: [{ role: 'heading', family: 'Inter<script>' }], logos: [{ role: 'main', assetId: 'a' }, { role: 'x' }] });
 check('a brand kit keeps only real colours, fonts and logos', ck.colors.length === 2 && ck.colors[0].hex === '#ABCDEF' && ck.colors[1].role === 'other' && ck.fonts[0].family === 'Interscript' && ck.logos.length === 1, JSON.stringify(ck));
@@ -268,12 +343,17 @@ try {
   check('its charts are real charts', names.some(n => /charts\/chart\d+\.xml$/.test(n)));
   const notes = readZip(buf).find(f => /notesSlide1\.xml$/.test(f.path));
   check('its speaker notes are there', !!notes && notes.bytes.toString().includes('פתיחה'));
+  const withBox = await deckToPptx({ creation: { id: 'cp', title: 'x', kind: 'presentation', doc: { theme, slides: [extrasSlide] } }, orgId: 'o1' });
+  const slideXml = readZip(withBox).find(f => /slides\/slide1\.xml$/.test(f.path)).bytes.toString();
+  check('a text box placed by hand is in the PowerPoint', slideXml.includes('Book now') && !slideXml.includes('>hidden<'));
 } catch (e) { check('a PowerPoint is made', false, e.stack.split('\n').slice(0, 3).join(' | ')); }
 
 const { MCP_TOOLS: list } = await import('../api/_mcpTools.js');
 const studioTools = list.filter(t => /^studio_/.test(t.name));
-check(`MCP has the Studio's tools (${studioTools.length})`, studioTools.length >= 15);
-for (const name of ['studio_create', 'studio_generate', 'studio_change', 'studio_export', 'studio_import_skill', 'studio_save_brand_kit']) check(`MCP: ${name}`, studioTools.some(t => t.name === name));
+check(`MCP has the Studio's tools (${studioTools.length})`, studioTools.length >= 17);
+for (const name of ['studio_create', 'studio_generate', 'studio_change', 'studio_edit', 'studio_add_file', 'studio_export', 'studio_import_skill', 'studio_save_brand_kit']) check(`MCP: ${name}`, studioTools.some(t => t.name === name));
+check('studio_add_file reaches outside, so a personal agent asks first', (studioTools.find(t => t.name === 'studio_add_file').annotations || {}).openWorldHint === true);
+check('studio_get can hand over the whole document', JSON.stringify(studioTools.find(t => t.name === 'studio_get').inputSchema).includes('full'));
 const outward = studioTools.filter(t => /generate|change|save_brand_kit|import_skill/.test(t.name));
 check('making and spending tools ask first on a personal agent', outward.every(t => t.annotations && (t.annotations.openWorldHint || t.annotations.destructiveHint)), outward.map(t => `${t.name}:${JSON.stringify(t.annotations)}`).join(' '));
 

@@ -525,6 +525,39 @@ top). Each is edited afterwards in its own editor in 8Legs, or in words.
    clips and voiceovers. The finished video file (scenes cut together with
    music) and a PDF of slides come from the editor in 8Legs (Export).
 
+## Editing by hand
+
+Everything in the editors can also be done exactly, without a model:
+studio_get with \`full: true\` gives the whole \`doc\`; change it and send it
+back whole with **studio_edit**. Bring in your own clip, picture or recording
+with **studio_add_file** (a link) and put its file id where it belongs.
+
+- **Presentation**: \`slides\` in order. A slide: \`layout\` (title, bullets,
+  stats, chart, quote, two, image, closing), \`title\`, \`subtitle\`,
+  \`bullets\`, \`stats\` [{value, label, note}], \`chart\` {type bar|line,
+  labels, values, caption}, \`quote\` {text, who}, \`columns\` [{title,
+  bullets}], \`image\` {prompt, assetId}, \`notes\`, \`hideLogo\`, and
+  \`extras\`: text boxes and pictures placed anywhere — {type: "text", text,
+  x, y, w (fractions of the slide), size (points; the slide is 960 wide),
+  color, bg, weight, align} or {type: "image", assetId, x, y, w, ar (width ÷
+  height), opacity}.
+- **Video**: \`scenes\` in order. A scene: \`kind\` (title, ai, image, chat,
+  stats, brand), \`seconds\`, \`text\` (words on screen), \`textPos\` (top,
+  middle, bottom), \`textSize\` (0.6–1.8), \`voice\` (voiceover words) and
+  \`voiceAsset\` {id, seconds}, \`imageId\` (a still) or \`videoId\` (a clip of
+  your own) with \`clipStart\` (seconds into the clip where the scene begins),
+  \`motion\` ("still" stops a picture's slow zoom), \`transition\` ("cut" for a
+  hard cut instead of a fade), \`chat\` {agent, lines: [{from: user|bot,
+  text}]}, \`stats\` {items: [{value, label}]}. To cut a scene in two, make
+  two scenes with the same clip, the second's \`clipStart\` later by the
+  first's \`seconds\`. Also \`music\` {assetId, volume 0–0.8}, \`captions\`,
+  \`clipSound\` (the clips' own sound).
+- **Picture**: \`base\` (the picture's file id), \`layers\` bottom to top —
+  {type: "text", text, x, y, w (fractions), size (fraction of the width),
+  color, bg, font, weight, align, shadow, opacity} or {type: "image" | "logo",
+  assetId, x, y, w, opacity} — and \`adjust\` {brightness, contrast,
+  saturation} (1 is as made).
+
 ## Models
 
 The Studio picks the model for each job from OpenRouter's picture and video

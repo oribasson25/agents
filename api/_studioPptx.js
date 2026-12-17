@@ -51,7 +51,7 @@ export async function deckToPptx({ creation, orgId }) {
     const dark = s.layout === 'title' || s.layout === 'closing';
     slide.background = { color: dark ? ink : page };
     const fg = dark ? page : ink;
-    if (logo) slide.addImage({ data: logo, x: rtl ? M : W - M - 1.4, y: 0.35, w: 1.4, h: 0.5, sizing: { type: 'contain', w: 1.4, h: 0.5 } });
+    if (logo && !s.hideLogo) slide.addImage({ data: logo, x: rtl ? M : W - M - 1.4, y: 0.35, w: 1.4, h: 0.5, sizing: { type: 'contain', w: 1.4, h: 0.5 } });
     if (dark) {
       slide.addShape(pptx.ShapeType.rect, { x: rtl ? W - M - 1.2 : M, y: 2.35, w: 1.2, h: 0.09, fill: { color: primary }, line: { color: primary } });
       slide.addText(s.title || '', t({ x: M, y: 2.6, w: W - 2 * M, h: 1.7, fontFace: headFont, fontSize: 44, bold: true, color: fg }));
@@ -98,6 +98,30 @@ export async function deckToPptx({ creation, orgId }) {
         slide.addText(s.bullets.map((b) => ({ text: b, options: { bullet: { indent: 20 }, breakLine: true } })), t({ x: textX, y: top, w: textW, h: bottom - top, fontSize: 20, paraSpaceAfter: 10 }));
       } else if (s.subtitle) {
         slide.addText(s.subtitle, t({ x: textX, y: top, w: textW, h: 1.5, fontSize: 22, color: quiet }));
+      }
+    }
+    /* Text boxes and pictures placed by hand: fractions of the slide, sizes in points (the slide is 960 wide). */
+    for (const x of Array.isArray(s.extras) ? s.extras.slice(0, 20) : []) {
+      if (!x || x.hidden) continue;
+      const ex = Math.max(-0.5, Math.min(1, Number(x.x) || 0)) * W;
+      const ey = Math.max(-0.5, Math.min(1, Number(x.y) || 0)) * H;
+      const ew = Math.max(0.02, Math.min(1.5, Number(x.w) || 0.3)) * W;
+      if (x.type === 'image') {
+        const pic = await dataUrl(x.assetId);
+        if (!pic) continue;
+        const ar = Number(x.ar) > 0 ? Number(x.ar) : 1;
+        slide.addImage({ data: pic, x: ex, y: ey, w: ew, h: ew / ar, transparency: x.opacity != null && x.opacity < 1 ? Math.round((1 - x.opacity) * 100) : undefined });
+      } else if (x.text) {
+        const size = Math.max(8, Math.min(140, Number(x.size) || 24));
+        const perLine = Math.max(1, Math.floor((ew * 72) / (size * 0.55)));
+        const lines = String(x.text).split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
+        const xr = he(x.text);
+        slide.addText(String(x.text), t({
+          x: ex, y: ey, w: ew, h: Math.min(H, (lines * size * 1.25) / 72 + 0.1), fontSize: size, bold: (Number(x.weight) || 700) >= 650,
+          fontFace: xr ? (fonts.hebrew || 'Heebo') : (x.role === 'body' ? bodyFont : headFont),
+          color: hex(x.color, dark ? page : ink), align: x.align || (xr ? 'right' : 'left'), rtlMode: xr, lang: xr ? 'he-IL' : 'en-US',
+          fill: x.bg ? { color: hex(x.bg, 'FFFFFF') } : undefined,
+        }));
       }
     }
     if (s.notes) slide.addNotes(s.notes);

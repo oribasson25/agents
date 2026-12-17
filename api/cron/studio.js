@@ -1,6 +1,7 @@
 import { workerAuthorized } from '../_waControl.js';
 import { advanceJobs } from '../_studioGen.js';
 import { sql } from '../_db.js';
+import { dropStaleUploads } from '../_studioStore.js';
 
 /* This function's maxDuration (vercel.json) and what is kept back from it. */
 const BUDGET_MS = 240 * 1000;
@@ -28,7 +29,9 @@ export default async function handler(req, res) {
         and c.updated_at < now() - interval '30 seconds'
       returning c.id
     `;
-    return res.json({ moved, ready: done.length });
+    /* Files whose upload never finished, a day on. */
+    const dropped = await dropStaleUploads().catch(() => 0);
+    return res.json({ moved, ready: done.length, dropped });
   } catch (err) {
     console.error('[studio] cron failed:', err.message);
     return res.status(500).json({ error: err.message });

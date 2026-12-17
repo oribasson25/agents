@@ -3035,11 +3035,16 @@ def('studio_list', 'List Studio creations', R,
 
 def('studio_get', 'Read a Studio creation', R,
   'One presentation, video or picture: its plan, its slides or scenes, links to its pictures, clips and voiceovers, how far its clips are, and what it cost. A video\'s clips arrive a few minutes after studio_generate; this also moves them on.',
-  input({ creation: CREATION }, ['creation']),
+  input({ creation: CREATION, full: Bo('true: also the whole document (`doc`) and its files, to change by hand with studio_edit') }, ['creation']),
   async (ctx, a) => {
     const hit = await findCreation(ctx, a.creation);
     const { creation: c } = await ctx.call('GET', 'studio', { query: { id: hit.id } });
-    return json({ ...creationReport(ctx, c), plan: c.plan ? planReport(c) : undefined });
+    const out = { ...creationReport(ctx, c), plan: c.plan ? planReport(c) : undefined };
+    if (a.full) {
+      out.doc = c.doc || {};
+      out.files = Object.fromEntries(Object.entries(c.assets || {}).map(([id, f]) => [id, drop({ kind: f.kind, url: absolute(ctx, f.url), width: f.width || undefined, height: f.height || undefined, seconds: f.seconds || undefined })]));
+    }
+    return json(out);
   });
 
 def('studio_create', 'Plan a presentation, video or picture', W,
@@ -3095,6 +3100,56 @@ def('studio_change', 'Change a creation in words', OUT,
     const hit = await findCreation(ctx, a.creation);
     const d = await ctx.call('POST', 'studio', { body: drop({ do: 'change', id: hit.id, ask: a.ask, focusId: a.focus }) });
     return `${d.said || 'Changed.'}\n\n${json(creationReport(ctx, d.creation))}`;
+  });
+
+/* What a creation's document must keep, so an edit by hand cannot leave its editor with nothing to open. */
+function editedDoc(kind, doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new ToolError('`doc` is the whole document, as studio_get with full gives it.');
+  if (kind === 'presentation' && (!Array.isArray(doc.slides) || !doc.slides.length)) throw new ToolError('A presentation\'s doc needs `slides` (at least one).');
+  if (kind === 'video' && (!Array.isArray(doc.scenes) || !doc.scenes.length)) throw new ToolError('A video\'s doc needs `scenes` (at least one).');
+  if (kind === 'image' && !doc.base) throw new ToolError('A picture\'s doc needs `base` (the picture\'s file id).');
+  const list = kind === 'presentation' ? doc.slides : kind === 'video' ? doc.scenes : doc.layers || [];
+  const ids = new Set();
+  for (const x of list) {
+    if (!x || typeof x !== 'object') throw new ToolError('Every slide, scene and layer is an object.');
+    if (!x.id) x.id = Math.random().toString(36).slice(2, 10);
+    if (ids.has(x.id)) throw new ToolError(`Two items share the id "${x.id}".`);
+    ids.add(x.id);
+  }
+  return doc;
+}
+
+def('studio_edit', 'Edit a creation by hand', W,
+  'Changes a presentation, video or picture exactly as given, as its editor in 8Legs does, without a model: words, order, timing, cuts, layouts, text boxes, layers. Read it first with studio_get (full: true), change the `doc` and send it whole. Nothing is made or paid for; a scene whose clip prompt changed should be made again with studio_generate (scene). Files you add (a clip, a picture, music) come from studio_add_file. The fields are in get_platform_guide "studio".',
+  input({
+    creation: CREATION,
+    doc: Obj('The whole document, changed (from studio_get with full: true)'),
+    title: S('A new title'),
+  }, ['creation']),
+  async (ctx, a) => {
+    const hit = await findCreation(ctx, a.creation);
+    if (!a.doc && a.title === undefined) throw new ToolError('Send `doc`, `title` or both.');
+    let doc = a.doc;
+    if (doc) doc = editedDoc(hit.kind, doc);
+    else doc = (await ctx.call('GET', 'studio', { query: { id: hit.id } })).creation.doc;
+    await ctx.call('POST', 'studio', { body: drop({ do: 'save', id: hit.id, doc, title: a.title }) });
+    const { creation: c } = await ctx.call('GET', 'studio', { query: { id: hit.id } });
+    return `Saved.\n\n${json(creationReport(ctx, c))}`;
+  });
+
+def('studio_add_file', 'Add a file to the Studio', OUT,
+  'Brings a picture, a video clip or a recording (music, a voiceover) into 8Legs Studio from a link, up to 60 MB, and answers with its file id, to put into a creation\'s doc with studio_edit: a scene\'s `videoId` or `imageId`, a slide\'s `image.assetId`, a picture layer\'s `assetId`, `music.assetId`, a scene\'s `voiceAsset`. Reaches the outside world.',
+  input({
+    url: S('The file\'s address (https://…)'),
+    kind: S('picture, video or audio', { enum: ['picture', 'video', 'audio'] }),
+    creation: S('The creation it is for (its id or title)'),
+    seconds: { type: 'number', description: 'A clip\'s or recording\'s length in seconds, if known' },
+  }, ['url', 'kind']),
+  async (ctx, a) => {
+    const creationId = a.creation ? (await findCreation(ctx, a.creation)).id : undefined;
+    const d = await ctx.call('POST', 'studio', { body: drop({ do: 'upload-url', url: a.url, kind: kindOf(a.kind), creationId, seconds: a.seconds }) });
+    const f = d.asset;
+    return json(drop({ file: f.id, kind: f.kind, url: absolute(ctx, f.url), width: f.width || undefined, height: f.height || undefined }));
   });
 
 def('studio_export', 'Get a creation\'s files', R,

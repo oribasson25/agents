@@ -8,7 +8,7 @@ import { writeZip } from './_studioSkills.js';
 import { deckToPptx } from './_studioPptx.js';
 import {
   overview, modelsFor, listWithPreviews, creationFull, plan, make, change, saveDoc, remake, music, imageOp, duplicate, remove,
-  upload, kitFrom, kitSave, kitToSkill, skillWrite, skillSave, skillImport, skillFiles, platformItems, canMake, isAdmin,
+  upload, uploadPart, uploadFromUrl, kitFrom, kitSave, kitToSkill, skillWrite, skillSave, skillImport, skillFiles, platformItems, canMake, isAdmin,
 } from './_studio.js';
 
 /**
@@ -112,6 +112,8 @@ export default async function handler(req, res) {
       case 'image-op': return res.json(await imageOp(user, me, body));
       case 'duplicate': return res.json(await duplicate(user, me, body));
       case 'upload': return res.json(await upload(user, me, body));
+      case 'upload-part': return res.json(await uploadPart(user, me, body));
+      case 'upload-url': return res.json(await uploadFromUrl(user, me, body));
       case 'kit-from': return res.json(await kitFrom(user, me, body, { baseUrl }));
       case 'kit-save': return res.json(await kitSave(user, me, body));
       case 'kit-delete':

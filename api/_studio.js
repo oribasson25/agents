@@ -19,6 +19,7 @@ import { llmFetch, replyText } from './_llm.js';
 import {
   fail, fileUrl, saveAsset, assetsOf, assetBytes, shapeCreation, listCreations, creationRow, insertCreation, updateCreation, deleteCreation,
   listKits, kitRow, defaultKit, saveKit, shapeKit, listSkills, skillRow, saveSkill, shapeSkill, jobsOf, clipsOf, KINDS,
+  PART_BYTES, MAX_ASSET_BYTES, startUpload, putUploadPart, finishUpload,
 } from './_studioStore.js';
 import { studioModels, estimatePlan, priceFactor, preferred, fitAspect, PREFERRED } from './_studioModels.js';
 import { makeImages, startClip, advanceJobs, makeVoiceover, makeMusic, sniffMedia, imageSize } from './_studioGen.js';
@@ -100,8 +101,8 @@ function previewOf(r) {
   if (r.kind === 'image') {
     const layers = (doc.layers || []).slice(0, 6);
     const logos = {};
-    for (const l of layers) if (l && l.type === 'logo' && l.assetId) logos[l.assetId] = fileUrl(l.assetId);
-    return { aspect: doc.aspect || '1:1', url: doc.base ? fileUrl(doc.base) : null, layers, logos };
+    for (const l of layers) if (l && (l.type === 'logo' || l.type === 'image') && l.assetId) logos[l.assetId] = fileUrl(l.assetId);
+    return { aspect: doc.aspect || '1:1', url: doc.base ? fileUrl(doc.base) : null, layers, logos, adjust: doc.adjust || null };
   }
   if (r.kind === 'presentation') {
     const s = (doc.slides || [])[0] || null;
@@ -586,18 +587,80 @@ export async function remove(user, me, id) {
 /* ─────────────────── files the person brings ─────────────────── */
 
 const UPLOAD_KINDS = { image: ['image'], logo: ['image'], audio: ['audio'], video: ['video'], file: ['image', 'audio', 'video', 'file'] };
+const UPLOAD_WRONG = {
+  audio: 'That is not an audio file (MP3, WAV, M4A, OGG, WebM).',
+  video: 'That is not a video (MP4, MOV or WebM).',
+  image: 'That is not a picture (PNG, JPEG, WebP, GIF or SVG).',
+};
+
+/* What a file is, by its first bytes, for the kind it was sent as. A recording
+   made in the browser is WebM or MP4 with sound only: audio, when sent as audio. */
+export function uploadType(kind, head) {
+  let sniff = sniffMedia(head);
+  if (sniff && kind === 'audio' && sniff.kind === 'video') sniff = { kind: 'audio', mime: sniff.mime.replace(/^video\//, 'audio/') };
+  if (!sniff || !(UPLOAD_KINDS[kind] || UPLOAD_KINDS.image).includes(sniff.kind)) throw fail(UPLOAD_WRONG[kind === 'logo' ? 'image' : kind] || UPLOAD_WRONG.image, 415);
+  return sniff;
+}
+const secondsOf = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n < 36000 ? Math.round(n * 100) / 100 : null; };
+async function ownCreation(me, id) {
+  return id ? ((await creationRow(id, me.orgId)) || {}).id || null : null;
+}
 
 export async function upload(user, me, body) {
   needMake(me);
   const kind = UPLOAD_KINDS[body.kind] ? body.kind : 'image';
   const bytes = Buffer.from(String(body.data || '').replace(/^data:[^,]*,/, ''), 'base64');
   if (!bytes.length) throw fail('The file is empty.');
-  if (bytes.length > 4 * 1024 * 1024) throw fail('Up to 4 MB here. Make the file smaller and try again.', 413);
-  const sniff = sniffMedia(bytes);
-  if (!sniff || !UPLOAD_KINDS[kind].includes(sniff.kind)) throw fail(kind === 'audio' ? 'That is not an audio file (MP3, WAV, M4A, OGG).' : kind === 'video' ? 'That is not a video (MP4 or WebM).' : 'That is not a picture (PNG, JPEG, WebP, GIF or SVG).');
-  const creationId = body.creationId ? ((await creationRow(body.creationId, me.orgId)) || {}).id || null : null;
+  if (bytes.length > 4 * 1024 * 1024) throw fail('Up to 4 MB in one piece. Larger files go in parts.', 413);
+  const sniff = uploadType(kind, bytes);
+  const creationId = await ownCreation(me, body.creationId);
   const { width, height } = sniff.kind === 'image' ? imageSize(bytes) : { width: null, height: null };
-  const a = await saveAsset({ orgId: me.orgId, userId: me.userId, creationId, kind: kind === 'logo' ? 'logo' : sniff.kind, mime: sniff.mime, name: clip(body.name || 'upload', 120), bytes, width, height, seconds: Number(body.seconds) || null, source: { uploaded: true } });
+  const a = await saveAsset({ orgId: me.orgId, userId: me.userId, creationId, kind: kind === 'logo' ? 'logo' : sniff.kind, mime: sniff.mime, name: clip(body.name || 'upload', 120), bytes, width, height, seconds: secondsOf(body.seconds), source: { uploaded: true } });
+  return { asset: { id: a.id, url: fileUrl(a.id), mime: sniff.mime, width, height, seconds: a.seconds, kind: a.kind } };
+}
+
+/**
+ * A large file, a part at a time (2 MB each, in order; up to 60 MB).
+ * body: { kind, name, n, total, data (base64 of the part), uploadId (from part 0), creationId, seconds }.
+ * Answers { uploadId } until the last part, then { asset }.
+ */
+export async function uploadPart(user, me, body) {
+  needMake(me);
+  const kind = UPLOAD_KINDS[body.kind] ? body.kind : 'video';
+  const n = Number(body.n);
+  const total = Number(body.total);
+  if (!Number.isInteger(total) || total < 1) throw fail('Say how many parts the file has.');
+  if (total > Math.ceil(MAX_ASSET_BYTES / PART_BYTES)) throw fail(`Up to ${MAX_ASSET_BYTES / 1048576} MB.`, 413);
+  const bytes = Buffer.from(String(body.data || ''), 'base64');
+  if (!bytes.length) throw fail('That part is empty.');
+  let id = String(body.uploadId || '');
+  if (n === 0) {
+    const sniff = uploadType(kind, bytes);
+    const { width, height } = sniff.kind === 'image' ? imageSize(bytes) : { width: null, height: null };
+    id = await startUpload({ orgId: me.orgId, userId: me.userId, creationId: await ownCreation(me, body.creationId), kind: kind === 'logo' ? 'logo' : sniff.kind, mime: sniff.mime, name: clip(body.name || 'upload', 120), total, width, height, seconds: secondsOf(body.seconds) });
+  } else if (!ASSET_ID.test(id)) throw fail('No such upload. Send the file again.', 404);
+  await putUploadPart(id, me.orgId, n, bytes);
+  if (n < total - 1) return { uploadId: id, n };
+  const a = await finishUpload(id, me.orgId);
+  return { asset: { id: a.id, url: fileUrl(a.id), mime: a.mime, width: a.width, height: a.height, seconds: a.seconds == null ? null : Number(a.seconds), kind: a.kind } };
+}
+
+/** A file from a link (for MCP, which has no file to send): a picture, a clip or a recording. body: { url, kind, name, creationId } */
+export async function uploadFromUrl(user, me, body) {
+  needMake(me);
+  const kind = UPLOAD_KINDS[body.kind] ? body.kind : 'image';
+  let url = String(body.url || '').trim();
+  if (!/^https?:\/\//i.test(url)) throw fail('Give the file\'s address (https://…).');
+  let r;
+  try { r = await safeFetch(url, { timeoutMs: 60_000, maxBytes: MAX_ASSET_BYTES }); }
+  catch (err) { throw fail(`The file could not be fetched: ${err.message}`); }
+  if (!r.ok) throw fail(`The file could not be fetched (${r.status}).`);
+  const bytes = Buffer.from(await r.arrayBuffer());
+  if (!bytes.length) throw fail('The file is empty.');
+  const sniff = uploadType(kind, bytes);
+  const { width, height } = sniff.kind === 'image' ? imageSize(bytes) : { width: null, height: null };
+  const name = clip(body.name || decodeURIComponent((new URL(r.url || url).pathname.split('/').pop() || 'file')), 120);
+  const a = await saveAsset({ orgId: me.orgId, userId: me.userId, creationId: await ownCreation(me, body.creationId), kind: kind === 'logo' ? 'logo' : sniff.kind, mime: sniff.mime, name, bytes, width, height, seconds: secondsOf(body.seconds), source: { uploaded: true, from: url.slice(0, 500) } });
   return { asset: { id: a.id, url: fileUrl(a.id), mime: sniff.mime, width, height, kind: a.kind } };
 }
 

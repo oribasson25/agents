@@ -68,6 +68,58 @@ export async function saveAsset({ orgId, userId = null, creationId = null, kind,
   return { id, org_id: orgId, kind, mime, name, size: bytes.length, width, height, seconds, parts };
 }
 
+/*
+ * A file too large for one request (a video, a long recording) comes in
+ * parts of PART_BYTES, in order. Its row is kept out of sight (size 0,
+ * source.uploading) until the last part is in; a day later an upload that
+ * never finished is thrown away (dropStaleUploads, from the Studio's cron).
+ */
+export async function startUpload({ orgId, userId = null, creationId = null, kind, mime, name = '', total, width = null, height = null, seconds = null }) {
+  if (!orgId) throw fail('No organization.', 400);
+  const id = newId('as');
+  await sql`
+    insert into studio_assets (id, org_id, creation_id, kind, mime, name, size, width, height, seconds, parts, source, created_by)
+    values (${id}, ${orgId}, ${creationId}, ${kind}, ${String(mime || 'application/octet-stream').slice(0, 100)}, ${String(name).slice(0, 200)},
+            0, ${width}, ${height}, ${seconds}, 0, ${JSON.stringify({ uploaded: true, uploading: true, total })}::jsonb, ${userId})
+  `;
+  return id;
+}
+
+export async function putUploadPart(id, orgId, n, bytes) {
+  const row = await assetRow(id, orgId);
+  if (!row || !(row.source || {}).uploading) throw fail('No such upload. Send the file again.', 404);
+  const total = Number(row.source.total) || 0;
+  if (!Number.isInteger(n) || n < 0 || n >= total) throw fail('That part is not one of this file\'s.', 400);
+  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > PART_BYTES) throw fail('A part is at most 2 MB.', 400);
+  if (n < total - 1 && bytes.length !== PART_BYTES) throw fail('Every part but the last is exactly 2 MB.', 400);
+  await sql`
+    insert into studio_asset_parts (asset_id, n, data) values (${id}, ${n}, ${bytes.toString('base64')})
+    on conflict (asset_id, n) do update set data = excluded.data
+  `;
+  return { row, total };
+}
+
+/** The last part is in: the file becomes visible. Returns its row. */
+export async function finishUpload(id, orgId) {
+  const row = await assetRow(id, orgId);
+  if (!row || !(row.source || {}).uploading) throw fail('No such upload. Send the file again.', 404);
+  const total = Number(row.source.total) || 0;
+  const [{ count }] = await sql`select count(*)::int as count from studio_asset_parts where asset_id = ${id}`;
+  if (count !== total) throw fail('Some of the file did not arrive. Send it again.', 400);
+  const [last] = await sql`select data from studio_asset_parts where asset_id = ${id} and n = ${total - 1}`;
+  const size = (total - 1) * PART_BYTES + Buffer.from(last.data, 'base64').length;
+  const source = { ...row.source };
+  delete source.uploading;
+  delete source.total;
+  await sql`update studio_assets set size = ${size}, parts = ${total}, source = ${JSON.stringify(source)}::jsonb where id = ${id} and org_id = ${orgId}`;
+  return { ...row, size, parts: total, source };
+}
+
+export async function dropStaleUploads() {
+  const gone = await sql`delete from studio_assets where source->>'uploading' = 'true' and created_at < now() - interval '1 day' returning id`;
+  return gone.length;
+}
+
 export async function assetRow(id, orgId = null) {
   const [row] = orgId
     ? await sql`select id, org_id, creation_id, kind, mime, name, size, width, height, seconds, parts, source, created_at from studio_assets where id = ${id} and org_id = ${orgId}`
@@ -98,7 +150,7 @@ export async function sendFile(req, res) {
   const id = String(req.query.file || '').slice(0, 80);
   if (!fileAllowed(id, req.query.exp, req.query.sig)) return res.status(403).json({ error: 'This link has expired. Open the Studio again.' });
   const row = await assetRow(id);
-  if (!row) return res.status(404).json({ error: 'No such file.' });
+  if (!row || (row.source || {}).uploading) return res.status(404).json({ error: 'No such file.' });
   const size = Number(row.size) || 0;
   let start = 0;
   let end = size - 1;
