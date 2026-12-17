@@ -165,17 +165,9 @@ export async function sendFile(req, res) {
       return res.end();
     }
   }
-  /* At most one part's worth in one answer; a player asks again for the rest. */
-  if (end - start + 1 > PART_BYTES) { end = start + PART_BYTES - 1; partial = true; }
-  const first = Math.floor(start / PART_BYTES);
-  const last = Math.floor(end / PART_BYTES);
-  const parts = await sql`select n, data from studio_asset_parts where asset_id = ${id} and n between ${first} and ${last} order by n`;
-  const buf = Buffer.concat(parts.map((p) => Buffer.from(p.data, 'base64')));
-  const body = buf.subarray(start - first * PART_BYTES, end - first * PART_BYTES + 1);
   const download = req.query.download ? `attachment; filename="${String(row.name || id).replace(/[^\w.\- ]+/g, '_')}"` : 'inline';
   const headers = {
     'Content-Type': row.mime || 'application/octet-stream',
-    'Content-Length': String(body.length),
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, max-age=604800, immutable',
     'Content-Disposition': download,
@@ -183,6 +175,28 @@ export async function sendFile(req, res) {
   };
   /* An SVG made by a model is a picture, never a page that runs script. */
   if (/svg/i.test(row.mime || '')) headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+  /* Asked for whole (a picture in a page, a download): sent whole, a part at a
+     time as it is read, so no one piece is larger than a function may send. */
+  if (!range && size > PART_BYTES) {
+    res.writeHead(200, { ...headers, 'Content-Length': String(size) });
+    const count = Number(row.parts) || Math.ceil(size / PART_BYTES);
+    for (let n = 0; n < count; n++) {
+      const [p] = await sql`select data from studio_asset_parts where asset_id = ${id} and n = ${n}`;
+      if (!p) break;
+      if (!res.write(Buffer.from(p.data, 'base64'))) await new Promise((ok) => res.once('drain', ok));
+    }
+    return res.end();
+  }
+
+  /* A range: at most one part's worth in one answer; a player asks again for the rest. */
+  if (end - start + 1 > PART_BYTES) { end = start + PART_BYTES - 1; partial = true; }
+  const first = Math.floor(start / PART_BYTES);
+  const last = Math.floor(end / PART_BYTES);
+  const parts = await sql`select n, data from studio_asset_parts where asset_id = ${id} and n between ${first} and ${last} order by n`;
+  const buf = Buffer.concat(parts.map((p) => Buffer.from(p.data, 'base64')));
+  const body = buf.subarray(start - first * PART_BYTES, end - first * PART_BYTES + 1);
+  headers['Content-Length'] = String(body.length);
   if (partial) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
   res.writeHead(partial ? 206 : 200, headers);
   return res.end(body);

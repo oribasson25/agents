@@ -363,6 +363,25 @@ const { startUpload, putUploadPart, finishUpload, PART_BYTES } = await import('.
   check('a file in three parts is put together, its size exact', done.size === PART_BYTES * 2 + 1234 && done.parts === 3 && !done.source.uploading);
   const beyond = await startUpload({ orgId: 'o1', kind: 'video', mime: 'video/mp4', total: 1 }).then(nid => putUploadPart(nid, 'o1', 1, Buffer.alloc(10))).then(() => false, e => e.status === 400);
   check('a part past the end is refused', beyond);
+
+  /* A file over one part, asked for whole (a picture in a page, a download), arrives whole; a range still gets one part. */
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'probe-secret';
+  const { sendFile, fileUrl: urlOf } = await import('../api/_studioStore.js');
+  const inner = globalThis.__db;
+  globalThis.__db = async (text, params) => {
+    if (/from studio_assets where id = \?$/.test(text.trim())) { const r = rows.get(params[0]); return r ? [r] : []; }
+    if (/n between \? and \?/.test(text)) return [...parts.entries()].filter(([k]) => k.startsWith(`${params[0]}:`)).map(([k, data]) => ({ n: Number(k.split(':')[1]), data })).filter(p => p.n >= params[1] && p.n <= params[2]).sort((a, b) => a.n - b.n);
+    return inner(text, params);
+  };
+  const q = Object.fromEntries(new URL(urlOf(id), 'https://x').searchParams);
+  const fakeRes = () => { const r = { chunks: [], status: 0, headers: {}, writeHead(s, h) { r.status = s; r.headers = h; return r; }, write(b) { r.chunks.push(Buffer.from(b)); return true; }, end(b) { if (b) r.chunks.push(Buffer.from(b)); r.ended = true; }, once() {}, json(x) { r.body = x; return r; } }; r.statusFn = r.status; return r; };
+  const whole = fakeRes();
+  await sendFile({ query: q, headers: {} }, whole);
+  const got = Buffer.concat(whole.chunks);
+  check('a picture over 2 MB asked for whole arrives whole', whole.status === 200 && got.length === PART_BYTES * 2 + 1234 && whole.headers['Content-Length'] === String(got.length) && got[0] === 1 && got[PART_BYTES] === 2 && got[got.length - 1] === 3, `${whole.status} ${got.length}`);
+  const ranged = fakeRes();
+  await sendFile({ query: q, headers: { range: 'bytes=0-' } }, ranged);
+  check('a range still gets one part at a time', ranged.status === 206 && Buffer.concat(ranged.chunks).length === PART_BYTES && /^bytes 0-\d+\/\d+$/.test(ranged.headers['Content-Range']));
   globalThis.__db = async () => [];
 }
 

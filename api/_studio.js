@@ -390,7 +390,8 @@ async function makeVideo({ r, me, user, cfg, meta, p, spec, theme }) {
   const shots = scenes.filter((s) => s.kind === 'ai');
   const keyframe = async (s, refs) => {
     try {
-      const got = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: picModel.id, prompt: keyframePrompt(s, { theme, sameAs: refs.length > 0 }), aspect, n: 1, refs });
+      /* 1K: sharp enough for the first frame of a 1080p clip (over 720 pixels a side), small enough to hand the video model inline. */
+      const got = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: picModel.id, prompt: keyframePrompt(s, { theme, sameAs: refs.length > 0 }), aspect, resolution: '1K', n: 1, refs });
       s.imageId = got.assets[0].id;
     } catch (err) { s.keyframeError = errText(err); }
   };
@@ -586,7 +587,7 @@ export async function remake(user, me, body) {
         else if (s.keyframe || s.prompt) {
           const ref = (doc.scenes || []).find((x) => x.kind === 'ai' && x.id !== s.id && x.imageId && !x.videoId);
           try {
-            const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: imgModel, prompt: keyframePrompt(s, { theme, sameAs: !!ref }), aspect: doc.aspect, n: 1, refs: ref ? [ref.imageId] : [] });
+            const g = await makeImages({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, model: imgModel, prompt: keyframePrompt(s, { theme, sameAs: !!ref }), aspect: doc.aspect, resolution: '1K', n: 1, refs: ref ? [ref.imageId] : [] });
             s.imageId = g.assets[0].id;
             first = s.imageId;
             delete s.keyframeError;

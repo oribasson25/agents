@@ -121,6 +121,8 @@ export async function makeImages({ cfg, meta, orgId, userId, creationId = null, 
   if (background && m.background.includes(background)) body.background = background;
   if (quality && m.quality.includes(quality)) body.quality = quality;
   else if (best.quality) body.quality = best.quality;
+  /* A JPEG is a third the size of a PNG at 2K, and looks the same; a transparent picture stays PNG. */
+  if (background !== 'transparent' && (m.formats || []).includes('jpeg')) body.output_format = 'jpeg';
   body.response_format = 'b64_json';
   const perCall = Math.min(count, m.maxN || 1);
   const calls = Math.ceil(count / perCall);
