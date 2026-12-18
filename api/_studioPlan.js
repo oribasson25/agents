@@ -3,7 +3,8 @@
  * chatbots, automations, apps and tables a creation is about), the prompt it
  * improves, the design skill and the model it picks, the plan it proposes, the
  * slides it writes, the changes it makes when asked in words, and the brand
- * kits and skills it writes.
+ * kits and skills it writes. A picture or a video is planned as one prompt for
+ * its model, which makes it whole; a presentation as an outline, then slides.
  *
  * Every call is on the organization's own writing model (its key or 8Legs
  * tokens), through llmFetch, so a presentation can be written on any source;
@@ -15,7 +16,7 @@ import { getUserSettings, resolveApiConfig, configUsable, NOT_SET_UP_MESSAGE } f
 import { visible, accessTo, allows } from './_access.js';
 import { safeFetch } from './_netGuard.js';
 import { fail } from './_studioStore.js';
-import { modelLine, preferred, fitAspect } from './_studioModels.js';
+import { modelLine, preferred, fitAspect, fitDuration } from './_studioModels.js';
 import { IMAGE_CRAFT, VIDEO_CRAFT, modelNote, shelf, wantsCheap } from './_studioCraft.js';
 
 const clip = (v, n) => { const t = String(v == null ? '' : v); return t.length > n ? `${t.slice(0, n)}…` : t; };
@@ -276,16 +277,12 @@ function skillText(s) {
 
 const KIND_RULES = {
   image: `The creation is a PICTURE: a finished design the picture model makes whole, words and all (one, or a few variations to choose from).
-Plan: "imagePrompt" — the brief for the picture model (below). "words": [{ "text": exactly as it must appear, in the person's language, "role": "headline"|"sub"|"cta"|"note" }] — the same words the prompt quotes, at most 3, short; [] when the picture has no words.
-"textLayers": [] — leave it empty unless they asked for text they can edit afterwards as separate layers; then the words go there instead of into the picture.
+Plan: "imagePrompt" — the brief for the picture model (below). "words": [{ "text": exactly as it must appear, in the person's language, "role": "headline"|"sub"|"cta"|"note" }] — the same words the prompt quotes, at most 3, short; [] when the picture has no words. Nothing is laid over the picture afterwards: what the model makes is the finished piece.
 "count": how many variations (1-4, default 4 unless they asked for one).
 
 ${IMAGE_CRAFT}`,
-  video: `The creation is a VIDEO, cut from scenes. Plan "scenes": [{ "kind", "seconds", "what", "keyframe", "prompt", "text", "voice", "conversation", "stat" }].
-kinds: "ai" (a shot a video model makes: first its "keyframe" is made as a still by the best picture model, then the video model animates it from "prompt", with sound), "chat" (a phone showing a real conversation with an AI Agent, scrolling as it happens — use when the video must show what an agent says; "conversation" is the index of a real conversation above, or -1 to write a short believable one), "stats" (numbers from Interactions counting up — only numbers given above), "title" (words on the brand's colours: use sparingly, an opening or a reveal), "brand" (the logo and a closing line, last), "image" (a still picture, slowly zooming: only when a still is truly better than motion).
-Most of the video is "ai" shots: they are what makes it look like a real ad or film. "what" says in the person's language what happens. "text" is the words on screen (short, the person's language, often empty: let the pictures talk). "voice" is the narrator's line for that scene (the person's language, natural, short enough to say in its seconds), or empty. Keep the whole video to the length asked (default 20-30 seconds); 3-6 scenes.
-"narrator": "female"|"male" — the voice that suits the video.
-"music": a short English description of the score that suits it (genre, instruments, tempo, how it builds), or "" for none. With music, the shots' own sound is ambience and effects only.
+  video: `The creation is a VIDEO that the video model makes whole, in one generation: every shot and cut, the sound, any speech and the music. Nothing is cut together, laid over or added afterwards.
+Plan: "seconds" — its length: what they asked for, else what the idea needs (8 for one strong moment, 10-15 for a short ad, up to 30 for a story), and only a length the chosen model makes. "what" — one or two sentences in the person's language saying what the viewer sees and hears. "prompt" — the whole video for the model (below).
 
 ${VIDEO_CRAFT}`,
   presentation: `The creation is a PRESENTATION. Plan "slides": [{ "layout", "title", "point" }] — the outline, one line each of what the slide says (the person's language). layouts: "title", "bullets", "stats" (big numbers; only numbers given above or that they gave), "chart" (a bar or line chart from the numbers above), "image" (a picture beside words), "quote", "two" (two columns), "closing". Default 6-10 slides unless they asked otherwise.`,
@@ -313,7 +310,7 @@ export async function planCreation({ cfg, meta, kind, words, improve = true, pla
       : 'Do not rewrite their words: "improved" is exactly what they wrote and "added" is [].',
     kind === 'presentation'
       ? 'Choose "model" only for the pictures in the slides, from the picture models listed (or "" when no slide needs a picture).'
-      : `Choose the ${kind === 'video' ? 'video' : 'picture'} model that will make this look best, from the list (what it is known for, the shape and length it can make${kind === 'video' ? ', whether it makes sound' : ', how well it writes words'}), unless one is pinned, and say why in one short sentence in the person's language. ${cheap ? 'They asked for it cheap or quick: weigh the price.' : 'Choose for quality: the person sees the price before anything is made, so never choose a model for being cheaper.'} The list starts with the strongest.`,
+      : `Choose the ${kind === 'video' ? 'video' : 'picture'} model that will make this look best, from the list (what it is known for, the shape and length it can make${kind === 'video' ? ' — it must make the whole length in one go — and whether it makes sound' : ', how well it writes words'}), unless one is pinned, and say why in one short sentence in the person's language. ${cheap ? 'They asked for it cheap or quick: weigh the price.' : 'Choose for quality: the person sees the price before anything is made, so never choose a model for being cheaper.'} The list starts with the strongest.`,
     'Choose the design skill that fits from the list (or none), and say why in a few words. Follow the chosen skill and the brand kit.',
     'Use what you are told about the platform (agents, automations, apps, tables, real conversations, numbers) so the person never has to explain what their things do. Never invent numbers; only use the numbers given.',
     'Answer as JSON: { "title": short title in their language, "improved", "added": [], "skill": { "id": id or null, "why" }, "model": { "id", "why" }, "aspect": "16:9"|"9:16"|"1:1"|"4:5"|"4:3", ...the fields for this kind }.',
@@ -348,21 +345,19 @@ export async function planCreation({ cfg, meta, kind, words, improve = true, pla
   if (kind === 'image') {
     out.imagePrompt = String(plan.imagePrompt || out.improved).slice(0, 6000);
     out.words = cleanWords(plan.words);
-    out.textLayers = (Array.isArray(plan.textLayers) ? plan.textLayers : []).slice(0, 4).map((l) => ({ text: clip(l.text, 160), role: ['headline', 'sub', 'cta', 'note'].includes(l.role) ? l.role : 'headline', position: ['top', 'center', 'bottom'].includes(l.position) ? l.position : 'bottom' })).filter((l) => l.text);
     out.count = Math.max(1, Math.min(Number(settings.count || plan.count) || 4, 4));
   } else if (kind === 'video') {
-    const kinds = ['title', 'ai', 'chat', 'stats', 'image', 'brand'];
-    out.scenes = (Array.isArray(plan.scenes) ? plan.scenes : []).slice(0, 12).map((s) => ({
-      id: newKey(),
-      kind: kinds.includes(s.kind) ? s.kind : 'ai',
-      seconds: Math.max(2, Math.min(Number(s.seconds) || 6, 30)),
-      what: clip(s.what, 400), keyframe: clip(s.keyframe, 1500), prompt: clip(s.prompt, 2500), text: clip(s.text, 160), voice: clip(s.voice, 400),
-      conversation: Number.isInteger(s.conversation) ? s.conversation : -1,
-      stat: s.stat ? clip(s.stat, 80) : '',
-    }));
-    if (!out.scenes.length) throw fail('The plan came back without scenes. Try again, or say a little more.', 502);
-    out.music = clip(plan.music || '', 400);
-    out.narrator = plan.narrator === 'male' ? 'male' : 'female';
+    out.prompt = clip(String(plan.prompt || '').trim(), 3900);
+    if (!out.prompt) throw fail('The plan came back without the video\'s prompt. Try again, or say a little more.', 502);
+    out.what = clip(plan.what || '', 600);
+    /* The whole length in one go: a model that cannot make it gives way to the strongest one that can, unless it was pinned. */
+    const want = Number(settings.seconds) || Number(plan.seconds) || 8;
+    const longest = (m) => Math.max(0, ...((m && m.durations) || []));
+    if (!modelPinned && longest(candidates.find((m) => m.id === modelId)) < want) {
+      const able = list.find((m) => longest(m) >= want) || shelf(candidates, 'video', { all: true }).find((m) => longest(m) >= want);
+      if (able) { out.model = { id: able.id, why: he ? `${able.name} מייצר את כל ${want} השניות בבת אחת.` : `${able.name} makes all ${want} seconds in one go.`, auto: true }; modelId = able.id; }
+    }
+    out.seconds = fitDuration(candidates.find((m) => m.id === modelId), want);
   } else {
     const layouts = ['title', 'bullets', 'stats', 'chart', 'image', 'quote', 'two', 'closing'];
     out.slides = (Array.isArray(plan.slides) ? plan.slides : []).slice(0, 30).map((s) => ({
@@ -430,83 +425,63 @@ export function normalizeSlides(slides, outline = [], platform = null) {
   });
 }
 
-/* ─────────────────── the video's scenes, ready for the editor ─────────────────── */
-
-/** The editor's scenes from an agreed storyboard: conversations and numbers filled in from the platform. */
-export function videoScenes(plan, platform) {
-  const convs = (platform && platform.conversations) || [];
-  const stats = platform && platform.stats;
-  return plan.scenes.map((s) => {
-    const scene = { id: s.id || newKey(), kind: s.kind, seconds: s.seconds, what: s.what, prompt: s.prompt, text: s.text, voice: s.voice };
-    if (s.keyframe) scene.keyframe = s.keyframe;
-    if (s.kind === 'chat') {
-      const c = convs[s.conversation] || convs[0] || null;
-      scene.chat = c
-        ? { agent: c.agent, avatar: c.avatar || null, channel: c.channel, lines: c.lines.slice(0, 8), real: true }
-        : { agent: (platform && platform.items.find((i) => i.kind === 'agent') || {}).name || 'AI Agent', lines: [], real: false };
-    }
-    if (s.kind === 'stats') {
-      scene.stats = stats
-        ? { items: [
-          { value: String(stats.conversations30), label: plan.language === 'he' ? 'שיחות ב-30 יום' : 'conversations in 30 days' },
-          ...(stats.change !== null ? [{ value: `${stats.change >= 0 ? '+' : ''}${stats.change}%`, label: plan.language === 'he' ? 'לעומת החודש הקודם' : 'on the month before' }] : []),
-          { value: String(stats.avgMessages), label: plan.language === 'he' ? 'הודעות בשיחה' : 'messages a conversation' },
-        ], live: true }
-        : { items: [], live: false };
-    }
-    return scene;
-  });
-}
-
-/** Writes a short conversation for a chat scene that has none of its own. */
-export async function writeChat({ cfg, meta, scene, platform, language }) {
-  const got = await askJson({
-    cfg, meta,
-    system: 'Write a short, believable chat between a customer and an AI Agent for a product video: 4-6 messages, each one or two short lines, in the language asked. Use a made-up first name at most. Answer as JSON: { "lines": [{ "from": "user"|"bot", "text" }] }.',
-    prompt: [`Language: ${language === 'he' ? 'Hebrew' : 'English'}`, `The scene: ${scene.what}`, platform && platform.text ? `The agent:\n${clip(platform.text, 3000)}` : ''].join('\n\n'),
-    maxTokens: 900,
-  });
-  return (Array.isArray(got.lines) ? got.lines : []).slice(0, 8).map((l) => ({ from: l.from === 'user' ? 'user' : 'bot', text: clip(l.text, 240) })).filter((l) => l.text);
-}
-
 /* ─────────────────── changing a creation in words ─────────────────── */
 
 /**
- * A change asked in words, on a deck or a video: the slides or scenes it
- * touches, rewritten. Returns `{ slides }` or `{ scenes }` (only those that
- * changed, by id; a new one has a new id) and `{ remove: [ids] }`, and a
- * one-line `said` for the person.
+ * A change asked in words, on a deck: the slides it touches, rewritten.
+ * Returns `{ items }` (only those that changed, by id; a new one has a new
+ * id), `{ order }`, `{ remove: [ids] }`, and a one-line `said` for the person.
  */
-export async function changeInWords({ cfg, meta, kind, doc, ask, focusId = '', kit }) {
-  const isDeck = kind === 'presentation';
-  const items = isDeck ? (doc.slides || []) : (doc.scenes || []);
+export async function changeInWords({ cfg, meta, doc, ask, focusId = '', kit }) {
+  const items = doc.slides || [];
   const system = [
-    `You change a ${isDeck ? 'presentation' : 'video'} in 8Legs Studio as the person asks, and nothing else. Keep the language of the content.`,
-    isDeck ? SLIDE_SHAPE : 'A scene: { "id", "kind": "title"|"ai"|"chat"|"stats"|"image"|"brand", "seconds", "what", "prompt" (English, for the clip or picture model), "text" (on screen), "voice" (voiceover line), "chat": { "lines": [{ "from", "text" }] } }.',
-    `Answer as JSON: { "said": one short sentence in the person's language saying what you changed, "${isDeck ? 'slides' : 'scenes'}": [the ${isDeck ? 'slides' : 'scenes'} you changed or added, whole, each with its id (a new one gets a new short id)], "order": [every id in the new order, only if the order changed], "remove": [ids to delete] }.`,
+    'You change a presentation in 8Legs Studio as the person asks, and nothing else. Keep the language of the content.',
+    SLIDE_SHAPE,
+    'Answer as JSON: { "said": one short sentence in the person\'s language saying what you changed, "slides": [the slides you changed or added, whole, each with its id (a new one gets a new short id)], "order": [every id in the new order, only if the order changed], "remove": [ids to delete] }.',
   ].join('\n\n');
   const focus = focusId ? items.find((x) => x.id === focusId) : null;
   const prompt = [
     `They ask: """${clip(ask, 2000)}"""`,
-    focus ? `They are looking at ${isDeck ? 'slide' : 'scene'} ${focus.id}; "this" means it.` : '',
-    `The ${isDeck ? 'slides' : 'scenes'} now:\n${clip(JSON.stringify(items.map((x) => { const { voiceAsset, ...rest } = x; return rest; })), 24000)}`,
+    focus ? `They are looking at slide ${focus.id}; "this" means it.` : '',
+    `The slides now:\n${clip(JSON.stringify(items), 24000)}`,
     kit ? kitText(kit) : '',
   ].filter(Boolean).join('\n\n');
   const got = await askJson({ cfg, meta, system, prompt, maxTokens: 6000 });
   return {
     said: clip(got.said || '', 300),
-    items: Array.isArray(got[isDeck ? 'slides' : 'scenes']) ? got[isDeck ? 'slides' : 'scenes'] : [],
+    items: Array.isArray(got.slides) ? got.slides : [],
     order: Array.isArray(got.order) ? got.order.map(String) : null,
     remove: Array.isArray(got.remove) ? got.remove.map(String) : [],
   };
 }
 
-/** The words a picture model needs to change a picture the way someone asked. */
-export async function imageEditPrompt({ cfg, meta, ask, original, marked }) {
+/**
+ * A video's prompt, changed as someone asked: the model makes the whole video
+ * again from it. Returns `{ prompt, what, said }`.
+ */
+export async function rewriteFilm({ cfg, meta, prompt, what = '', ask, seconds, language = 'en' }) {
   const got = await askJson({
     cfg, meta,
-    system: 'You turn a request to change a picture into one English instruction for a picture-editing model, which is given the picture (and, when an area is marked, a mask over it). Say what to change and to keep everything else exactly as it is. Never ask it to write Hebrew or long text. Answer as JSON: { "prompt", "said": one short sentence in the person\'s language }.',
-    prompt: [`They ask: """${clip(ask, 1500)}"""`, original ? `The picture was made from: ${clip(original, 1500)}` : '', marked ? 'They marked an area: change only inside it.' : ''].filter(Boolean).join('\n\n'),
+    system: [
+      'You change the prompt a video model makes a whole video from, as the person asks: keep everything they did not ask to change (the people, the place, the look, the length, the language of any speech), change what they asked, and keep it one prompt for the whole video.',
+      VIDEO_CRAFT,
+      `The video is ${seconds} seconds long; the shots' times add up to it.`,
+      'Answer as JSON: { "prompt": the whole new prompt, in English, "what": one or two sentences in the person\'s language saying what the viewer sees and hears, "said": one short sentence in the person\'s language saying what you changed }.',
+    ].join('\n\n'),
+    prompt: [`They ask: """${clip(ask, 1500)}"""`, `The prompt now:\n${clip(prompt, 4000)}`, what ? `What it shows now: ${clip(what, 600)}` : '', `The person writes in ${language === 'he' ? 'Hebrew' : 'the language of their request'}.`].filter(Boolean).join('\n\n'),
+    maxTokens: 2500,
+  });
+  const next = clip(String(got.prompt || '').trim(), 3900);
+  if (!next) throw fail('The change came back empty. Say it another way.', 502);
+  return { prompt: next, what: clip(got.what || what, 600), said: clip(got.said || '', 300) };
+}
+
+/** The words a picture model needs to change a picture the way someone asked. */
+export async function imageEditPrompt({ cfg, meta, ask, original }) {
+  const got = await askJson({
+    cfg, meta,
+    system: 'You turn a request to change a picture into one English instruction for a picture-editing model, which is given the picture. Say what to change and to keep everything else exactly as it is. Words to put in the picture are quoted exactly, in their own language and script (Hebrew is written right to left; say so), and kept short. Answer as JSON: { "prompt", "said": one short sentence in the person\'s language }.',
+    prompt: [`They ask: """${clip(ask, 1500)}"""`, original ? `The picture was made from: ${clip(original, 1500)}` : ''].filter(Boolean).join('\n\n'),
     maxTokens: 700,
   });
   return { prompt: clip(got.prompt || ask, 2000), said: clip(got.said || '', 200) };
@@ -604,7 +579,7 @@ export async function writeSkill({ cfg, meta, words = '', kind = 'any', creation
   const prompt = [
     words ? `They want a skill for: ${clip(words, 2000)}` : '',
     kind !== 'any' ? `It is for: ${kind}` : '',
-    creation ? `Write it from this ${creation.kind} they made and liked, so the next ones come out the same way:\nBrief: ${clip((creation.spec && (creation.spec.improved || creation.spec.words)) || '', 1500)}\n${clip(JSON.stringify(creation.kind === 'presentation' ? (creation.doc.slides || []).map((s) => ({ layout: s.layout, title: s.title })) : creation.kind === 'video' ? (creation.doc.scenes || []).map((s) => ({ kind: s.kind, seconds: s.seconds, what: s.what })) : { prompt: creation.doc.prompt, layers: creation.doc.layers }), 5000)}` : '',
+    creation ? `Write it from this ${creation.kind} they made and liked, so the next ones come out the same way:\nBrief: ${clip((creation.spec && (creation.spec.improved || creation.spec.words)) || '', 1500)}\n${clip(JSON.stringify(creation.kind === 'presentation' ? (creation.doc.slides || []).map((s) => ({ layout: s.layout, title: s.title })) : creation.kind === 'video' ? { seconds: creation.doc.seconds, prompt: creation.doc.prompt } : { prompt: creation.doc.prompt }), 5000)}` : '',
     kit ? kitText(kit) : '',
   ].filter(Boolean).join('\n\n');
   const got = await askJson({ cfg, meta, system, prompt, maxTokens: 2500 });

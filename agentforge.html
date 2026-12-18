@@ -20556,23 +20556,15 @@ npm run migrate            # run it`}</Block>
       return <div style={box}><div style={{ position: 'absolute', left: (width - w) / 2, top: (h - w * 9 / 16) / 2 }}><StudioSlide slide={p.slide} theme={p.theme} assets={assets} width={w} /></div></div>;
     }
     if (c.kind === 'image' && p.url) {
-      /* The whole picture, its words and logo where they sit in the editor, on a blurred copy of itself. */
+      /* The whole picture, on a blurred copy of itself. */
       const ar = ASPECT_RATIO(p.aspect);
       const pw = Math.min(width, h * ar);
       const ph = pw / ar;
-      const logos = p.logos || {};
       return (
         <div style={box}>
           {pw < width - 1 && <img src={p.url} alt="" aria-hidden="true" style={{ position: 'absolute', inset: -12, width: 'calc(100% + 24px)', height: 'calc(100% + 24px)', objectFit: 'cover', filter: 'blur(10px) saturate(1.1)', opacity: 0.85 }} />}
           <div style={{ position: 'absolute', left: (width - pw) / 2, top: (h - ph) / 2, width: pw, height: ph, overflow: 'hidden', boxShadow: pw < width - 1 ? '0 2px 10px rgba(0,0,0,.18)' : 'none' }}>
-            <img src={p.url} alt="" style={{ width: '100%', height: '100%', objectFit: 'fill', display: 'block', filter: adjustFilter(p.adjust) }} />
-            {(p.layers || []).filter(l => !l.hidden).map(l => (
-              <div key={l.id} style={{ position: 'absolute', left: l.x * pw, top: l.y * ph, width: l.w * pw, textAlign: l.align || 'left', pointerEvents: 'none', opacity: l.opacity != null ? l.opacity : 1 }}>
-                {isPicLayer(l)
-                  ? (logos[l.assetId] ? <img src={logos[l.assetId]} alt="" style={{ width: '100%', display: 'block' }} /> : null)
-                  : <span dir="auto" style={layerTextStyle(l, pw)}>{l.text}</span>}
-              </div>
-            ))}
+            <img src={p.url} alt="" style={{ width: '100%', height: '100%', objectFit: 'fill', display: 'block' }} />
           </div>
         </div>
       );
@@ -20587,7 +20579,7 @@ npm run migrate            # run it`}</Block>
       );
     }
     const t = themeOrDefault(p.theme);
-    const words = (p.scene && (p.scene.text || p.scene.what)) || c.title;
+    const words = c.title;
     return (
       <div style={{ ...box, background: c.kind === 'video' ? t.colors.ink : 'var(--bg-panel)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.kind === 'video' ? t.colors.page : 'var(--text-muted)' }}>
         {c.status === 'planned' || c.status === 'draft'
@@ -20796,7 +20788,7 @@ npm run migrate            # run it`}</Block>
     const skills = ((info && info.skills) || []).filter(s => s.kind === 'any' || s.kind === kind);
     const defaultKit = kits.find(k => k.isDefault) || kits[0];
     const set = (patch) => setSettings(s => ({ ...s, ...patch }));
-    const S = { aspect: kind === 'presentation' ? '16:9' : kind === 'video' ? '9:16' : '1:1', count: 4, seconds: 30, voiceover: true, music: true, captions: true, clipSound: true, slides: 8, pictures: true, ...settings };
+    const S = { aspect: kind === 'presentation' ? '16:9' : kind === 'video' ? '9:16' : '1:1', count: 4, slides: 8, pictures: true, ...settings };
     const canMake = !info || info.canMake;
     const plan = async () => {
       if (words.trim().length < 3) return;
@@ -20806,9 +20798,6 @@ npm run migrate            # run it`}</Block>
         onPlanned(d.creation.id);
       } catch (err) { setError(err); setBusy(false); }
     };
-    const voices = (models && models.voices) || [];
-    const voice = S.voice || (voices[0] ? { model: models.preferred.voice && voices.some(v => v.id === models.preferred.voice) ? models.preferred.voice : voices[0].id, voice: '' } : null);
-    const voiceModel = voice ? voices.find(v => v.id === voice.model) : null;
     const media = info && info.media;
     return (
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 330px', gap: 22, alignItems: 'start' }}>
@@ -20852,29 +20841,12 @@ npm run migrate            # run it`}</Block>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {(kind === 'presentation' ? [] : kind === 'video' ? ['9:16', '16:9', '1:1'] : ['1:1', '4:5', '9:16', '16:9']).map(a => <StudioChip key={a} on={S.aspect === a} onClick={() => set({ aspect: a })}>{a}</StudioChip>)}
                 {kind === 'image' && [1, 2, 4].map(n => <StudioChip key={n} on={S.count === n} onClick={() => set({ count: n })}>{n === 1 ? L('1 picture', 'תמונה 1') : L(`${n} variations`, `${n} וריאציות`)}</StudioChip>)}
-                {kind === 'video' && [15, 30, 45, 60].map(n => <StudioChip key={n} on={S.seconds === n} onClick={() => set({ seconds: n })}>{`${n}s`}</StudioChip>)}
+                {kind === 'video' && <StudioChip on={!S.seconds} onClick={() => set({ seconds: undefined })}>{L('Length: Studio chooses', 'אורך: Studio בוחר')}</StudioChip>}
+                {kind === 'video' && [8, 15, 30].map(n => <StudioChip key={n} on={S.seconds === n} onClick={() => set({ seconds: n })}>{L(`${n} seconds`, `${n} שניות`)}</StudioChip>)}
                 {kind === 'presentation' && [6, 8, 10, 12].map(n => <StudioChip key={n} on={S.slides === n} onClick={() => set({ slides: n })}>{L(`${n} slides`, `${n} שקפים`)}</StudioChip>)}
                 {kind === 'presentation' && <StudioChip on={S.pictures} onClick={() => set({ pictures: !S.pictures })} icon={StudioIcons.image(13)}>{L('Pictures', 'תמונות')}</StudioChip>}
-                {kind === 'video' && <StudioChip on={S.voiceover} onClick={() => set({ voiceover: !S.voiceover })} icon={StudioIcons.voice(13)}>{L('Voiceover', 'קריינות')}</StudioChip>}
-                {kind === 'video' && <StudioChip on={S.music} onClick={() => set({ music: !S.music })} icon={StudioIcons.music(13)}>{L('Music', 'מוזיקה')}</StudioChip>}
-                {kind === 'video' && <StudioChip on={S.captions} onClick={() => set({ captions: !S.captions })} icon={StudioIcons.text(13)}>{L('Captions', 'כתוביות')}</StudioChip>}
-                {kind === 'video' && <StudioChip on={S.clipSound} onClick={() => set({ clipSound: !S.clipSound })} icon={StudioIcons.voice(13)}>{L('Sound in the shots', 'סאונד בשוטים')}</StudioChip>}
                 {kind === 'image' && <StudioChip on={!!S.transparent} onClick={() => set({ transparent: !S.transparent })}>{L('Transparent background', 'רקע שקוף')}</StudioChip>}
               </div>
-              {kind === 'video' && S.voiceover && voices.length > 0 && <>
-                <Eyebrow>{L('Voice', 'קול')}</Eyebrow>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <select value={voice.model} onChange={e => set({ voice: { model: e.target.value, voice: '' } })} style={{ ...studioInput, width: 'auto', padding: '5px 8px', fontSize: 12.5 }}>
-                    {voices.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
-                  </select>
-                  {voiceModel && voiceModel.voices.length > 0 && (
-                    <select value={voice.voice} onChange={e => set({ voice: { ...voice, voice: e.target.value } })} style={{ ...studioInput, width: 'auto', padding: '5px 8px', fontSize: 12.5 }}>
-                      <option value="">{L('Chosen by Studio', 'נבחר ע״י Studio')}</option>
-                      {voiceModel.voices.map(v => <option key={v.id} value={v.id}>{v.id}{v.gender ? ` · ${v.gender === 'female' ? L('female', 'נשי') : L('male', 'גברי')}` : ''}</option>)}
-                    </select>
-                  )}
-                </div>
-              </>}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderTop: '1px solid var(--border)', background: 'var(--bg-panel)', borderRadius: '0 0 var(--r-lg) var(--r-lg)' }}>
               <StudioToggle on={improve} onChange={setImprove} label={L('Improve my prompt', 'שפר את הפרומט שלי')} />
@@ -20969,10 +20941,10 @@ npm run migrate            # run it`}</Block>
 
   const docEmpty = (c) => {
     const d = c.doc || {};
-    return c.kind === 'image' ? !d.base : c.kind === 'presentation' ? !(d.slides || []).length : !(d.scenes || []).length;
+    return c.kind === 'image' ? !d.base : c.kind === 'presentation' ? !(d.slides || []).length : !(d.takes || []).length && !(d.scenes || []).length;
   };
 
-  /** A creation: its plan to review, the wait while it is made, or its editor. */
+  /** A creation: its plan to review, the wait while it is made, or the thing itself (a deck in its editor). */
   function StudioCreation({ id, onClose, info }) {
     const [c, setC] = useState(null);
     const [error, setError] = useState(null);
@@ -21000,9 +20972,9 @@ npm run migrate            # run it`}</Block>
     if (!c) return <div style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--text-muted)' }}><StudioSpin size={22} /></div>;
     if (c.status === 'planned' || c.status === 'draft' || (c.status === 'failed' && docEmpty(c))) return <StudioReview c={c} setC={setC} onClose={onClose} shell={shell} info={info} />;
     if (waiting) return <StudioMaking c={c} onClose={onClose} />;
-    if (c.kind === 'image') return <StudioImageEditor key={c.id} c={c} setC={setC} onClose={onClose} shell={shell} />;
+    if (c.kind === 'image') return <StudioPictureView key={c.id} c={c} setC={setC} onClose={onClose} />;
     if (c.kind === 'presentation') return <StudioDeckEditor key={c.id} c={c} setC={setC} onClose={onClose} shell={shell} info={info} />;
-    return <StudioVideoEditor key={c.id} c={c} setC={setC} onClose={onClose} shell={shell} reload={load} />;
+    return <StudioVideoView key={c.id} c={c} setC={setC} onClose={onClose} />;
   }
 
   function StudioMaking({ c, onClose, startedAt, minutes }) {
@@ -21013,8 +20985,8 @@ npm run migrate            # run it`}</Block>
     const steps = c.kind === 'presentation'
       ? [L('Reading your platform', 'קורא את הפלטפורמה'), L('Writing the slides', 'כותב את השקפים'), L('Making the pictures', 'מייצר את התמונות'), L('Laying it out in your brand', 'מעמד בשפה העיצובית')]
       : c.kind === 'video'
-        ? [L('Writing the scenes', 'כותב את הסצנות'), L('Sending the AI clips', 'שולח את הקליפים'), L('Recording the voiceover', 'מקליט קריינות'), L('Making the music', 'מייצר מוזיקה')]
-        : [L('Sending your prompt', 'שולח את הפרומט'), L('Making the pictures', 'מייצר את התמונות'), L('Putting your words on them', 'מוסיף את הטקסט')];
+        ? [L('Sending the prompt to the model', 'שולח את הפרומט למודל'), L('The model is making the video', 'המודל מייצר את הסרטון')]
+        : [L('Sending your prompt', 'שולח את הפרומט'), L('The model is making the pictures', 'המודל מייצר את התמונות')];
     const at = Math.min(steps.length - 1, Math.floor(secs / Math.max(6, ((minutes || 1) * 60) / steps.length)));
     return (
       <div style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 30 }}>
@@ -21212,32 +21184,11 @@ npm run migrate            # run it`}</Block>
     }
     throw new Error(L('The upload did not finish. Try again.', 'ההעלאה לא הסתיימה. נסו שוב.'));
   }
-  /* How long a clip or a recording is, read by the browser. */
-  function mediaSeconds(file) {
-    return new Promise((res) => {
-      const el = document.createElement(/^audio\//.test(file.type) ? 'audio' : 'video');
-      const url = URL.createObjectURL(file);
-      const done = (v) => { URL.revokeObjectURL(url); res(Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null); };
-      el.preload = 'metadata';
-      el.onloadedmetadata = () => done(el.duration);
-      el.onerror = () => done(null);
-      setTimeout(() => done(null), 8000);
-      el.src = url;
-    });
-  }
   function pickFile(accept) {
     return new Promise((res) => {
       const i = document.createElement('input');
       i.type = 'file'; i.accept = accept;
       i.onchange = () => res(i.files && i.files[0] ? i.files[0] : null);
-      i.click();
-    });
-  }
-  function pickFiles(accept) {
-    return new Promise((res) => {
-      const i = document.createElement('input');
-      i.type = 'file'; i.accept = accept; i.multiple = true;
-      i.onchange = () => res(i.files ? [...i.files] : []);
       i.click();
     });
   }
@@ -21250,15 +21201,6 @@ npm run migrate            # run it`}</Block>
 
   /* ─────────────────── review the plan ─────────────────── */
 
-  const SCENE_KINDS = [
-    { id: 'title', label: () => L('Title card', 'כרטיס כותרת'), icon: StudioIcons.title },
-    { id: 'ai', label: () => L('Video clip', 'קליפ וידאו'), icon: StudioIcons.film },
-    { id: 'chat', label: () => L('Chat on a phone', 'צ׳אט בטלפון'), icon: StudioIcons.chat },
-    { id: 'stats', label: () => L('Numbers', 'מספרים'), icon: StudioIcons.stats },
-    { id: 'image', label: () => L('Still picture', 'תמונת סטילס'), icon: StudioIcons.image },
-    { id: 'brand', label: () => L('Logo end card', 'סיום עם לוגו'), icon: StudioIcons.brand },
-  ];
-  const sceneKind = (id) => SCENE_KINDS.find(k => k.id === id) || SCENE_KINDS[1];
   const SLIDE_LAYOUTS = [
     { id: 'title', label: () => L('Opening', 'פתיחה') },
     { id: 'bullets', label: () => L('Points', 'נקודות') },
@@ -21325,9 +21267,7 @@ npm run migrate            # run it`}</Block>
       finally { setReplanning(false); }
     };
     if (making) return <StudioMaking c={c} startedAt={making} minutes={est ? est.minutes : 1} />;
-    const scenes = plan.scenes || [];
     const slides = plan.slides || [];
-    const totalSeconds = scenes.reduce((t, s) => t + (Number(s.seconds) || 0), 0);
     const read = spec.read || [];
     return (
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -21356,45 +21296,26 @@ npm run migrate            # run it`}</Block>
 
               {c.kind === 'image' && (
                 <div style={{ ...studioCard, padding: '16px 18px', display: 'grid', gap: 12 }}>
-                  <Eyebrow>{L('What the picture shows', 'מה רואים בתמונה')}</Eyebrow>
-                  <textarea value={plan.imagePrompt || ''} onChange={e => set({ imagePrompt: e.target.value })} dir="auto" rows={5} style={{ ...studioInput, lineHeight: 1.6 }} />
-                  {!(plan.textLayers || []).length && (
-                    <>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <Eyebrow>{L('Words in the picture', 'המילים בתמונה')}</Eyebrow>
-                        <div style={{ flex: 1 }} />
-                        {(plan.words || []).length > 0 && <Btn size="sm" onClick={() => set({ textLayers: (plan.words || []).map((w, i) => ({ text: w.text, role: w.role, position: i === 0 ? 'top' : w.role === 'cta' ? 'bottom' : 'center' })), words: [] })}>{L('Set them on top instead', 'להניח אותן מעל במקום')}</Btn>}
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>{L('The model designs them into the picture, typography and all. Keep them short: three lines at most.', 'המודל מעצב אותן לתוך התמונה, כולל הטיפוגרפיה. כדאי לקצר: עד שלוש שורות.')}</div>
-                      {(plan.words || []).map((w, i) => (
-                        <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                          <select value={w.role} onChange={e => set({ words: plan.words.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)) })} style={{ ...studioInput, width: 120 }}>
-                            <option value="headline">{L('Headline', 'כותרת')}</option><option value="sub">{L('Line under it', 'שורת משנה')}</option><option value="cta">{L('Button', 'כפתור')}</option><option value="note">{L('Small print', 'הערה')}</option>
-                          </select>
-                          <input value={w.text} onChange={e => set({ words: plan.words.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)) })} dir="auto" style={studioInput} />
-                          <IconBtn danger title={L('Remove', 'הסרה')} onClick={() => set({ words: plan.words.filter((_, j) => j !== i) })} style={{ display: 'flex' }}>{StudioIcons.close(13)}</IconBtn>
-                        </div>
-                      ))}
-                      {(plan.words || []).length < 3 && <div><Btn size="sm" onClick={() => set({ words: [...(plan.words || []), { text: '', role: (plan.words || []).length ? 'sub' : 'headline' }] })}>+ {L('Add words', 'הוספת מילים')}</Btn></div>}
-                    </>
-                  )}
-                  {(plan.textLayers || []).length > 0 && <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div style={{ flex: 1, fontSize: 12, color: 'var(--text-muted)' }}>{L('Words go on top as text, in your brand\'s fonts, so they are always spelled right. Edit them here or in the editor.', 'המילים מונחות מעל כטקסט, בפונטים של המותג, כדי שתמיד ייכתבו נכון. אפשר לערוך אותן כאן או בעורך.')}</div>
-                    <Btn size="sm" onClick={() => set({ words: (plan.textLayers || []).filter(l => l.text).slice(0, 3).map(l => ({ text: l.text, role: l.role })), textLayers: [] })}>{L('Design them into the picture', 'לעצב אותן לתוך התמונה')}</Btn>
-                  </div>}
-                  {(plan.textLayers || []).map((l, i) => (
+                  <Eyebrow>{L('What the model is asked to make', 'מה המודל מתבקש לייצר')}</Eyebrow>
+                  <textarea value={plan.imagePrompt || ''} onChange={e => set({ imagePrompt: e.target.value })} dir="auto" rows={6} style={{ ...studioInput, lineHeight: 1.6 }} />
+                  <Eyebrow>{L('Words in the picture', 'המילים בתמונה')}</Eyebrow>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5, marginTop: -6 }}>{L('The model designs them into the picture, typography and all, spelled exactly as written here. Keep them short: three lines at most.', 'המודל מעצב אותן לתוך התמונה, כולל הטיפוגרפיה, בדיוק כפי שהן כתובות כאן. כדאי לקצר: עד שלוש שורות.')}</div>
+                  {(plan.words || []).map((w, i) => (
                     <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <select value={l.role} onChange={e => set({ textLayers: plan.textLayers.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)) })} style={{ ...studioInput, width: 120 }}>
+                      <select value={w.role} onChange={e => set({ words: plan.words.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)) })} style={{ ...studioInput, width: 120 }}>
                         <option value="headline">{L('Headline', 'כותרת')}</option><option value="sub">{L('Line under it', 'שורת משנה')}</option><option value="cta">{L('Button', 'כפתור')}</option><option value="note">{L('Small print', 'הערה')}</option>
                       </select>
-                      <input value={l.text} onChange={e => set({ textLayers: plan.textLayers.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)) })} dir="auto" style={studioInput} />
-                      <select value={l.position} onChange={e => set({ textLayers: plan.textLayers.map((x, j) => (j === i ? { ...x, position: e.target.value } : x)) })} style={{ ...studioInput, width: 100 }}>
-                        <option value="top">{L('Top', 'למעלה')}</option><option value="center">{L('Middle', 'באמצע')}</option><option value="bottom">{L('Bottom', 'למטה')}</option>
-                      </select>
-                      <IconBtn danger title={L('Remove', 'הסרה')} onClick={() => set({ textLayers: plan.textLayers.filter((_, j) => j !== i) })} style={{ display: 'flex' }}>{StudioIcons.close(13)}</IconBtn>
+                      <input value={w.text} onChange={e => set({ words: plan.words.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)) })} dir="auto" style={studioInput} />
+                      <IconBtn danger title={L('Remove', 'הסרה')} onClick={() => set({ words: plan.words.filter((_, j) => j !== i) })} style={{ display: 'flex' }}>{StudioIcons.close(13)}</IconBtn>
                     </div>
                   ))}
-                  {(plan.textLayers || []).length > 0 && (plan.textLayers || []).length < 4 && <div><Btn size="sm" onClick={() => set({ textLayers: [...(plan.textLayers || []), { text: '', role: 'headline', position: 'bottom' }] })}>+ {L('Add text', 'הוספת טקסט')}</Btn></div>}
+                  {(plan.words || []).length < 3 && <div><Btn size="sm" onClick={() => set({ words: [...(plan.words || []), { text: '', role: (plan.words || []).length ? 'sub' : 'headline' }] })}>+ {L('Add words', 'הוספת מילים')}</Btn></div>}
+                  {plan.logo != null && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
+                      <StudioToggle on={plan.logo !== false} onChange={v => set({ logo: v })} label={L('The brand kit\'s logo in the picture', 'הלוגו מהשפה העיצובית בתמונה')} />
+                      {L('The brand kit\'s logo in the picture', 'הלוגו מהשפה העיצובית בתמונה')}
+                    </label>
+                  )}
                 </div>
               )}
 
@@ -21424,57 +21345,21 @@ npm run migrate            # run it`}</Block>
               )}
 
               {c.kind === 'video' && (
-                <div style={{ ...studioCard, padding: '16px 18px' }}>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 10 }}>
-                    <Eyebrow>{L('Storyboard', 'סטוריבורד')}</Eyebrow>
-                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L(`${scenes.length} scenes · ${totalSeconds}s · ${plan.aspect || ''}`, `${scenes.length} סצנות · ${totalSeconds} שנ׳ · ${plan.aspect || ''}`)}</span>
+                <div style={{ ...studioCard, padding: '16px 18px', display: 'grid', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <Eyebrow>{L('The video', 'הסרטון')}</Eyebrow>
+                    <div style={{ flex: 1 }} />
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{plan.aspect}</span>
+                    <select value={plan.seconds || ''} onChange={e => set({ seconds: Number(e.target.value) })} style={{ ...studioInput, width: 'auto', padding: '5px 8px' }}>
+                      {[...new Set([...((current && current.durations) || []), plan.seconds].filter(Boolean))].sort((x, y) => x - y).map(n => <option key={n} value={n}>{L(`${n} seconds`, `${n} שניות`)}</option>)}
+                    </select>
                   </div>
-                  <div style={{ display: 'grid', gap: 8 }}>
-                    {scenes.map((s, i) => {
-                      const upd = (patch) => set({ scenes: scenes.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
-                      return (
-                        <div key={s.id} style={{ padding: '10px 11px', borderRadius: 11, background: 'var(--bg-panel)', border: '1px solid var(--border)', display: 'grid', gap: 7 }}>
-                          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', width: 16, textAlign: 'center' }}>{i + 1}</span>
-                            <span style={{ ...tileStyle(26, 8), color: 'var(--text-2)' }}>{sceneKind(s.kind).icon(13)}</span>
-                            <select value={s.kind} onChange={e => upd({ kind: e.target.value })} style={{ ...studioInput, width: 150, padding: '5px 8px' }}>
-                              {SCENE_KINDS.map(k => <option key={k.id} value={k.id}>{k.label()}</option>)}
-                            </select>
-                            <input type="number" min={2} max={30} value={s.seconds} onChange={e => upd({ seconds: Math.max(2, Math.min(30, Number(e.target.value) || 6)) })} style={{ ...studioInput, width: 58, padding: '5px 8px' }} />
-                            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('sec', 'שנ׳')}</span>
-                            <div style={{ flex: 1 }} />
-                            <StudioRowTools first={i === 0} last={i === scenes.length - 1} onUp={() => set({ scenes: moveIn(scenes, i, -1) })} onDown={() => set({ scenes: moveIn(scenes, i, 1) })} onRemove={() => set({ scenes: scenes.filter((_, j) => j !== i) })} />
-                          </div>
-                          <input value={s.what || ''} onChange={e => upd({ what: e.target.value })} dir="auto" style={{ ...studioInput, fontWeight: 600 }} placeholder={L('What happens', 'מה קורה')} />
-                          {s.kind === 'ai' && (s.keyframe != null) && (
-                            <label style={{ display: 'grid', gap: 3 }}>
-                              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{L('The first frame (a picture the clip starts from)', 'הפריים הראשון (תמונה שהקליפ מתחיל ממנה)')}</span>
-                              <textarea value={s.keyframe || ''} onChange={e => upd({ keyframe: e.target.value })} dir="auto" rows={2} style={{ ...studioInput, fontSize: 12.5, color: 'var(--text-2)' }} />
-                            </label>
-                          )}
-                          {(s.kind === 'ai' || s.kind === 'image') && (
-                            <label style={{ display: 'grid', gap: 3 }}>
-                              {s.kind === 'ai' && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{L('What happens: the action, the camera and the sound', 'מה קורה: הפעולה, המצלמה והסאונד')}</span>}
-                              <textarea value={s.prompt || ''} onChange={e => upd({ prompt: e.target.value })} dir="auto" rows={s.kind === 'ai' ? 3 : 2} style={{ ...studioInput, fontSize: 12.5, color: 'var(--text-2)' }} placeholder={L('What the model is asked to make', 'מה מבקשים מהמודל')} />
-                            </label>
-                          )}
-                          <div style={{ display: 'flex', gap: 7 }}>
-                            <input value={s.text || ''} onChange={e => upd({ text: e.target.value })} dir="auto" style={{ ...studioInput, fontSize: 12.5 }} placeholder={L('Words on screen', 'טקסט על המסך')} />
-                            <input value={s.voice || ''} onChange={e => upd({ voice: e.target.value })} dir="auto" style={{ ...studioInput, fontSize: 12.5 }} placeholder={L('Voiceover line', 'שורת קריינות')} />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <Btn size="sm" onClick={() => set({ scenes: [...scenes, { id: newKeyUi(), kind: 'ai', seconds: 6, what: '', keyframe: '', prompt: '', text: '', voice: '' }] })}>+ {L('Add a scene', 'הוספת סצנה')}</Btn>
-                  </div>
-                  {(spec.settings || {}).music !== false && (
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12 }}>
-                      <span style={{ color: 'var(--text-muted)', display: 'flex' }}>{StudioIcons.music(15)}</span>
-                      <input value={plan.music || ''} onChange={e => set({ music: e.target.value })} dir="auto" style={studioInput} placeholder={L('The music, in a few words', 'המוזיקה, בכמה מילים')} />
-                    </div>
-                  )}
+                  {plan.what && <div dir="auto" style={{ fontSize: 14, lineHeight: 1.7 }}>{plan.what}</div>}
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>{L('The model makes all of it in one go: the shots, the camera, the sound, any speech and the music. Nothing is added afterwards, so everything is in the words it gets below.', 'המודל מייצר את הכל בבת אחת: השוטים, המצלמה, הסאונד, הדיבור והמוזיקה. שום דבר לא מתווסף אחר כך, אז הכל נמצא במילים שהוא מקבל כאן למטה.')}</div>
+                  <label style={{ display: 'grid', gap: 5 }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{L('What the model is told (shot by shot, with the sound)', 'מה המודל מקבל (שוט אחרי שוט, עם הסאונד)')}</span>
+                    <textarea value={plan.prompt || ''} onChange={e => set({ prompt: e.target.value })} dir="auto" rows={12} style={{ ...studioInput, fontSize: 12.5, lineHeight: 1.6, resize: 'vertical' }} />
+                  </label>
                 </div>
               )}
             </div>
@@ -21547,7 +21432,7 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  /* ─────────────────── the picture editor ─────────────────── */
+  /* ─────────────────── a picture ─────────────────── */
 
   const ASPECT_RATIO = (a) => { const [w, h] = String(a || '1:1').split(':').map(Number); return w && h ? w / h : 1; };
 
@@ -21565,112 +21450,6 @@ npm run migrate            # run it`}</Block>
     return size;
   }
 
-  /* One text layer, as it shows over the picture. `W` is the picture's width on screen. */
-  function layerTextStyle(l, W) {
-    return {
-      fontFamily: fontStack(l.font), fontWeight: l.weight || 700, fontSize: Math.max(6, (l.size || 0.06) * W),
-      lineHeight: 1.18, color: l.color || '#fff', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-      textShadow: l.shadow ? `0 ${W * 0.003}px ${W * 0.02}px rgba(0,0,0,.5)` : 'none',
-      ...(l.bg ? { background: l.bg, display: 'inline-block', padding: '.32em .8em', borderRadius: '.55em' } : {}),
-    };
-  }
-
-  /* A picture's look, adjusted by hand: brightness, contrast and saturation (1 is as made). */
-  const isPicLayer = (l) => l && (l.type === 'logo' || l.type === 'image');
-  const adjustOf = (a) => ({ brightness: a && a.brightness != null ? Number(a.brightness) : 1, contrast: a && a.contrast != null ? Number(a.contrast) : 1, saturation: a && a.saturation != null ? Number(a.saturation) : 1 });
-  const adjusted = (a) => { const x = adjustOf(a); return x.brightness !== 1 || x.contrast !== 1 || x.saturation !== 1; };
-  const adjustFilter = (a) => { if (!adjusted(a)) return 'none'; const x = adjustOf(a); return `brightness(${x.brightness}) contrast(${x.contrast}) saturate(${x.saturation})`; };
-  /* The same three, on the pixels: what the PNG export draws (a canvas filter is not everywhere). */
-  function applyAdjust(g, W, H, a) {
-    if (!adjusted(a)) return;
-    const { brightness: b, contrast: c, saturation: s } = adjustOf(a);
-    const im = g.getImageData(0, 0, W, H);
-    const d = im.data;
-    const m = [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s];
-    const cl = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);
-    for (let i = 0; i < d.length; i += 4) {
-      let r = cl(d[i] * b); let gg = cl(d[i + 1] * b); let bl = cl(d[i + 2] * b);
-      r = cl((r - 127.5) * c + 127.5); gg = cl((gg - 127.5) * c + 127.5); bl = cl((bl - 127.5) * c + 127.5);
-      d[i] = cl(m[0] * r + m[1] * gg + m[2] * bl);
-      d[i + 1] = cl(m[3] * r + m[4] * gg + m[5] * bl);
-      d[i + 2] = cl(m[6] * r + m[7] * gg + m[8] * bl);
-    }
-    g.putImageData(im, 0, 0);
-  }
-
-  /* The picture and its layers drawn into one PNG at full size. */
-  async function flattenPicture(doc, assets) {
-    const base = assets[doc.base];
-    const img = await loadImg(base.url);
-    const W = img.naturalWidth;
-    const H = img.naturalHeight;
-    const cv = document.createElement('canvas');
-    cv.width = W; cv.height = H;
-    const g = cv.getContext('2d');
-    g.drawImage(img, 0, 0);
-    applyAdjust(g, W, H, doc.adjust);
-    for (const l of doc.layers || []) {
-      if (l.hidden) continue;
-      g.globalAlpha = l.opacity != null ? Math.max(0, Math.min(1, Number(l.opacity))) : 1;
-      if (isPicLayer(l)) {
-        const a = assets[l.assetId];
-        if (!a) continue;
-        const li = await loadImg(a.url).catch(() => null);
-        if (!li) continue;
-        const lw = l.w * W;
-        g.drawImage(li, l.x * W, l.y * H, lw, (lw * li.naturalHeight) / (li.naturalWidth || 1));
-        continue;
-      }
-      const size = (l.size || 0.06) * W;
-      const font = `${l.weight || 700} ${size}px ${fontStack(l.font)}`;
-      try { await document.fonts.load(font, l.text); } catch { /* the fallback */ }
-      g.font = font;
-      const rtl = isHe(l.text);
-      g.direction = rtl ? 'rtl' : 'ltr';
-      const maxW = l.w * W;
-      const lines = [];
-      for (const para of String(l.text || '').split('\n')) {
-        let line = '';
-        for (const word of para.split(' ')) {
-          const t = line ? `${line} ${word}` : word;
-          if (g.measureText(t).width > maxW && line) { lines.push(line); line = word; } else line = t;
-        }
-        lines.push(line);
-      }
-      const lh = size * 1.18;
-      const align = l.align || (rtl ? 'right' : 'left');
-      const x0 = l.x * W;
-      let y = l.y * H;
-      if (l.bg) {
-        const tw = Math.max(...lines.map(t => g.measureText(t).width));
-        const pw = size * 0.8;
-        const ph = size * 0.32;
-        const bw = tw + pw * 2;
-        const bh = lines.length * lh + ph * 2;
-        const bx = align === 'right' ? x0 + maxW - bw : align === 'center' ? x0 + (maxW - bw) / 2 : x0;
-        g.fillStyle = l.bg;
-        g.beginPath();
-        if (g.roundRect) g.roundRect(bx, y, bw, bh, size * 0.55); else g.rect(bx, y, bw, bh);
-        g.fill();
-        y += ph;
-        g.fillStyle = l.color || '#fff';
-        g.textBaseline = 'top';
-        g.textAlign = 'center';
-        lines.forEach((t, i) => g.fillText(t, bx + bw / 2, y + i * lh + size * 0.06));
-        continue;
-      }
-      g.fillStyle = l.color || '#fff';
-      g.textBaseline = 'top';
-      g.textAlign = align === 'center' ? 'center' : align === 'right' ? (rtl ? 'start' : 'end') : (rtl ? 'end' : 'start');
-      const ax = align === 'center' ? x0 + maxW / 2 : align === 'right' ? x0 + maxW : x0;
-      if (l.shadow) { g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = W * 0.02; g.shadowOffsetY = W * 0.003; }
-      lines.forEach((t, i) => g.fillText(t, ax, y + i * lh + size * 0.06));
-      g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetY = 0;
-    }
-    g.globalAlpha = 1;
-    return new Promise(res => cv.toBlob(b => res(b), 'image/png'));
-  }
-
   /* A slider row for the editors' side panels. */
   function StudioSlider({ label, value, min, max, step, onChange, onStart, format }) {
     return (
@@ -21684,324 +21463,62 @@ npm run migrate            # run it`}</Block>
   /* Typing goes to a field, not to the editor's shortcuts. */
   const typingIn = (e) => { const t = e.target; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)); };
 
-  function StudioImageEditor({ c, setC, onClose }) {
+  /* A file of the Studio's, downloaded under the creation's name. */
+  function studioSaveFile(asset, title, fallback) {
+    if (!asset || !asset.url) return;
+    const ext = String(asset.mime || '').split('/')[1] || '';
+    const name = `${String(title || fallback).replace(/[\\/:*?"<>|]/g, '').trim() || fallback}${ext ? `.${ext.replace('jpeg', 'jpg').replace('svg+xml', 'svg').replace('quicktime', 'mov')}` : ''}`;
+    const a = document.createElement('a');
+    a.href = `${asset.url}${asset.url.includes('?') ? '&' : '?'}download=1`;
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  /**
+   * A picture: the model's own work, shown as it made it. It is changed in
+   * words or with the model's tools (each makes a new version); which version
+   * is shown is the only thing chosen by hand.
+   */
+  function StudioPictureView({ c, setC, onClose }) {
     const S = useStudioDoc(c, setC);
     const { doc, setDoc, assets } = S;
-    const [tool, setTool] = useState('select');
-    const [sel, setSel] = useState(null);
-    const [editing, setEditing] = useState(null);
     const [said, setSaid] = useState('');
-    const [brush, setBrush] = useState(0.05);
-    const [marked, setMarked] = useState(false);
-    const [crop, setCrop] = useState({ aspect: '1:1', x: 0.5, y: 0.5, k: 1 });
-    const [extendTo, setExtendTo] = useState('16:9');
+    const [shape, setShape] = useState(false);
     const stageRef = useRef(null);
-    const maskRef = useRef(null);
     const box = useBoxSize(stageRef);
     const base = assets[doc.base];
     const natural = base && base.width && base.height ? base.width / base.height : ASPECT_RATIO(doc.aspect);
-    const fitW = Math.max(0, Math.min(box.w - 40, (box.h - 40) * natural));
-    const W = fitW;
+    const W = Math.max(0, Math.min(box.w - 48, (box.h - 48) * natural));
     const H = W / natural;
-    const layers = doc.layers || [];
-    const selLayer = layers.find(l => l.id === sel) || null;
-    const adj = adjustOf(doc.adjust);
-    useEffect(() => { layers.forEach(l => l.font && ensureFont(l.font)); }, [layers.map(l => l.font).join('|')]);
-    const setLayer = (id, patch, opts) => setDoc(d => ({ ...d, layers: (d.layers || []).map(l => (l.id === id ? { ...l, ...patch } : l)) }), opts);
-    const setBase = (id) => setDoc(d => (d.base === id ? d : { ...d, history: [...(d.history || []), d.base].slice(-20), base: id }));
-    const checkpoint = () => setDoc(d => ({ ...d }));
-    const removeLayer = (id) => { setDoc(d => ({ ...d, layers: (d.layers || []).filter(x => x.id !== id) })); if (sel === id) setSel(null); };
-    const moveLayer = (id, by) => setDoc(d => { const list = (d.layers || []).slice(); const i = list.findIndex(x => x.id === id); const j = i + by; if (i < 0 || j < 0 || j >= list.length) return d; [list[i], list[j]] = [list[j], list[i]]; return { ...d, layers: list }; });
-    const copyLayer = (l) => { const id = newKeyUi(); setDoc(d => ({ ...d, layers: [...(d.layers || []), { ...l, id, x: Math.min(0.9, l.x + 0.03), y: Math.min(0.9, l.y + 0.03) }] })); setSel(id); };
-
-    /* Dragging a layer, in fractions of the picture. */
-    const drag = (e, l) => {
-      if (tool !== 'select' || editing === l.id) return;
-      e.preventDefault(); e.stopPropagation();
-      setSel(l.id);
-      const sx = e.clientX; const sy = e.clientY;
-      const rect = stageRef.current.querySelector('[data-pic]').getBoundingClientRect();
-      const x0 = l.x; const y0 = l.y;
-      let moved = false;
-      const move = (ev) => {
-        const dx = (ev.clientX - sx) / rect.width; const dy = (ev.clientY - sy) / rect.height;
-        if (!moved && Math.abs(dx) + Math.abs(dy) < 0.004) return;
-        if (!moved) { moved = true; checkpoint(); }
-        setDoc(d => ({ ...d, layers: (d.layers || []).map(x => (x.id === l.id ? { ...x, x: Math.max(-0.2, Math.min(1, x0 + dx)), y: Math.max(-0.1, Math.min(1, y0 + dy)) } : x)) }), { undoable: false });
-      };
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-    };
-    /* The corner handle: a picture grows, words grow with their box. */
-    const resize = (e, l) => {
-      e.preventDefault(); e.stopPropagation();
-      const sx = e.clientX;
-      const rect = stageRef.current.querySelector('[data-pic]').getBoundingClientRect();
-      const w0 = l.w || 0.3; const size0 = l.size || 0.06;
-      checkpoint();
-      const move = (ev) => {
-        const w = Math.max(0.04, Math.min(1.2, w0 + (ev.clientX - sx) / rect.width));
-        const k = w / w0;
-        setDoc(d => ({ ...d, layers: (d.layers || []).map(x => (x.id === l.id ? { ...x, w, ...(x.type === 'text' ? { size: Math.max(0.012, Math.min(0.3, size0 * k)) } : {}) } : x)) }), { undoable: false });
-      };
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-    };
-    /* Delete removes the chosen layer; the arrows nudge it (Shift: further). */
-    useEffect(() => {
-      const key = (e) => {
-        if (typingIn(e) || !sel || editing) return;
-        const l = (doc.layers || []).find(x => x.id === sel);
-        if (!l) return;
-        if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeLayer(sel); return; }
-        const step = e.shiftKey ? 0.02 : 0.004;
-        const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
-        if (by) { e.preventDefault(); setLayer(sel, { x: l.x + by[0], y: l.y + by[1] }); }
-      };
-      window.addEventListener('keydown', key);
-      return () => window.removeEventListener('keydown', key);
-    }, [sel, editing, doc.layers]);
-    /* Painting the area to change. */
-    useEffect(() => {
-      const cv = maskRef.current;
-      if (!cv || !base) return;
-      cv.width = base.width || 1024; cv.height = base.height || Math.round(1024 / natural);
-      setMarked(false);
-    }, [doc.base]);
-    const paint = (e) => {
-      if (tool !== 'mark') return;
-      const cv = maskRef.current;
-      const g = cv.getContext('2d');
-      const rect = cv.getBoundingClientRect();
-      const at = (ev) => [((ev.clientX - rect.left) / rect.width) * cv.width, ((ev.clientY - rect.top) / rect.height) * cv.height];
-      g.strokeStyle = 'rgba(255,40,40,0.85)'; g.lineWidth = brush * cv.width; g.lineCap = 'round'; g.lineJoin = 'round';
-      let [px, py] = at(e);
-      g.beginPath(); g.moveTo(px, py); g.lineTo(px + 0.1, py); g.stroke();
-      setMarked(true);
-      const move = (ev) => { const [x, y] = at(ev); g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); px = x; py = y; };
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-    };
-    const clearMarks = () => { const cv = maskRef.current; if (cv) cv.getContext('2d').clearRect(0, 0, cv.width, cv.height); setMarked(false); };
-
+    const show = (id) => setDoc(d => (d.base === id ? d : { ...d, history: [...(d.history || []).filter(x => x !== id), d.base].filter(Boolean).slice(-20), base: id }));
     const ask = async (text) => {
-      const mask = marked && maskRef.current ? maskRef.current.toDataURL('image/png') : undefined;
-      const d = await S.run('ask', () => studioApi.post({ do: 'change', id: c.id, ask: text, mask }));
+      const d = await S.run('ask', () => studioApi.post({ do: 'change', id: c.id, ask: text }));
       if (!d) return false;
-      setSaid(d.said || ''); clearMarks(); setTool('select');
+      setSaid(d.said || '');
       return true;
     };
     const op = (name, extra = {}) => S.run(name, () => studioApi.post({ do: 'image-op', id: c.id, op: name, ...extra }));
-    const addText = () => {
-      const id = newKeyUi();
-      const he = uiDir() === 'rtl';
-      const kit = themeOrDefault(doc.theme);
-      setDoc(d => ({ ...d, layers: [...(d.layers || []), { id, type: 'text', text: he ? 'טקסט חדש' : 'New text', role: 'sub', x: 0.08, y: 0.42, w: 0.84, size: 0.06, color: '#FFFFFF', bg: '', font: he ? kit.fonts.hebrew : kit.fonts.heading, weight: 700, align: he ? 'right' : 'left', shadow: true }] }));
-      setSel(id); setTool('select'); setEditing(id);
-    };
-    const addPictureLayer = async (type) => {
-      const f = await pickFile(type === 'logo' ? 'image/png,image/svg+xml,image/webp,image/jpeg' : STUDIO_ACCEPT.image);
-      if (!f) return;
-      try {
-        S.setBusy('upload');
-        const a = await studioUpload(f, { kind: type === 'logo' ? 'logo' : 'image', creationId: c.id });
-        S.addAsset(a);
-        const id = newKeyUi();
-        setDoc(d => ({ ...d, layers: [...(d.layers || []), type === 'logo' ? { id, type: 'logo', assetId: a.id, x: 0.78, y: 0.05, w: 0.16 } : { id, type: 'image', assetId: a.id, x: 0.3, y: 0.3, w: 0.4 }] }));
-        setSel(id); setTool('select');
-      } catch (err) { S.setError(err); }
-      finally { S.setBusy(''); }
-    };
-    /* The brand kit's logo when there is one; a file of the person's when not. */
-    const addLogo = () => {
-      const t = doc.theme || {};
-      const logoId = t.logoId && assets[t.logoId] ? t.logoId : null;
-      if (!logoId) return addPictureLayer('logo');
-      const id = newKeyUi();
-      setDoc(d => ({ ...d, layers: [...(d.layers || []), { id, type: 'logo', assetId: logoId, x: 0.78, y: 0.05, w: 0.16 }] }));
-      setSel(id); setTool('select');
-      return null;
-    };
-    const uploadBase = async () => {
-      const f = await pickFile(STUDIO_ACCEPT.image);
-      if (!f) return;
-      try { S.setBusy('upload'); const a = await studioUpload(f, { kind: 'image', creationId: c.id }); S.addAsset(a); setBase(a.id); } catch (err) { S.setError(err); }
-      finally { S.setBusy(''); }
-    };
-    /* A new base made in the browser (cropped, turned, mirrored), kept as PNG when the picture has see-through parts. */
-    const newBase = async (draw, name, patch = {}) => {
-      try {
-        S.setBusy('turn');
-        const img = await loadImg(base.url);
-        const cv = draw(img);
-        const png = /png|webp|gif|svg/i.test(base.mime || '');
-        const blob = await new Promise(res => cv.toBlob(res, png ? 'image/png' : 'image/jpeg', 0.92));
-        const a = await studioUpload(new File([blob], `${name}.${png ? 'png' : 'jpg'}`, { type: png ? 'image/png' : 'image/jpeg' }), { kind: 'image', creationId: c.id });
-        S.addAsset(a);
-        setDoc(d => ({ ...d, ...patch, history: [...(d.history || []), d.base].slice(-20), base: a.id }));
-      } catch (err) { S.setError(err); }
-      finally { S.setBusy(''); }
-    };
-    const applyCrop = async () => {
-      await newBase((img) => {
-        const nw = img.naturalWidth; const nh = img.naturalHeight;
-        const r = ASPECT_RATIO(crop.aspect);
-        let cw = nw; let ch = nw / r;
-        if (ch > nh) { ch = nh; cw = nh * r; }
-        cw *= crop.k; ch *= crop.k;
-        const cx = Math.max(0, Math.min(nw - cw, crop.x * nw - cw / 2));
-        const cy = Math.max(0, Math.min(nh - ch, crop.y * nh - ch / 2));
-        const cv = document.createElement('canvas');
-        cv.width = Math.round(cw); cv.height = Math.round(ch);
-        cv.getContext('2d').drawImage(img, cx, cy, cw, ch, 0, 0, cv.width, cv.height);
-        return cv;
-      }, 'crop', { aspect: crop.aspect });
-      setTool('select');
-    };
-    const turn = () => newBase((img) => {
-      const cv = document.createElement('canvas');
-      cv.width = img.naturalHeight; cv.height = img.naturalWidth;
-      const g = cv.getContext('2d');
-      g.translate(cv.width, 0); g.rotate(Math.PI / 2); g.drawImage(img, 0, 0);
-      return cv;
-    }, 'turned', { aspect: String(doc.aspect || '1:1').split(':').reverse().join(':') });
-    const mirror = () => newBase((img) => {
-      const cv = document.createElement('canvas');
-      cv.width = img.naturalWidth; cv.height = img.naturalHeight;
-      const g = cv.getContext('2d');
-      g.translate(cv.width, 0); g.scale(-1, 1); g.drawImage(img, 0, 0);
-      return cv;
-    }, 'mirrored');
-    const setAdjust = (patch) => setDoc(d => ({ ...d, adjust: { ...adjustOf(d.adjust), ...patch } }), { undoable: false });
-    const exportPng = async () => {
-      try { S.setBusy('export'); saveBlob(await flattenPicture(doc, assets), `${(S.title || 'picture').replace(/[\\/:*?"<>|]/g, '')}.png`); }
-      catch (err) { S.setError(err); }
-      finally { S.setBusy(''); }
-    };
-    /* The crop box, over the picture. */
-    const cropBox = (() => {
-      if (tool !== 'crop' || !W) return null;
-      const r = ASPECT_RATIO(crop.aspect);
-      let cw = W; let ch = W / r;
-      if (ch > H) { ch = H; cw = H * r; }
-      cw *= crop.k; ch *= crop.k;
-      const left = Math.max(0, Math.min(W - cw, crop.x * W - cw / 2));
-      const top = Math.max(0, Math.min(H - ch, crop.y * H - ch / 2));
-      return { left, top, cw, ch };
-    })();
-    const dragCrop = (e) => {
-      e.preventDefault();
-      const sx = e.clientX; const sy = e.clientY; const x0 = crop.x; const y0 = crop.y;
-      const rect = stageRef.current.querySelector('[data-pic]').getBoundingClientRect();
-      const move = (ev) => setCrop(cr => ({ ...cr, x: Math.max(0, Math.min(1, x0 + (ev.clientX - sx) / rect.width)), y: Math.max(0, Math.min(1, y0 + (ev.clientY - sy) / rect.height)) }));
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-    };
     const tools = [
-      { id: 'select', icon: StudioIcons.cursor, label: L('Move', 'הזזה') },
-      { id: 'mark', icon: StudioIcons.marquee, label: L('Mark an area to change', 'סימון אזור לשינוי') },
-      { id: 'text', icon: StudioIcons.text, label: L('Add text', 'הוספת טקסט'), run: addText },
-      { id: 'picture', icon: StudioIcons.image, label: L('Add a picture on top', 'הוספת תמונה מעל'), run: () => addPictureLayer('image') },
-      { id: 'crop', icon: StudioIcons.crop, label: L('Crop', 'חיתוך') },
-      { id: 'adjust', icon: StudioIcons.sliders, label: L('Light, colour, turn and mirror', 'אור, צבע, סיבוב והיפוך') },
-      { id: 'extend', icon: StudioIcons.expand, label: L('Extend to another shape', 'הרחבה לצורה אחרת') },
-      { id: 'remove-bg', icon: StudioIcons.eraser, label: L('Remove the background', 'הסרת רקע'), run: () => op('remove-bg') },
-      { id: 'upscale', icon: StudioIcons.upscale, label: L('Make it sharper and larger', 'הגדלה וחידוד'), run: () => op('upscale') },
       { id: 'variations', icon: StudioIcons.grid, label: L('Four more like it', 'עוד ארבע כאלה'), run: () => op('variations') },
+      { id: 'upscale', icon: StudioIcons.upscale, label: L('Sharper and larger', 'חדה וגדולה יותר'), run: () => op('upscale') },
+      { id: 'remove-bg', icon: StudioIcons.eraser, label: L('Remove the background', 'הסרת הרקע'), run: () => op('remove-bg') },
+      { id: 'extend', icon: StudioIcons.expand, label: L('In another shape', 'בצורה אחרת'), run: () => setShape(v => !v) },
     ];
-    const busyText = { ask: L('Changing the picture…', 'משנה את התמונה…'), 'remove-bg': L('Removing the background…', 'מסיר את הרקע…'), upscale: L('Making it sharper…', 'מחדד ומגדיל…'), extend: L('Extending the picture…', 'מרחיב את התמונה…'), variations: L('Making four more…', 'מייצר עוד ארבע…'), turn: L('Working on the picture…', 'מעבד את התמונה…'), upload: L('Uploading…', 'מעלה…'), export: L('Preparing the PNG…', 'מכין PNG…') }[S.busy];
+    const busyText = { ask: L('The model is changing the picture…', 'המודל משנה את התמונה…'), 'remove-bg': L('Removing the background…', 'מסיר את הרקע…'), upscale: L('Making it sharper…', 'מחדד ומגדיל…'), extend: L('Making it in the new shape…', 'מייצר בצורה החדשה…'), variations: L('Making four more…', 'מייצר עוד ארבע…') }[S.busy];
     const variations = (doc.variations || []).filter(id => assets[id]);
-    const pct = (v) => `${Math.round(v * 100)}%`;
+    const before = (doc.history || []).filter(id => assets[id] && !variations.includes(id));
     return (
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <StudioTopBar c={c} title={S.title} onTitle={S.setTitle} onClose={onClose} saved={S.saved}>
-          <IconBtn title={L('Undo', 'ביטול')} onClick={S.undo} disabled={!S.canUndo} style={{ display: 'flex' }}>{StudioIcons.undo()}</IconBtn>
-          <IconBtn title={L('Redo', 'חזרה')} onClick={S.redo} disabled={!S.canRedo} style={{ display: 'flex' }}>{StudioIcons.redo()}</IconBtn>
-          <Btn size="sm" onClick={uploadBase} icon={StudioIcons.upload(14)}>{L('Use my own picture', 'תמונה משלי')}</Btn>
-          <Btn size="sm" variant="primary" onClick={exportPng} icon={StudioIcons.download(14)}>PNG</Btn>
+          <Btn size="sm" variant="primary" disabled={!base} onClick={() => studioSaveFile(base, S.title, 'picture')} icon={StudioIcons.download(14)}>{L('Download', 'הורדה')}</Btn>
         </StudioTopBar>
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-          <div style={{ width: 54, flexShrink: 0, borderInlineEnd: '1px solid var(--border)', background: 'var(--bg-card)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '10px 0', overflowY: 'auto' }}>
-            {tools.map((t, i) => (
-              <React.Fragment key={t.id}>
-                {i === 7 && <div style={{ width: 26, height: 1, background: 'var(--border)', margin: '5px 0' }} />}
-                <button title={t.label} aria-label={t.label} disabled={!!S.busy} onClick={() => (t.run ? t.run() : setTool(t.id))}
-                  style={{ width: 38, height: 38, flexShrink: 0, borderRadius: 10, display: 'grid', placeItems: 'center', cursor: 'pointer', border: 'none', background: tool === t.id ? 'var(--sel)' : 'transparent', color: tool === t.id ? 'var(--sel-ink)' : 'var(--text-2)', opacity: S.busy ? 0.5 : 1 }}>{t.icon(17)}</button>
-              </React.Fragment>
-            ))}
-          </div>
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg-panel)' }}>
             <StudioError error={S.error} onClose={() => S.setError(null)} />
-            {(tool === 'mark' || tool === 'crop' || tool === 'extend' || tool === 'adjust') && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg-card)', flexWrap: 'wrap' }}>
-                {tool === 'mark' && <>
-                  <span style={{ fontSize: 12.5, fontWeight: 650 }}>{L('Paint over what to change, then say what to do with it below.', 'צבעו על מה שצריך לשנות, ואז כתבו למטה מה לעשות.')}</span>
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Brush', 'מכחול')}</span>
-                  <input type="range" min={0.01} max={0.15} step={0.005} value={brush} onChange={e => setBrush(Number(e.target.value))} />
-                  <Btn size="sm" onClick={clearMarks} disabled={!marked}>{L('Clear', 'ניקוי')}</Btn>
-                </>}
-                {tool === 'crop' && <>
-                  {['1:1', '4:5', '9:16', '16:9', '4:3'].map(a => <StudioChip key={a} on={crop.aspect === a} onClick={() => setCrop(cr => ({ ...cr, aspect: a }))}>{a}</StudioChip>)}
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Size', 'גודל')}</span>
-                  <input type="range" min={0.3} max={1} step={0.01} value={crop.k} onChange={e => setCrop(cr => ({ ...cr, k: Number(e.target.value) }))} />
-                  <Btn size="sm" variant="primary" onClick={applyCrop} disabled={!!S.busy}>{L('Crop', 'חיתוך')}</Btn>
-                  <Btn size="sm" onClick={() => setTool('select')}>{L('Cancel', 'ביטול')}</Btn>
-                </>}
-                {tool === 'extend' && <>
-                  <span style={{ fontSize: 12.5, fontWeight: 650 }}>{L('Extend the picture to', 'הרחבת התמונה ל-')}</span>
-                  {['16:9', '9:16', '1:1', '4:5', '4:3'].map(a => <StudioChip key={a} on={extendTo === a} onClick={() => setExtendTo(a)}>{a}</StudioChip>)}
-                  <Btn size="sm" variant="primary" disabled={!!S.busy} onClick={async () => { await op('extend', { aspect: extendTo }); setTool('select'); }}>{L('Extend', 'הרחבה')}</Btn>
-                </>}
-                {tool === 'adjust' && <>
-                  {[['brightness', L('Light', 'בהירות')], ['contrast', L('Contrast', 'ניגודיות')], ['saturation', L('Colour', 'רוויה')]].map(([k, label]) => (
-                    <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)' }}>
-                      {label}
-                      <input type="range" min={k === 'saturation' ? 0 : 0.4} max={k === 'saturation' ? 2 : 1.6} step={0.01} value={adj[k]} onPointerDown={checkpoint} onChange={e => setAdjust({ [k]: Number(e.target.value) })} style={{ width: 96 }} />
-                      <span style={{ width: 34, fontVariantNumeric: 'tabular-nums', color: 'var(--text-muted)' }}>{pct(adj[k])}</span>
-                    </label>
-                  ))}
-                  <Btn size="sm" disabled={!adjusted(doc.adjust)} onClick={() => setDoc(d => ({ ...d, adjust: undefined }))}>{L('As made', 'כמו שנוצר')}</Btn>
-                  <div style={{ width: 1, height: 22, background: 'var(--border)' }} />
-                  <Btn size="sm" disabled={!!S.busy || !base} onClick={turn} icon={StudioIcons.rotate(13)}>{L('Turn', 'סיבוב')}</Btn>
-                  <Btn size="sm" disabled={!!S.busy || !base} onClick={mirror} icon={StudioIcons.flip(13)}>{L('Mirror', 'היפוך')}</Btn>
-                </>}
-              </div>
-            )}
-            <div ref={stageRef} onPointerDown={() => { if (tool === 'select') { setSel(null); setEditing(null); } }} style={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', position: 'relative', overflow: 'hidden' }}>
+            <div ref={stageRef} style={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', position: 'relative', overflow: 'hidden' }}>
               {base && W > 0 && (
                 <div data-pic style={{ width: W, height: H, position: 'relative', boxShadow: 'var(--shadow-lg)', borderRadius: 6, overflow: 'hidden', background: 'repeating-conic-gradient(#e5e7eb 0% 25%, #fff 0% 50%) 50% / 18px 18px' }}>
-                  <img src={base.url} alt="" draggable={false} style={{ width: '100%', height: '100%', display: 'block', objectFit: 'fill', userSelect: 'none', filter: adjustFilter(doc.adjust) }} />
-                  {layers.filter(l => !l.hidden).map(l => (
-                    <div key={l.id} onPointerDown={e => drag(e, l)} onDoubleClick={e => { if (l.type === 'text') { e.stopPropagation(); setSel(l.id); setEditing(l.id); } }}
-                      style={{ position: 'absolute', left: l.x * W, top: l.y * H, width: l.w * W, textAlign: l.align || 'left', cursor: tool === 'select' ? (editing === l.id ? 'text' : 'move') : 'default', pointerEvents: tool === 'select' ? 'auto' : 'none',
-                        outline: sel === l.id ? '2px solid var(--primary)' : 'none', outlineOffset: 3, borderRadius: 4, opacity: l.opacity != null ? l.opacity : 1 }}>
-                      {isPicLayer(l)
-                        ? (assets[l.assetId] ? <img src={assets[l.assetId].url} alt="" draggable={false} style={{ width: '100%', display: 'block' }} /> : null)
-                        : editing === l.id
-                          ? <span dir="auto" contentEditable suppressContentEditableWarning spellCheck={false}
-                            ref={el => { if (el && document.activeElement !== el) { el.focus(); const r = document.createRange(); r.selectNodeContents(el); const s2 = window.getSelection(); s2.removeAllRanges(); s2.addRange(r); } }}
-                            onPointerDown={e => e.stopPropagation()}
-                            onBlur={e => { const t = e.currentTarget.innerText.replace(/\n+$/, ''); setEditing(null); if (t !== l.text) setLayer(l.id, { text: t }); }}
-                            onKeyDown={e => { if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) e.currentTarget.blur(); }}
-                            style={{ ...layerTextStyle(l, W), outline: 'none', cursor: 'text' }}>{l.text}</span>
-                          : <span dir="auto" style={layerTextStyle(l, W)}>{l.text}</span>}
-                      {sel === l.id && tool === 'select' && editing !== l.id && (
-                        <span onPointerDown={e => resize(e, l)} title={L('Drag to resize', 'גררו לשינוי גודל')}
-                          style={{ position: 'absolute', right: -8, bottom: -8, width: 12, height: 12, borderRadius: 3, background: '#fff', border: '2px solid var(--primary)', cursor: 'nwse-resize', boxSizing: 'border-box' }} />
-                      )}
-                    </div>
-                  ))}
-                  <canvas ref={maskRef} onPointerDown={paint} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: tool === 'mark' ? 'auto' : 'none', cursor: tool === 'mark' ? 'crosshair' : 'default', opacity: 0.55, display: tool === 'mark' || marked ? 'block' : 'none' }} />
-                  {cropBox && (
-                    <>
-                      <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,.45)', clipPath: `polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 ${cropBox.top}px, ${cropBox.left}px ${cropBox.top}px, ${cropBox.left}px ${cropBox.top + cropBox.ch}px, ${cropBox.left + cropBox.cw}px ${cropBox.top + cropBox.ch}px, ${cropBox.left + cropBox.cw}px ${cropBox.top}px, 0 ${cropBox.top}px)` }} />
-                      <div onPointerDown={dragCrop} style={{ position: 'absolute', left: cropBox.left, top: cropBox.top, width: cropBox.cw, height: cropBox.ch, border: '2px solid #fff', boxShadow: '0 0 0 1px rgba(0,0,0,.3)', cursor: 'move' }} />
-                    </>
-                  )}
+                  <img src={base.url} alt="" draggable={false} style={{ width: '100%', height: '100%', display: 'block', objectFit: 'fill' }} />
                 </div>
               )}
               {S.busy && busyText && (
@@ -22011,88 +21528,31 @@ npm run migrate            # run it`}</Block>
               )}
             </div>
             <StudioAskBar onAsk={ask} busy={S.busy === 'ask'} disabled={!!S.busy && S.busy !== 'ask'} said={said}
-              placeholder={marked ? L('What should happen in the marked area?', 'מה לעשות באזור המסומן?') : L('Say what to change: “warmer light”, “remove the cup”, “make it evening”…', 'כתבו מה לשנות: “אור חם יותר”, “תוריד את הכוס”, “תעשה ערב”…')}
-              chips={marked ? <Chip tone="draft" style={{ padding: '2px 9px' }}>{L('Marked area', 'אזור מסומן')}</Chip> : null} />
+              placeholder={L('Say what to change: “warmer light”, “the headline bigger”, “make it evening”…', 'כתבו מה לשנות: “אור חם יותר”, “כותרת גדולה יותר”, “תעשה ערב”…')} />
           </div>
           <div style={{ width: 290, flexShrink: 0, borderInlineStart: '1px solid var(--border)', background: 'var(--bg-card)', overflowY: 'auto', padding: 14, display: 'grid', gap: 18, alignContent: 'start' }}>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, gap: 2 }}>
-                <Eyebrow>{L('Layers', 'שכבות')}</Eyebrow>
-                <div style={{ flex: 1 }} />
-                <IconBtn title={L('Add text', 'הוספת טקסט')} onClick={addText} style={{ display: 'flex' }}>{StudioIcons.text(14)}</IconBtn>
-                <IconBtn title={L('Add a picture on top', 'הוספת תמונה מעל')} onClick={() => addPictureLayer('image')} style={{ display: 'flex' }}>{StudioIcons.image(14)}</IconBtn>
-                <IconBtn title={(doc.theme || {}).logoId ? L('Add the brand kit\'s logo', 'הוספת הלוגו מהשפה העיצובית') : L('Add a logo', 'הוספת לוגו')} onClick={addLogo} style={{ display: 'flex' }}>{StudioIcons.logo(14)}</IconBtn>
+              <Eyebrow style={{ marginBottom: 8 }}>{L('Make it again with the model', 'ייצור מחדש עם המודל')}</Eyebrow>
+              <div style={{ display: 'grid', gap: 4 }}>
+                {tools.map(t => (
+                  <button key={t.id} className="studio-row" disabled={!!S.busy} onClick={t.run}
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '8px 9px', borderRadius: 9, border: 'none', background: t.id === 'extend' && shape ? 'var(--bg-hover)' : 'transparent', cursor: S.busy ? 'default' : 'pointer', color: 'var(--text)', fontSize: 13, fontWeight: 600, textAlign: 'start', opacity: S.busy ? 0.5 : 1 }}>
+                    <span style={{ color: 'var(--text-2)', display: 'flex' }}>{t.icon(16)}</span>{t.label}
+                  </button>
+                ))}
               </div>
-              <div style={{ display: 'grid', gap: 3 }}>
-                {layers.slice().reverse().map((l, ri) => {
-                  const i = layers.length - 1 - ri;
-                  return (
-                    <div key={l.id} onClick={() => { setSel(l.id); setTool('select'); }} className="studio-row"
-                      style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 6px', borderRadius: 8, cursor: 'pointer', background: sel === l.id ? 'var(--bg-hover)' : 'transparent', opacity: l.hidden ? 0.5 : 1 }}>
-                      <span style={{ color: 'var(--text-muted)', display: 'flex' }}>{l.type === 'logo' ? StudioIcons.logo(14) : l.type === 'image' ? StudioIcons.image(14) : StudioIcons.text(14)}</span>
-                      <span dir="auto" style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.type === 'logo' ? L('Logo', 'לוגו') : l.type === 'image' ? L('Picture', 'תמונה') : l.text}</span>
-                      <IconBtn title={L('Forward', 'קדימה')} disabled={i === layers.length - 1} onClick={e => { e.stopPropagation(); moveLayer(l.id, 1); }} style={{ display: 'flex', padding: 2 }}>{StudioIcons.up(12)}</IconBtn>
-                      <IconBtn title={L('Back', 'אחורה')} disabled={i === 0} onClick={e => { e.stopPropagation(); moveLayer(l.id, -1); }} style={{ display: 'flex', padding: 2 }}>{StudioIcons.down(12)}</IconBtn>
-                      <IconBtn title={l.hidden ? L('Show', 'הצגה') : L('Hide', 'הסתרה')} onClick={e => { e.stopPropagation(); setLayer(l.id, { hidden: !l.hidden }); }} style={{ display: 'flex', padding: 2 }}>{l.hidden ? StudioIcons.eyeOff(13) : StudioIcons.eye(13)}</IconBtn>
-                      <IconBtn danger title={L('Remove', 'הסרה')} onClick={e => { e.stopPropagation(); removeLayer(l.id); }} style={{ display: 'flex', padding: 2 }}>{StudioIcons.close(12)}</IconBtn>
-                    </div>
-                  );
-                })}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', fontSize: 12.5, color: 'var(--text-muted)' }}>{StudioIcons.image(14)}{L('The picture', 'התמונה')}{adjusted(doc.adjust) ? <span style={{ fontSize: 11 }}>· {L('adjusted', 'מכוונן')}</span> : null}</div>
-              </div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 }}>{L('Double-click words to type over them. Drag the corner to resize; Delete removes, arrows nudge.', 'לחיצה כפולה על טקסט כדי לערוך. גררו את הפינה לשינוי גודל; Delete מוחק, החצים מזיזים.')}</div>
+              {shape && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '8px 9px 0' }}>
+                  {['16:9', '9:16', '1:1', '4:5', '4:3'].filter(a => a !== doc.aspect).map(a => <StudioChip key={a} disabled={!!S.busy} onClick={async () => { setShape(false); await op('extend', { aspect: a }); }}>{a}</StudioChip>)}
+                </div>
+              )}
             </div>
-            {selLayer && selLayer.type === 'text' && (
-              <div style={{ display: 'grid', gap: 9 }}>
-                <div style={{ display: 'flex', alignItems: 'center' }}>
-                  <Eyebrow>{L('Text', 'טקסט')}</Eyebrow>
-                  <div style={{ flex: 1 }} />
-                  <IconBtn title={L('Duplicate', 'שכפול')} onClick={() => copyLayer(selLayer)} style={{ display: 'flex', padding: 3 }}>{StudioIcons.copy(13)}</IconBtn>
-                </div>
-                <textarea value={selLayer.text} onChange={e => setLayer(selLayer.id, { text: e.target.value })} dir="auto" rows={3} style={studioInput} />
-                <StudioSlider label={L('Size', 'גודל')} min={0.012} max={0.2} step={0.002} value={selLayer.size || 0.06} onStart={checkpoint} onChange={v => setLayer(selLayer.id, { size: v }, { undoable: false })} />
-                <StudioSlider label={L('Width', 'רוחב')} min={0.1} max={1.1} step={0.01} value={selLayer.w || 0.84} onStart={checkpoint} onChange={v => setLayer(selLayer.id, { w: v }, { undoable: false })} />
-                <StudioSlider label={L('See-through', 'שקיפות')} min={0.1} max={1} step={0.01} value={selLayer.opacity != null ? selLayer.opacity : 1} onStart={checkpoint} onChange={v => setLayer(selLayer.id, { opacity: v }, { undoable: false })} format={pct} />
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-2)' }}>{L('Colour', 'צבע')}<input type="color" value={selLayer.color || '#ffffff'} onChange={e => setLayer(selLayer.id, { color: e.target.value })} /></label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-2)' }}>{L('Behind', 'רקע')}<input type="color" value={selLayer.bg || '#000000'} onChange={e => setLayer(selLayer.id, { bg: e.target.value })} /></label>
-                  {selLayer.bg && <Btn size="sm" onClick={() => setLayer(selLayer.id, { bg: '' })}>{L('No background', 'בלי רקע')}</Btn>}
-                </div>
-                {(() => { const kc = themeOrDefault(doc.theme).colors; const sw = [...new Set([kc.primary, kc.accent, kc.ink, kc.page, '#FFFFFF', '#000000'].filter(Boolean).map(x => x.toUpperCase()))]; return (
-                  <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{L('Brand', 'מותג')}</span>
-                    {sw.map(col => <button key={col} title={col} onClick={() => setLayer(selLayer.id, { color: col })} style={{ width: 18, height: 18, borderRadius: 5, border: '1px solid var(--border)', background: col, cursor: 'pointer', padding: 0 }} />)}
-                  </div>
-                ); })()}
-                <div style={{ display: 'flex', gap: 6 }}>
-                  {['left', 'center', 'right'].map(a => <StudioChip key={a} on={(selLayer.align || 'left') === a} onClick={() => setLayer(selLayer.id, { align: a })}>{a === 'left' ? L('Left', 'שמאל') : a === 'center' ? L('Centre', 'מרכז') : L('Right', 'ימין')}</StudioChip>)}
-                </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {[500, 700, 800].map(w => <StudioChip key={w} on={(selLayer.weight || 700) === w} onClick={() => setLayer(selLayer.id, { weight: w })}>{w === 500 ? L('Regular', 'רגיל') : w === 700 ? L('Bold', 'מודגש') : L('Heavy', 'עבה')}</StudioChip>)}
-                  <StudioChip on={!!selLayer.shadow} onClick={() => setLayer(selLayer.id, { shadow: !selLayer.shadow })}>{L('Shadow', 'צל')}</StudioChip>
-                </div>
-                <input value={selLayer.font || ''} onChange={e => setLayer(selLayer.id, { font: e.target.value })} onBlur={e => ensureFont(e.target.value)} list="studio-fonts" placeholder="Google Font" style={studioInput} />
-                <StudioFontList />
-              </div>
-            )}
-            {selLayer && isPicLayer(selLayer) && (
-              <div style={{ display: 'grid', gap: 9 }}>
-                <div style={{ display: 'flex', alignItems: 'center' }}>
-                  <Eyebrow>{selLayer.type === 'logo' ? L('Logo', 'לוגו') : L('Picture', 'תמונה')}</Eyebrow>
-                  <div style={{ flex: 1 }} />
-                  <IconBtn title={L('Duplicate', 'שכפול')} onClick={() => copyLayer(selLayer)} style={{ display: 'flex', padding: 3 }}>{StudioIcons.copy(13)}</IconBtn>
-                </div>
-                <StudioSlider label={L('Size', 'גודל')} min={0.04} max={1.1} step={0.005} value={selLayer.w || 0.16} onStart={checkpoint} onChange={v => setLayer(selLayer.id, { w: v }, { undoable: false })} />
-                <StudioSlider label={L('See-through', 'שקיפות')} min={0.1} max={1} step={0.01} value={selLayer.opacity != null ? selLayer.opacity : 1} onStart={checkpoint} onChange={v => setLayer(selLayer.id, { opacity: v }, { undoable: false })} format={pct} />
-                <Btn size="sm" onClick={async () => { const f = await pickFile(STUDIO_ACCEPT.image); if (!f) return; try { S.setBusy('upload'); const a = await studioUpload(f, { kind: selLayer.type === 'logo' ? 'logo' : 'image', creationId: c.id }); S.addAsset(a); setLayer(selLayer.id, { assetId: a.id }); } catch (err) { S.setError(err); } finally { S.setBusy(''); } }} icon={StudioIcons.upload(13)}>{L('Replace it', 'החלפה')}</Btn>
-              </div>
-            )}
             {variations.length > 1 && (
               <div>
                 <Eyebrow style={{ marginBottom: 8 }}>{L('Versions', 'גרסאות')}</Eyebrow>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
                   {variations.map(id => (
-                    <button key={id} onClick={() => setBase(id)} title={L('Use this one', 'השתמש בזו')}
+                    <button key={id} onClick={() => show(id)} title={L('Show this one', 'להציג את זו')}
                       style={{ padding: 0, border: `2px solid ${id === doc.base ? 'var(--primary)' : 'transparent'}`, borderRadius: 8, overflow: 'hidden', cursor: 'pointer', aspectRatio: '1', background: 'var(--bg-panel)' }}>
                       <img src={assets[id].url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                     </button>
@@ -22100,12 +21560,12 @@ npm run migrate            # run it`}</Block>
                 </div>
               </div>
             )}
-            {(doc.history || []).filter(id => assets[id]).length > 0 && (
+            {before.length > 0 && (
               <div>
                 <Eyebrow style={{ marginBottom: 8 }}>{L('Before', 'קודם')}</Eyebrow>
                 <div style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
-                  {(doc.history || []).filter(id => assets[id]).slice(-6).reverse().map(id => (
-                    <button key={id} onClick={() => setBase(id)} title={L('Go back to this one', 'חזרה לזו')}
+                  {before.slice(-6).reverse().map(id => (
+                    <button key={id} onClick={() => show(id)} title={L('Go back to this one', 'חזרה לזו')}
                       style={{ padding: 0, border: '1px solid var(--border)', borderRadius: 7, overflow: 'hidden', cursor: 'pointer', width: 52, height: 52, flexShrink: 0, background: 'var(--bg-panel)' }}>
                       <img src={assets[id].url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                     </button>
@@ -22453,1059 +21913,160 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  /* ─────────────────── the video: drawing a moment of it ─────────────────── */
+  /* ─────────────────── a video ─────────────────── */
 
-  const VIDEO_SIZES = { '9:16': [720, 1280], '16:9': [1280, 720], '1:1': [1080, 1080], '4:5': [864, 1080], '4:3': [1200, 900], '3:4': [900, 1200] };
-  const vEase = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
-  const sceneStarts = (scenes) => { let t = 0; return scenes.map(s => { const a = t; t += Number(s.seconds) || 0; return a; }); };
-  const videoTotal = (scenes) => scenes.reduce((t, s) => t + (Number(s.seconds) || 0), 0);
-  const VOICE_DELAY = 0.2;
-
-  function vRound(g, x, y, w, h, r) {
-    g.beginPath();
-    if (g.roundRect) g.roundRect(x, y, w, h, r);
-    else { g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
-  }
-  function vCover(g, src, sw, sh, W, H, k = 1, px = 0, py = 0) {
-    if (!sw || !sh) return;
-    const s = Math.max(W / sw, H / sh) * k;
-    const dw = sw * s; const dh = sh * s;
-    g.drawImage(src, (W - dw) / 2 + px * W, (H - dh) / 2 + py * H, dw, dh);
-  }
-  function vLines(g, text, maxW) {
-    const out = [];
-    for (const para of String(text || '').split('\n')) {
-      let line = '';
-      for (const word of para.split(/\s+/).filter(Boolean)) {
-        const t = line ? `${line} ${word}` : word;
-        if (line && g.measureText(t).width > maxW) { out.push(line); line = word; } else line = t;
-      }
-      if (line) out.push(line);
-    }
-    return out;
-  }
-  /* Words drawn from (x, y) down; `side` is 'start' (left, or right in Hebrew) or 'center'. Returns their height. */
-  function vText(g, text, { x, y, maxW, size, weight = 700, font, color, side = 'start', lh = 1.16, shadow, maxLines = 6, measureOnly }) {
-    const rtl = isHe(text);
-    g.font = `${weight} ${size}px "${font}", "Heebo", sans-serif`;
-    g.direction = rtl ? 'rtl' : 'ltr';
-    let lines = vLines(g, text, maxW);
-    if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] += '…'; }
-    if (measureOnly) return lines.length * size * lh;
-    g.fillStyle = color;
-    g.textBaseline = 'top';
-    let ax = x;
-    if (side === 'center') { g.textAlign = 'center'; ax = x + maxW / 2; }
-    else if (rtl) { g.textAlign = 'right'; ax = x + maxW; }
-    else g.textAlign = 'left';
-    if (shadow) { g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = size * 0.35; g.shadowOffsetY = size * 0.05; }
-    lines.forEach((l, i) => g.fillText(l, ax, y + i * size * lh));
-    g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetY = 0;
-    return lines.length * size * lh;
-  }
-  /* "+12%" counts up from 0: the number in it, and what is around it. */
-  function vCount(value, k) {
-    const m = String(value || '').match(/^([^\d-]*)(-?[\d,]*\.?\d+)(.*)$/);
-    if (!m) return String(value || '');
-    const n = Number(m[2].replace(/,/g, ''));
-    const dec = (m[2].split('.')[1] || '').length;
-    const v = n * k;
-    return `${m[1]}${dec ? v.toFixed(dec) : Math.round(v).toLocaleString('en-US')}${m[3]}`;
-  }
+  /* A take's state, for the person: how far, done, or what went wrong. */
+  const takeState = (cl) => (!cl ? 'none' : cl.status === 'done' && cl.url ? 'done' : cl.status === 'failed' ? 'failed' : 'making');
 
   /**
-   * One moment of the video, drawn into `g` (W×H). `media` holds the loaded
-   * pictures, clips and logo; `clips` the clips' progress.
+   * A video: the model's own work, made whole in one go. Each time it is made
+   * again is another take, all kept; the one chosen is shown. It is changed in
+   * words (the model makes a new take from the prompt rewritten) or made again
+   * from the prompt as it is, on the same model or another.
    */
-  function drawVideoFrame(g, W, H, doc, time, media, clips) {
-    const scenes = doc.scenes || [];
-    const starts = sceneStarts(scenes);
-    const total = videoTotal(scenes);
-    const t = Math.max(0, Math.min(time, Math.max(0, total - 0.001)));
-    let i = starts.findIndex((s, j) => t >= s && t < s + (Number(scenes[j].seconds) || 0));
-    if (i < 0) i = Math.max(0, scenes.length - 1);
-    const theme = themeOrDefault(doc.theme);
-    g.save();
-    g.fillStyle = theme.colors.ink;
-    g.fillRect(0, 0, W, H);
-    if (!scenes.length) { g.restore(); return; }
-    const local = t - starts[i];
-    const fade = 0.3;
-    if (i > 0 && local < fade && scenes[i].transition !== 'cut') {
-      drawScene(g, W, H, scenes[i - 1], Number(scenes[i - 1].seconds) || 0, doc, theme, media, clips);
-      g.globalAlpha = vEase(local / fade);
-    }
-    drawScene(g, W, H, scenes[i], local, doc, theme, media, clips);
-    g.globalAlpha = 1;
-    /* Captions: the voiceover, under everything. */
-    const s = scenes[i];
-    if (doc.captions !== false && s.voice && s.kind !== 'title' && s.kind !== 'brand' && local > VOICE_DELAY) {
-      const u = Math.min(W, H) / 100;
-      const size = 3.9 * u;
-      const maxW = W - 14 * u;
-      g.font = `700 ${size}px "${fontOf(theme, s.voice, 'body')}", "Heebo", sans-serif`;
-      const lines = vLines(g, s.voice, maxW - 4 * u).slice(0, 3);
-      const bh = lines.length * size * 1.25 + 2.4 * u;
-      const by = H - bh - (H > W ? 13 : 6) * u;
-      g.fillStyle = 'rgba(0,0,0,.62)';
-      vRound(g, 7 * u, by, maxW, bh, 1.6 * u); g.fill();
-      vText(g, lines.join('\n'), { x: 9 * u, y: by + 1.2 * u, maxW: maxW - 4 * u, size, font: fontOf(theme, s.voice, 'body'), color: '#fff', side: 'center', lh: 1.25, maxLines: 3 });
-    }
-    g.restore();
-  }
-
-  function drawScene(g, W, H, s, t, doc, theme, media, clips) {
-    const c = theme.colors;
-    const u = Math.min(W, H) / 100;
-    const dur = Number(s.seconds) || 1;
-    const pad = 8 * u;
-    const words = s.text || '';
-    const head = fontOf(theme, words || s.what, 'heading');
-    const a = vEase(t / 0.7);
-    const tall = H > W;
-    const scale = Math.max(0.5, Math.min(2, Number(s.textSize) || 1));
-    /* Words over a clip or a picture: at the top (the default), in the middle or at the bottom, above the captions. */
-    const onTop = (txt) => {
-      if (!txt) return;
-      const size = (tall ? 6.4 : 5.4) * u * scale;
-      const font = fontOf(theme, txt, 'heading');
-      const pos = s.textPos || 'top';
-      const th = vText(g, txt, { x: pad, y: 0, maxW: W - pad * 2, size, weight: 800, font, color: '#fff', maxLines: 3, measureOnly: true });
-      let y = (tall ? 14 : 8) * u;
-      if (pos === 'middle') {
-        y = (H - th) / 2;
-        g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(0, 0, W, H);
-      } else if (pos === 'bottom') {
-        y = H - th - (tall ? 30 : 17) * u;
-        const grad = g.createLinearGradient(0, H * 0.5, 0, H);
-        grad.addColorStop(0, 'rgba(0,0,0,0)'); grad.addColorStop(1, 'rgba(0,0,0,.55)');
-        g.fillStyle = grad; g.fillRect(0, H * 0.5, W, H * 0.5);
-      } else {
-        const grad = g.createLinearGradient(0, 0, 0, H * 0.42);
-        grad.addColorStop(0, 'rgba(0,0,0,.5)'); grad.addColorStop(1, 'rgba(0,0,0,0)');
-        g.fillStyle = grad; g.fillRect(0, 0, W, H * 0.42);
-      }
-      vText(g, txt, { x: pad, y: y + (1 - a) * 2 * u, maxW: W - pad * 2, size, weight: 800, font, color: '#fff', shadow: true, maxLines: 3, side: pos === 'middle' ? 'center' : 'start' });
-    };
-    if (s.kind === 'title') {
-      g.fillStyle = c.ink; g.fillRect(0, 0, W, H);
-      const txt = words || s.what || '';
-      const size = (tall ? 9 : 7.4) * u * scale;
-      const h = vText(g, txt, { x: pad, y: 0, maxW: W - pad * 2, size, weight: 800, font: head, color: c.page, measureOnly: true, maxLines: 4 });
-      const y = (H - h) / 2 + (1 - a) * 3 * u;
-      g.fillStyle = c.primary;
-      const rtl = isHe(txt);
-      const bw = 16 * u * a;
-      vRound(g, rtl ? W - pad - bw : pad, y - 5 * u, bw, 1.4 * u, 0.7 * u); g.fill();
-      const keep = g.globalAlpha;
-      g.globalAlpha = keep * a;
-      vText(g, txt, { x: pad, y, maxW: W - pad * 2, size, weight: 800, font: head, color: c.page, maxLines: 4 });
-      g.globalAlpha = keep;
-      return;
-    }
-    if (s.kind === 'ai' || s.kind === 'image') {
-      const clip = clips && clips[s.id];
-      const v = s.kind === 'ai' ? media.videos[s.videoId || s.id] : null;
-      const img = s.imageId ? media.images[s.imageId] : null;
-      if (v && v.readyState >= 2 && v.videoWidth) vCover(g, v, v.videoWidth, v.videoHeight, W, H);
-      else if (img && img.complete && img.naturalWidth) {
-        const m = s.motion === 'still' ? 0 : t / dur;
-        vCover(g, img, img.naturalWidth, img.naturalHeight, W, H, 1 + 0.09 * m, 0.018 * m, -0.01 * m);
-      } else {
-        g.fillStyle = c.ink; g.fillRect(0, 0, W, H);
-        const stripe = g.createLinearGradient(0, 0, W, H);
-        stripe.addColorStop(0, 'rgba(255,255,255,.04)'); stripe.addColorStop(1, 'rgba(255,255,255,.1)');
-        g.fillStyle = stripe; g.fillRect(0, 0, W, H);
-        const status = s.kind === 'image' ? (s.error ? L('The picture failed', 'התמונה נכשלה') : L('Picture', 'תמונה'))
-          : !clip ? (s.error ? L('The clip failed', 'הקליפ נכשל') : L('AI clip, not made yet', 'קליפ AI, עוד לא נוצר'))
-            : clip.status === 'failed' ? L('The clip failed', 'הקליפ נכשל')
-              : clip.status === 'done' ? L('Loading the clip…', 'טוען את הקליפ…')
-                : `${L('Making the AI clip', 'מייצר את הקליפ')}${clip.progress != null ? ` · ${Math.round(clip.progress)}%` : '…'}`;
-        vText(g, status, { x: pad, y: H / 2 - 9 * u, maxW: W - pad * 2, size: 3.6 * u, weight: 700, font: 'Plus Jakarta Sans', color: 'rgba(255,255,255,.75)', side: 'center' });
-        vText(g, s.what || '', { x: pad, y: H / 2 - 3 * u, maxW: W - pad * 2, size: 3.1 * u, weight: 500, font: fontOf(theme, s.what, 'body'), color: 'rgba(255,255,255,.5)', side: 'center', maxLines: 4 });
-        if (clip && clip.progress != null && clip.status !== 'failed') {
-          g.fillStyle = 'rgba(255,255,255,.15)'; vRound(g, W * 0.25, H / 2 + 12 * u, W * 0.5, 1 * u, 0.5 * u); g.fill();
-          g.fillStyle = c.primary; vRound(g, W * 0.25, H / 2 + 12 * u, W * 0.5 * Math.min(1, clip.progress / 100), 1 * u, 0.5 * u); g.fill();
-        }
-      }
-      onTop(words);
-      return;
-    }
-    if (s.kind === 'chat') {
-      g.fillStyle = c.card; g.fillRect(0, 0, W, H);
-      const glow = g.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, Math.max(W, H) * 0.6);
-      glow.addColorStop(0, `${c.primary}33`); glow.addColorStop(1, `${c.primary}00`);
-      g.fillStyle = glow; g.fillRect(0, 0, W, H);
-      let top = 6 * u;
-      if (words) top += vText(g, words, { x: pad, y: top, maxW: W - pad * 2, size: (tall ? 5.2 : 4.4) * u, weight: 800, font: head, color: c.ink, side: 'center', maxLines: 2 }) + 3 * u;
-      const ph = Math.min(H - top - 5 * u, (tall ? 1.95 : 2.05) * Math.min(W * 0.74, (H - top) * 0.5));
-      const pw = ph / 2.05;
-      const px = (W - pw) / 2;
-      const py = top + (1 - a) * 4 * u;
-      g.save();
-      g.shadowColor = 'rgba(15,23,42,.28)'; g.shadowBlur = 6 * u; g.shadowOffsetY = 2 * u;
-      g.fillStyle = '#0B0F19'; vRound(g, px - pw * 0.035, py - pw * 0.035, pw * 1.07, ph + pw * 0.07, pw * 0.14); g.fill();
-      g.restore();
-      g.save();
-      vRound(g, px, py, pw, ph, pw * 0.11); g.clip();
-      g.fillStyle = '#FFFFFF'; g.fillRect(px, py, pw, ph);
-      const chat = s.chat || {};
-      const rtl = (chat.lines || []).some(l => isHe(l.text));
-      const hh = ph * 0.11;
-      g.fillStyle = '#F6F7F9'; g.fillRect(px, py, pw, hh);
-      g.fillStyle = 'rgba(15,23,42,.08)'; g.fillRect(px, py + hh - 1, pw, 1);
-      const av = media.spiders && media.spiders[avatarColor(chat.avatar || '')];
-      const as = hh * 0.56;
-      const ax = rtl ? px + pw - pw * 0.06 - as : px + pw * 0.06;
-      if (av && av.complete) g.drawImage(av, ax, py + (hh - as) / 2 + hh * 0.08, as, as);
-      vText(g, chat.agent || 'AI Agent', { x: rtl ? px + pw * 0.06 : ax + as + pw * 0.035, y: py + hh * 0.34, maxW: pw - as - pw * 0.16, size: pw * 0.052, weight: 750, font: fontOf(theme, chat.agent, 'heading'), color: '#0F172A', maxLines: 1 });
-      const lines = chat.lines || [];
-      const fs = pw * 0.047;
-      const gap = pw * 0.03;
-      const span = Math.max(0.5, dur - 0.9);
-      const shown = lines.map((l, j) => ({ l, at: 0.35 + (j * span) / Math.max(1, lines.length) })).filter(x => t >= x.at);
-      const typing = lines.length > shown.length && lines[shown.length] && lines[shown.length].from === 'bot' && t > (shown.length ? shown[shown.length - 1].at + 0.3 : 0.1);
-      /* Bubbles from the top; the newest pushes the rest up once the screen is full. */
-      const maxBw = pw * 0.72;
-      const laid = shown.map(({ l, at }) => {
-        g.font = `500 ${fs}px "${fontOf(theme, l.text, 'body')}", "Heebo", sans-serif`;
-        const ls = vLines(g, l.text, maxBw - fs * 1.4).slice(0, 7);
-        const w = Math.min(maxBw, Math.max(...ls.map(x => g.measureText(x).width)) + fs * 1.4);
-        return { l, at, ls, w, h: ls.length * fs * 1.3 + fs * 0.9 };
-      });
-      const area = ph - hh - gap * 2;
-      const need = laid.reduce((s2, b) => s2 + b.h + gap, 0) + (typing ? fs * 2.2 : 0);
-      let y = py + hh + gap - Math.max(0, need - area);
-      for (const b of laid) {
-        const mine = b.l.from === 'user';
-        const leftSide = rtl ? mine : !mine;
-        const bx = leftSide ? px + pw * 0.05 : px + pw * 0.95 - b.w;
-        const pop = vEase((t - b.at) / 0.25);
-        g.save();
-        g.globalAlpha *= pop;
-        g.fillStyle = mine ? c.primary : '#EEF1F5';
-        vRound(g, bx, y + (1 - pop) * fs, b.w, b.h, fs * 0.8); g.fill();
-        vText(g, b.ls.join('\n'), { x: bx + fs * 0.7, y: y + fs * 0.45 + (1 - pop) * fs, maxW: b.w - fs * 1.4, size: fs, weight: 500, font: fontOf(theme, b.l.text, 'body'), color: mine ? '#FFFFFF' : '#0F172A', lh: 1.3, maxLines: 7 });
-        g.restore();
-        y += b.h + gap;
-      }
-      if (typing) {
-        const bx = rtl ? px + pw * 0.95 - fs * 3.4 : px + pw * 0.05;
-        g.fillStyle = '#EEF1F5'; vRound(g, bx, y, fs * 3.4, fs * 1.8, fs * 0.8); g.fill();
-        for (let k = 0; k < 3; k++) {
-          const bob = Math.sin(t * 8 - k * 0.8) * 0.5 + 0.5;
-          g.fillStyle = `rgba(15,23,42,${0.3 + bob * 0.4})`;
-          g.beginPath(); g.arc(bx + fs * (0.95 + k * 0.75), y + fs * 0.9 - bob * fs * 0.15, fs * 0.2, 0, Math.PI * 2); g.fill();
-        }
-      }
-      g.restore();
-      return;
-    }
-    if (s.kind === 'stats') {
-      g.fillStyle = c.page; g.fillRect(0, 0, W, H);
-      const items = ((s.stats && s.stats.items) || []).slice(0, 4);
-      let y = (tall ? 14 : 9) * u;
-      const ttl = words || s.what || '';
-      y += vText(g, ttl, { x: pad, y, maxW: W - pad * 2, size: (tall ? 6.2 : 5.2) * u, weight: 800, font: head, color: c.ink, maxLines: 3 }) + 5 * u;
-      const k = vEase((t - 0.25) / 1.1);
-      if (items.length) {
-        const cols = tall ? 1 : Math.min(items.length, 3);
-        const rows = Math.ceil(items.length / cols);
-        const cw = (W - pad * 2 - (cols - 1) * 3 * u) / cols;
-        const avail = H - y - (tall ? 16 : 10) * u;
-        const ch = Math.min(tall ? 24 * u : 30 * u, (avail - (rows - 1) * 3 * u) / rows);
-        items.forEach((it, j) => {
-          const col = j % cols; const row = Math.floor(j / cols);
-          const rtl = isHe(it.label);
-          const x = rtl ? W - pad - (col + 1) * cw - col * 3 * u : pad + col * (cw + 3 * u);
-          const yy = y + row * (ch + 3 * u);
-          const pop = vEase((t - 0.15 - j * 0.18) / 0.4);
-          g.save(); g.globalAlpha *= pop;
-          g.fillStyle = c.card; vRound(g, x, yy + (1 - pop) * 2 * u, cw, ch, 2.4 * u); g.fill();
-          vText(g, vCount(it.value, k), { x: x + 4 * u, y: yy + ch * 0.18, maxW: cw - 8 * u, size: Math.min(ch * 0.38, 11 * u), weight: 800, font: 'Plus Jakarta Sans', color: c.primary, maxLines: 1 });
-          vText(g, it.label || '', { x: x + 4 * u, y: yy + ch * 0.62, maxW: cw - 8 * u, size: Math.min(ch * 0.15, 3.6 * u), weight: 600, font: fontOf(theme, it.label, 'body'), color: c.ink, maxLines: 2 });
-          g.restore();
-        });
-        if (s.stats && s.stats.live) vText(g, isHe(ttl) ? 'חי מתוך Interactions' : 'Live from Interactions', { x: pad, y: H - (tall ? 22 : 8) * u, maxW: W - pad * 2, size: 2.6 * u, weight: 600, font: 'Plus Jakarta Sans', color: c.quiet });
-      }
-      return;
-    }
-    if (s.kind === 'brand') {
-      g.fillStyle = c.page; g.fillRect(0, 0, W, H);
-      const logo = media.logo;
-      let y = H * 0.4;
-      const sc = 0.92 + 0.08 * a;
-      g.save(); g.globalAlpha *= a;
-      if (logo && logo.complete && logo.naturalWidth) {
-        const lw = Math.min(W * 0.5, (H * 0.16) * (logo.naturalWidth / logo.naturalHeight)) * sc;
-        const lh = lw * (logo.naturalHeight / logo.naturalWidth);
-        g.drawImage(logo, (W - lw) / 2, y - lh / 2, lw, lh);
-        y += lh / 2 + 5 * u;
-      } else {
-        g.fillStyle = c.primary; g.beginPath(); g.arc(W / 2, y, 5 * u * sc, 0, Math.PI * 2); g.fill();
-        y += 10 * u;
-      }
-      vText(g, words || s.what || '', { x: pad, y, maxW: W - pad * 2, size: (tall ? 5.4 : 4.6) * u * scale, weight: 750, font: head, color: c.ink, side: 'center', maxLines: 3 });
-      g.restore();
-      return;
-    }
-    g.fillStyle = c.ink; g.fillRect(0, 0, W, H);
-  }
-
-  /* ─────────────────── the video: playing it ─────────────────── */
-
-  /**
-   * The video's player: pictures, clips, voiceovers and music loaded once,
-   * played against one clock, and all sound through one Web Audio graph so
-   * an export records the same mix.
-   */
-  function useVideoPlayer(canvasRef, doc, clips, assets, soundClips) {
-    const P = useRef(null);
-    if (!P.current) {
-      P.current = {
-        time: 0, playing: false, clock: 0, from: 0, ended: null, onTime: null,
-        images: {}, videos: {}, voices: {}, music: null, logo: null, spiders: {},
-        ctx: null, master: null, wired: new WeakSet(), musicGain: null, lastScene: -1, startedVoice: {},
-      };
-    }
-    const p = P.current;
-    p.doc = doc; p.clips = clips;
-    const [, rerender] = useState(0);
-    const [time, setTime] = useState(0);
-    const [playing, setPlaying] = useState(false);
-    const scenes = doc.scenes || [];
-    const total = videoTotal(scenes);
-    p.total = total;
-    const theme = themeOrDefault(doc.theme);
-    useThemeFonts(theme);
-
-    const wire = (el, gainNode) => {
-      if (!p.ctx || p.wired.has(el)) return;
-      try { const src = p.ctx.createMediaElementSource(el); src.connect(gainNode || p.master); p.wired.add(el); } catch { /* already wired */ }
-    };
-    const ensureAudio = () => {
-      if (!p.ctx) {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        p.ctx = new AC();
-        p.master = p.ctx.createGain();
-        p.master.connect(p.ctx.destination);
-        p.musicGain = p.ctx.createGain();
-        p.musicGain.connect(p.master);
-      }
-      if (p.ctx.state === 'suspended') p.ctx.resume().catch(() => {});
-      Object.values(p.voices).forEach(a => wire(a));
-      if (p.music) wire(p.music, p.musicGain);
-      if (soundClips) Object.values(p.videos).forEach(v => wire(v));
-      return p.ctx;
-    };
-
-    /* What to load, kept in step with the doc. */
-    useEffect(() => {
-      const keepImg = new Set();
-      for (const s of scenes) {
-        if (s.imageId && assets[s.imageId]) {
-          keepImg.add(s.imageId);
-          if (!p.images[s.imageId]) { const im = new Image(); im.onload = () => rerender(n => n + 1); im.src = assets[s.imageId].url; p.images[s.imageId] = im; }
-        }
-        if (s.kind === 'chat') {
-          const col = avatarColor((s.chat && s.chat.avatar) || '');
-          if (!p.spiders[col]) { const im = new Image(); im.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markSvgString(col, 120))}`; p.spiders[col] = im; }
-        }
-      }
-      /* Clips: the made one, or one of the person's own. */
-      const wantV = {};
-      for (const s of scenes) {
-        if (s.kind !== 'ai') continue;
-        if (s.videoId && assets[s.videoId]) wantV[s.videoId] = assets[s.videoId].url;
-        else if (clips[s.id] && clips[s.id].url) wantV[s.id] = clips[s.id].url;
-      }
-      for (const [k, v] of Object.entries(p.videos)) if (!wantV[k] || v.dataset.src !== wantV[k]) { v.pause(); delete p.videos[k]; }
-      for (const [k, url] of Object.entries(wantV)) {
-        if (p.videos[k]) continue;
-        const v = document.createElement('video');
-        v.preload = 'auto'; v.playsInline = true; v.muted = !soundClips; v.dataset.src = url; v.src = url;
-        v.onloadeddata = () => rerender(n => n + 1);
-        p.videos[k] = v;
-        if (soundClips) wire(v);
-      }
-      const wantA = {};
-      for (const s of scenes) if (s.voiceAsset && s.voiceAsset.id && assets[s.voiceAsset.id]) wantA[s.id] = assets[s.voiceAsset.id].url;
-      for (const [k, a] of Object.entries(p.voices)) if (wantA[k] !== a.dataset.src) { a.pause(); delete p.voices[k]; }
-      for (const [k, url] of Object.entries(wantA)) {
-        if (p.voices[k]) continue;
-        const a = new Audio(); a.preload = 'auto'; a.dataset.src = url; a.src = url;
-        p.voices[k] = a; wire(a);
-      }
-      const mu = doc.music && doc.music.assetId && assets[doc.music.assetId] ? assets[doc.music.assetId].url : null;
-      if (p.music && p.music.dataset.src !== mu) { p.music.pause(); p.music = null; }
-      if (mu && !p.music) { const a = new Audio(); a.preload = 'auto'; a.loop = true; a.dataset.src = mu; a.src = mu; p.music = a; if (p.ctx) wire(a, p.musicGain); }
-      const logoUrl = theme.logoId && assets[theme.logoId] ? assets[theme.logoId].url : null;
-      if (logoUrl && (!p.logo || p.logo.src !== new URL(logoUrl, location.href).href)) { const im = new Image(); im.onload = () => rerender(n => n + 1); im.src = logoUrl; p.logo = im; }
-      if (!logoUrl) p.logo = null;
-    }, [JSON.stringify(scenes.map(s => [s.id, s.kind, s.imageId, s.videoId, s.voiceAsset && s.voiceAsset.id, s.chat && s.chat.avatar])), JSON.stringify(Object.fromEntries(Object.entries(clips).map(([k, v]) => [k, v.url]))), doc.music && doc.music.assetId, theme.logoId, Object.keys(assets).length]);
-    useEffect(() => { if (p.musicGain) p.musicGain.gain.value = doc.music && doc.music.volume != null ? doc.music.volume : 0.22; }, [doc.music && doc.music.volume, p.musicGain]);
-    /* The clips' own sound, on or off as the editor says. */
-    useEffect(() => { Object.values(p.videos).forEach(v => { v.muted = !soundClips; if (soundClips) wire(v); }); }, [soundClips]);
-
-    const pauseAll = () => {
-      Object.values(p.videos).forEach(v => v.pause());
-      Object.values(p.voices).forEach(a => a.pause());
-      if (p.music) p.music.pause();
-    };
-    /* Media in step with the clock: the current scene's clip and voice, and the music. */
-    const syncMedia = (t) => {
-      const sc = p.doc.scenes || [];
-      const starts = sceneStarts(sc);
-      let i = starts.findIndex((s, j) => t >= s && t < s + (Number(sc[j].seconds) || 0));
-      if (i < 0) i = sc.length - 1;
-      const s = sc[i];
-      const local = t - starts[i];
-      for (const [k, v] of Object.entries(p.videos)) {
-        const mine = s && s.kind === 'ai' && (k === (s.videoId || s.id));
-        if (!mine) { if (!v.paused) v.pause(); continue; }
-        const want = Math.min(Math.max(0, Number(s.clipStart) || 0) + local, Math.max(0, (v.duration || 99) - 0.05));
-        if (p.playing) {
-          if (v.paused) { v.currentTime = want; v.play().catch(() => {}); }
-          else if (Math.abs(v.currentTime - want) > 0.35) v.currentTime = want;
-        } else if (Math.abs(v.currentTime - want) > 0.04 && !v.seeking) { v.currentTime = want; }
-      }
-      for (const [k, a] of Object.entries(p.voices)) {
-        const mine = s && k === s.id;
-        if (!mine || !p.playing) { if (!a.paused) a.pause(); if (!mine) delete p.startedVoice[k]; continue; }
-        const at = local - VOICE_DELAY;
-        if (at < 0) continue;
-        if (a.paused && !p.startedVoice[k] && at < (a.duration || 99)) { a.currentTime = at; a.play().catch(() => {}); p.startedVoice[k] = true; }
-      }
-      if (p.music) {
-        if (p.playing) { if (p.music.paused) { p.music.currentTime = p.music.duration ? t % p.music.duration : t; p.music.play().catch(() => {}); } }
-        else if (!p.music.paused) p.music.pause();
-      }
-    };
-
-    /* The clock and the drawing, every frame while the editor is open. */
-    useEffect(() => {
-      let raf = 0;
-      let lastShown = -1;
-      const loop = () => {
-        const cv = canvasRef.current;
-        if (p.playing) {
-          p.time = p.from + (performance.now() - p.clock) / 1000;
-          if (p.time >= p.total) {
-            p.time = p.total; p.playing = false; pauseAll(); setPlaying(false);
-            if (p.ended) { const f = p.ended; p.ended = null; f(); }
-          }
-        }
-        if (cv) {
-          const g = cv.getContext('2d');
-          drawVideoFrame(g, cv.width, cv.height, p.doc, p.time, p, p.clips);
-        }
-        syncMedia(p.time);
-        const shown = Math.round(p.time * 10);
-        if (shown !== lastShown) { lastShown = shown; setTime(p.time); if (p.onTime) p.onTime(p.time); }
-        raf = requestAnimationFrame(loop);
-      };
-      raf = requestAnimationFrame(loop);
-      return () => { cancelAnimationFrame(raf); pauseAll(); if (p.ctx) p.ctx.close().catch(() => {}); };
-    }, []);
-
-    const play = () => {
-      ensureAudio();
-      if (p.time >= p.total - 0.05) p.time = 0;
-      p.from = p.time; p.clock = performance.now(); p.playing = true; p.startedVoice = {};
-      setPlaying(true);
-    };
-    const pause = () => { p.playing = false; pauseAll(); setPlaying(false); };
-    const seek = (t) => {
-      p.time = Math.max(0, Math.min(t, p.total));
-      p.startedVoice = {};
-      Object.values(p.voices).forEach(a => a.pause());
-      if (p.music) p.music.pause();
-      if (p.playing) { p.from = p.time; p.clock = performance.now(); }
-      setTime(p.time);
-    };
-    /* Everything loaded before a clean play-through. */
-    const preload = async () => {
-      const waits = [];
-      for (const im of [...Object.values(p.images), p.logo, ...Object.values(p.spiders)].filter(Boolean)) if (!im.complete) waits.push(new Promise(r => { im.addEventListener('load', r, { once: true }); im.addEventListener('error', r, { once: true }); }));
-      for (const v of Object.values(p.videos)) if (v.readyState < 3) waits.push(new Promise(r => { v.addEventListener('canplaythrough', r, { once: true }); v.addEventListener('error', r, { once: true }); v.load(); }));
-      for (const a of [...Object.values(p.voices), p.music].filter(Boolean)) if (a.readyState < 3) waits.push(new Promise(r => { a.addEventListener('canplaythrough', r, { once: true }); a.addEventListener('error', r, { once: true }); a.load(); }));
-      try { await document.fonts.ready; } catch { /* draw anyway */ }
-      await Promise.race([Promise.all(waits), new Promise(r => setTimeout(r, 25000))]);
-    };
-    /* The whole video, recorded as it plays: MP4 where the browser can, WebM where not. */
-    const record = async (onProgress) => {
-      await preload();
-      const ctx = ensureAudio();
-      const dest = ctx.createMediaStreamDestination();
-      p.master.connect(dest);
-      const cv = canvasRef.current;
-      const stream = cv.captureStream(30);
-      dest.stream.getAudioTracks().forEach(tr => stream.addTrack(tr));
-      const types = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,opus', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-      const mime = types.find(tp => window.MediaRecorder && MediaRecorder.isTypeSupported(tp));
-      if (!mime) throw new Error(L('This browser cannot record video. Try Chrome.', 'הדפדפן הזה לא יכול להקליט וידאו. נסו את Chrome.'));
-      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 160_000 });
-      const chunks = [];
-      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-      const stopped = new Promise(r => { rec.onstop = r; });
-      pause(); seek(0);
-      await new Promise(r => setTimeout(r, 300));
-      p.onTime = (t) => onProgress && onProgress(t / (p.total || 1));
-      const done = new Promise(r => { p.ended = r; });
-      rec.start(500);
-      play();
-      await done;
-      await new Promise(r => setTimeout(r, 350));
-      rec.stop();
-      await stopped;
-      p.onTime = null;
-      try { p.master.disconnect(dest); } catch { /* gone */ }
-      stream.getTracks().forEach(tr => tr.stop());
-      return { blob: new Blob(chunks, { type: mime.split(';')[0] }), ext: mime.startsWith('video/mp4') ? 'mp4' : 'webm' };
-    };
-    return { time, playing, total, play, pause, seek, record, preload };
-  }
-
-  /* ─────────────────── the video editor ─────────────────── */
-
-  /* A voiceover recorded with the computer's microphone. */
-  function StudioMicButton({ onDone, onError, disabled }) {
-    const [rec, setRec] = useState(null);
-    const [secs, setSecs] = useState(0);
-    const ref = useRef(null);
-    useEffect(() => {
-      if (!rec) return undefined;
-      const t = setInterval(() => setSecs((performance.now() - rec.started) / 1000), 200);
-      return () => clearInterval(t);
-    }, [rec]);
-    useEffect(() => () => { const r = ref.current; if (r) { ref.current = null; try { r.mr.onstop = null; r.mr.stop(); } catch { /* stopped */ } r.stream.getTracks().forEach(t => t.stop()); } }, []);
-    const start = async () => {
-      try {
-        if (!navigator.mediaDevices || !window.MediaRecorder) throw new Error(L('This browser cannot record. Try Chrome.', 'הדפדפן הזה לא יכול להקליט. נסו את Chrome.'));
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported(t)) || '';
-        const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-        const chunks = [];
-        const started = performance.now();
-        mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-        mr.onstop = () => {
-          stream.getTracks().forEach(t => t.stop());
-          const mime = String(mr.mimeType || type || 'audio/webm').split(';')[0];
-          const blob = new Blob(chunks, { type: mime });
-          const seconds = Math.round((performance.now() - started) / 100) / 10;
-          if (blob.size) onDone(new File([blob], `voiceover.${/mp4/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : 'webm'}`, { type: mime }), seconds);
-        };
-        mr.start(250);
-        ref.current = { mr, stream };
-        setSecs(0);
-        setRec({ started });
-      } catch (err) { onError(new Error(`${L('The microphone could not be used', 'לא ניתן להשתמש במיקרופון')}: ${err.message}`)); }
-    };
-    const stop = () => { const r = ref.current; ref.current = null; setRec(null); if (r) r.mr.stop(); };
-    return rec
-      ? <Btn size="sm" danger onClick={stop} icon={<span style={{ width: 8, height: 8, borderRadius: 2, background: 'var(--danger)', display: 'inline-block' }} />}>{L('Stop', 'עצירה')} · {secs.toFixed(1)}s</Btn>
-      : <Btn size="sm" onClick={start} disabled={disabled} icon={StudioIcons.mic(13)}>{L('Record my voice', 'הקלטה בקול שלי')}</Btn>;
-  }
-
-  function StudioVideoEditor({ c, setC, onClose, reload }) {
+  function StudioVideoView({ c, setC, onClose }) {
     const S = useStudioDoc(c, setC);
-    const { doc, setDoc, assets } = S;
-    const scenes = doc.scenes || [];
-    const clips = c.clips || {};
-    const [selId, setSelId] = useState(scenes[0] ? scenes[0].id : null);
-    const [focus, setFocus] = useState(true);
+    const { doc, setDoc } = S;
     const [said, setSaid] = useState('');
-    const [exporting, setExporting] = useState(null);
     const [models, setModels] = useState(null);
-    const [musicText, setMusicText] = useState((doc.music && doc.music.prompt) || '');
-    const [uploading, setUploading] = useState(null);   // { what, k }
-    const [addOpen, setAddOpen] = useState(false);
-    const canvasRef = useRef(null);
+    const [next, setNext] = useState(null);   // { prompt, model, seconds } for another take
+    const [now, setNow] = useState(Date.now());
     const stageRef = useRef(null);
     const box = useBoxSize(stageRef);
-    const [VW, VH] = VIDEO_SIZES[doc.aspect] || VIDEO_SIZES['9:16'];
-    const soundClips = doc.clipSound != null ? !!doc.clipSound : !!((c.spec || {}).settings || {}).clipSound;
-    const player = useVideoPlayer(canvasRef, doc, clips, assets, soundClips);
-    const starts = sceneStarts(scenes);
-    const total = player.total;
-    const idx = Math.max(0, scenes.findIndex(s => s.id === selId));
-    const scene = scenes[idx] || null;
-    useEffect(() => { studioApi.get({ models: '1' }).then(setModels).catch(() => {}); }, []);
-    /* Clips still being made: look again every few seconds. */
-    const open = Object.values(clips).some(j => j.status === 'pending' || j.status === 'running');
+    const clips = c.clips || {};
+    const legacy = doc.v !== 2;
+    /* A video made before videos were made whole: its clips, each shown as a take. */
+    const takes = legacy
+      ? (doc.scenes || []).filter(s => clips[s.id]).map(s => ({ id: s.id, seconds: s.seconds, prompt: s.prompt, what: s.what, model: clips[s.id].model }))
+      : (doc.takes || []);
+    const shown = takes.find(t => t.id === doc.pick) || takes[takes.length - 1] || null;
+    const cl = shown ? clips[shown.id] : null;
+    const state = takeState(cl);
+    const making = takes.some(t => takeState(clips[t.id]) === 'making');
+    useEffect(() => { studioApi.get({ models: '1' }).then(setModels).catch(() => setModels({ video: [] })); }, []);
+    /* While a take is being made: look again every few seconds (looking also moves it on). */
     useEffect(() => {
-      if (!open && c.status !== 'making') return undefined;
-      const t = setTimeout(() => reload(), 5000);
-      return () => clearTimeout(t);
-    }, [open, c.status, clips, reload]);
-    useEffect(() => { if (!scenes.some(s => s.id === selId) && scenes[0]) setSelId(scenes[0].id); }, [scenes.length]);
-    /* The scene under the playhead is the one being edited while it plays. */
-    useEffect(() => {
-      if (!player.playing) return;
-      const i = starts.findIndex((s, j) => player.time >= s && player.time < s + (Number(scenes[j].seconds) || 0));
-      if (i >= 0 && scenes[i].id !== selId) setSelId(scenes[i].id);
-    }, [player.time]);
-    const checkpoint = () => setDoc(d => ({ ...d }));
-    const setScene = (id, patch, opts) => setDoc(d => ({ ...d, scenes: (d.scenes || []).map(s => (s.id === id ? { ...s, ...patch } : s)) }), opts);
-    const select = (i) => { setSelId(scenes[i].id); if (!player.playing) player.seek(starts[i] + 0.05); };
-    const insertScenes = (list, at = idx + 1) => {
-      setDoc(d => { const all = (d.scenes || []).slice(); all.splice(Math.min(at, all.length), 0, ...list); return { ...d, scenes: all }; });
-      if (list[0]) setSelId(list[0].id);
-    };
+      if (!making) return undefined;
+      const t = setTimeout(async () => { try { const d = await studioApi.get({ id: c.id }); S.fromServer(d.creation); } catch { /* next time */ } }, 5000);
+      const tick = setInterval(() => setNow(Date.now()), 1000);
+      return () => { clearTimeout(t); clearInterval(tick); };
+    }, [making, c]);
+    const ar = ASPECT_RATIO(doc.aspect || '9:16');
+    const W = Math.max(0, Math.min(box.w - 48, (box.h - 48) * ar));
+    const H = W / ar;
+    const vids = (models && models.video) || [];
+    const draft = next || { prompt: (shown && shown.prompt) || doc.prompt || '', model: (shown && shown.model) || doc.model || '', seconds: (shown && shown.seconds) || doc.seconds || 8 };
+    const dm = vids.find(m => m.id === draft.model) || null;
+    const durations = dm && dm.durations && dm.durations.length ? dm.durations : [draft.seconds];
+    const seconds = durations.includes(draft.seconds) ? draft.seconds : durations.reduce((b, d) => (Math.abs(d - draft.seconds) < Math.abs(b - draft.seconds) ? d : b), durations[0]);
+    const price = (m, secs) => (m && m.perSecond != null ? m.perSecond * secs : null);
+    const cost = price(dm, seconds);
+    const shownModel = vids.find(m => m.id === ((shown && shown.model) || doc.model)) || null;
+    const changeCost = price(shownModel, (shown && shown.seconds) || doc.seconds || 8);
+    const pick = (id) => setDoc(d => ({ ...d, pick: id }));
     const ask = async (text) => {
-      const d = await S.run('ask', () => studioApi.post({ do: 'change', id: c.id, ask: text, focusId: focus && scene ? scene.id : undefined }));
+      const d = await S.run('ask', () => studioApi.post({ do: 'change', id: c.id, ask: text }));
       if (!d) return false;
-      setSaid(d.said || '');
+      setSaid(d.said || ''); setNext(null);
       return true;
     };
-    const remake = (part, extra = {}) => S.run(part, () => studioApi.post({ do: 'remake', id: c.id, sceneId: scene.id, part, ...extra }));
-    const makeMusic = () => S.run('music', () => studioApi.post({ do: 'music', id: c.id, prompt: musicText }));
-    /* Files from the computer, with a progress bar; each one's asset, or null when it failed. */
-    const bring = async (file, kind, what) => {
-      setUploading({ what: what || file.name, k: 0 });
-      try {
-        const seconds = kind === 'video' || kind === 'audio' ? await mediaSeconds(file) : undefined;
-        const a = await studioUpload(file, { kind, creationId: c.id, seconds: seconds || undefined, onProgress: (k) => setUploading({ what: what || file.name, k }) });
-        S.addAsset({ ...a, seconds: a.seconds || seconds || null });
-        return { ...a, seconds: a.seconds || seconds || null };
-      } catch (err) { S.setError(err); return null; }
-      finally { setUploading(null); }
+    const another = async () => {
+      const d = await S.run('take', () => studioApi.post({ do: 'remake', id: c.id, prompt: draft.prompt !== ((shown && shown.prompt) || doc.prompt) ? draft.prompt : undefined, model: draft.model || undefined, seconds }));
+      if (d) setNext(null);
     };
-    const fileTitle = (f) => String(f.name || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 60);
-    /* The person's own clips and pictures, a scene each, after the chosen scene. */
-    const addOwn = async (kind) => {
-      setAddOpen(false);
-      const files = await pickFiles(kind === 'video' ? STUDIO_ACCEPT.video : STUDIO_ACCEPT.image);
-      const made = [];
-      for (const f of files.slice(0, 12)) {
-        const a = await bring(f, kind);
-        if (!a) break;
-        made.push(kind === 'video'
-          ? { id: newKeyUi(), kind: 'ai', videoId: a.id, clipStart: 0, seconds: Math.max(1, Math.min(60, Math.round((a.seconds || 5) * 10) / 10)), what: fileTitle(f), text: '', voice: '' }
-          : { id: newKeyUi(), kind: 'image', imageId: a.id, seconds: 4, what: fileTitle(f), text: '', voice: '' });
-      }
-      if (made.length) insertScenes(made);
-    };
-    const addKind = (kind) => {
-      setAddOpen(false);
-      const he = uiDir() === 'rtl';
-      const base = { id: newKeyUi(), kind, seconds: kind === 'title' || kind === 'brand' ? 3 : kind === 'chat' ? 7 : 5, what: '', text: '', voice: '' };
-      if (kind === 'title') base.text = he ? 'כותרת' : 'A title';
-      if (kind === 'chat') base.chat = { agent: 'AI Agent', avatar: '', lines: [{ from: 'user', text: he ? 'היי' : 'Hi' }, { from: 'bot', text: he ? 'היי! איך אפשר לעזור?' : 'Hi! How can I help?' }] };
-      if (kind === 'stats') base.stats = { live: false, items: [{ value: '0', label: he ? 'מספר' : 'A number' }] };
-      insertScenes([base]);
-    };
-    const ownMedia = async () => {
-      const f = await pickFile(`${STUDIO_ACCEPT.image},${STUDIO_ACCEPT.video}`);
-      if (!f) return;
-      const isVideo = /^video\//.test(f.type);
-      const a = await bring(f, isVideo ? 'video' : 'image');
-      if (!a) return;
-      if (isVideo) setScene(scene.id, { kind: 'ai', videoId: a.id, clipStart: 0, stale: undefined, ...(a.seconds && a.seconds < (Number(scene.seconds) || 0) ? { seconds: Math.max(1, Math.round(a.seconds * 10) / 10) } : {}) });
-      else setScene(scene.id, { kind: scene.kind === 'ai' ? 'image' : scene.kind, imageId: a.id, videoId: undefined });
-    };
-    const ownVoice = async (file, seconds) => {
-      const a = await bring(file, 'audio', L('your voiceover', 'הקריינות שלכם'));
-      if (!a) return;
-      setScene(scene.id, { voiceAsset: { id: a.id, seconds: a.seconds || seconds || null, own: true }, voiceError: undefined });
-    };
-    const ownMusic = async () => {
-      const f = await pickFile(STUDIO_ACCEPT.audio);
-      if (!f) return;
-      const a = await bring(f, 'audio');
-      if (!a) return;
-      setDoc(d => ({ ...d, music: { volume: 0.22, ...(d.music || {}), assetId: a.id, own: fileTitle(f) || true, error: undefined } }));
-    };
-    /* The clip under a scene: the person's own, or the made one. */
-    const clipOf = (s) => (s.videoId ? assets[s.videoId] || { id: s.videoId } : clips[s.id] && clips[s.id].status === 'done' && clips[s.id].assetId ? { id: clips[s.id].assetId, ...(assets[clips[s.id].assetId] || {}) } : null);
-    /* Cutting the scene under the playhead in two: both halves keep the clip or the picture. */
-    const cutAt = player.time;
-    const cutIdx = (() => { const i = starts.findIndex((t0, j) => cutAt > t0 + 0.3 && cutAt < t0 + (Number(scenes[j].seconds) || 0) - 0.3); return i; })();
-    const cutScene = cutIdx >= 0 ? scenes[cutIdx] : null;
-    const canCut = !!cutScene && (cutScene.kind === 'image' || (cutScene.kind === 'ai' && !!clipOf(cutScene)));
-    const split = () => {
-      if (!canCut) return;
-      const s = cutScene;
-      const local = Math.round((cutAt - starts[cutIdx]) * 10) / 10;
-      const clip = s.kind === 'ai' ? clipOf(s) : null;
-      const first = { ...s, seconds: local, ...(clip ? { videoId: clip.id, clipStart: Number(s.clipStart) || 0 } : {}) };
-      const second = { ...JSON.parse(JSON.stringify(s)), id: newKeyUi(), seconds: Math.round(((Number(s.seconds) || 0) - local) * 10) / 10, voice: '', voiceAsset: undefined, transition: 'cut', ...(clip ? { videoId: clip.id, clipStart: Math.round(((Number(s.clipStart) || 0) + local) * 10) / 10 } : {}), ...(s.kind === 'image' ? { motion: 'still' } : {}) };
-      setDoc(d => { const all = (d.scenes || []).slice(); const i = all.findIndex(x => x.id === s.id); if (i < 0) return d; all.splice(i, 1, first, second); return { ...d, scenes: all }; });
-      setSelId(second.id);
-    };
-    const duplicate = () => { if (!scene) return; insertScenes([{ ...JSON.parse(JSON.stringify(scene)), id: newKeyUi() }]); };
-    /* Space plays, S cuts, Delete removes the chosen scene. */
-    useEffect(() => {
-      const key = (e) => {
-        if (typingIn(e) || exporting !== null) return;
-        if (e.key === ' ') { if (e.target && e.target.tagName === 'BUTTON') return; e.preventDefault(); if (player.playing) player.pause(); else player.play(); }
-        else if ((e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); split(); }
-        else if ((e.key === 'Delete' || e.key === 'Backspace') && scene && scenes.length > 1) { e.preventDefault(); setDoc(d => ({ ...d, scenes: d.scenes.filter(x => x.id !== scene.id) })); }
-      };
-      window.addEventListener('keydown', key);
-      return () => window.removeEventListener('keydown', key);
-    });
-    const doExport = async () => {
-      setExporting(0);
-      try {
-        await S.save();
-        const { blob, ext } = await player.record(k => setExporting(k));
-        saveBlob(blob, `${(S.title || 'video').replace(/[\\/:*?"<>|]/g, '')}.${ext}`);
-      } catch (err) { S.setError(err); }
-      finally { setExporting(null); }
-    };
-    const fitW = Math.max(0, Math.min(box.w - 40, (box.h - 30) * (VW / VH)));
-    const videoModel = models && models.video ? models.video.find(m => m.id === (clips[scene && scene.id] || {}).model || m.id === (c.spec || {}).model) : null;
-    const clipCost = videoModel && videoModel.perSecond != null && scene ? videoModel.perSecond * (Number(scene.seconds) || 5) : null;
-    const clip = scene ? clips[scene.id] : null;
-    const sceneClip = scene ? clipOf(scene) : null;
-    const busyText = { ask: L('Changing the video…', 'משנה את הסרטון…'), clip: L('Sending the clip…', 'שולח את הקליפ…'), voice: L('Recording the voiceover…', 'מקליט קריינות…'), image: L('Making the picture…', 'מייצר את התמונה…'), music: L('Making the music…', 'מייצר מוזיקה…') }[S.busy];
-    const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}.${Math.floor((t % 1) * 10)}`;
-    const voiceLong = scene && scene.voiceAsset && scene.voiceAsset.seconds && scene.voiceAsset.seconds + VOICE_DELAY > (Number(scene.seconds) || 0) + 0.05;
-    const label = (t) => <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 5 }}>{t}</div>;
-    const chipRow = (items, value, onPick) => (
-      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-        {items.map(([id, text]) => <StudioChip key={id} on={value === id} onClick={() => onPick(id)} style={{ height: 26, padding: '0 10px', fontSize: 12 }}>{text}</StudioChip>)}
-      </div>
-    );
+    const n = shown ? takes.findIndex(t => t.id === shown.id) + 1 : 0;
+    const since = cl && cl.startedAt ? Math.max(0, Math.round((now - Date.parse(cl.startedAt)) / 1000)) : 0;
     return (
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        <StudioTopBar c={c} title={S.title} onTitle={S.setTitle} onClose={onClose} saved={S.saved}
-          sub={open ? L('AI clips are being made. You can keep editing.', 'קליפי AI בהכנה. אפשר להמשיך לערוך.') : null}>
-          <IconBtn title={L('Undo', 'ביטול')} onClick={S.undo} disabled={!S.canUndo} style={{ display: 'flex' }}>{StudioIcons.undo()}</IconBtn>
-          <IconBtn title={L('Redo', 'חזרה')} onClick={S.redo} disabled={!S.canRedo} style={{ display: 'flex' }}>{StudioIcons.redo()}</IconBtn>
-          <StudioChip on={doc.captions !== false} onClick={() => setDoc(d => ({ ...d, captions: d.captions === false }))} icon={StudioIcons.text(13)}>{L('Captions', 'כתוביות')}</StudioChip>
-          <Btn size="sm" variant="primary" onClick={doExport} disabled={exporting !== null || !scenes.length} icon={StudioIcons.download(14)}>{L('Export video', 'ייצוא סרטון')}</Btn>
+        <StudioTopBar c={c} title={S.title} onTitle={S.setTitle} onClose={onClose} saved={S.saved}>
+          <Btn size="sm" variant="primary" disabled={state !== 'done' || !cl.assetId} onClick={() => studioSaveFile({ url: cl.url, mime: 'video/mp4' }, S.title, 'video')} icon={StudioIcons.download(14)}>{L('Download', 'הורדה')}</Btn>
         </StudioTopBar>
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg-panel)' }}>
             <StudioError error={S.error} onClose={() => S.setError(null)} />
             <div ref={stageRef} style={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', position: 'relative', overflow: 'hidden' }}>
-              <canvas ref={canvasRef} width={VW} height={VH} onClick={() => (player.playing ? player.pause() : player.play())}
-                style={{ width: fitW, height: fitW * (VH / VW), borderRadius: 10, boxShadow: 'var(--shadow-lg)', background: '#000', cursor: 'pointer', display: fitW ? 'block' : 'none' }} />
-              {((S.busy && busyText) || uploading) && (
-                <div style={{ position: 'absolute', top: 14, insetInlineStart: '50%', transform: 'translateX(-50%)', ...studioCard, padding: '9px 14px', display: 'grid', gap: 7, fontSize: 13, fontWeight: 650, boxShadow: 'var(--shadow-lg)', minWidth: 220 }}>
-                  <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}><StudioSpin />{uploading ? <span dir="auto">{L('Uploading', 'מעלה')} {clipText(uploading.what, 34)}…</span> : busyText}</div>
-                  {uploading && <div style={{ height: 4, borderRadius: 2, background: 'var(--bg-hover)', overflow: 'hidden' }}><div style={{ width: `${Math.max(3, Math.round(uploading.k * 100))}%`, height: '100%', background: 'var(--primary)', transition: 'width .3s' }} /></div>}
-                </div>
-              )}
-              {exporting !== null && (
-                <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', background: 'rgba(15,23,42,.35)' }}>
-                  <div style={{ ...studioCard, padding: '18px 22px', width: 320, boxShadow: 'var(--shadow-lg)' }}>
-                    <div style={{ fontSize: 14, fontWeight: 750, display: 'flex', gap: 9, alignItems: 'center' }}><StudioSpin />{L('Recording the video…', 'מקליט את הסרטון…')}</div>
-                    <div style={{ height: 6, borderRadius: 3, background: 'var(--bg-hover)', marginTop: 12, overflow: 'hidden' }}><div style={{ width: `${Math.round(exporting * 100)}%`, height: '100%', background: 'var(--primary)' }} /></div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 9 }}>{L('It plays through once, in real time. Keep this tab open and in front.', 'הסרטון מתנגן פעם אחת בזמן אמת. השאירו את הלשונית פתוחה ובחזית.')}</div>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div style={{ padding: '8px 16px 0', flexShrink: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-                <button onClick={() => (player.playing ? player.pause() : player.play())} disabled={exporting !== null} title={`${player.playing ? L('Pause', 'השהיה') : L('Play', 'ניגון')} (${L('Space', 'רווח')})`}
-                  style={{ width: 34, height: 34, borderRadius: '50%', border: 'none', background: 'var(--sel)', color: 'var(--sel-ink)', display: 'grid', placeItems: 'center', cursor: 'pointer' }}>{player.playing ? StudioIcons.pause(14) : StudioIcons.play(14)}</button>
-                <span style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: 'var(--text-2)', fontFamily: MONO }}>{fmt(player.time)} / {fmt(total)}</span>
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{doc.aspect} · {L(`${scenes.length} scenes`, `${scenes.length} סצנות`)}</span>
-                <div style={{ flex: 1 }} />
-                <Btn size="sm" onClick={split} disabled={!canCut || exporting !== null} icon={StudioIcons.scissors(13)}
-                  title={canCut ? L('Cut the scene in two at the playhead (S)', 'חיתוך הסצנה לשתיים בנקודת הניגון (S)') : L('Move the playhead into a clip or a picture to cut it', 'הזיזו את נקודת הניגון לתוך קליפ או תמונה כדי לחתוך')}>{L('Cut here', 'חיתוך כאן')}</Btn>
-                <div style={{ position: 'relative' }}>
-                  <Btn size="sm" onClick={() => setAddOpen(v => !v)} icon={StudioIcons.plus(13)} disabled={exporting !== null || !!uploading}>{L('Add', 'הוספה')}</Btn>
-                  {addOpen && (
-                    <div style={{ ...studioCard, position: 'absolute', insetInlineEnd: 0, bottom: 38, zIndex: 40, boxShadow: 'var(--shadow-lg)', padding: 5, width: 230 }}>
-                      <button className="studio-row" style={studioMenuItem} onClick={() => addOwn('video')}>{StudioIcons.upload(15)}{L('My own clips…', 'קליפים שלי…')}</button>
-                      <button className="studio-row" style={studioMenuItem} onClick={() => addOwn('image')}>{StudioIcons.upload(15)}{L('My own pictures…', 'תמונות שלי…')}</button>
-                      <div style={{ height: 1, background: 'var(--border)', margin: '4px 6px' }} />
-                      {SCENE_KINDS.map(k => <button key={k.id} className="studio-row" style={studioMenuItem} onClick={() => addKind(k.id)}>{k.icon(15)}{k.id === 'ai' ? L('AI clip (made from words)', 'קליפ AI (מתוך מילים)') : k.id === 'image' ? L('Picture (made from words)', 'תמונה (מתוך מילים)') : k.label()}</button>)}
+              {W > 0 && (
+                <div style={{ width: W, height: H, position: 'relative', borderRadius: 8, overflow: 'hidden', background: '#0b0d12', boxShadow: 'var(--shadow-lg)', display: 'grid', placeItems: 'center' }}>
+                  {state === 'done' && <video key={cl.url} src={cl.url} controls playsInline preload="metadata" style={{ width: '100%', height: '100%', display: 'block', background: '#000' }} />}
+                  {state === 'making' && (
+                    <div style={{ textAlign: 'center', color: '#e2e8f0', padding: 24 }}>
+                      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}><StudioSpin size={22} /></div>
+                      <div style={{ fontSize: 14.5, fontWeight: 700 }}>{L(`The model is making take ${n}`, `המודל מייצר את טייק ${n}`)}</div>
+                      <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 6, fontVariantNumeric: 'tabular-nums' }}>{cl && cl.progress ? `${cl.progress}% · ` : ''}{Math.floor(since / 60)}:{String(since % 60).padStart(2, '0')}</div>
+                      <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 10, maxWidth: 260, lineHeight: 1.5 }}>{L('Usually 2–5 minutes. You can leave; it carries on.', 'בדרך כלל 2–5 דקות. אפשר לצאת, זה ממשיך.')}</div>
                     </div>
                   )}
+                  {state === 'failed' && (
+                    <div style={{ textAlign: 'center', color: '#e2e8f0', padding: 24, maxWidth: 320 }}>
+                      <div style={{ fontSize: 14.5, fontWeight: 700 }}>{L(`Take ${n} was not made`, `טייק ${n} לא נוצר`)}</div>
+                      <div dir="auto" style={{ fontSize: 12, color: '#94a3b8', marginTop: 8, lineHeight: 1.5 }}>{cl.error}</div>
+                    </div>
+                  )}
+                  {state === 'none' && <div style={{ color: '#94a3b8', fontSize: 13 }}>{L('Nothing made yet.', 'עוד לא נוצר כלום.')}</div>}
                 </div>
-              </div>
-              <StudioTimeline scenes={scenes} starts={starts} total={total} time={player.time} selId={selId} clips={clips} doc={doc} assets={assets}
-                onSeek={(t) => player.seek(t)} onSelect={select}
-                onTrimStart={checkpoint} onTrim={(id, seconds) => setScene(id, { seconds }, { undoable: false })}
-                onMove={(from, to) => setDoc(d => { const all = (d.scenes || []).slice(); const [x] = all.splice(from, 1); all.splice(to, 0, x); return { ...d, scenes: all }; })}
-                onAdd={() => setAddOpen(v => !v)} />
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>{L('Drag a scene to move it, its edge to make it shorter or longer. Space plays, S cuts at the playhead.', 'גררו סצנה כדי להזיז אותה, ואת הקצה שלה כדי לקצר או להאריך. רווח מנגן, S חותך בנקודת הניגון.')}</div>
+              )}
+              {S.busy && (
+                <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', background: 'rgba(15,23,42,.18)', backdropFilter: 'blur(1.5px)' }}>
+                  <div style={{ ...studioCard, padding: '12px 18px', display: 'flex', gap: 10, alignItems: 'center', fontSize: 13.5, fontWeight: 650, boxShadow: 'var(--shadow-lg)' }}><StudioSpin />{S.busy === 'ask' ? L('Rewriting the video and sending it to the model…', 'כותב את הסרטון מחדש ושולח למודל…') : L('Sending it to the model…', 'שולח למודל…')}</div>
+                </div>
+              )}
             </div>
-            <StudioAskBar onAsk={ask} busy={S.busy === 'ask'} disabled={(!!S.busy && S.busy !== 'ask') || exporting !== null} said={said}
-              placeholder={focus ? L('Say what to change in this scene…', 'כתבו מה לשנות בסצנה הזו…') : L('Say what to change: “shorter”, “end on our logo”, “warmer voice”…', 'כתבו מה לשנות: “קצר יותר”, “תסיים עם הלוגו”, “קריינות חמה יותר”…')}
-              chips={<StudioChip on={focus} onClick={() => setFocus(v => !v)} style={{ height: 26 }}>{focus ? L(`Scene ${idx + 1}`, `סצנה ${idx + 1}`) : L('Whole video', 'כל הסרטון')}</StudioChip>} />
+            {!legacy && <StudioAskBar onAsk={ask} busy={S.busy === 'ask'} disabled={making || (!!S.busy && S.busy !== 'ask')} said={said}
+              placeholder={making ? L('A take is being made. Change it when it is ready.', 'טייק בהכנה. אפשר לשנות כשהוא מוכן.')
+                : changeCost != null ? L(`Say what to change; the model makes a new take (about ${studioMoney(changeCost)})`, `כתבו מה לשנות; המודל מייצר טייק חדש (בערך ${studioMoney(changeCost)})`)
+                  : L('Say what to change; the model makes a new take', 'כתבו מה לשנות; המודל מייצר טייק חדש')} />}
           </div>
-          <div style={{ width: 300, flexShrink: 0, borderInlineStart: '1px solid var(--border)', background: 'var(--bg-card)', overflowY: 'auto', padding: 14, display: 'grid', gap: 15, alignContent: 'start' }}>
-            {scene && (
-              <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <Eyebrow>{L(`Scene ${idx + 1}`, `סצנה ${idx + 1}`)}</Eyebrow>
-                  <div style={{ flex: 1 }} />
-                  <IconBtn title={L('Move earlier', 'מוקדם יותר')} disabled={idx === 0} onClick={() => setDoc(d => ({ ...d, scenes: moveIn(d.scenes, idx, -1) }))} style={{ display: 'flex', padding: 4 }}>{StudioIcons.up()}</IconBtn>
-                  <IconBtn title={L('Move later', 'מאוחר יותר')} disabled={idx === scenes.length - 1} onClick={() => setDoc(d => ({ ...d, scenes: moveIn(d.scenes, idx, 1) }))} style={{ display: 'flex', padding: 4 }}>{StudioIcons.down()}</IconBtn>
-                  <IconBtn title={L('Duplicate', 'שכפול')} onClick={duplicate} style={{ display: 'flex', padding: 4 }}>{StudioIcons.copy(14)}</IconBtn>
-                  <IconBtn danger title={L('Delete the scene', 'מחיקת הסצנה')} disabled={scenes.length < 2} onClick={() => setDoc(d => ({ ...d, scenes: d.scenes.filter(s => s.id !== scene.id) }))} style={{ display: 'flex', padding: 4 }}>{Icons.trash}</IconBtn>
-                </div>
-                <div style={{ display: 'flex', gap: 7 }}>
-                  <select value={scene.kind} onChange={e => setScene(scene.id, { kind: e.target.value })} style={{ ...studioInput, flex: 1 }}>
-                    {SCENE_KINDS.map(k => <option key={k.id} value={k.id}>{k.label()}</option>)}
-                  </select>
-                  <input type="number" min={0.5} max={60} step={0.1} value={scene.seconds} onChange={e => setScene(scene.id, { seconds: Math.max(0.5, Math.min(60, Number(e.target.value) || 3)) })} style={{ ...studioInput, width: 70 }} title={L('Seconds', 'שניות')} />
-                </div>
-                <div>
-                  {label(L('Into this scene', 'מעבר לסצנה'))}
-                  {chipRow([['fade', L('Fade', 'עמעום')], ['cut', L('Cut', 'קאט')]], scene.transition === 'cut' ? 'cut' : 'fade', (v) => setScene(scene.id, { transition: v === 'cut' ? 'cut' : undefined }))}
-                </div>
-                <div>
-                  {label(L('What happens', 'מה קורה'))}
-                  <textarea value={scene.what || ''} onChange={e => setScene(scene.id, { what: e.target.value })} dir="auto" rows={2} style={{ ...studioInput, fontSize: 12.5 }} />
-                </div>
-                {(scene.kind === 'ai' || scene.kind === 'image') && (
-                  <div>
-                    {scene.kind === 'ai' && sceneClip && (
-                      <div style={{ marginBottom: 10, padding: '9px 10px', borderRadius: 10, background: 'var(--bg-panel)', border: '1px solid var(--border)', display: 'grid', gap: 7 }}>
-                        <div style={{ fontSize: 12, fontWeight: 650 }}>{scene.videoId ? L('Your clip', 'הקליפ') : L('The made clip', 'הקליפ שנוצר')}{sceneClip.seconds ? <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}> · {Number(sceneClip.seconds).toFixed(1)}s</span> : null}</div>
-                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                          <span style={{ fontSize: 12, color: 'var(--text-muted)', width: 70 }}>{L('Starts at', 'מתחיל ב-')}</span>
-                          <input type="number" min={0} max={sceneClip.seconds || 600} step={0.1} value={Number(scene.clipStart) || 0}
-                            onChange={e => setScene(scene.id, { clipStart: Math.max(0, Math.min(sceneClip.seconds ? sceneClip.seconds - 0.2 : 600, Number(e.target.value) || 0)), ...(scene.videoId ? {} : { videoId: sceneClip.id }) })} style={{ ...studioInput, width: 76 }} />
-                          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('seconds into it', 'שניות לתוכו')}</span>
-                        </div>
-                        {sceneClip.seconds && (Number(scene.clipStart) || 0) + (Number(scene.seconds) || 0) > Number(sceneClip.seconds) + 0.05 && (
-                          <div style={{ fontSize: 11.5, color: 'var(--warning)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                            {L('The clip ends before the scene does; its last frame stays.', 'הקליפ נגמר לפני הסצנה; הפריים האחרון נשאר.')}
-                            <button onClick={() => setScene(scene.id, { seconds: Math.max(0.5, Math.round((Number(sceneClip.seconds) - (Number(scene.clipStart) || 0)) * 10) / 10) })} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text)', fontWeight: 700, cursor: 'pointer', fontSize: 11.5, textDecoration: 'underline' }}>{L('Fit the scene to the clip', 'התאמת הסצנה לקליפ')}</button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {label(scene.kind === 'ai' ? L('What the video model makes', 'מה מודל הווידאו מייצר') : L('What the picture shows', 'מה רואים בתמונה'))}
-                    <textarea value={scene.prompt || ''} onChange={e => setScene(scene.id, { prompt: e.target.value, ...(scene.kind === 'ai' ? { stale: true } : {}) })} dir="auto" rows={3} style={{ ...studioInput, fontSize: 12.5, lineHeight: 1.5 }} />
-                    {scene.kind === 'ai' && (
-                      <div style={{ marginTop: 8, padding: '9px 10px', borderRadius: 10, background: 'var(--bg-panel)', border: '1px solid var(--border)', fontSize: 12.5 }}>
-                        {scene.videoId ? <div>{L('A clip of yours, or a part of one, plays here.', 'כאן מתנגן קליפ שלכם, או חלק ממנו.')}</div>
-                          : !clip ? <div style={{ color: 'var(--text-2)' }}>{scene.error ? <span style={{ color: 'var(--danger)' }}>{scene.error}</span> : L('No clip yet.', 'עוד אין קליפ.')}</div>
-                            : clip.status === 'pending' || clip.status === 'running'
-                              ? <div>
-                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 650 }}><StudioSpin size={12} />{L('Being made', 'בהכנה')}{clip.progress != null ? ` · ${Math.round(clip.progress)}%` : ''}</div>
-                                <div style={{ height: 4, borderRadius: 2, background: 'var(--bg-hover)', marginTop: 7, overflow: 'hidden' }}><div style={{ width: `${Math.max(4, clip.progress || 4)}%`, height: '100%', background: 'var(--primary)', transition: 'width .6s' }} /></div>
-                                {clip.url && <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6 }}>{L('The clip before plays until the new one is ready.', 'הקליפ הקודם מתנגן עד שהחדש מוכן.')}</div>}
-                              </div>
-                              : clip.status === 'failed' ? <div style={{ color: 'var(--danger)' }}>{clip.error || L('The clip failed.', 'הקליפ נכשל.')}</div>
-                                : <div style={{ display: 'flex', gap: 7, alignItems: 'center' }}><span style={{ color: 'var(--success)', display: 'flex' }}>{Icons.check}</span>{L('Clip ready', 'הקליפ מוכן')}<span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO, marginInlineStart: 'auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 120 }}>{clip.model}</span></div>}
-                        {scene.stale && clip && clip.status === 'done' && !scene.videoId && <div style={{ color: 'var(--warning)', marginTop: 6, fontSize: 12 }}>{L('The words changed since this clip was made.', 'המילים השתנו מאז שהקליפ נוצר.')}</div>}
-                        <div style={{ display: 'flex', gap: 6, marginTop: 9, flexWrap: 'wrap' }}>
-                          <Btn size="sm" disabled={!!S.busy || (clip && (clip.status === 'pending' || clip.status === 'running'))} onClick={() => { if (scene.videoId) setScene(scene.id, { videoId: undefined, clipStart: undefined }); remake('clip', scene.imageId ? { firstFrame: scene.imageId } : {}); }} icon={StudioIcons.again(13)}>
-                            {clip || scene.videoId ? L('Make with AI', 'יצירה עם AI') : L('Make the clip', 'צור קליפ')}{clipCost != null ? ` · ~${studioMoney(clipCost)}` : ''}
-                          </Btn>
-                          {scene.imageId && <span style={{ fontSize: 11.5, color: 'var(--text-muted)', alignSelf: 'center' }}>{L('starts from the scene\'s picture', 'מתחיל מהתמונה של הסצנה')}</span>}
-                        </div>
-                      </div>
-                    )}
-                    {scene.kind === 'image' && (
-                      <div style={{ marginTop: 8, display: 'grid', gap: 8 }}>
-                        <div><Btn size="sm" disabled={!!S.busy} onClick={() => remake('image')} icon={StudioIcons.again(13)}>{scene.imageId ? L('Make the picture again', 'צור את התמונה שוב') : L('Make the picture', 'צור תמונה')}</Btn></div>
-                        <div>
-                          {label(L('Movement', 'תנועה'))}
-                          {chipRow([['zoom', L('Slow zoom', 'זום איטי')], ['still', L('Still', 'סטילס')]], scene.motion === 'still' ? 'still' : 'zoom', (v) => setScene(scene.id, { motion: v === 'still' ? 'still' : undefined }))}
-                        </div>
-                      </div>
-                    )}
-                    <div style={{ marginTop: 8 }}><Btn size="sm" onClick={ownMedia} disabled={!!uploading} icon={StudioIcons.upload(13)}>{L('Use my own picture or clip', 'תמונה או קליפ משלי')}</Btn></div>
-                  </div>
-                )}
-                {scene.kind === 'chat' && (
-                  <div>
-                    {label(<>{L('The chat', 'הצ׳אט')}{scene.chat && scene.chat.real ? ` · ${L('from a real conversation, names hidden', 'משיחה אמיתית, שמות מוסתרים')}` : ''}</>)}
-                    <input value={(scene.chat && scene.chat.agent) || ''} onChange={e => setScene(scene.id, { chat: { ...(scene.chat || { lines: [] }), agent: e.target.value } })} dir="auto" placeholder={L('Agent name', 'שם הסוכן')} style={{ ...studioInput, marginBottom: 6, fontWeight: 650 }} />
-                    {((scene.chat && scene.chat.lines) || []).map((l, i) => (
-                      <div key={i} style={{ display: 'flex', gap: 5, marginBottom: 5, alignItems: 'flex-start' }}>
-                        <button onClick={() => setScene(scene.id, { chat: { ...scene.chat, lines: scene.chat.lines.map((x, j) => (j === i ? { ...x, from: x.from === 'user' ? 'bot' : 'user' } : x)) } })}
-                          title={L('Who says it', 'מי אומר')} style={{ ...tileStyle(28, 8, l.from === 'user' ? 'on' : undefined), cursor: 'pointer', marginTop: 2 }}>{l.from === 'user' ? Icons.user : <AvatarDisplay value={scene.chat.avatar} size={16} />}</button>
-                        <textarea value={l.text} onChange={e => setScene(scene.id, { chat: { ...scene.chat, lines: scene.chat.lines.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)) } })} dir="auto" rows={2} style={{ ...studioInput, fontSize: 12.5 }} />
-                        <div style={{ display: 'grid' }}>
-                          <IconBtn title={L('Earlier', 'מוקדם יותר')} disabled={i === 0} onClick={() => setScene(scene.id, { chat: { ...scene.chat, lines: moveIn(scene.chat.lines, i, -1) } })} style={{ display: 'flex', padding: 2 }}>{StudioIcons.up(11)}</IconBtn>
-                          <IconBtn danger onClick={() => setScene(scene.id, { chat: { ...scene.chat, lines: scene.chat.lines.filter((_, j) => j !== i) } })} style={{ display: 'flex', padding: 2 }}>{StudioIcons.close(11)}</IconBtn>
-                        </div>
-                      </div>
-                    ))}
-                    <Btn size="sm" onClick={() => { const ch = scene.chat || { agent: 'AI Agent', lines: [] }; const last = ch.lines[ch.lines.length - 1]; setScene(scene.id, { chat: { ...ch, lines: [...ch.lines, { from: last && last.from === 'user' ? 'bot' : 'user', text: '' }] } }); }}>+ {L('Message', 'הודעה')}</Btn>
-                  </div>
-                )}
-                {scene.kind === 'stats' && (
-                  <div>
-                    {label(<>{L('Numbers', 'מספרים')}{scene.stats && scene.stats.live ? ` · ${L('from Interactions', 'מ-Interactions')}` : ''}</>)}
-                    {((scene.stats && scene.stats.items) || []).map((x, i) => (
-                      <div key={i} style={{ display: 'flex', gap: 5, marginBottom: 5 }}>
-                        <input value={x.value} onChange={e => setScene(scene.id, { stats: { ...scene.stats, items: scene.stats.items.map((y, j) => (j === i ? { ...y, value: e.target.value } : y)) } })} style={{ ...studioInput, width: 76 }} />
-                        <input value={x.label} onChange={e => setScene(scene.id, { stats: { ...scene.stats, items: scene.stats.items.map((y, j) => (j === i ? { ...y, label: e.target.value } : y)) } })} dir="auto" style={studioInput} />
-                        <IconBtn danger onClick={() => setScene(scene.id, { stats: { ...scene.stats, items: scene.stats.items.filter((_, j) => j !== i) } })} style={{ display: 'flex', padding: 4 }}>{StudioIcons.close(12)}</IconBtn>
-                      </div>
-                    ))}
-                    {((scene.stats && scene.stats.items) || []).length < 4 && <Btn size="sm" onClick={() => setScene(scene.id, { stats: { live: false, ...(scene.stats || {}), items: [...((scene.stats && scene.stats.items) || []), { value: '0', label: '' }] } })}>+ {L('Number', 'מספר')}</Btn>}
-                  </div>
-                )}
-                <div style={{ display: 'grid', gap: 7 }}>
-                  {label(L('Words on screen', 'טקסט על המסך'))}
-                  <textarea value={scene.text || ''} onChange={e => setScene(scene.id, { text: e.target.value })} dir="auto" rows={2} style={{ ...studioInput, fontSize: 13 }} />
-                  {(scene.kind === 'ai' || scene.kind === 'image') && chipRow([['top', L('Top', 'למעלה')], ['middle', L('Middle', 'באמצע')], ['bottom', L('Bottom', 'למטה')]], scene.textPos || 'top', (v) => setScene(scene.id, { textPos: v === 'top' ? undefined : v }))}
-                  {scene.kind !== 'chat' && scene.kind !== 'stats' && <StudioSlider label={L('Size', 'גודל')} min={0.6} max={1.8} step={0.05} value={Number(scene.textSize) || 1} onStart={checkpoint} onChange={v => setScene(scene.id, { textSize: v === 1 ? undefined : v }, { undoable: false })} format={v => `${Math.round(v * 100)}%`} />}
-                </div>
-                <div>
-                  {label(L('Voiceover', 'קריינות'))}
-                  <textarea value={scene.voice || ''} onChange={e => setScene(scene.id, { voice: e.target.value })} dir="auto" rows={3} placeholder={L('The words read over this scene', 'המילים שיוקראו בסצנה')} style={{ ...studioInput, fontSize: 12.5, lineHeight: 1.5 }} />
-                  {scene.voiceError && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 4 }}>{scene.voiceError}</div>}
-                  {scene.voiceAsset && <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 5 }}>{scene.voiceAsset.own ? L('Your own recording', 'הקלטה שלכם') : L('Read by the AI voice', 'מוקרא בקול AI')}{scene.voiceAsset.seconds ? ` · ${Number(scene.voiceAsset.seconds).toFixed(1)}s` : ''}</div>}
-                  {voiceLong && (
-                    <div style={{ fontSize: 11.5, color: 'var(--warning)', marginTop: 5, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                      {L(`The voiceover is ${scene.voiceAsset.seconds.toFixed(1)}s, longer than the scene.`, `הקריינות ${scene.voiceAsset.seconds.toFixed(1)} שנ׳, ארוכה מהסצנה.`)}
-                      <button onClick={() => setScene(scene.id, { seconds: Math.ceil((scene.voiceAsset.seconds + VOICE_DELAY + 0.3) * 2) / 2 })} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text)', fontWeight: 700, cursor: 'pointer', fontSize: 11.5, textDecoration: 'underline' }}>{L('Make the scene longer', 'הארך את הסצנה')}</button>
-                    </div>
-                  )}
-                  <div style={{ display: 'flex', gap: 6, marginTop: 7, flexWrap: 'wrap' }}>
-                    {scene.voice && <Btn size="sm" disabled={!!S.busy} onClick={() => remake('voice')} icon={StudioIcons.voice(13)}>{scene.voiceAsset && !scene.voiceAsset.own ? L('Read it again', 'הקראה מחדש') : L('AI voice', 'קול AI')}</Btn>}
-                    <StudioMicButton disabled={!!uploading} onDone={ownVoice} onError={S.setError} />
-                    <Btn size="sm" disabled={!!uploading} onClick={async () => { const f = await pickFile(STUDIO_ACCEPT.audio); if (f) ownVoice(f, null); }} icon={StudioIcons.upload(13)}>{L('File', 'קובץ')}</Btn>
-                    {scene.voiceAsset && <Btn size="sm" onClick={() => setScene(scene.id, { voiceAsset: undefined })}>{L('No voice', 'בלי קול')}</Btn>}
-                  </div>
-                </div>
-              </>
-            )}
-            <div style={{ height: 1, background: 'var(--border)' }} />
+          <div style={{ width: 310, flexShrink: 0, borderInlineStart: '1px solid var(--border)', background: 'var(--bg-card)', overflowY: 'auto', padding: 14, display: 'grid', gap: 18, alignContent: 'start' }}>
+            {shown && shown.what && <div dir="auto" style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text-2)' }}>{shown.what}</div>}
             <div>
-              <Eyebrow style={{ marginBottom: 8 }}>{L('Music', 'מוזיקה')}</Eyebrow>
-              {doc.music && doc.music.assetId && doc.music.own
-                ? <div dir="auto" style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 7, display: 'flex', gap: 6, alignItems: 'center' }}>{StudioIcons.music(13)}{typeof doc.music.own === 'string' ? doc.music.own : L('Your music', 'המוזיקה שלכם')}</div>
-                : <input value={musicText} onChange={e => setMusicText(e.target.value)} dir="auto" placeholder={L('Calm, warm, a little hopeful…', 'רגועה, חמה, קצת אופטימית…')} style={studioInput} />}
-              {doc.music && doc.music.error && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 4 }}>{doc.music.error}</div>}
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 7, flexWrap: 'wrap' }}>
-                {!(doc.music && doc.music.own) && <Btn size="sm" disabled={!!S.busy || !musicText.trim()} onClick={makeMusic} icon={StudioIcons.music(13)}>{doc.music && doc.music.assetId ? L('Make again', 'צור שוב') : L('Make music', 'צור מוזיקה')}</Btn>}
-                <Btn size="sm" disabled={!!uploading} onClick={ownMusic} icon={StudioIcons.upload(13)}>{L('My own music', 'מוזיקה שלי')}</Btn>
-                {doc.music && doc.music.assetId && <Btn size="sm" onClick={() => setDoc(d => ({ ...d, music: { ...d.music, assetId: null, own: undefined } }))}>{L('No music', 'בלי מוזיקה')}</Btn>}
+              <Eyebrow style={{ marginBottom: 8 }}>{legacy ? L('Clips', 'קליפים') : L('Takes', 'טייקים')}</Eyebrow>
+              <div style={{ display: 'grid', gap: 4 }}>
+                {takes.slice().reverse().map(t => {
+                  const tc = clips[t.id];
+                  const st = takeState(tc);
+                  const i = takes.indexOf(t) + 1;
+                  const m = vids.find(x => x.id === t.model);
+                  return (
+                    <button key={t.id} className="studio-row" onClick={() => !legacy && pick(t.id)}
+                      style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: 6, borderRadius: 10, border: `1px solid ${shown && t.id === shown.id ? 'var(--sel)' : 'transparent'}`, background: shown && t.id === shown.id ? 'var(--bg-panel)' : 'transparent', cursor: legacy ? 'default' : 'pointer', textAlign: 'start', color: 'var(--text)' }}>
+                      <span style={{ width: 54, height: 40, borderRadius: 6, overflow: 'hidden', background: '#0b0d12', flexShrink: 0, display: 'grid', placeItems: 'center', color: '#94a3b8' }}>
+                        {st === 'done' ? <video src={`${tc.url}#t=0.5`} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} /> : st === 'making' ? <StudioSpin size={12} /> : StudioIcons.close(12)}
+                      </span>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: 'block', fontSize: 12.5, fontWeight: 650 }}>{legacy ? L(`Clip ${i}`, `קליפ ${i}`) : L(`Take ${i}`, `טייק ${i}`)}{t.seconds ? ` · ${t.seconds}${L('s', ' שנ׳')}` : ''}</span>
+                        <span style={{ display: 'block', fontSize: 11.5, color: st === 'failed' ? 'var(--danger)' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{st === 'failed' ? L('Not made', 'לא נוצר') : st === 'making' ? L('Being made…', 'בהכנה…') : (m ? m.name : t.model)}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-              {doc.music && doc.music.assetId && (
-                <div style={{ marginTop: 8 }}>
-                  <StudioSlider label={L('Volume', 'עוצמה')} min={0} max={0.8} step={0.02} value={doc.music.volume != null ? doc.music.volume : 0.22} onStart={checkpoint} onChange={v => setDoc(d => ({ ...d, music: { ...d.music, volume: v } }), { undoable: false })} format={v => `${Math.round(v * 125)}%`} />
-                </div>
-              )}
             </div>
-            <div style={{ display: 'grid', gap: 6 }}>
-              <div style={{ display: 'flex', gap: 9, alignItems: 'center', fontSize: 12.5, fontWeight: 600 }}><StudioToggle on={soundClips} onChange={(v) => setDoc(d => ({ ...d, clipSound: v }))} label={L('Sound from the clips', 'הסאונד של הקליפים')} />{L('Sound from the clips', 'הסאונד של הקליפים')}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                {L('Voice', 'קול')}: <span style={{ fontFamily: MONO }}>{(doc.voice && doc.voice.model) || '—'}</span>{doc.voice && doc.voice.voice ? ` · ${doc.voice.voice}` : ''}
+            {legacy ? (
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.55 }}>{L('This video was made from scenes, before videos were made whole by the model. Make a new one from the Studio to get it in one piece.', 'הסרטון הזה נוצר מסצנות, לפני שהמודל התחיל לייצר סרטונים שלמים. צרו חדש מה-Studio כדי לקבל אותו ביצירה אחת.')}</div>
+            ) : (
+              <div style={{ display: 'grid', gap: 9 }}>
+                <Eyebrow>{L('Another take', 'טייק נוסף')}</Eyebrow>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5, marginTop: -4 }}>{L('The model makes the whole video again; every take is kept.', 'המודל מייצר את כל הסרטון מחדש; כל הטייקים נשמרים.')}</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <select value={draft.model} onChange={e => setNext({ ...draft, model: e.target.value })} style={{ ...studioInput, padding: '6px 8px', fontSize: 12.5, flex: 1, minWidth: 0 }}>
+                    {!vids.some(m => m.id === draft.model) && <option value={draft.model}>{draft.model}</option>}
+                    {vids.map(m => <option key={m.id} value={m.id}>{m.name}{m.perSecond != null ? ` · ${usd(m.perSecond)}/${L('s', 'שנ׳')}` : ''}</option>)}
+                  </select>
+                  <select value={seconds} onChange={e => setNext({ ...draft, seconds: Number(e.target.value) })} style={{ ...studioInput, padding: '6px 8px', fontSize: 12.5, width: 'auto' }}>
+                    {durations.map(d => <option key={d} value={d}>{`${d}${L('s', ' שנ׳')}`}</option>)}
+                  </select>
+                </div>
+                <details>
+                  <summary style={{ fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer' }}>{L('What the model is told', 'מה המודל מקבל')}</summary>
+                  <textarea value={draft.prompt} onChange={e => setNext({ ...draft, prompt: e.target.value })} dir="auto" rows={10} style={{ ...studioInput, fontSize: 12, lineHeight: 1.55, marginTop: 6, resize: 'vertical' }} />
+                </details>
+                <Btn variant="primary" disabled={making || !!S.busy || !draft.prompt.trim()} onClick={another} icon={StudioIcons.again(14)} style={{ width: '100%' }}>
+                  {cost != null ? L(`Make another take · about ${studioMoney(cost)}`, `טייק נוסף · בערך ${studioMoney(cost)}`) : L('Make another take', 'טייק נוסף')}
+                </Btn>
               </div>
-            </div>
+            )}
           </div>
         </div>
-      </div>
-    );
-  }
-
-  /* The scenes, voiceovers and music laid along the video's length. A scene is dragged to move it and its edge to trim it. */
-  function StudioTimeline({ scenes, starts, total, time, selId, clips, doc, assets, onSeek, onSelect, onAdd, onTrim, onTrimStart, onMove }) {
-    const ref = useRef(null);
-    const [drop, setDrop] = useState(null);   // { from, to, at }
-    const rtl = () => !!ref.current && getComputedStyle(ref.current).direction === 'rtl';
-    const at = (e) => { const r = ref.current.getBoundingClientRect(); const x = rtl() ? r.right - e.clientX : e.clientX - r.left; return Math.max(0, Math.min(1, x / r.width)) * total; };
-    const scrub = (e) => {
-      if (!total) return;
-      onSeek(at(e));
-      const move = (ev) => onSeek(at(ev));
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-    };
-    /* Press on a scene: chooses it; dragged sideways, it moves to where it is let go. */
-    const grab = (e, i) => {
-      e.stopPropagation();
-      onSelect(i);
-      if (!onMove) return;
-      const sx = e.clientX;
-      let moving = false;
-      let target = i;
-      const move = (ev) => {
-        if (!moving && Math.abs(ev.clientX - sx) < 6) return;
-        moving = true;
-        const t = at(ev);
-        let to = 0;
-        scenes.forEach((s, j) => { if (j !== i && t > starts[j] + (Number(s.seconds) || 0) / 2) to = j < i ? j + 1 : j; });
-        target = to;
-        const where = to <= i ? starts[to] : starts[to] + (Number(scenes[to].seconds) || 0);
-        setDrop({ from: i, to, at: where });
-      };
-      const up = () => {
-        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
-        setDrop(null);
-        if (moving && target !== i) onMove(i, target);
-      };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-    };
-    /* The trailing edge: longer or shorter, a tenth of a second at a time. */
-    const trim = (e, s) => {
-      e.stopPropagation(); e.preventDefault();
-      const r = ref.current.getBoundingClientRect();
-      const perPx = total / r.width;
-      const sign = rtl() ? -1 : 1;
-      const sx = e.clientX;
-      const s0 = Number(s.seconds) || 1;
-      if (onTrimStart) onTrimStart();
-      const move = (ev) => onTrim(s.id, Math.max(0.5, Math.min(60, Math.round((s0 + sign * (ev.clientX - sx) * perPx) * 10) / 10)));
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-    };
-    const pct = (t) => `${(t / (total || 1)) * 100}%`;
-    const lane = { position: 'relative', height: 26, borderRadius: 7, background: 'var(--bg-card)', border: '1px solid var(--border)', overflow: 'hidden' };
-    const music = doc.music && doc.music.assetId;
-    return (
-      <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
-        <div style={{ display: 'grid', gap: 5, width: 22, flexShrink: 0, paddingTop: 1 }}>
-          <span style={{ height: 50, display: 'grid', placeItems: 'center', color: 'var(--text-muted)' }}>{StudioIcons.film(14)}</span>
-          <span style={{ height: 26, display: 'grid', placeItems: 'center', color: 'var(--text-muted)' }}>{StudioIcons.voice(13)}</span>
-          <span style={{ height: 26, display: 'grid', placeItems: 'center', color: 'var(--text-muted)' }}>{StudioIcons.music(13)}</span>
-        </div>
-        <div ref={ref} onPointerDown={scrub} style={{ flex: 1, minWidth: 0, position: 'relative', display: 'grid', gap: 5, cursor: 'pointer', userSelect: 'none', touchAction: 'none' }}>
-          <div style={{ position: 'relative', height: 50 }}>
-            {scenes.map((s, i) => {
-              const j = clips[s.id];
-              const making = s.kind === 'ai' && j && (j.status === 'pending' || j.status === 'running');
-              const bad = (s.kind === 'ai' && ((j && j.status === 'failed' && !j.url) || (!j && !s.videoId))) || s.error;
-              const pic = s.imageId && assets[s.imageId] ? assets[s.imageId].url : null;
-              const dark = pic || s.kind === 'ai';
-              return (
-                <div key={s.id} onPointerDown={e => grab(e, i)} data-scene={s.id}
-                  style={{ position: 'absolute', top: 0, bottom: 0, insetInlineStart: pct(starts[i]), width: `calc(${pct(Number(s.seconds) || 0)} - 3px)`, borderRadius: 8, overflow: 'hidden', cursor: 'grab',
-                    background: pic ? `center / cover url("${pic}")` : s.kind === 'ai' ? '#1e293b' : 'var(--bg-hover)', border: `2px solid ${s.id === selId ? 'var(--primary)' : 'transparent'}`, boxSizing: 'border-box', opacity: drop && drop.from === i ? 0.45 : 1 }}>
-                  <div style={{ position: 'absolute', inset: 0, padding: '4px 6px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', background: dark ? 'linear-gradient(rgba(0,0,0,.45), rgba(0,0,0,.1))' : 'transparent', color: dark ? '#fff' : 'var(--text-2)' }}>
-                    <div style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-                      {s.transition === 'cut' && i > 0 && <span title={L('Hard cut', 'קאט')} style={{ display: 'flex', opacity: 0.8 }}>{StudioIcons.scissors(10)}</span>}
-                      {sceneKind(s.kind).icon(11)}<span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }} dir="auto">{s.text || s.what || sceneKind(s.kind).label()}</span>
-                    </div>
-                    <div style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 10, opacity: 0.85 }}>
-                      {making ? <><StudioSpin size={9} />{j.progress != null ? `${Math.round(j.progress)}%` : ''}</> : bad ? <span style={{ color: '#fca5a5' }}>!</span> : s.stale && !s.videoId ? <span style={{ color: '#fcd34d' }}>●</span> : null}
-                      <span style={{ marginInlineStart: 'auto', fontVariantNumeric: 'tabular-nums' }}>{Number(s.seconds).toFixed(Number(s.seconds) % 1 ? 1 : 0)}s</span>
-                    </div>
-                  </div>
-                  {making && <div style={{ position: 'absolute', insetInlineStart: 0, bottom: 0, height: 3, width: `${Math.max(4, j.progress || 4)}%`, background: 'var(--primary)' }} />}
-                  {onTrim && <div onPointerDown={e => trim(e, s)} title={L('Drag to make it shorter or longer', 'גררו כדי לקצר או להאריך')}
-                    style={{ position: 'absolute', top: 0, bottom: 0, insetInlineEnd: 0, width: 8, cursor: 'ew-resize', background: s.id === selId ? 'var(--primary)' : 'rgba(255,255,255,.0)', display: 'grid', placeItems: 'center' }}>
-                    <span style={{ width: 2, height: 16, borderRadius: 1, background: s.id === selId ? '#fff' : dark ? 'rgba(255,255,255,.55)' : 'var(--text-muted)', opacity: 0.9 }} />
-                  </div>}
-                </div>
-              );
-            })}
-            {drop && <div style={{ position: 'absolute', top: -3, bottom: -3, insetInlineStart: pct(drop.at), width: 3, marginInlineStart: -2, background: 'var(--primary)', borderRadius: 2, pointerEvents: 'none' }} />}
-          </div>
-          <div style={lane}>
-            {scenes.map((s, i) => s.voiceAsset && s.voiceAsset.id ? (
-              <div key={s.id} title={s.voice} style={{ position: 'absolute', top: 3, bottom: 3, insetInlineStart: pct(starts[i] + VOICE_DELAY), width: pct(Math.min(s.voiceAsset.seconds || s.seconds, total - starts[i])), borderRadius: 5, background: s.voiceAsset.own ? 'rgba(14,165,233,.18)' : 'var(--primary-dim)', border: `1px solid ${s.voiceAsset.own ? 'rgba(14,165,233,.45)' : 'rgba(239,159,39,.45)'}` }} />
-            ) : null)}
-          </div>
-          <div style={lane}>
-            {music
-              ? <div style={{ position: 'absolute', inset: 3, borderRadius: 5, background: 'repeating-linear-gradient(90deg, var(--bg-hover) 0 3px, transparent 3px 6px)', border: '1px solid var(--border)' }} />
-              : <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '5px 8px' }}>{L('No music', 'בלי מוזיקה')}</div>}
-          </div>
-          <div style={{ position: 'absolute', top: -4, bottom: -4, insetInlineStart: pct(time), width: 2, marginInlineStart: -1, background: 'var(--danger)', pointerEvents: 'none', borderRadius: 1 }} />
-        </div>
-        <button onClick={onAdd} title={L('Add a scene', 'הוספת סצנה')} style={{ width: 34, flexShrink: 0, borderRadius: 8, border: '1px dashed var(--border)', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer', fontSize: 18, height: 50 }}>+</button>
       </div>
     );
   }

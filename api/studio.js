@@ -7,23 +7,23 @@ import {
 import { writeZip } from './_studioSkills.js';
 import { deckToPptx } from './_studioPptx.js';
 import {
-  overview, modelsFor, listWithPreviews, creationFull, plan, make, change, saveDoc, remake, music, imageOp, duplicate, remove,
+  overview, modelsFor, listWithPreviews, creationFull, plan, make, change, saveDoc, remake, imageOp, duplicate, remove,
   upload, uploadPart, uploadFromUrl, kitFrom, kitSave, kitToSkill, skillWrite, skillSave, skillImport, skillFiles, platformItems, canMake, isAdmin,
 } from './_studio.js';
 
 /**
  * 8Legs Studio: presentations, videos and pictures from words.
  *
- *   GET  ?file=&exp=&sig=        a file (picture, clip, voiceover), by its signed address
+ *   GET  ?file=&exp=&sig=        a file (a picture, a video), by its signed address
  *   GET                          { canMake, isAdmin, media, kits, skills, recent, counts }
  *   GET  ?list=1&kind=&q=        { creations }   newest first, each with a preview
- *   GET  ?id=                    { creation }    doc, plan, files and clips (moves clips on)
- *   GET  ?models=1               { image, video, music, voices, preferred }
+ *   GET  ?id=                    { creation }    doc, plan, files and takes (moves them on)
+ *   GET  ?models=1               { image, video, preferred }
  *   GET  ?items=1                { items }       what a creation can be about
  *   GET  ?kits=1 | ?skills=1 | ?skill=<id>
  *   GET  ?export=pptx&id=        the presentation as PowerPoint
  *   GET  ?export=skill&id=       a design skill as a zip (SKILL.md and its files)
- *   POST { do: plan | make | change | save | remake | music | image-op | duplicate | upload
+ *   POST { do: plan | make | change | save | remake | image-op | duplicate | upload
  *              | kit-from | kit-save | kit-delete | kit-skill
  *              | skill-write | skill-save | skill-delete | skill-import, ... }
  *   DELETE ?id=                  a creation
@@ -108,7 +108,6 @@ export default async function handler(req, res) {
       case 'change': return res.json(await change(user, me, body));
       case 'save': return res.json(await saveDoc(user, me, body));
       case 'remake': return res.json(await remake(user, me, body));
-      case 'music': return res.json(await music(user, me, body));
       case 'image-op': return res.json(await imageOp(user, me, body));
       case 'duplicate': return res.json(await duplicate(user, me, body));
       case 'upload': return res.json(await upload(user, me, body));

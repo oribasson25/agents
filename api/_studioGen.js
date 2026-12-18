@@ -1,8 +1,7 @@
 /**
  * Making the things 8Legs Studio is made of, on the platform's tokens:
- * pictures (OpenRouter /images, answered at once), clips (/videos: submitted,
- * polled, downloaded; a job in studio_jobs), voiceovers (speech, as WAV) and
- * music (Lyria, through chat completions).
+ * pictures (OpenRouter /images, answered at once) and videos (/videos:
+ * submitted, polled, downloaded; a job in studio_jobs).
  *
  * Each call holds what it can cost before it is sent (holdMedia) and settles
  * to what OpenRouter says it cost (settleMedia), like every other model call;
@@ -11,11 +10,9 @@
 import { OPENROUTER_BASE, orHeaders, holdMedia, settleMedia, releaseMedia, platformKey } from './_llm.js';
 import { logError } from './_errorLog.js';
 import { sql } from './_db.js';
-import { speak } from './_voice.js';
 import { saveAsset, assetDataUrl, insertJob, updateCreation, fileUrl, fail } from './_studioStore.js';
-import { studioModels, imagePrice, videoPerSecond, fitDuration, fitAspect, PREFERRED, preferred } from './_studioModels.js';
-import { bestImageSettings, bestVideoResolution, pickVoice } from './_studioCraft.js';
-import { speechModels } from './_voice.js';
+import { studioModels, imagePrice, videoPerSecond, fitDuration, fitAspect, preferred } from './_studioModels.js';
+import { bestImageSettings, bestVideoResolution } from './_studioCraft.js';
 
 const round6 = (v) => Math.round(Number(v) * 1e6) / 1e6;
 
@@ -74,16 +71,6 @@ export function sniffMedia(buf) {
   if (text.startsWith('<svg') || (text.startsWith('<?xml') && text.includes('<svg'))) return { kind: 'image', mime: 'image/svg+xml' };
   if (ascii.startsWith('%PDF')) return { kind: 'file', mime: 'application/pdf' };
   return null;
-}
-
-/** 16-bit PCM in a WAV file. */
-export function wavOf(pcm, rate = 24000, channels = 1) {
-  const h = Buffer.alloc(44);
-  h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVE', 8);
-  h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(channels, 22);
-  h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * channels * 2, 28); h.writeUInt16LE(channels * 2, 32); h.writeUInt16LE(16, 34);
-  h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
-  return Buffer.concat([h, pcm]);
 }
 
 /* ─────────────────── pictures ─────────────────── */
@@ -313,103 +300,4 @@ export async function advanceJobs({ creationId = null, orgId = null, limit = 6, 
     catch (err) { console.warn('[studio] a clip could not be advanced:', err.message); }
   }
   return claimed.length;
-}
-
-/* ─────────────────── voiceovers ─────────────────── */
-
-/**
- * Speaks one line and keeps it as a WAV. Returns `{ id, url, seconds }`.
- * A voice is always sent: some speech models refuse without one, so when
- * none was chosen the model's best voice of `gender` is.
- */
-export async function makeVoiceover({ cfg, meta, orgId, userId, creationId, text, model, voice, speed, gender = '' }) {
-  const chunks = [];
-  let rate = 24000;
-  const modelId = model || PREFERRED.voice[0];
-  const info = (await speechModels().catch(() => [])).find((x) => x.id === modelId) || null;
-  voice = pickVoice(info, { want: voice || '', gender });
-  const out = await speak({
-    cfg, meta: { ...meta, orgId }, model: modelId, voice: voice || undefined, text, speed,
-    onAudio: (buf, r) => { chunks.push(Buffer.from(buf)); rate = r || rate; },
-  });
-  const pcm = Buffer.concat(chunks);
-  if (!pcm.length) throw fail('The voice came back silent.', 502, 'MEDIA_FAILED');
-  const asset = await saveAsset({
-    orgId, userId, creationId, kind: 'audio', mime: 'audio/wav', name: `voice-${Date.now()}.wav`,
-    bytes: wavOf(pcm, out.rate || rate), seconds: Math.round((out.seconds || pcm.length / (rate * 2)) * 100) / 100,
-    source: { model: model || PREFERRED.voice[0], voice: voice || '', text: String(text).slice(0, 2000) },
-  });
-  if (creationId && out.cost) await updateCreation(creationId, orgId, null, { addCost: out.cost });
-  return { id: asset.id, url: fileUrl(asset.id), seconds: Number(asset.seconds) || out.seconds || 0, cost: out.cost || 0, voice: voice || '' };
-}
-
-/* ─────────────────── music ─────────────────── */
-
-/**
- * A music track from words, on Lyria (chat completions with audio out,
- * streamed). Returns `{ id, url, seconds }`.
- */
-export async function makeMusic({ cfg, meta, orgId, userId, creationId, prompt, seconds = 30, fetchImpl = fetch }) {
-  const { music } = await studioModels({ fetchImpl });
-  const m = music.find((x) => x.id === preferred(music, 'music')) || music[0];
-  if (!m) throw fail('No music model is available right now.', 503);
-  const { key, hold } = await holdMedia({ cfg, meta: { ...meta, orgId }, est: round6((m.perTrack || 0.1) * 1.5) });
-  const ask = `${String(prompt || 'Calm, modern background music for a product video').slice(0, 1500)}. Instrumental, no vocals, about ${Math.round(seconds)} seconds, steady enough to sit under a voiceover.`;
-  let r;
-  try {
-    r = await fetchImpl(`${OPENROUTER_BASE}/chat/completions`, {
-      method: 'POST', headers: orHeaders(key),
-      body: JSON.stringify({ model: m.id, messages: [{ role: 'user', content: ask }], modalities: ['text', 'audio'], audio: { format: 'pcm16' }, stream: true, usage: { include: true } }),
-      signal: AbortSignal.timeout(240_000),
-    });
-  } catch (err) {
-    await releaseMedia(hold);
-    throw fail(`The music could not be made: ${err.message}`, 502, 'MEDIA_FAILED');
-  }
-  if (!r.ok || !r.body) {
-    const said = await saidOf(r);
-    await releaseMedia(hold);
-    await logError({ source: 'studio', message: `Music failed (${m.id}): ${said.slice(0, 400)}`, context: { org: orgId } });
-    throw fail(`${m.name} could not make the music: ${said}`, 502, 'MEDIA_FAILED');
-  }
-  const pieces = [];
-  let cost = 0;
-  let rate = 48000;
-  let channels = 2;
-  let buf = '';
-  const dec = new TextDecoder();
-  for await (const chunk of r.body) {
-    buf += dec.decode(chunk, { stream: true });
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (data === '[DONE]') continue;
-      try {
-        const j = JSON.parse(data);
-        const delta = j.choices && j.choices[0] && j.choices[0].delta;
-        const au = delta && delta.audio;
-        if (au && au.data) pieces.push(Buffer.from(au.data, 'base64'));
-        if (au && au.sample_rate) rate = Number(au.sample_rate) || rate;
-        if (au && au.channels) channels = Number(au.channels) || channels;
-        if (j.usage && j.usage.cost !== undefined) cost = Number(j.usage.cost) || cost;
-      } catch { /* a line that is not JSON */ }
-    }
-  }
-  const raw = Buffer.concat(pieces);
-  if (!raw.length) {
-    await releaseMedia(hold);
-    throw fail(`${m.name} answered without music. Upload a track instead.`, 502, 'MEDIA_FAILED');
-  }
-  const sniff = sniffMedia(raw);
-  const bytes = sniff && sniff.kind === 'audio' ? raw : wavOf(raw, rate, channels);
-  const asset = await saveAsset({
-    orgId, userId, creationId, kind: 'audio', mime: sniff && sniff.kind === 'audio' ? sniff.mime : 'audio/wav', name: `music-${Date.now()}.${sniff && sniff.kind === 'audio' ? sniff.mime.split('/')[1].replace('mpeg', 'mp3') : 'wav'}`,
-    bytes, seconds: sniff ? null : Math.round(raw.length / (rate * channels * 2)), source: { model: m.id, prompt: ask.slice(0, 1000) },
-  });
-  await settleMedia({ orgId, meta, model: m.id, cost: cost || m.perTrack || 0.1, hold, fetchImpl });
-  if (creationId) await updateCreation(creationId, orgId, null, { addCost: cost || m.perTrack || 0.1 });
-  return { id: asset.id, url: fileUrl(asset.id), seconds: Number(asset.seconds) || null };
 }

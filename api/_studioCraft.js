@@ -2,11 +2,13 @@
  * What 8Legs Studio knows about making things look great: how an art director
  * writes for a picture model and a director for a video model, what each
  * family of models is best at, which models are good enough to reach for by
- * default, the best settings a model offers, and a voice for a voiceover.
+ * default, and the best settings a model offers.
  *
- * The planner reads the craft text; the makers use the settings. A model's
- * own description from OpenRouter is read beside the notes here, so a model
- * the notes do not know is still described.
+ * Pictures and videos are the model's own work, made whole: the Studio adds
+ * nothing on top of them, so everything they need is in the prompt. The
+ * planner reads the craft text; the makers use the settings. A model's own
+ * description from OpenRouter is read beside the notes here, so a model the
+ * notes do not know is still described.
  */
 
 /* ─────────────────── how to write for the models ─────────────────── */
@@ -16,15 +18,17 @@ export const IMAGE_CRAFT = `How to write "imagePrompt" — as a senior art direc
 - The subject in concrete detail (who or what, doing what, wearing or made of what), then composition and framing (camera angle, lens such as 35mm or 85mm, depth of field, where the eye goes first), then light (golden-hour rim light, soft studio key light, neon practicals), then palette (the brand's hex colours by name), materials and textures, the style (editorial photography, 3D render with soft subsurface light, Swiss-style poster design, hand-drawn risograph…) and the mood.
 - Design it as a finished piece, not a background: real typography, hierarchy and layout belong in the picture. Never ask for empty space "for text", never say "clean and uncluttered" by habit, never describe a stock-photo cliché.
 - Words: the picture model writes them. Quote every word exactly, in its own language and script, and say for each one its role, size, typeface style (heavy condensed sans, rounded display, elegant serif…), colour and place ("the headline \\"…\\" in huge heavy white Hebrew sans-serif letters across the top, right-aligned"). Two or three text elements at most, short ones; long sentences come out garbled. Hebrew and Arabic are written right to left: say so.
-- No logos drawn by the model (the Studio places the real one) and no made-up brand names, watermarks or UI chrome unless asked.
+- Never a made-up logo, brand name, watermark or UI chrome. When the brand's real logo comes with the brief as a reference picture, the Studio tells the model where it goes; do not describe one.
 - End with the quality bar: "award-winning, high detail, sharp focus, professional colour grading".`;
 
-export const VIDEO_CRAFT = `How to write a video scene — as a film director briefing the best video model there is, in English:
-- "keyframe": the first frame as a still photograph, 60-140 words: subject, wardrobe, setting, composition, lens, light, colour grade, style. Every scene's keyframe repeats the same character descriptions word for word (face, hair, age, clothes) and the same look, so the people and the world stay the same from scene to scene.
-- "prompt": what happens from that frame on, 60-160 words, in beats with times ("0-3s: … 3-6s: …"): the action, the camera move (slow dolly-in, handheld follow, orbit, crane up, whip pan), how people move and react, and the sound: ambience and sound effects ("rain on the window, a phone vibrating on wood"), and any spoken line in quotes with who says it, how, and in which language. Keep a line short enough to say comfortably in its beat.
-- Video models speak English well. For Hebrew and other languages put the spoken words in "voice" (a narrator the Studio records in that language) and keep the people on camera from talking, unless the person asked for on-camera speech.
-- Never ask a video model for written words, logos, screens with readable UI, or charts: those garble. Words on screen go in "text"; the product's screens are shown with "chat" and "stats" scenes.
-- Make it cinematic: motivated light, depth, texture, real physical motion, one clear idea a scene, a strong first second. A scene is as long as its action needs (usually 5-10 seconds, up to what the model can make); fewer, longer, better scenes beat many short ones.`;
+export const VIDEO_CRAFT = `How to write "prompt" — the whole video, for the best video model there is, in English, 150-400 words:
+- The model makes the entire video in one go, sound and all: every shot and cut, the camera, the performances, the sound effects, any speech and the music. Nothing is laid over it or added afterwards, so everything the video needs is in the prompt.
+- Open with the format and the feel in one line ("A 15-second vertical comedy ad, handheld, warm cinematic grade").
+- Then the shots in order, each with its times ("0-3s: …", "3-7s: …", "Cut. 7-12s: …"): who is in frame, where, what they do and how they react, the camera (lens, angle, and its move: slow dolly-in, handheld follow, orbit, crane up, whip pan), the light and the colour grade. Describe each person once, precisely (age, face, hair, clothes), and keep them the same in every shot. A shot needs at least 2-3 seconds: 8 seconds hold one to three shots, 15 seconds three to five.
+- Sound in every beat: ambience and effects ("rain on the window, a phone buzzing on wood"), the music (genre, instruments, tempo, how it builds, or none), and any spoken line in quotes with who says it, how, and in which language. A line must fit its beat when said at an easy pace: fewer words beat more.
+- Speech in Hebrew or any other language: write the line in that language and its own script, exactly as it must be said, and name the language ('she says in Hebrew: "…"'). One or two short lines in all.
+- Never ask for written words, captions, subtitles, logos, readable screens or app UI, charts or numbers on screen: video models garble them. Show it instead: people, places, actions, reactions.
+- Make it cinematic and specific: motivated light, depth, texture, real physical motion, a strong first second and a clear payoff at the end. One idea, told well; never a stock-footage cliché.`;
 
 /* ─────────────────── what each family of models is good at ─────────────────── */
 
@@ -41,9 +45,9 @@ const IMAGE_NOTES = [
 ];
 
 const VIDEO_NOTES = [
-  [/^google\/veo-3\.1(-fast)?$/, 'the most cinematic realism, natural physics and faces, native sound with dialogue and lip sync; 4-8 second shots'],
+  [/^google\/veo-3\.1(-fast)?$/, 'the most cinematic realism, natural physics and faces, native sound with dialogue and lip sync; 4-8 seconds, best for one strong moment'],
   [/^google\/gemini-omni/, 'good realism with native sound, up to 15 seconds'],
-  [/^bytedance\/seedance-2\.5$|^bytedance\/seedance-2\.0$/, 'storytelling with several shots in one clip, consistent characters, native sound, long clips (up to 15-30 seconds)'],
+  [/^bytedance\/seedance-2\.5$|^bytedance\/seedance-2\.0$/, 'a whole story with several shots and cuts in one video, the same characters throughout, native sound and dialogue; up to 15-30 seconds'],
   [/^alibaba\/(wan-3\.0|happywan)/, 'long clips (up to 30-45 seconds) with native sound, good motion'],
   [/^alibaba\/happyhorse/, 'lively motion and characters, native sound'],
   [/^black-forest-labs\/flux-3/, 'very sharp, detailed images in motion, up to 4K, native sound'],
@@ -120,27 +124,4 @@ export function bestVideoResolution(m, want = '1080p') {
   const cap = order.indexOf(want);
   const under = rs.filter((r) => order.indexOf(r) >= 0 && order.indexOf(r) <= cap).sort((a, b) => order.indexOf(b) - order.indexOf(a));
   return under[0] || rs.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
-}
-
-/* ─────────────────── a voice for the voiceover ─────────────────── */
-
-const LIKED = {
-  female: ['sarah', 'jessica', 'alice', 'laura', 'lily', 'matilda', 'bella'],
-  male: ['george', 'brian', 'daniel', 'adam', 'eric', 'chris', 'liam'],
-};
-
-/**
- * A voice of the model's, never empty (some speech models refuse without
- * one): the one asked for when the model has it, else a good one of the
- * gender asked, else its first.
- */
-export function pickVoice(model, { want = '', gender = '' } = {}) {
-  const voices = (model && model.voices) || [];
-  if (!voices.length) return want || '';
-  if (want && voices.some((v) => v.id === want)) return want;
-  const g = gender === 'male' ? 'male' : 'female';
-  const liked = LIKED[g].find((id) => voices.some((v) => v.id === id));
-  if (liked) return liked;
-  const same = voices.find((v) => v.gender === g);
-  return (same || voices[0]).id;
 }

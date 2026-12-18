@@ -1,8 +1,8 @@
 /**
- * 8Legs Studio: renders every screen of it, draws every kind of video scene
- * into a stand-in canvas, and checks the parts of the server that need no
- * model: skill zips and SKILL.md, prices, file sniffing, brand kits, the
- * PowerPoint, and the MCP tools.
+ * 8Legs Studio: renders every screen of it and checks the parts of the server
+ * that need no model: skill zips and SKILL.md, prices, what a picture and a
+ * video model is told, takes, what may be saved by hand, file sniffing, brand
+ * kits, the PowerPoint, and the MCP tools.
  *
  *   node --import ./probes/stub-db.mjs probes/studio-probe.mjs
  */
@@ -28,10 +28,11 @@ globalThis.__db = async () => [];
 
 const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathname, 'utf8');
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
-const exposed = ['StudioSlide', 'StudioThumb', 'StudioHomeCard', 'StudioView', 'StudioCreate', 'StudioReview', 'StudioMaking', 'StudioImageEditor', 'StudioDeckEditor',
-  'StudioVideoEditor', 'StudioTimeline', 'StudioKits', 'StudioKitEditor', 'StudioKitStart', 'StudioSkills', 'StudioSkillEditor', 'StudioImport', 'StudioDescribeSkill',
-  'StudioCreations', 'StudioModelPanel', 'StudioAboutPicker', 'drawVideoFrame', 'themeFromKit', 'contrastRatio', 'hasHebrew', 'vCount', 'sceneStarts', 'highlightAdded', 'HomeChatView', 'StudioIcons',
-  'SlideExtra', 'StudioMicButton', 'StudioSlider', 'applyAdjust', 'adjustFilter'];
+const exposed = ['StudioSlide', 'StudioThumb', 'StudioHomeCard', 'StudioView', 'StudioCreate', 'StudioReview', 'StudioMaking', 'StudioPictureView', 'StudioDeckEditor',
+  'StudioVideoView', 'takeState', 'StudioKits', 'StudioKitEditor', 'StudioKitStart', 'StudioSkills', 'StudioSkillEditor', 'StudioImport', 'StudioDescribeSkill',
+  'StudioCreations', 'StudioModelPanel', 'StudioAboutPicker', 'themeFromKit', 'contrastRatio', 'hasHebrew', 'highlightAdded', 'HomeChatView', 'StudioIcons',
+  'SlideExtra', 'StudioSlider'];
+const gone = ['StudioImageEditor', 'StudioVideoEditor', 'StudioTimeline', 'drawVideoFrame', 'StudioMicButton', 'applyAdjust', 'adjustFilter', 'flattenPicture'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -56,6 +57,7 @@ vm.createContext(sandbox);
 vm.runInContext(code, sandbox, { filename: 'agentforge.html' });
 const P = sandbox.__probe;
 for (const n of exposed) check(`${n} is defined`, !!P[n]);
+check('the picture and video editors are gone (the model makes them whole)', gone.every(n => !new RegExp(`(function|const) ${n}\\b`).test(body)), gone.filter(n => new RegExp(`(function|const) ${n}\\b`).test(body)).join(', '));
 
 const h = React.createElement;
 const render = (label, el) => {
@@ -93,26 +95,16 @@ check('a slide can leave the logo out', !ex.includes('file=as_logo'));
 const exEd = render('StudioSlide (editable, a box chosen)', h(P.StudioSlide, { slide: extrasSlide, theme, assets, width: 960, editable: true, onChange() {}, selExtra: 'e1', onSelectExtra() {} }));
 check('a chosen box shows its resize corner', exEd.includes('nwse-resize'));
 render('StudioSlide (two columns, editable)', h(P.StudioSlide, { slide: slides[6], theme, assets, width: 960, editable: true, onChange() {} }));
-render('StudioMicButton', h(P.StudioMicButton, { onDone() {}, onError() {} }));
 render('StudioSlider', h(P.StudioSlider, { label: 'Size', min: 0, max: 1, step: 0.1, value: 0.5, onChange() {}, format: v => `${v}` }));
-check('a picture adjusted is drawn with its filter', P.adjustFilter({ brightness: 1.2 }).includes('brightness(1.2)') && P.adjustFilter(null) === 'none' && P.adjustFilter({ brightness: 1, contrast: 1, saturation: 1 }) === 'none');
-check('adjusting pixels: brighter is brighter, no colour is grey', (() => {
-  const px = new Uint8ClampedArray([100, 150, 200, 255]);
-  const g = { getImageData: () => ({ data: px }), putImageData() {} };
-  P.applyAdjust(g, 1, 1, { brightness: 1.2 });
-  const bright = px[0] === 120 && px[1] === 180 && px[2] === 240;
-  const px2 = new Uint8ClampedArray([200, 50, 50, 255]);
-  P.applyAdjust({ getImageData: () => ({ data: px2 }), putImageData() {} }, 1, 1, { saturation: 0 });
-  return bright && Math.abs(px2[0] - px2[1]) <= 1 && Math.abs(px2[1] - px2[2]) <= 1;
-})());
 
 const creations = [
   { id: 'cr1', kind: 'presentation', title: 'November report', status: 'ready', costUsd: 0.31, updatedAt: new Date().toISOString(), preview: { aspect: '16:9', slide: slides[0], theme, imageUrl: null, logoUrl: '/x' } },
-  { id: 'cr2', kind: 'image', title: 'Launch post', status: 'ready', costUsd: 0.12, updatedAt: new Date().toISOString(), preview: { aspect: '1:1', url: '/api/studio?file=as_pic', layers: [] } },
-  { id: 'cr3', kind: 'video', title: 'Maya demo', status: 'making', costUsd: 1.9, updatedAt: new Date().toISOString(), preview: { aspect: '9:16', scene: { kind: 'title', text: 'Meet Maya' }, theme, clipUrl: null, imageUrl: null, seconds: 30 } },
-  { id: 'cr4', kind: 'video', title: 'Planned one', status: 'planned', costUsd: 0, updatedAt: new Date().toISOString(), preview: { aspect: '9:16', scene: null, theme: null } },
+  { id: 'cr2', kind: 'image', title: 'Launch post', status: 'ready', costUsd: 0.12, updatedAt: new Date().toISOString(), preview: { aspect: '1:1', url: '/api/studio?file=as_pic' } },
+  { id: 'cr3', kind: 'video', title: 'Maya demo', status: 'making', costUsd: 1.9, updatedAt: new Date().toISOString(), preview: { aspect: '9:16', clipUrl: null, imageUrl: null, seconds: 8 } },
+  { id: 'cr4', kind: 'video', title: 'Planned one', status: 'planned', costUsd: 0, updatedAt: new Date().toISOString(), preview: { aspect: '9:16' } },
 ];
 for (const c of creations) render(`StudioThumb ${c.kind} ${c.status}`, h(P.StudioThumb, { c, width: 200 }));
+render('StudioThumb video made', h(P.StudioThumb, { c: { ...creations[2], status: 'ready', preview: { aspect: '9:16', clipUrl: '/api/studio?file=as_v', imageUrl: null, seconds: 8 } }, width: 200 }));
 const card = render('StudioHomeCard', h(P.StudioHomeCard));
 check('the Home card says what the Studio makes', card.includes('8Legs Studio') && card.includes('Presentations'));
 check('the Home card is scaled down and in the corner', card.includes('scale(.72)') && card.includes('left:22px'));
@@ -123,57 +115,58 @@ render('StudioView', h(P.StudioView));
 const kits = [{ id: 'bk1', name: 'Shen Tova', isDefault: true, colors: [{ name: 'Sky', hex: '#0EA5E9', role: 'primary' }, { name: 'Night', hex: '#0B1220', role: 'ink' }], fonts: [{ role: 'heading', family: 'Rubik' }, { role: 'hebrew', family: 'Heebo' }], logos: [{ role: 'main', assetId: 'as_logo' }], logoUrls: { as_logo: '/x' }, look: 'clean', voice: 'warm' }];
 const skills = [{ id: 'sk1', name: 'Monthly report', kind: 'presentation', description: 'For the management', autoPick: true, source: { from: 'claude' }, fileCount: 3, scriptsOn: false }];
 const info = { canMake: true, isAdmin: true, media: { ok: false, why: 'Buy 8Legs tokens to make pictures and videos.', code: 'STUDIO_NEEDS_TOKENS' }, kits, skills, recent: creations, counts: { presentation: 1, image: 1, video: 2 } };
-render('StudioCreate', h(P.StudioCreate, { info, seed: null, onPlanned() {}, onOpen() {}, onAll() {} }));
+const create = render('StudioCreate', h(P.StudioCreate, { info, seed: null, onPlanned() {}, onOpen() {}, onAll() {} }));
+const createVideo = render('StudioCreate (a video)', h(P.StudioCreate, { info, seed: { kind: 'video', n: 1 }, onPlanned() {}, onOpen() {}, onAll() {} }));
+check('a video asks only its length: no voiceover, music or captions to set', createVideo.includes('Studio chooses') && !/Voiceover|Background music|Captions/.test(createVideo), (createVideo.match(/Voiceover|Background music|Captions/) || [''])[0]);
 render('StudioCreate (a skill to try)', h(P.StudioCreate, { info, seed: { kind: 'presentation', skillId: 'sk1', n: 1 }, onPlanned() {}, onOpen() {}, onAll() {} }));
 const models = {
   image: [{ id: 'google/gemini-nano-banana-3', name: 'Nano Banana 3', maker: 'Google', price: 0.04, aspects: ['1:1'], resolutions: ['1K'], takesImages: true, created: 2 }, { id: 'recraft/v4-vector', name: 'Recraft vector', maker: 'Recraft', price: 0.08, vector: true, created: 1 }],
   video: [{ id: 'google/veo-3.1-fast', name: 'Veo 3.1 Fast', maker: 'Google', durations: [4, 6, 8], resolutions: ['720p', '1080p'], audio: true, perSecond: 0.15, created: 3 }],
-  music: [], voices: [{ id: 'elevenlabs/eleven-v4', name: 'Eleven v4', voices: [{ id: 'rachel', gender: 'female' }] }], preferred: { image: 'google/gemini-nano-banana-3', video: 'google/veo-3.1-fast', voice: 'elevenlabs/eleven-v4' },
+  preferred: { image: 'google/gemini-nano-banana-3', video: 'google/veo-3.1-fast' },
 };
 for (const kind of ['presentation', 'video', 'image']) render(`StudioModelPanel ${kind}`, h(P.StudioModelPanel, { kind, models, value: 'auto', onChange() {} }));
 render('StudioModelPanel (loading)', h(P.StudioModelPanel, { kind: 'video', models: null, value: 'auto', onChange() {} }));
 render('StudioAboutPicker', h(P.StudioAboutPicker, { value: [{ kind: 'agent', id: 'a1', name: 'Maya', avatar: '#EF9F27' }, { kind: 'table', id: 't1', name: 'Leads' }], onChange() {} }));
 render('StudioCreations', h(P.StudioCreations, { onOpen() {} }));
 
-const spec = { words: 'A 30 second demo of Maya', improve: true, about: [{ kind: 'agent', id: 'a1' }], brandKitId: 'bk1', brandKitName: 'Shen Tova', skillId: 'sk1', skillName: 'Monthly report', skillAuto: true, model: 'google/veo-3.1-fast', modelAuto: true, modelWhy: 'Fast, sharp people, sound.', settings: { aspect: '9:16', seconds: 30, voiceover: true, music: true }, read: [{ kind: 'agent', id: 'a1', name: 'Maya', found: true, what: 'Books dental appointments on WhatsApp' }] };
-const est = { usd: 2.4, minutes: 4, parts: [{ what: '3 AI clips, 18s · Veo 3.1 Fast', usd: 2.1 }, { what: 'Voiceover', usd: 0.2 }] };
+const spec = { words: 'A 30 second demo of Maya', improve: true, about: [{ kind: 'agent', id: 'a1' }], brandKitId: 'bk1', brandKitName: 'Shen Tova', skillId: 'sk1', skillName: 'Monthly report', skillAuto: true, model: 'google/veo-3.1-fast', modelAuto: true, modelWhy: 'Fast, sharp people, sound.', settings: { aspect: '9:16', seconds: 8 }, read: [{ kind: 'agent', id: 'a1', name: 'Maya', found: true, what: 'Books dental appointments on WhatsApp' }] };
+const est = { usd: 1.24, minutes: 3, parts: [{ what: 'The video, 8s, 1080p, with sound · Veo 3.1 Fast', usd: 1.2 }, { what: 'Planning and writing', usd: 0.04 }] };
 const vPlan = { title: 'Maya demo', improved: 'A 30 second vertical demo of Maya, warm and bright', added: ['warm and bright'], skill: { id: 'sk1', name: 'Monthly report', why: 'fits', auto: true }, model: { id: 'google/veo-3.1-fast', why: 'fast', auto: true }, aspect: '9:16', language: 'en', estimate: est,
-  scenes: [{ id: 'v1', kind: 'title', seconds: 3, what: 'Open', text: 'Meet Maya', voice: 'Meet Maya.' }, { id: 'v2', kind: 'chat', seconds: 8, what: 'A booking', text: '', voice: 'She books in seconds.' }, { id: 'v3', kind: 'ai', seconds: 6, what: 'A clinic', prompt: 'a bright dental clinic', text: '', voice: '' }], music: 'warm piano' };
+  seconds: 8, what: 'A receptionist at a bright clinic answers her phone and smiles; a patient is booked in seconds.',
+  prompt: 'Vertical 9:16, 8 seconds, warm handheld documentary look. 0-3s: a bright dental clinic at morning... She says, in Hebrew: "שן טובה, איך אפשר לעזור?"' };
 const base = { costUsd: 0, updatedAt: new Date().toISOString(), assets, clips: {}, canEdit: true };
-render('StudioReview video', h(P.StudioReview, { c: { ...base, id: 'cv', kind: 'video', title: 'Maya demo', status: 'planned', spec, plan: vPlan, doc: {} }, setC() {}, onClose() {}, info }));
-render('StudioReview presentation', h(P.StudioReview, { c: { ...base, id: 'cp', kind: 'presentation', title: 'Report', status: 'planned', spec: { ...spec, model: 'google/gemini-nano-banana-3', settings: { slides: 8 } }, plan: { ...vPlan, scenes: undefined, slides: [{ id: 'o1', layout: 'title', title: 'Nov', point: 'x' }, { id: 'o2', layout: 'stats', title: 'Numbers', point: 'y' }] }, doc: {} }, setC() {}, onClose() {}, info }));
-render('StudioReview image', h(P.StudioReview, { c: { ...base, id: 'ci', kind: 'image', title: 'Post', status: 'failed', error: 'The model said no.', spec: { ...spec, improve: false }, plan: { ...vPlan, scenes: undefined, imagePrompt: 'a phone with a chat', textLayers: [{ text: 'Order on WhatsApp', role: 'headline', position: 'bottom' }], count: 4 }, doc: {} }, setC() {}, onClose() {}, info }));
+const vRev = render('StudioReview video', h(P.StudioReview, { c: { ...base, id: 'cv', kind: 'video', title: 'Maya demo', status: 'planned', spec, plan: vPlan, doc: {} }, setC() {}, onClose() {}, info }));
+check('a video\'s review shows the whole prompt the model gets, and its length', vRev.includes('שן טובה, איך אפשר לעזור?') && vRev.includes('8 seconds') && !/Scene|Voiceover/.test(vRev));
+render('StudioReview presentation', h(P.StudioReview, { c: { ...base, id: 'cp', kind: 'presentation', title: 'Report', status: 'planned', spec: { ...spec, model: 'google/gemini-nano-banana-3', settings: { slides: 8 } }, plan: { ...vPlan, prompt: undefined, slides: [{ id: 'o1', layout: 'title', title: 'Nov', point: 'x' }, { id: 'o2', layout: 'stats', title: 'Numbers', point: 'y' }] }, doc: {} }, setC() {}, onClose() {}, info }));
+const iRev = render('StudioReview image', h(P.StudioReview, { c: { ...base, id: 'ci', kind: 'image', title: 'Post', status: 'failed', error: 'The model said no.', spec: { ...spec, improve: false }, plan: { ...vPlan, prompt: undefined, imagePrompt: 'a phone with a chat', words: [{ text: 'הזמינו בוואטסאפ', role: 'headline' }], logo: true, count: 4 }, doc: {} }, setC() {}, onClose() {}, info }));
+check('a picture\'s review: the brief, its words and the logo, nothing laid on top', iRev.includes('a phone with a chat') && iRev.includes('הזמינו בוואטסאפ') && /logo/i.test(iRev) && !/layer/i.test(iRev));
 check('the review marks what was added to the words', ReactDOMServer.renderToString(h('div', null, P.highlightAdded('a warm and bright one', ['warm and bright']))).includes('<mark'));
 render('StudioMaking', h(P.StudioMaking, { c: { kind: 'presentation', title: 'Report', updatedAt: new Date().toISOString() }, minutes: 2 }));
 
-const imgDoc = { aspect: '1:1', prompt: 'a phone', model: 'google/gemini-nano-banana-3', base: 'as_pic', history: [], variations: ['as_pic', 'as_logo'], theme,
-  layers: [{ id: 'l1', type: 'text', text: 'הזמינו בוואטסאפ', role: 'headline', x: 0.08, y: 0.78, w: 0.84, size: 0.075, color: '#fff', bg: '', font: 'Heebo', weight: 800, align: 'right', shadow: true }, { id: 'l2', type: 'logo', assetId: 'as_logo', x: 0.78, y: 0.05, w: 0.16 }] };
-render('StudioImageEditor', h(P.StudioImageEditor, { c: { ...base, id: 'ci', kind: 'image', title: 'Post', status: 'ready', spec, doc: imgDoc }, setC() {}, onClose() {} }));
-const imgEd = render('StudioImageEditor (a picture on top, adjusted)', h(P.StudioImageEditor, { c: { ...base, id: 'ci', kind: 'image', title: 'Post', status: 'ready', spec, doc: { ...imgDoc, adjust: { brightness: 1.1, contrast: 1, saturation: 0.8 }, history: ['as_logo'], layers: [...imgDoc.layers, { id: 'l3', type: 'image', assetId: 'as_pic', x: 0.3, y: 0.3, w: 0.4, opacity: 0.6 }] } }, setC() {}, onClose() {} }));
-check('the picture editor shows the earlier versions', imgEd.includes('>Before<'));
 render('StudioDeckEditor', h(P.StudioDeckEditor, { c: { ...base, id: 'cp', kind: 'presentation', title: 'Report', status: 'ready', spec, doc: { aspect: '16:9', theme, slides, picturesSkipped: 'Buy 8Legs tokens' } }, setC() {}, onClose() {}, info }));
-const vDoc = { aspect: '9:16', theme, captions: true, language: 'he', voice: { model: 'elevenlabs/eleven-v4', voice: '' }, music: { assetId: 'as_v', prompt: 'warm piano', volume: 0.22 },
-  scenes: [
-    { id: 'v1', kind: 'title', seconds: 3, what: 'Open', text: 'הכירו את מאיה', voice: 'הכירו את מאיה.' },
-    { id: 'v2', kind: 'chat', seconds: 8, what: 'A booking', text: 'תור בשניות', voice: 'היא קובעת תור בשניות.', voiceAsset: { id: 'as_v', seconds: 9.1 }, chat: { agent: 'מאיה', avatar: '#EF9F27', real: true, lines: [{ from: 'user', text: 'היי, אפשר תור למחר?' }, { from: 'bot', text: 'בטח! יש 10:30 או 14:00.' }, { from: 'user', text: '10:30' }, { from: 'bot', text: 'קבעתי. נתראה מחר!' }] } },
-    { id: 'v3', kind: 'ai', seconds: 6, what: 'A clinic', prompt: 'a bright dental clinic', text: 'Bright and calm', voice: 'Calm, bright, ready.', stale: true },
-    { id: 'v4', kind: 'stats', seconds: 5, what: 'Numbers', text: 'החודש', voice: '', stats: { live: true, items: [{ value: '1,284', label: 'שיחות ב-30 יום' }, { value: '+18%', label: 'לעומת החודש הקודם' }, { value: '6.2', label: 'הודעות בשיחה' }] } },
-    { id: 'v5', kind: 'image', seconds: 4, what: 'Smile', prompt: 'a smile', imageId: 'as_pic', text: '', voice: 'Smile.' },
-    { id: 'v6', kind: 'brand', seconds: 3, what: 'End', text: 'שן טובה', voice: '' },
-  ] };
-const clips = { v3: { jobId: 'j1', status: 'running', progress: 42, assetId: null, url: null, error: null, model: 'google/veo-3.1-fast' } };
-render('StudioVideoEditor', h(P.StudioVideoEditor, { c: { ...base, id: 'cv', kind: 'video', title: 'Maya demo', status: 'making', spec, doc: vDoc, clips }, setC() {}, onClose() {}, reload() {} }));
-render('StudioTimeline', h(P.StudioTimeline, { scenes: vDoc.scenes, starts: P.sceneStarts(vDoc.scenes), total: 29, time: 4, selId: 'v2', clips, doc: vDoc, assets, onSeek() {}, onSelect() {}, onAdd() {} }));
-const ownDoc = { ...vDoc, clipSound: true, music: { assetId: 'as_v', own: 'My track', volume: 0.3 },
-  scenes: [
-    { id: 'o1', kind: 'ai', videoId: 'as_v', clipStart: 1.5, seconds: 2, what: 'My clip', text: 'Look', textPos: 'bottom', textSize: 1.4, voice: 'Mine', voiceAsset: { id: 'as_v', seconds: 1.4, own: true } },
-    { id: 'o2', kind: 'ai', videoId: 'as_v', clipStart: 3.5, seconds: 3, what: 'My clip', text: 'Centre', textPos: 'middle', transition: 'cut' },
-    { id: 'o3', kind: 'image', imageId: 'as_pic', motion: 'still', seconds: 3, what: 'Still', text: '', transition: 'cut' },
-  ] };
-const vEd = render('StudioVideoEditor (own clips, cut, own music)', h(P.StudioVideoEditor, { c: { ...base, id: 'cv', kind: 'video', title: 'Mine', status: 'ready', spec, doc: ownDoc, clips: {} }, setC() {}, onClose() {}, reload() {} }));
-check('the video editor offers cutting, adding and its own music', vEd.includes('Cut here') && vEd.includes('My own music') && vEd.includes('My track') && vEd.includes('Starts at'));
-const tl = render('StudioTimeline (trim and move)', h(P.StudioTimeline, { scenes: ownDoc.scenes, starts: P.sceneStarts(ownDoc.scenes), total: 8, time: 1, selId: 'o1', clips: {}, doc: ownDoc, assets, onSeek() {}, onSelect() {}, onAdd() {}, onTrim() {}, onTrimStart() {}, onMove() {} }));
-check('timeline scenes have a trim edge', tl.includes('ew-resize'));
+const imgDoc = { aspect: '1:1', prompt: 'a phone', model: 'google/gemini-nano-banana-3', base: 'as_pic', history: ['as_logo'], variations: ['as_pic'] };
+const pv = render('StudioPictureView', h(P.StudioPictureView, { c: { ...base, id: 'ci', kind: 'image', title: 'Post', status: 'ready', spec, doc: imgDoc }, setC() {}, onClose() {} }));
+/* The stage is drawn once its box is measured (in a browser); the panel is here. */
+check('a picture is the model\'s, with its earlier versions and the model\'s tools', pv.includes('>Before<') && pv.includes('Download') && pv.includes('Remove the background') && pv.includes('Sharper and larger') && !/layer|Brightness/i.test(pv));
+check('a picture\'s earlier version can be shown again', pv.includes('file=as_logo'));
+
+const takes = [
+  { id: 'tA', model: 'google/veo-3.1-fast', seconds: 8, prompt: 'first take', what: 'The first one', at: '2026-12-18T10:00:00Z' },
+  { id: 'tB', model: 'google/veo-3.1-fast', seconds: 8, prompt: 'second take', what: 'Warmer light', at: '2026-12-18T10:10:00Z' },
+];
+const vDoc = { v: 2, aspect: '9:16', seconds: 8, prompt: 'second take', what: 'Warmer light', model: 'google/veo-3.1-fast', takes, pick: 'tB' };
+const doneClips = { tA: { status: 'done', url: '/api/studio?file=as_a', assetId: 'as_a', model: 'google/veo-3.1-fast' }, tB: { status: 'done', url: '/api/studio?file=as_b', assetId: 'as_b', model: 'google/veo-3.1-fast' } };
+const vv = render('StudioVideoView', h(P.StudioVideoView, { c: { ...base, id: 'cv', kind: 'video', title: 'Maya', status: 'ready', spec, doc: vDoc, clips: doneClips }, setC() {}, onClose() {} }));
+check('a video lists every take and offers another', vv.includes('<video') && vv.includes('file=as_b') && vv.includes('file=as_a') && vv.includes('Takes') && vv.includes('Take 1') && vv.includes('Take 2') && vv.includes('Warmer light') && vv.includes('Make another take') && !/timeline|Scene/i.test(vv));
+const vMaking = render('StudioVideoView (a take being made)', h(P.StudioVideoView, { c: { ...base, id: 'cv', kind: 'video', title: 'Maya', status: 'making', spec, doc: vDoc, clips: { ...doneClips, tB: { status: 'running', progress: 40, startedAt: new Date().toISOString() } } }, setC() {}, onClose() {} }));
+check('a take being made says so, and nothing else can start meanwhile', vMaking.includes('Being made') && vMaking.includes('disabled'));
+const vFailed = render('StudioVideoView (a take that failed)', h(P.StudioVideoView, { c: { ...base, id: 'cv', kind: 'video', title: 'Maya', status: 'ready', spec, doc: vDoc, clips: { ...doneClips, tB: { status: 'failed', error: 'The model refused the picture.' } } }, setC() {}, onClose() {} }));
+check('a take that failed is marked so', vFailed.includes('Not made'));
+const legacy = { aspect: '9:16', theme, scenes: [{ id: 'v1', kind: 'title', seconds: 3, text: 'Hi' }, { id: 'v3', kind: 'ai', seconds: 6, prompt: 'a clinic', what: 'A clinic' }] };
+const vOld = render('StudioVideoView (made before videos were whole)', h(P.StudioVideoView, { c: { ...base, id: 'cv', kind: 'video', title: 'Old', status: 'ready', spec, doc: legacy, clips: { v3: { status: 'done', url: '/api/studio?file=as_v', model: 'google/veo-3.1-fast' } } }, setC() {}, onClose() {} }));
+check('an old video still shows the clips it has', vOld.includes('file=as_v') && vOld.includes('Clips'));
+render('StudioVideoView (nothing made)', h(P.StudioVideoView, { c: { ...base, id: 'cv', kind: 'video', title: 'New', status: 'planned', spec, doc: {}, clips: {} }, setC() {}, onClose() {} }));
+check('a take\'s state: made, failed, being made, not started', P.takeState({ status: 'done', url: '/x' }) === 'done' && P.takeState({ status: 'failed' }) === 'failed' && P.takeState({ status: 'running' }) === 'making' && P.takeState({ status: 'done' }) === 'making' && P.takeState(null) === 'none');
 
 render('StudioKits', h(P.StudioKits, { info, onChanged() {} }));
 render('StudioKits (none)', h(P.StudioKits, { info: { ...info, kits: [] }, onChanged() {} }));
@@ -191,50 +184,6 @@ render('StudioDescribeSkill', h(P.StudioDescribeSkill, { onClose() {}, onReady()
 check('themeFromKit takes the kit\'s colours and fonts', (() => { const t = P.themeFromKit(kits[0]); return t.colors.primary === '#0EA5E9' && t.fonts.heading === 'Rubik' && t.fonts.body === 'Rubik' && t.logoId === 'as_logo'; })());
 check('contrast: black on white is 21', P.contrastRatio('#000000', '#FFFFFF') === 21);
 check('Heebo has Hebrew, Inter does not', P.hasHebrew('Heebo') && !P.hasHebrew('Inter'));
-check('numbers count up with what is around them', P.vCount('+18%', 0.5) === '+9%' && P.vCount('1,284', 1) === '1,284' && P.vCount('6.2', 0.5) === '3.1');
-
-/* ─────────────────── the video, drawn ─────────────────── */
-
-const ops = [];
-const fakeCtx = () => {
-  const g = {
-    globalAlpha: 1, fillStyle: '', strokeStyle: '', font: '10px x', textAlign: 'left', textBaseline: 'top', direction: 'ltr', lineWidth: 1, shadowColor: '', shadowBlur: 0, shadowOffsetY: 0, lineCap: '', lineJoin: '',
-    save() {}, restore() {}, fillRect() { ops.push('fillRect'); }, beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arcTo() {}, arc() {}, rect() {}, fill() { ops.push('fill'); }, stroke() {}, clip() {},
-    roundRect() {}, drawImage(src) { ops.push(`drawImage:${src && src.tag}`); },
-    fillText(t) { if (typeof t !== 'string') throw new Error(`fillText got ${typeof t}`); ops.push(`text:${t}`); },
-    measureText(t) { const size = Number((g.font.match(/(\d+(?:\.\d+)?)px/) || [])[1]) || 10; return { width: String(t).length * size * 0.5 }; },
-    createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }),
-  };
-  return g;
-};
-const media = {
-  images: { as_pic: { tag: 'pic', complete: true, naturalWidth: 1024, naturalHeight: 1024 } },
-  videos: {}, logo: { tag: 'logo', complete: true, naturalWidth: 400, naturalHeight: 120 }, spiders: { '#EF9F27': { tag: 'spider', complete: true } },
-};
-const total = vDoc.scenes.reduce((t, s) => t + s.seconds, 0);
-try {
-  for (let t = 0; t <= total + 1; t += 0.37) P.drawVideoFrame(fakeCtx(), 720, 1280, vDoc, t, media, clips);
-  for (let t = 0; t <= total; t += 1.1) P.drawVideoFrame(fakeCtx(), 1280, 720, { ...vDoc, aspect: '16:9', captions: false }, t, media, {});
-  P.drawVideoFrame(fakeCtx(), 720, 1280, { scenes: [] }, 0, media, {});
-  check('every kind of scene draws, tall and wide, at every moment', true);
-} catch (e) { check('every kind of scene draws', false, e.stack.split('\n').slice(0, 3).join(' | ')); }
-check('the chat scene draws its messages and the spider', ops.includes('text:היי, אפשר תור למחר?') && ops.includes('drawImage:spider'));
-check('the numbers scene counts up to the real number', ops.includes('text:1,284'));
-check('a still picture and the logo are drawn', ops.includes('drawImage:pic') && ops.includes('drawImage:logo'));
-check('a clip still being made says how far it is', ops.some(o => /Making the AI clip · 42%/.test(o)));
-check('captions show the voiceover', ops.includes('text:Calm, bright, ready.'));
-const withClip = { ...media, videos: { v3: { tag: 'clip', readyState: 4, videoWidth: 1280, videoHeight: 720 } } };
-ops.length = 0;
-P.drawVideoFrame(fakeCtx(), 720, 1280, vDoc, 12.5, withClip, { v3: { status: 'done', url: '/x' } });
-check('a made clip is drawn into its scene', ops.includes('drawImage:clip'));
-try {
-  const own = { ...media, videos: { as_v: { tag: 'own', readyState: 4, videoWidth: 720, videoHeight: 1280 } } };
-  for (let t = 0; t <= 8; t += 0.25) P.drawVideoFrame(fakeCtx(), 720, 1280, ownDoc, t, own, {});
-  check('own clips, words at the bottom and middle, cuts and stills draw', true);
-} catch (e) { check('own clips draw', false, e.stack.split('\n').slice(0, 3).join(' | ')); }
-ops.length = 0;
-P.drawVideoFrame(fakeCtx(), 720, 1280, ownDoc, 2.1, { ...media, videos: { as_v: { tag: 'own', readyState: 4, videoWidth: 720, videoHeight: 1280 } } }, {});
-check('a hard cut does not fade in the scene before', ops.filter(o => o === 'drawImage:own').length === 1);
 
 /* ─────────────────── the server ─────────────────── */
 
@@ -285,7 +234,7 @@ check('a deck\'s estimate counts its pictures before they are written', deckEst.
 const noPics = estimatePlan({ kind: 'presentation', plan: { slides: [{ layout: 'bullets' }] }, models: { image: [], video: [], music: [] }, spec: { settings: { pictures: false } } });
 check('a deck without pictures costs only the writing', noPics.parts.length === 1);
 
-/* The craft: strong models first, the best settings, words in the picture, keyframes, a voice. */
+/* The craft: strong models first, the best settings, words and a logo in the picture, a video made whole. */
 const craft = await import('../api/_studioCraft.js');
 const vRow = (id, extra = {}) => ({ id, name: id, created: 1, durations: [4, 6, 8], resolutions: ['720p', '1080p'], aspects: ['16:9', '9:16'], frames: ['first_frame'], audio: true, about: '', ...extra });
 const vids = [vRow('x-ai/grok-imagine-video-1.5-lite', { created: 9 }), vRow('bytedance/seedance-2.0-mini', { created: 8 }), vRow('google/veo-3.1-lite'), vRow('google/veo-3.1-fast'), vRow('bytedance/seedance-2.5', { durations: [4, 30] }), vRow('tbc/mischief-1', { resolutions: ['480p', '720p'] }), vRow('alibaba/wan-3.0-prime', { created: 5 })];
@@ -298,21 +247,21 @@ check('pictures: Nano Banana 3 and GPT Image first, Klein and Flash left out', i
 check('the planner is told what a model is known for', craft.modelNote('openai/gpt-image-2.6-flare', 'image').includes('typography') && craft.modelNote('google/veo-3.1-fast', 'video').includes('cinematic') && craft.modelNote('nobody/new-model', 'image') === '');
 check('a picture is made at 2K, in high quality', JSON.stringify(craft.bestImageSettings({ resolutions: ['1K', '2K', '4K', '8K'] })) === '{"resolution":"2K"}' && JSON.stringify(craft.bestImageSettings({ resolutions: [], quality: ['auto', 'low', 'high', 'max'] })) === '{"quality":"high"}' && craft.bestImageSettings({ resolutions: ['1K'] }).resolution === '1K' && craft.bestImageSettings({ resolutions: ['1K', '2K'] }, { resolution: '1K' }).resolution === '1K');
 check('a clip is made at 1080p, never 4K by default', craft.bestVideoResolution({ resolutions: ['720p', '1080p', '4K'] }) === '1080p' && craft.bestVideoResolution({ resolutions: ['480p', '720p'] }) === '720p' && craft.bestVideoResolution({ resolutions: ['2K'] }) === '2K' && craft.bestVideoResolution({ resolutions: [] }) === '');
-const eleven = { voices: [{ id: 'george', gender: 'male' }, { id: 'sarah', gender: 'female' }, { id: 'roger', gender: 'male' }] };
-check('a voiceover always has a voice', craft.pickVoice(eleven, {}) === 'sarah' && craft.pickVoice(eleven, { gender: 'male' }) === 'george' && craft.pickVoice(eleven, { want: 'roger' }) === 'roger' && craft.pickVoice(eleven, { want: 'nobody' }) === 'sarah' && craft.pickVoice({ voices: [{ id: 'v1' }] }, {}) === 'v1');
+
+check('a video is written for one generation: shots in time, sound in every beat, Hebrew speech in Hebrew letters, no words on screen',
+  /one (go|generation)/i.test(craft.VIDEO_CRAFT) && /0-3s/.test(craft.VIDEO_CRAFT) && /Hebrew/.test(craft.VIDEO_CRAFT) && /sound/i.test(craft.VIDEO_CRAFT) && /captions/i.test(craft.VIDEO_CRAFT) && !/keyframe|voiceover|narrator/i.test(craft.VIDEO_CRAFT));
+check('a picture brief never makes up a logo', /made-up logo/.test(craft.IMAGE_CRAFT));
 
 const st = await import('../api/_studio.js');
 const heWords = [{ text: 'מאיה מתקשרת', role: 'headline' }, { text: 'נסו עכשיו', role: 'cta' }];
 const noKit = { ...theme, kitId: null };
-const pp = st.picturePrompt({ imagePrompt: 'A bold square poster of a plush toy on the phone.', words: heWords, textLayers: [] }, noKit);
+const pp = st.picturePrompt({ imagePrompt: 'A bold square poster of a plush toy on the phone.', words: heWords }, noKit);
 check('a picture\'s words are written into it, exactly, right to left', pp.includes('"מאיה מתקשרת"') && pp.includes('"נסו עכשיו"') && pp.includes('right to left') && pp.includes('No other words'), pp);
 check('without a brand kit the picture keeps its own colours', !/palette/i.test(pp) && st.lookLine(noKit) === '');
 check('with a brand kit its palette and look go in', /Brand palette: primary #/.test(st.picturePrompt({ imagePrompt: 'x', words: [] }, { ...theme, kitId: 'bk1', look: 'Calm' })));
-check('words asked for as layers stay out of the picture', st.picturePrompt({ imagePrompt: 'x', words: heWords, textLayers: [{ text: 'מאיה', role: 'headline' }] }, noKit).includes('No words, letters or text of any kind'));
-const kp1 = st.keyframePrompt({ keyframe: 'A tired man in a grey shirt answers a ringing phone at midnight.' }, { theme: noKit });
-const kp2 = st.keyframePrompt({ keyframe: 'The same man stares at a tower of toy boxes.' }, { theme: noKit, sameAs: true });
-check('a keyframe is a film still; later ones match the first', kp1.includes('film still') && !kp1.includes('reference picture') && kp2.includes('same people') && kp2.includes('reference picture') && kp1.includes('No words'));
-check('a shot under a score and a narrator keeps only its own sound', st.soundLine({ music: true, narrated: true }).includes('no music') && st.soundLine({ music: true, narrated: true }).includes('nobody on camera speaks') && !st.soundLine({ music: false, narrated: false }).includes('no music'));
+check('a picture without a logo handed over says nothing of one', !/logo/i.test(pp));
+const ppLogo = st.picturePrompt({ imagePrompt: 'x', words: [] }, { ...theme, kitId: 'bk1' }, { logo: true });
+check('the brand\'s logo, handed over, is placed as it is', ppLogo.includes(st.LOGO_LINE) && /exactly as it is/.test(st.LOGO_LINE));
 check('slides\' pictures have no words in them', st.stillPrompt('A sunrise over a clinic.', noKit).includes('No words'));
 
 const { cleanWords } = await import('../api/_studioPlan.js');
@@ -320,13 +269,17 @@ check('the words in a picture: at most three, each short', cleanWords(['a', { te
 const planSrc = (await import('node:fs')).readFileSync(new URL('../api/_studioPlan.js', import.meta.url), 'utf8');
 check('the planner no longer forbids words in a picture', !planSrc.includes('Never ask the picture model to write words') && planSrc.includes('${IMAGE_CRAFT}') && planSrc.includes('${VIDEO_CRAFT}'));
 
-const vEst = estimatePlan({ kind: 'video', plan: { scenes: [{ kind: 'ai', seconds: 8, keyframe: 'a man' }, { kind: 'ai', seconds: 6, keyframe: 'a box' }, { kind: 'brand', seconds: 3 }] }, models: { image: [{ id: 'google/gemini-nano-banana-3', name: 'Nano Banana 3', pricing: { image: '0.04' }, resolutions: ['1K', '2K'] }], video: [{ ...vRow('google/veo-3.1-fast'), name: 'Veo 3.1 Fast', pricingSkus: { duration_seconds_with_audio_1080p: '0.15', duration_seconds_without_audio_1080p: '0.1' } }], music: [] }, spec: { model: 'google/veo-3.1-fast', settings: { voiceover: false } } });
-check('a video\'s estimate: clips at 1080p with sound, and the keyframes they start from', vEst.parts.some(x => /1080p, with sound/.test(x.what) && Math.abs(x.usd - 0.15 * 14) < 1e-6) && vEst.parts.some(x => /2 keyframes/.test(x.what)), JSON.stringify(vEst.parts));
+const veoRow = { ...vRow('google/veo-3.1-fast'), name: 'Veo 3.1 Fast', pricingSkus: { duration_seconds_with_audio_1080p: '0.15', duration_seconds_without_audio_1080p: '0.1' } };
+const vEst = estimatePlan({ kind: 'video', plan: { seconds: 8 }, models: { image: [], video: [veoRow] }, spec: { model: 'google/veo-3.1-fast', settings: {} } });
+check('a video\'s estimate: the whole video at 1080p with sound, and the writing', vEst.parts.length === 2 && /8s, 1080p, with sound/.test(vEst.parts[0].what) && Math.abs(vEst.parts[0].usd - 0.15 * 8) < 1e-6, JSON.stringify(vEst.parts));
+const vLong = estimatePlan({ kind: 'video', plan: { seconds: 30 }, models: { image: [], video: [veoRow] }, spec: { model: 'google/veo-3.1-fast', settings: {} } });
+check('a video is priced only as long as its model can make it', /^The video, 8s/.test(vLong.parts[0].what));
+const { fitDuration } = await import('../api/_studioModels.js');
+check('a length the model cannot make becomes the nearest it can', fitDuration({ durations: [4, 6, 8] }, 30) === 8 && fitDuration({ durations: [4, 6, 8] }, 5) <= 6 && fitDuration({ durations: [4, 30] }, 15) >= 4);
 
-const { sniffMedia, imageSize, wavOf } = await import('../api/_studioGen.js');
+const { sniffMedia, imageSize } = await import('../api/_studioGen.js');
 const png = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png); png.write('IHDR', 12); png.writeUInt32BE(640, 16); png.writeUInt32BE(480, 20);
 check('a PNG is known, with its size', sniffMedia(png).mime === 'image/png' && imageSize(png).width === 640 && imageSize(png).height === 480);
-check('a WAV made from PCM is a WAV', sniffMedia(wavOf(Buffer.alloc(4800), 24000, 1)).mime === 'audio/wav');
 const mp4 = Buffer.alloc(16); mp4.write('ftypisom', 4);
 check('an MP4 is known', sniffMedia(mp4).kind === 'video');
 check('a script is not a picture', !sniffMedia(Buffer.from('<script>alert(1)</script>')) || sniffMedia(Buffer.from('<script>alert(1)</script>')).kind !== 'image');
@@ -413,6 +366,77 @@ check('studio_add_file reaches outside, so a personal agent asks first', (studio
 check('studio_get can hand over the whole document', JSON.stringify(studioTools.find(t => t.name === 'studio_get').inputSchema).includes('full'));
 const outward = studioTools.filter(t => /generate|change|save_brand_kit|import_skill/.test(t.name));
 check('making and spending tools ask first on a personal agent', outward.every(t => t.annotations && (t.annotations.openWorldHint || t.annotations.destructiveHint)), outward.map(t => `${t.name}:${JSON.stringify(t.annotations)}`).join(' '));
+
+/* What may be saved by hand: a deck's whole doc; of a picture or a video only which version is shown, and only one the model made. */
+{
+  const saved = [];
+  let current = null;
+  const row = (kind, doc, status = 'ready') => ({ id: 'c1', org_id: 'o1', kind, status, doc, spec: {}, plan: null });
+  globalThis.__db = async (text, params) => {
+    if (/from studio_creations c left join users/.test(text)) return current ? [current] : [];
+    if (/update studio_creations set/.test(text)) { saved.push(params.filter((x) => typeof x === 'string' && x.startsWith('{')).map((x) => JSON.parse(x))); return []; }
+    return [];
+  };
+  const me = { orgId: 'o1', userId: 'u1', orgRole: 'admin' };
+  const lastDoc = () => (saved.pop() || []).find((d) => 'base' in d || 'takes' in d || 'slides' in d) || null;
+  current = row('image', { aspect: '1:1', prompt: 'p', base: 'as_1', history: ['as_0'], variations: ['as_1', 'as_2'] });
+  await st.saveDoc({}, me, { id: 'c1', doc: { base: 'as_2', layers: [{ type: 'text', text: 'x' }], prompt: 'changed by hand' } });
+  let d = lastDoc();
+  check('a picture: only which of its versions is shown can be saved', !!d && d.base === 'as_2' && d.history.includes('as_1') && d.prompt === 'p' && !d.layers, JSON.stringify(d));
+  await st.saveDoc({}, me, { id: 'c1', doc: { base: 'as_somebody_elses' } });
+  d = lastDoc();
+  check('a picture cannot be pointed at a file that is not its own', !!d && d.base === 'as_1', JSON.stringify(d));
+  current = row('video', { v: 2, aspect: '9:16', seconds: 8, prompt: 'p', takes: [{ id: 'tA' }, { id: 'tB' }], pick: 'tB' });
+  await st.saveDoc({}, me, { id: 'c1', doc: { pick: 'tA', prompt: 'mine', scenes: [] } });
+  d = lastDoc();
+  check('a video: only which of its takes is shown can be saved', !!d && d.pick === 'tA' && d.prompt === 'p' && !d.scenes, JSON.stringify(d));
+  await st.saveDoc({}, me, { id: 'c1', doc: { pick: 'tZ' } });
+  d = lastDoc();
+  check('a video cannot show a take it does not have', !!d && d.pick === 'tB');
+  current = row('presentation', { aspect: '16:9', slides: [{ id: 's1', title: 'a' }] });
+  await st.saveDoc({}, me, { id: 'c1', doc: { aspect: '16:9', slides: [{ id: 's1', title: 'b' }] } });
+  d = lastDoc();
+  check('a presentation is saved as edited', !!d && d.slides[0].title === 'b');
+  current = row('video', { v: 2, takes: [{ id: 'tA' }], pick: 'tA' }, 'making');
+  check('a video is not changed while a take is being made', await st.change({}, me, { id: 'c1', ask: 'warmer' }).then(() => false, (e) => e.status === 409));
+  check('nor is another take started', await st.remake({}, me, { id: 'c1' }).then(() => false, (e) => e.status === 409));
+  current = row('video', { aspect: '9:16', scenes: [{ id: 'v1', kind: 'ai' }] });
+  check('an old video made of scenes is not made again', await st.change({}, me, { id: 'c1', ask: 'warmer' }).then(() => false, (e) => /before videos were made whole/.test(e.message)) && await st.remake({}, me, { id: 'c1' }).then(() => false, (e) => /before videos were made whole/.test(e.message)));
+  globalThis.__db = async () => [];
+}
+
+/* The MCP tools, against a Studio that answers like the real one. */
+{
+  const posts = [];
+  const vC = { id: 'cv1', kind: 'video', title: 'Maya film', status: 'ready', costUsd: 2.4, spec: {}, plan: { seconds: 8, what: 'A receptionist answers', prompt: 'Vertical 9:16...' }, assets: {},
+    doc: { v: 2, aspect: '9:16', seconds: 8, what: 'Warmer light', takes: [{ id: 'tA', model: 'google/veo-3.1-fast', seconds: 8, what: 'First' }, { id: 'tB', model: 'google/veo-3.1-fast', seconds: 8, what: 'Warmer light' }], pick: 'tB' },
+    clips: { tA: { status: 'done', url: '/api/studio?file=as_a' }, tB: { status: 'running', progress: 30 } } };
+  const iC = { id: 'ci1', kind: 'image', title: 'Poster', status: 'ready', costUsd: 0.3, spec: {}, plan: null, assets: { as_p: { id: 'as_p', url: '/api/studio?file=as_p' } }, doc: { base: 'as_p', variations: ['as_p'] } };
+  const all = [vC, iC];
+  const ctx = {
+    baseUrl: 'https://www.8legs.world',
+    call: async (method, path, { query = {}, body } = {}) => {
+      if (method === 'GET' && query.list) return { creations: all };
+      if (method === 'GET' && query.id) return { creation: all.find((c) => c.id === query.id) };
+      if (method === 'POST') { posts.push(body); return { creation: { ...all.find((c) => c.id === body.id), status: 'making' } }; }
+      return {};
+    },
+  };
+  const tool = (n) => list.find((t) => t.name === n);
+  const got = JSON.parse(await tool('studio_get').run(ctx, { creation: 'Maya film' }));
+  check('studio_get: a video\'s takes, the one shown, and one still being made', got.takes.length === 2 && got.takes[1].shown === true && /^running 30%/.test(got.the_video) && got.takes[0].video === 'https://www.8legs.world/api/studio?file=as_a' && got.plan.prompt_for_the_model === 'Vertical 9:16...', JSON.stringify(got));
+  await tool('studio_generate').run(ctx, { creation: 'cv1', prompt: 'A new prompt' });
+  check('studio_generate on a video made already makes another take', posts.at(-1).do === 'remake' && posts.at(-1).prompt === 'A new prompt');
+  await tool('studio_generate').run(ctx, { creation: 'ci1' });
+  check('studio_generate on a picture makes it', posts.at(-1).do === 'make');
+  const refused = await tool('studio_edit').run(ctx, { creation: 'ci1', doc: { base: 'as_p', layers: [] } }).then(() => false, (e) => /Only a presentation is edited by hand/.test(e.message));
+  check('studio_edit refuses a picture or a video (only a presentation is edited by hand)', refused);
+  const addFile = JSON.stringify(tool('studio_add_file').inputSchema);
+  check('studio_add_file brings in pictures only', !/video|audio|music/i.test(addFile));
+  const { GUIDES } = await import('../api/_mcpGuide.js');
+  const studioGuide = GUIDES.studio.text;
+  check('the guide says only a presentation is edited by hand, and a new take costs a video', /Only (a\s+presentation is( also)?|presentations are) edited by hand/i.test(studioGuide) && /take/i.test(studioGuide) && !/text_layers|scenes\b.*voiceover/i.test(studioGuide));
+}
 
 console.log(`\nstudio-probe: ${passed} passed${failed ? `, ${failed} FAILED` : ''}`);
 process.exit(failed ? 1 : 0);

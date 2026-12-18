@@ -495,20 +495,20 @@ const STUDIO = `# 8Legs Studio — presentations, videos and pictures
 
 The Studio makes three kinds of things from a few words: a **presentation**
 (slides with real charts, pictures and speaker notes; PowerPoint or PDF), a
-**video** (scenes cut together: AI clips, real conversations with a chatbot on
-a phone, live numbers, stills, the brand's end card, with a voiceover and
-music) and a **picture** (one, or up to four variations: a finished design the
-model makes whole, its words written into it). Each is edited afterwards in its
-own editor in 8Legs, or in words.
+**video** (made whole by a video model in one go: every shot and cut, the
+sound, any speech and the music) and a **picture** (one, or up to four
+variations: a finished design the model makes whole, its words, the brand's
+colours and logo included). A picture or a video is the model's own work and
+is not edited by hand: it is changed in words, by the model. Only a
+presentation is also edited by hand.
 
 It aims for the best the models can make: it writes each prompt as an art
 director or a film director would, picks the strongest model for the job (not
 the cheapest: the person sees the price first; say "cheap" or "draft" in the
-words to weigh price), makes pictures at 2K in the model's high quality, and
-makes a video's AI shots from a keyframe picture first, so people and places
-stay the same from shot to shot, with the shots' own sound at 1080p under a
-narrator and a score. A picture's words are designed into it by the model;
-to have them as separate text layers instead, ask for editable text.
+words to weigh price), makes pictures at 2K in the model's high quality, and a
+video at 1080p with the model's own sound. A video's length is one the model
+makes in one go (Veo up to 8 seconds; Seedance, Wan and others up to 30 or
+45): ask for a longer one and the Studio picks a model that makes it.
 
 ## How a creation is made
 
@@ -518,58 +518,42 @@ to have them as separate text layers instead, ask for editable text.
    chatbot does, its real conversations (names and numbers hidden), the
    numbers from Interactions. Don't explain them yourself. It improves the
    prompt, picks the design skill and the model (unless you pin one) and
-   answers with the plan and what making it will cost. Only the plan is
-   written; nothing is made or paid for yet.
+   answers with the plan — for a video, the whole prompt the model gets and
+   its length — and what making it will cost. Only the plan is written;
+   nothing is made or paid for yet.
 2. Show the person the plan and the cost. Change it with studio_create again
    (same \`creation\`), with other words or settings.
-3. **studio_generate** — makes it. This spends money (pictures and clips on
+3. **studio_generate** — makes it. This spends money (pictures and videos on
    8Legs tokens): ask the person first, with the cost. Pictures and slides are
-   ready when it answers; a video's AI clips take a few minutes more — check
-   with studio_get.
+   ready when it answers; a video takes a few minutes more — check with
+   studio_get. On a video already made, studio_generate makes another take
+   (the same prompt again, or \`prompt\`, or another \`model\`); every take
+   is kept and the newest is the one shown.
 4. **studio_change** — change it in words ("make slide 3 a chart", "a warmer
-   colour", "shorter, with a stronger ending"). A picture is changed by a
-   model (it costs a picture); a slide's or a scene's words change at once,
-   with new pictures and voiceovers made as needed. An AI clip whose words
-   changed is marked to be made again: studio_generate with \`scene\` does it.
-5. **studio_export** — links to the files: the picture, the PowerPoint, the
-   clips and voiceovers. The finished video file (scenes cut together with
-   music) and a PDF of slides come from the editor in 8Legs (Export).
+   colour", "she should laugh at the end"). A picture is changed by a picture
+   model (it costs a picture). A video's prompt is rewritten and the model
+   makes a new take of it (it costs a video: ask first). A slide's words change
+   at once, with new pictures made as needed.
+5. **studio_export** — links to the files: the picture and its variations,
+   the PowerPoint, the video (every take). A PDF of the slides comes from the
+   editor in 8Legs.
 
-## Editing by hand
+## Editing a presentation by hand
 
-Everything in the editors can also be done exactly, without a model:
-studio_get with \`full: true\` gives the whole \`doc\`; change it and send it
-back whole with **studio_edit**. Bring in your own clip, picture or recording
-with **studio_add_file** (a link) and put its file id where it belongs.
+A presentation can also be changed exactly, without a model: studio_get with
+\`full: true\` gives the whole \`doc\`; change it and send it back whole
+with **studio_edit**. Bring in a picture with **studio_add_file** (a link)
+and put its file id where it belongs.
 
-- **Presentation**: \`slides\` in order. A slide: \`layout\` (title, bullets,
-  stats, chart, quote, two, image, closing), \`title\`, \`subtitle\`,
-  \`bullets\`, \`stats\` [{value, label, note}], \`chart\` {type bar|line,
-  labels, values, caption}, \`quote\` {text, who}, \`columns\` [{title,
-  bullets}], \`image\` {prompt, assetId}, \`notes\`, \`hideLogo\`, and
-  \`extras\`: text boxes and pictures placed anywhere — {type: "text", text,
-  x, y, w (fractions of the slide), size (points; the slide is 960 wide),
-  color, bg, weight, align} or {type: "image", assetId, x, y, w, ar (width ÷
-  height), opacity}.
-- **Video**: \`scenes\` in order. A scene: \`kind\` (title, ai, image, chat,
-  stats, brand), \`seconds\`, \`text\` (words on screen), \`textPos\` (top,
-  middle, bottom), \`textSize\` (0.6–1.8), \`voice\` (voiceover words) and
-  \`voiceAsset\` {id, seconds}, \`keyframe\` (an AI shot's first frame, in
-  words; its picture is \`imageId\`, which the clip starts from — change the
-  words and make the clip again to get a new one), \`imageId\` (a still) or
-  \`videoId\` (a clip of
-  your own) with \`clipStart\` (seconds into the clip where the scene begins),
-  \`motion\` ("still" stops a picture's slow zoom), \`transition\` ("cut" for a
-  hard cut instead of a fade), \`chat\` {agent, lines: [{from: user|bot,
-  text}]}, \`stats\` {items: [{value, label}]}. To cut a scene in two, make
-  two scenes with the same clip, the second's \`clipStart\` later by the
-  first's \`seconds\`. Also \`music\` {assetId, volume 0–0.8}, \`captions\`,
-  \`clipSound\` (the clips' own sound).
-- **Picture**: \`base\` (the picture's file id), \`layers\` bottom to top —
-  {type: "text", text, x, y, w (fractions), size (fraction of the width),
-  color, bg, font, weight, align, shadow, opacity} or {type: "image" | "logo",
-  assetId, x, y, w, opacity} — and \`adjust\` {brightness, contrast,
-  saturation} (1 is as made).
+- \`slides\` in order. A slide: \`layout\` (title, bullets, stats, chart,
+  quote, two, image, closing), \`title\`, \`subtitle\`, \`bullets\`,
+  \`stats\` [{value, label, note}], \`chart\` {type bar|line, labels,
+  values, caption}, \`quote\` {text, who}, \`columns\` [{title, bullets}],
+  \`image\` {prompt, assetId}, \`notes\`, \`hideLogo\`, and \`extras\`:
+  text boxes and pictures placed anywhere — {type: "text", text, x, y, w
+  (fractions of the slide), size (points; the slide is 960 wide), color, bg,
+  weight, align} or {type: "image", assetId, x, y, w, ar (width ÷ height),
+  opacity}.
 
 ## Models
 
@@ -577,9 +561,9 @@ The Studio picks the model for each job from OpenRouter's picture and video
 models, strongest first (what each is known for, what the job needs, shape),
 and says why; light and cheap versions only when the words ask for cheap. To choose,
 call studio_list_models and pass \`model\`. Writing (plans, slides) runs on the
-organization's own model. Pictures, clips, voiceovers and music need 8Legs
-tokens: an organization on its own Claude or OpenAI key can still make
-presentations, without pictures.
+organization's own model. Pictures and videos need 8Legs tokens: an
+organization on its own Claude or OpenAI key can still make presentations,
+without pictures.
 
 ## Brand kits and design skills
 

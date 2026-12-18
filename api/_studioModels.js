@@ -1,5 +1,5 @@
 /**
- * The models 8Legs Studio makes pictures, clips, voiceovers and music with:
+ * The models 8Legs Studio makes pictures and videos with:
  * OpenRouter's own lists (/images/models, /videos/models, the priced catalog),
  * what each can do, and what a job on it costs, as well as can be told
  * before it runs.
@@ -14,7 +14,7 @@ import { sql } from './_db.js';
 import { bestImageSettings, bestVideoResolution } from './_studioCraft.js';
 
 const TTL_MS = 30 * 60_000;
-let cache = null;   // { at, image, video, music }
+let cache = null;   // { at, image, video }
 
 async function getJson(url, fetchImpl) {
   const r = await fetchImpl(url, { headers: { 'HTTP-Referer': 'https://www.8legs.world', 'X-Title': '8Legs.ai' } });
@@ -79,11 +79,10 @@ export function videoPerSecond(m, { resolution = '720p', audio = true } = {}) {
  */
 export async function studioModels({ fetchImpl = fetch, fresh = false } = {}) {
   if (!fresh && cache && Date.now() - cache.at < TTL_MS) return cache;
-  const [imgList, vidList, priced, audioList] = await Promise.all([
+  const [imgList, vidList, priced] = await Promise.all([
     getJson(`${OPENROUTER_BASE}/images/models`, fetchImpl).catch(() => []),
     getJson(`${OPENROUTER_BASE}/videos/models`, fetchImpl).catch(() => []),
     getJson(`${OPENROUTER_BASE}/models?output_modalities=image`, fetchImpl).catch(() => []),
-    getJson(`${OPENROUTER_BASE}/models?output_modalities=audio`, fetchImpl).catch(() => []),
   ]);
   const prices = new Map(priced.map((m) => [m.id, Object.fromEntries(Object.entries(m.pricing || {}).map(([k, v]) => [k, num(v)]))]));
   const image = imgList.map((m) => {
@@ -137,12 +136,8 @@ export async function studioModels({ fetchImpl = fetch, fresh = false } = {}) {
     row.perSecond = videoPerSecond(row, { resolution: row.resolutions.includes('720p') ? '720p' : row.resolutions[0], audio: row.audio });
     return row;
   });
-  const music = audioList.filter((m) => /lyria/i.test(m.id)).map((m) => ({
-    id: m.id, name: String(m.name || m.id).replace(/^[^:]+:\s*/, ''), about: about(m.description),
-    perTrack: (() => { const x = String(m.description || '').match(/\$(\d+(?:\.\d+)?)\s*per\s*(song|clip)/i); return x ? Number(x[1]) : 0.1; })(),
-  }));
-  if (image.length || video.length) cache = { at: Date.now(), image, video, music };
-  return cache || { at: Date.now(), image, video, music };
+  if (image.length || video.length) cache = { at: Date.now(), image, video };
+  return cache || { at: Date.now(), image, video };
 }
 
 /* What Studio reaches for when nobody (and no model) chose: good, fast, fairly priced. */
@@ -151,8 +146,6 @@ export const PREFERRED = {
   imageEdit: ['google/gemini-nano-banana-3', 'openai/gpt-image-2.6-flare', 'bytedance-seed/seedream-5-5', 'krea/k3-edit'],
   removeBackground: ['recraft/remove-background'],
   video: ['google/veo-3.1-fast', 'bytedance/seedance-2.5', 'google/veo-3.1-lite', 'x-ai/grok-imagine-video-1.5', 'alibaba/wan-3.0', 'google/veo-3.1'],
-  voice: ['elevenlabs/eleven-v4', 'elevenlabs/eleven-v4-turbo'],
-  music: ['google/lyria-4', 'google/lyria-3-pro-preview', 'google/lyria-3-clip-preview'],
 };
 
 export function preferred(list, which) {
@@ -194,8 +187,6 @@ export async function priceFactor(orgId) {
   } catch { return 1; }
 }
 
-/* A voiceover: ElevenLabs-class speech is about $0.0001-0.0003 a character. */
-export const VOICE_PER_CHAR = 0.0003;
 /* Writing a deck or a plan: a few thousand tokens on a capable model. */
 export const WRITER_CALL_USD = 0.08;
 
@@ -227,30 +218,15 @@ export function estimatePlan({ kind, plan, models, spec }) {
     }
     return { usd: sum(parts), parts, minutes: 1 + pics * 0.3 };
   }
-  /* video */
-  const scenes = (plan && Array.isArray(plan.scenes)) ? plan.scenes : [];
+  /* video: one piece, made whole by the model at 1080p, with its own sound */
   const m = byId(models.video, spec.model);
-  const res = bestVideoResolution(m, (spec.settings || {}).resolution || '1080p') || '720p';
-  const audio = (spec.settings || {}).clipSound !== false && !!(m && m.audio);
+  const seconds = fitDuration(m, (plan && plan.seconds) || (spec.settings || {}).seconds || 8);
+  const res = bestVideoResolution(m, '1080p') || '720p';
+  const audio = !!(m && m.audio);
   const per = m ? (videoPerSecond(m, { resolution: res, audio }) ?? 0.2) : 0.2;
-  const ai = scenes.filter((s) => s && s.kind === 'ai');
-  const aiSeconds = ai.reduce((t, s) => t + fitDuration(m, s.seconds), 0);
-  if (ai.length) parts.push({ what: `${ai.length} AI clip${ai.length > 1 ? 's' : ''}, ${aiSeconds}s, ${res}${audio ? ', with sound' : ''} · ${m ? m.name : spec.model}`, usd: per * aiSeconds });
-  const keyframes = m && m.frames && m.frames.includes('first_frame') ? ai.filter((s) => s.keyframe).length : 0;
-  if (keyframes) {
-    const pm = byId(models.image, preferred(models.image.filter((x) => !x.editOnly), 'image'));
-    parts.push({ what: `${keyframes} keyframe${keyframes > 1 ? 's' : ''} the clips start from · ${pm ? pm.name : 'picture model'}`, usd: (imagePrice(pm) ?? 0.05) * keyframes });
-  }
-  const chars = scenes.reduce((t, s) => t + String((s && s.voice) || '').length, 0);
-  if (chars && (spec.settings || {}).voiceover !== false) parts.push({ what: `Voiceover, ${chars} characters`, usd: chars * VOICE_PER_CHAR });
-  if ((spec.settings || {}).music) {
-    const mu = byId(models.music, PREFERRED.music.find((id) => byId(models.music, id)) || '');
-    parts.push({ what: `Music · ${mu ? mu.name : 'Lyria'}`, usd: mu ? mu.perTrack : 0.1 });
-  }
-  const pics = scenes.filter((s) => s && s.kind === 'image').length;
-  if (pics) parts.push({ what: `${pics} still picture${pics > 1 ? 's' : ''}`, usd: pics * 0.05 });
+  parts.push({ what: `The video, ${seconds}s, ${res}${audio ? ', with sound' : ''} · ${m ? m.name : spec.model}`, usd: per * seconds });
   parts.push({ what: 'Planning and writing', usd: WRITER_CALL_USD / 2 });
-  return { usd: sum(parts), parts, minutes: ai.length ? 3 + ai.length * 0.4 : 1 };
+  return { usd: sum(parts), parts, minutes: 2 + seconds / 10 };
 }
 
 const sum = (parts) => Math.round(parts.reduce((t, p) => t + (Number(p.usd) || 0), 0) * 10000) / 10000;
@@ -260,7 +236,7 @@ export function modelLine(m, kind, note = '') {
   const known = note ? ` | known for: ${note}` : '';
   if (kind === 'video') {
     const ds = m.durations.filter((d) => d > 0);
-    return `${m.id} | ${m.name} | ${ds.length ? `${ds[0]}-${ds[ds.length - 1]}s` : 'any length'} | ${m.resolutions.join('/')} | ${m.aspects.join(' ')}${m.audio ? ' | makes sound' : ' | silent'}${m.frames.includes('first_frame') ? ' | can start from a picture' : ''} | ~$${(m.perSecond ?? 0).toFixed(3)}/s${known} | ${m.about.slice(0, 140)}`;
+    return `${m.id} | ${m.name} | ${ds.length ? `${ds[0]}-${ds[ds.length - 1]}s` : 'any length'} | ${m.resolutions.join('/')} | ${m.aspects.join(' ')}${m.audio ? ' | makes sound' : ' | silent'} | ~$${(m.perSecond ?? 0).toFixed(3)}/s${known} | ${m.about.slice(0, 140)}`;
   }
   return `${m.id} | ${m.name} | ${m.aspects.length ? m.aspects.slice(0, 8).join(' ') : 'any shape'}${m.resolutions.length ? ` | up to ${m.resolutions[m.resolutions.length - 1]}` : ''}${m.takesImages ? ' | takes reference pictures' : ''}${m.vector ? ' | vector/SVG' : ''}${m.background.includes('transparent') ? ' | transparent background' : ''} | ~$${(m.price ?? 0).toFixed(3)}/picture${known} | ${m.about.slice(0, 140)}`;
 }

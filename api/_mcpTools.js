@@ -2972,8 +2972,8 @@ function planReport(c, media) {
     model: p.model ? `${p.model.id}${p.model.auto ? ' (picked by the Studio)' : ' (pinned)'}${p.model.why ? ` — ${p.model.why}` : ''}` : undefined,
     shape: p.aspect,
   };
-  if (c.kind === 'image') Object.assign(out, { picture_brief: p.imagePrompt, words_in_the_picture: (p.words || []).length ? p.words.map((w) => `${w.role}: ${w.text}`) : undefined, text_layers: (p.textLayers || []).length ? p.textLayers : undefined, variations: p.count });
-  if (c.kind === 'video') Object.assign(out, { scenes: (p.scenes || []).map((x, i) => drop({ n: i + 1, kind: x.kind, seconds: x.seconds, what: x.what, first_frame: x.keyframe || undefined, shot: x.kind === 'ai' ? x.prompt || undefined : undefined, on_screen: x.text || undefined, voiceover: x.voice || undefined })), narrator: p.narrator || undefined, music: p.music || undefined });
+  if (c.kind === 'image') Object.assign(out, { picture_brief: p.imagePrompt, words_in_the_picture: (p.words || []).length ? p.words.map((w) => `${w.role}: ${w.text}`) : undefined, brand_logo: p.logo ? 'the brand kit\'s logo goes in the picture' : undefined, variations: p.count });
+  if (c.kind === 'video') Object.assign(out, { seconds: p.seconds, what_it_shows: p.what || undefined, prompt_for_the_model: p.prompt });
   if (c.kind === 'presentation') out.slides = (p.slides || []).map((x, i) => `${i + 1}. [${x.layout}] ${x.title} — ${x.point}`);
   if (p.estimate) out.cost_to_make = { total: usd(p.estimate.usd), parts: p.estimate.parts.map((x) => `${x.what}: ${usd(x.usd)}`), minutes: p.estimate.minutes };
   if (media && !media.ok) out.cannot_make_media = media.why;
@@ -2991,23 +2991,24 @@ function creationReport(ctx, c) {
   if (c.kind === 'image') {
     out.picture = link(doc.base);
     out.variations = (doc.variations || []).map(link).filter(Boolean);
-    out.text_layers = (doc.layers || []).filter((l) => l.type === 'text').map((l) => l.text);
   } else if (c.kind === 'presentation') {
     out.slides = (doc.slides || []).map((s, i) => drop({ n: i + 1, id: s.id, layout: s.layout, title: s.title, bullets: (s.bullets || []).length ? s.bullets : undefined, picture: s.image && s.image.assetId ? link(s.image.assetId) : undefined }));
     if (doc.picturesSkipped) out.pictures_skipped = doc.picturesSkipped;
   } else if (c.kind === 'video') {
     const clips = c.clips || {};
-    out.scenes = (doc.scenes || []).map((s, i) => {
-      const cl = clips[s.id];
-      return drop({
-        n: i + 1, id: s.id, kind: s.kind, seconds: s.seconds, what: s.what, on_screen: s.text || undefined, voiceover: s.voice || undefined,
-        clip: s.kind === 'ai' ? (cl ? (cl.status === 'done' ? absolute(ctx, cl.url) : `${cl.status}${cl.progress ? ` ${cl.progress}%` : ''}${cl.error ? `: ${cl.error}` : ''}`) : (s.error || 'not made')) : undefined,
-        needs_making_again: s.stale || undefined,
-        picture: s.imageId ? link(s.imageId) : undefined,
-        voiceover_audio: s.voiceAsset ? link(s.voiceAsset.id) : undefined,
-      });
-    });
-    if (doc.music) out.music = doc.music.assetId ? link(doc.music.assetId) : (doc.music.error || 'none');
+    const takeOf = (id) => {
+      const cl = clips[id];
+      return cl ? (cl.status === 'done' && cl.url ? absolute(ctx, cl.url) : `${cl.status}${cl.progress ? ` ${cl.progress}%` : ''}${cl.error ? `: ${cl.error}` : ''}`) : 'not started';
+    };
+    if (doc.v === 2) {
+      out.the_video = doc.pick ? takeOf(doc.pick) : undefined;
+      out.seconds = doc.seconds;
+      out.what_it_shows = doc.what || undefined;
+      out.takes = (doc.takes || []).map((t, i) => drop({ n: i + 1, id: t.id, shown: t.id === doc.pick || undefined, model: t.model, seconds: t.seconds, video: takeOf(t.id), what: t.what || undefined }));
+    } else {
+      /* Made before videos were made whole: its clips, as they are. */
+      out.clips = (doc.scenes || []).filter((sc) => clips[sc.id]).map((sc) => takeOf(sc.id));
+    }
   }
   return out;
 }
@@ -3034,8 +3035,8 @@ def('studio_list', 'List Studio creations', R,
   });
 
 def('studio_get', 'Read a Studio creation', R,
-  'One presentation, video or picture: its plan, its slides or scenes, links to its pictures, clips and voiceovers, how far its clips are, and what it cost. A video\'s clips arrive a few minutes after studio_generate; this also moves them on.',
-  input({ creation: CREATION, full: Bo('true: also the whole document (`doc`) and its files, to change by hand with studio_edit') }, ['creation']),
+  'One presentation, video or picture: its plan, its slides, links to its pictures or its video (every take, and how far one being made is), and what it cost. A video arrives a few minutes after studio_generate; this also moves it on.',
+  input({ creation: CREATION, full: Bo('true: also the whole document (`doc`) and its files (a presentation\'s, to change by hand with studio_edit)') }, ['creation']),
   async (ctx, a) => {
     const hit = await findCreation(ctx, a.creation);
     const { creation: c } = await ctx.call('GET', 'studio', { query: { id: hit.id } });
@@ -3057,7 +3058,7 @@ def('studio_create', 'Plan a presentation, video or picture', W,
     skill: S('A design skill\'s name or id; leave out to let the Studio pick'),
     model: S('A picture or video model id (studio_list_models); leave out to let the Studio pick'),
     improve_prompt: Bo('false: use the words as they are (default true)'),
-    settings: Obj('Optional: { aspect: "16:9"|"9:16"|"1:1"|"4:5"|"4:3", count: 1-4 (pictures), seconds (video length), voiceover: bool, music: bool, captions: bool, clipSound: bool (sound made with the shots, on by default), resolution: "720p"|"1080p" (1080p by default), slides: number, pictures: bool (presentation pictures), audience }'),
+    settings: Obj('Optional: { aspect: "16:9"|"9:16"|"1:1"|"4:5"|"4:3", count: 1-4 (pictures), transparent: bool (a picture with no background), seconds (a video\'s length; leave it out to let the Studio choose), slides: number, pictures: bool (presentation pictures), audience }'),
     creation: S('Re-plan this creation (its id) instead of starting a new one'),
   }, ['kind', 'words']),
   async (ctx, a) => {
@@ -3073,29 +3074,32 @@ def('studio_create', 'Plan a presentation, video or picture', W,
   });
 
 def('studio_generate', 'Make a planned creation', OUT,
-  'Makes a presentation, video or picture that studio_create planned: writes the slides and makes their pictures, makes the pictures, or makes a video\'s clips, stills, voiceovers and music. This spends the organization\'s money (pictures, clips, voice and music on 8Legs tokens): ask the person first, with the cost studio_create gave. A video\'s AI clips take a few minutes more; studio_get shows them arriving. With `scene` (a video) or `slide` (a presentation), makes just that one part again (a clip marked needs_making_again, a voiceover, a picture).',
+  'Makes a presentation, video or picture that studio_create planned: writes the slides and makes their pictures, makes the pictures, or has the video model make the whole video (a few minutes; studio_get shows it arriving). On a video already made, makes another take: the same prompt again, or `prompt`, or on another `model`; every take is kept and the newest is shown. With `slide` (a presentation), makes that slide\'s picture again. This spends the organization\'s money (pictures and videos on 8Legs tokens): ask the person first, with the cost studio_create gave.',
   input({
     creation: CREATION,
     model: S('Use this model instead of the one planned (studio_list_models)'),
     use_my_words: Bo('true: make it from the person\'s own words, not the improved prompt'),
-    scene: S('A video scene\'s id (studio_get) to make again'),
+    prompt: S('A video made already: the whole prompt for another take (English, as studio_get shows it), when it should differ'),
     slide: S('A slide\'s id (studio_get) whose picture to make again'),
-    part: S('With scene: "clip", "voice" or "image"', { enum: ['clip', 'voice', 'image'] }),
   }, ['creation']),
   async (ctx, a) => {
     const hit = await findCreation(ctx, a.creation);
-    if (a.scene || a.slide) {
-      const d = await ctx.call('POST', 'studio', { body: drop({ do: 'remake', id: hit.id, sceneId: a.scene, slideId: a.slide, part: a.part, model: a.model }) });
+    if (a.slide) {
+      const d = await ctx.call('POST', 'studio', { body: drop({ do: 'remake', id: hit.id, slideId: a.slide, model: a.model }) });
       return json(creationReport(ctx, d.creation));
     }
-    const d = await ctx.call('POST', 'studio', { body: drop({ do: 'make', id: hit.id, model: a.model, useImproved: a.use_my_words ? false : undefined }) });
+    const { creation: was } = await ctx.call('GET', 'studio', { query: { id: hit.id } });
+    const again = was.kind === 'video' && was.doc && was.doc.v === 2 && (was.doc.takes || []).length > 0;
+    const d = again
+      ? await ctx.call('POST', 'studio', { body: drop({ do: 'remake', id: hit.id, model: a.model, prompt: a.prompt }) })
+      : await ctx.call('POST', 'studio', { body: drop({ do: 'make', id: hit.id, model: a.model, useImproved: a.use_my_words ? false : undefined }) });
     const c = d.creation;
-    return json(creationReport(ctx, c)) + (c.status === 'making' ? '\n\nThe AI clips are being made (a few minutes). Check with studio_get.' : '') + `\n\nOpen and edit it in 8Legs: ${ctx.baseUrl}/app#studio/${c.id}`;
+    return json(creationReport(ctx, c)) + (c.status === 'making' ? '\n\nThe video is being made (a few minutes). Check with studio_get.' : '') + `\n\nOpen it in 8Legs: ${ctx.baseUrl}/app#studio/${c.id}`;
   });
 
 def('studio_change', 'Change a creation in words', OUT,
-  'Changes a presentation, video or picture as asked in words, as the ask bar in its editor does: "make the title shorter", "slide 4 as a chart", "a warmer, evening light", "replace the second scene with a close-up". A picture is changed by a picture model (it costs a picture); slides and scenes are rewritten, and their new pictures and voiceovers made. An AI clip whose words changed is marked needs_making_again (studio_generate with scene). Spends a little money: say so.',
-  input({ creation: CREATION, ask: S('What to change, in the person\'s words'), focus: S('A slide\'s or scene\'s id (studio_get) that "this" means') }, ['creation', 'ask']),
+  'Changes a presentation, video or picture as asked in words, as the ask bar in 8Legs does: "make the title shorter", "slide 4 as a chart", "a warmer, evening light", "she laughs at the end". A picture is changed by a picture model (it costs a picture). A video\'s prompt is rewritten and the model makes a new take of it: it costs a whole video, so ask first with the price. Slides are rewritten and their new pictures made. Spends money: say so.',
+  input({ creation: CREATION, ask: S('What to change, in the person\'s words'), focus: S('A slide\'s id (studio_get) that "this" means') }, ['creation', 'ask']),
   async (ctx, a) => {
     const hit = await findCreation(ctx, a.creation);
     const d = await ctx.call('POST', 'studio', { body: drop({ do: 'change', id: hit.id, ask: a.ask, focusId: a.focus }) });
@@ -3104,14 +3108,12 @@ def('studio_change', 'Change a creation in words', OUT,
 
 /* What a creation's document must keep, so an edit by hand cannot leave its editor with nothing to open. */
 function editedDoc(kind, doc) {
+  if (kind !== 'presentation') throw new ToolError('Only a presentation is edited by hand. A picture or a video is the model\'s own work: change it in words with studio_change, or make another with studio_generate.');
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new ToolError('`doc` is the whole document, as studio_get with full gives it.');
-  if (kind === 'presentation' && (!Array.isArray(doc.slides) || !doc.slides.length)) throw new ToolError('A presentation\'s doc needs `slides` (at least one).');
-  if (kind === 'video' && (!Array.isArray(doc.scenes) || !doc.scenes.length)) throw new ToolError('A video\'s doc needs `scenes` (at least one).');
-  if (kind === 'image' && !doc.base) throw new ToolError('A picture\'s doc needs `base` (the picture\'s file id).');
-  const list = kind === 'presentation' ? doc.slides : kind === 'video' ? doc.scenes : doc.layers || [];
+  if (!Array.isArray(doc.slides) || !doc.slides.length) throw new ToolError('A presentation\'s doc needs `slides` (at least one).');
   const ids = new Set();
-  for (const x of list) {
-    if (!x || typeof x !== 'object') throw new ToolError('Every slide, scene and layer is an object.');
+  for (const x of doc.slides) {
+    if (!x || typeof x !== 'object') throw new ToolError('Every slide is an object.');
     if (!x.id) x.id = Math.random().toString(36).slice(2, 10);
     if (ids.has(x.id)) throw new ToolError(`Two items share the id "${x.id}".`);
     ids.add(x.id);
@@ -3119,8 +3121,8 @@ function editedDoc(kind, doc) {
   return doc;
 }
 
-def('studio_edit', 'Edit a creation by hand', W,
-  'Changes a presentation, video or picture exactly as given, as its editor in 8Legs does, without a model: words, order, timing, cuts, layouts, text boxes, layers. Read it first with studio_get (full: true), change the `doc` and send it whole. Nothing is made or paid for; a scene whose clip prompt changed should be made again with studio_generate (scene). Files you add (a clip, a picture, music) come from studio_add_file. The fields are in get_platform_guide "studio".',
+def('studio_edit', 'Edit a presentation by hand', W,
+  'Changes a presentation exactly as given, as its editor in 8Legs does, without a model: words, order, layouts, charts, text boxes and pictures placed anywhere. Read it first with studio_get (full: true), change the `doc` and send it whole. Nothing is made or paid for. Pictures you add come from studio_add_file. The fields are in get_platform_guide "studio". A picture or a video is not edited by hand (studio_change changes it in words); only its title can be changed here.',
   input({
     creation: CREATION,
     doc: Obj('The whole document, changed (from studio_get with full: true)'),
@@ -3137,23 +3139,21 @@ def('studio_edit', 'Edit a creation by hand', W,
     return `Saved.\n\n${json(creationReport(ctx, c))}`;
   });
 
-def('studio_add_file', 'Add a file to the Studio', OUT,
-  'Brings a picture, a video clip or a recording (music, a voiceover) into 8Legs Studio from a link, up to 60 MB, and answers with its file id, to put into a creation\'s doc with studio_edit: a scene\'s `videoId` or `imageId`, a slide\'s `image.assetId`, a picture layer\'s `assetId`, `music.assetId`, a scene\'s `voiceAsset`. Reaches the outside world.',
+def('studio_add_file', 'Add a picture to the Studio', OUT,
+  'Brings a picture into 8Legs Studio from a link, up to 60 MB, and answers with its file id, to put into a presentation with studio_edit: a slide\'s `image.assetId`, or a picture placed on a slide (`extras` {type: "image", assetId}). Reaches the outside world.',
   input({
-    url: S('The file\'s address (https://…)'),
-    kind: S('picture, video or audio', { enum: ['picture', 'video', 'audio'] }),
-    creation: S('The creation it is for (its id or title)'),
-    seconds: { type: 'number', description: 'A clip\'s or recording\'s length in seconds, if known' },
-  }, ['url', 'kind']),
+    url: S('The picture\'s address (https://…)'),
+    creation: S('The presentation it is for (its id or title)'),
+  }, ['url']),
   async (ctx, a) => {
     const creationId = a.creation ? (await findCreation(ctx, a.creation)).id : undefined;
-    const d = await ctx.call('POST', 'studio', { body: drop({ do: 'upload-url', url: a.url, kind: kindOf(a.kind), creationId, seconds: a.seconds }) });
+    const d = await ctx.call('POST', 'studio', { body: drop({ do: 'upload-url', url: a.url, kind: 'image', creationId }) });
     const f = d.asset;
     return json(drop({ file: f.id, kind: f.kind, url: absolute(ctx, f.url), width: f.width || undefined, height: f.height || undefined }));
   });
 
 def('studio_export', 'Get a creation\'s files', R,
-  'Links to download a creation: a picture (and its variations), a presentation as PowerPoint (.pptx, editable, with real charts; the link works for a day), or a video\'s clips, stills and voiceovers. The finished video (scenes cut together with text, voiceover and music) and a PDF of the slides are exported from the editor in 8Legs.',
+  'Links to download a creation: a picture (and its variations), a presentation as PowerPoint (.pptx, editable, with real charts; the link works for a day), or a video (the take shown, and every other take). A PDF of the slides is exported from the editor in 8Legs.',
   input({ creation: CREATION }, ['creation']),
   async (ctx, a) => {
     const hit = await findCreation(ctx, a.creation);
@@ -3163,7 +3163,6 @@ def('studio_export', 'Get a creation\'s files', R,
       const { exportUrl } = await import('./_studioStore.js');
       out.powerpoint = absolute(ctx, exportUrl('pptx', c.id));
     }
-    if (c.kind === 'video') out.finished_video = `Exported from the editor: ${ctx.baseUrl}/app#studio/${c.id} (Export).`;
     return json(out);
   });
 
