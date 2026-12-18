@@ -21,9 +21,12 @@ export const IMAGE_CRAFT = `How to write "imagePrompt" — as a senior art direc
 - Never a made-up logo, brand name, watermark or UI chrome. When the brand's real logo comes with the brief as a reference picture, the Studio tells the model where it goes; do not describe one.
 - End with the quality bar: "award-winning, high detail, sharp focus, professional colour grading".`;
 
+/** Sent with every video prompt: a model told "cinematic" often letterboxes a vertical video (black bands, a 2:3 picture inside 9:16). */
+export const frameLine = (aspect = '9:16') => `Format: full-frame ${aspect}${aspect === '9:16' ? ' vertical' : ''} video. The picture fills the frame edge to edge: no letterbox, no black bars or bands, no borders.`;
+
 export const VIDEO_CRAFT = `How to write "prompt" — the whole video, for the best video model there is, in English, 150-400 words:
 - The model makes the entire video in one go, sound and all: every shot and cut, the camera, the performances, the sound effects, any speech and the music. Nothing is laid over it or added afterwards, so everything the video needs is in the prompt.
-- Open with the format and the feel in one line ("A 15-second vertical comedy ad, handheld, warm cinematic grade").
+- Open with the format and the feel in one line ("A 15-second vertical comedy ad, handheld, warm colour grade, full frame"). The picture fills the whole frame: never ask for letterbox, widescreen bars, an anamorphic or 2.39:1 look, or a "film" frame inside the frame.
 - Then the shots in order, each with its times ("0-3s: …", "3-7s: …", "Cut. 7-12s: …"): who is in frame, where, what they do and how they react, the camera (lens, angle, and its move: slow dolly-in, handheld follow, orbit, crane up, whip pan), the light and the colour grade. Describe each person once, precisely (age, face, hair, clothes), and keep them the same in every shot. A shot needs at least 2-3 seconds: 8 seconds hold one to three shots, 15 seconds three to five.
 - Sound in every beat: ambience and effects ("rain on the window, a phone buzzing on wood"), the music (genre, instruments, tempo, how it builds, or none), and any spoken line in quotes with who says it, how, and in which language. A line must fit its beat when said at an easy pace: fewer words beat more.
 - Speech in Hebrew or any other language: write the line in that language and its own script, exactly as it must be said, and name the language ('she says in Hebrew: "…"'). One or two short lines in all.

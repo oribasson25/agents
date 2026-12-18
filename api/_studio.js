@@ -27,7 +27,7 @@ import {
   PART_BYTES, MAX_ASSET_BYTES, startUpload, putUploadPart, finishUpload,
 } from './_studioStore.js';
 import { studioModels, estimatePlan, priceFactor, preferred, fitAspect, fitDuration, videoPerSecond } from './_studioModels.js';
-import { bestVideoResolution } from './_studioCraft.js';
+import { bestVideoResolution, frameLine } from './_studioCraft.js';
 import { makeImages, startClip, advanceJobs, sniffMedia, imageSize } from './_studioGen.js';
 import {
   writerCfg, readPlatform, platformItems, planCreation, writeDeck, normalizeSlides,
@@ -356,7 +356,7 @@ export async function startTake({ r, me, cfg, meta, doc, prompt, what = '', seco
   const text = String(prompt || '').trim();
   if (!text) throw fail('Say what the video shows.');
   const id = `t${newKey()}`;
-  await startClip({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, target: id, model: vm.id, prompt: text, seconds: secs, aspect, resolution: '1080p', audio: true });
+  await startClip({ cfg, meta, orgId: me.orgId, userId: me.userId, creationId: r.id, target: id, model: vm.id, prompt: `${text.slice(0, 3850)}\n\n${frameLine(aspect)}`, seconds: secs, aspect, resolution: '1080p', audio: true });
   const take = { id, model: vm.id, seconds: secs, prompt: text.slice(0, 4000), what: clip(what, 600), at: new Date().toISOString() };
   return { ...doc, v: 2, aspect, seconds: secs, prompt: take.prompt, what: take.what || doc.what || '', model: vm.id, takes: [...(doc.takes || []), take].slice(-12), pick: id };
 }

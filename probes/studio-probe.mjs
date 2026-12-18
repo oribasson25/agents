@@ -251,6 +251,8 @@ check('a clip is made at 1080p, never 4K by default', craft.bestVideoResolution(
 check('a video is written for one generation: shots in time, sound in every beat, Hebrew speech in Hebrew letters, no words on screen',
   /one (go|generation)/i.test(craft.VIDEO_CRAFT) && /0-3s/.test(craft.VIDEO_CRAFT) && /Hebrew/.test(craft.VIDEO_CRAFT) && /sound/i.test(craft.VIDEO_CRAFT) && /captions/i.test(craft.VIDEO_CRAFT) && !/keyframe|voiceover|narrator/i.test(craft.VIDEO_CRAFT));
 check('a picture brief never makes up a logo', /made-up logo/.test(craft.IMAGE_CRAFT));
+check('a video fills its frame: no letterbox asked for, and every take is sent with a full-frame line', /never ask for letterbox/.test(craft.VIDEO_CRAFT) && /full-frame 9:16 vertical/.test(craft.frameLine('9:16')) && /no letterbox/.test(craft.frameLine('16:9'))
+  && /frameLine\(aspect\)/.test(fs.readFileSync(new URL('../api/_studio.js', import.meta.url), 'utf8')));
 
 const st = await import('../api/_studio.js');
 const heWords = [{ text: 'מאיה מתקשרת', role: 'headline' }, { text: 'נסו עכשיו', role: 'cta' }];
