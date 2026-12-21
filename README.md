@@ -267,7 +267,7 @@ chose. See **Language** above for where the answer lives.
 **The platform, on arrival.** Five things pointed at in turn: a spotlight on one element, a card
 beside it, **Next** to carry on. It changes screens as it goes — the home chat, AI Chatbots,
 Tables, Interactions, Settings — so each step shows the real screen rather than naming it. Its
-last card offers to build one of their own, which opens Autopilot; the useful next thing is
+last card offers to build one of their own, which opens New AI Agent; the useful next thing is
 building something, not reading more.
 
 **The editor, once they have built one.** There is no sense teaching how a chatbot is put together
@@ -301,6 +301,10 @@ than ambushing someone on a desktop later, and both can be replayed from the top
 Documentation tab.
 
 ## Autopilot
+
+**Switched off (2026-12-22).** New AI Agent no longer offers it: it opens a choice between
+**Advanced** (the editor) and a **Recording analyzer**. The wizard's code is still in the page,
+and what follows describes it as it was.
 
 A wizard that builds a whole AI Chatbot for somebody who does not know how to build one. It
 opens by itself the first time an account with no chatbots is used, and **New AI Chatbot** now

@@ -11320,7 +11320,7 @@ function markSvgString(color, size = 30) {
           <Tip>The guided tours described below are switched off for now: neither opens by itself, and they cannot be replayed from here.</Tip>
           <H3>Two tours, and the order is the point</H3>
           <P><strong>Before either of them — the language question.</strong> One screen, in both languages. The answer is saved to the account and the tour begins immediately, in that language.</P>
-          <P><strong>The first — the platform, broadly.</strong> It opens on first arrival: five steps over the platform itself, a spotlight on one thing at a time, with the screen changing underneath — the Home chat → AI Agents → Tables → Interactions → Settings. The last card offers &ldquo;Build one of my own&rdquo;, which is what opens Autopilot.</P>
+          <P><strong>The first — the platform, broadly.</strong> It opens on first arrival: five steps over the platform itself, a spotlight on one thing at a time, with the screen changing underneath — the Home chat → AI Agents → Tables → Interactions → Settings. The last card offers &ldquo;Build one of my own&rdquo;, which opens <Code>New AI Agent</Code>.</P>
           <P><strong>The second — the editing screens, and it waits.</strong> There is no point teaching how an agent is put together before somebody has built one. Accounts opened before 2026-12-14 were handed starter agents at registration, so for them &ldquo;has an agent&rdquo; is not the same question as &ldquo;built an agent&rdquo;. The second tour opens the first time the account holds an agent <strong>the user built themselves</strong>, and explains the base prompt, skills, tools, knowledge and the test chat — <strong>over their own work</strong>, by name.</P>
           <P>How that is told apart: <Code>seededFrom</Code> was recorded on every copy handed out at registration. For accounts opened before that marker existed, the ids present when the first tour ended are remembered instead — anything that appeared afterwards is theirs.</P>
           <Warn>Until the tours, Autopilot opened by itself only on an account with no agents at all — a condition no real user met while every sign-up was handed the starter agents. Which is to say it opened by itself for nobody.</Warn>
@@ -11333,7 +11333,8 @@ function markSvgString(color, size = 30) {
             <li>They do not run on a phone — a phone is a separate tree with bottom navigation, and a spotlight there is a different design. They are marked as seen so they do not ambush you later on a desktop</li>
           </UL>
 
-          <P>Autopilot is a wizard that builds a whole AI Agent for somebody who does not know how to build one. It is reached from the last card of the tour, and from <Code>New AI Agent</Code>, which first offers a choice between <strong>Autopilot</strong> and <strong>Advanced</strong> (the full editor, as it always was).</P>
+          <Warn>Autopilot is switched off: <Code>New AI Agent</Code> no longer offers it. It opens a choice between <strong>Advanced</strong> (the full editor) and a <strong>Recording analyzer</strong>. What follows describes the wizard as it was.</Warn>
+          <P>Autopilot was a wizard that builds a whole AI Agent for somebody who does not know how to build one.</P>
 
           <H3>The principle</H3>
           <P>Not one question is about building agents — no base prompt, no skills. The questions are about <strong>the business</strong> and <strong>what needs to happen</strong>, and the wizard translates them into an agent. And nothing may be left that forces you into the editor afterwards: the key, the knowledge, the table, Gmail and the channel are all settled inside it, against the same endpoints the editor uses.</P>
@@ -18361,24 +18362,7 @@ npm run migrate            # run it`}</Block>
                   <p style={{ margin: 0, fontSize: 16, color: 'var(--text-2)' }}>{L('How would you like to build it?', 'איך בא לך לבנות אותו?')}</p>
                 </div>
                 <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
-                  <button onClick={() => go(1)} style={{ flexGrow: 1, flexBasis: 320, textAlign: 'start', padding: 28, borderRadius: 20, background: 'var(--bg-card)', border: '2px solid var(--primary)', boxShadow: 'var(--shadow-lg)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 13, marginBottom: 16 }}>
-                      <div style={tileStyle(44, 13)}>
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 9.8 8.8 4 11l5.8 2.2L12 19l2.2-5.8L20 11l-5.8-2.2Z" /></svg>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 20, fontWeight: 800 }}>Autopilot</div>
-                        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--warning)' }}>{L('recommended', 'מומלץ')}</div>
-                      </div>
-                    </div>
-                    <p style={{ margin: '0 0 18px', fontSize: 15, lineHeight: 1.65, color: 'var(--text-2)' }}>
-                      {L('Answer a few questions about the business and the agent builds itself — knowledge, tables, email and going live included.',
-                        'עונים על כמה שאלות על העסק, והסוכן נבנה לבד — כולל הידע, הטבלאות, החיבור למייל וההעלאה לאוויר.')}
-                    </p>
-                    <div style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>
-                      {L(`${qOf} questions · about 4 minutes`, `${qOf} שאלות · בערך 4 דקות`)}
-                    </div>
-                  </button>
+                  {/* Autopilot is no longer offered here (2026-12-22): a new agent is the editor or a recording analyzer. */}
                   <button onClick={() => { clearAutopilot(); onAdvanced(''); }} style={{ flexGrow: 1, flexBasis: 320, textAlign: 'start', padding: 28, borderRadius: 20, background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 13, marginBottom: 16 }}>
                       <div style={{ width: 44, height: 44, borderRadius: 13, background: 'var(--bg-input)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)' }}>
@@ -18389,11 +18373,10 @@ npm run migrate            # run it`}</Block>
                         <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)' }}>{L('for people who build agents', 'לבוני סוכנים')}</div>
                       </div>
                     </div>
-                    <p style={{ margin: '0 0 18px', fontSize: 15, lineHeight: 1.65, color: 'var(--text-2)' }}>
+                    <p style={{ margin: 0, fontSize: 15, lineHeight: 1.65, color: 'var(--text-2)' }}>
                       {L('Straight to the editor: base prompt, skills, Python tools, documents, tables and channels — all by hand.',
                         'ישר לעורך: בייס־פרומפט, סקילים, טולים בפייתון, מסמכים, טבלאות וערוצים — הכל ידני.')}
                     </p>
-                    <div style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>{L('The full editor, as it is today', 'העורך המלא, כמו היום')}</div>
                   </button>
                 </div>
                 {onAnalyzer && (
@@ -27499,7 +27482,7 @@ npm run migrate            # run it`}</Block>
     '- Parameter types are string, number, integer or boolean.',
     '- send_email is a built-in tool, switched on per AI Agent, that sends from a Gmail account connected on that AI Agent (Tools tab). You cannot connect Gmail for the user — say where to do it.',
     "- KNOWLEDGE is documents (pasted, PDF/DOCX upload, or crawled sites). On upload each one is rewritten by the model into short titled sections with a bilingual keyword line, then split into chunks; a question retrieves chunks by full-text search into the prompt. The search is LEXICAL, not semantic — it matches words, so a document only answers questions phrased with words it contains. You cannot upload files for the user, but you can tell them to press the tidy button on a document to have it reorganised.",
-    "- AUTOPILOT is a wizard that builds a whole AI Agent from questions about the business: it opens by itself on an empty account, and 'new agent' offers Autopilot or Advanced (the editor). It writes the base prompt and skills itself, and does the API key, the site crawl, file uploads, the table, Gmail and the channel inside itself. If something the person asked for needs another company's system, it also writes a Python tool for it and walks them through fetching the credential; it proposes none otherwise. It ends in a loop: a test chat plus a notes field that rebuilds the agent until the person approves. You cannot run it for them; tell them to press New AI Agent and pick Autopilot.",
+    "- NEW AI AGENT opens a choice between Advanced (the editor: base prompt, skills, tools, knowledge, tables and channels by hand) and a Recording analyzer. There is no guided wizard (Autopilot) any more; do not send anyone to it.",
     "- The CRAWLER on the Knowledge tab takes one URL and reads the whole domain from it: every internal link, plus the site's sitemap.xml, up to the page limit chosen beside the field. It follows the redirect the URL makes, treats example.com and www.example.com as one site, and obeys robots.txt. A subdomain is a different site and needs its own URL. It does not run JavaScript, so a site rendered in the browser comes back near-empty — the screen says how many such pages there were. You cannot start a crawl for the user; tell them where the field is.",
     "- TABLES are rows the account keeps — a price list, orders, leads — shared across its AI Agents rather than owned by one. Each agent is ticked onto the tables it may use, in its own Resources tab, and then it can read, add and update rows mid-conversation; it can never delete one or change a table's shape. You can make tables and read and write their rows yourself.",
     '- CHANNELS: the in-app test chat, an embeddable website widget (Export tab), and WhatsApp via Meta\'s Cloud API (the agent\'s WhatsApp tab: "Continue with Facebook" to sign in with the business\'s Meta account and pick the number, or the phone number ID, access token and app secret of a Meta app of their own). Only the person can connect it, in the browser. A WhatsApp number belongs to one AI Agent only and is not part of the draft: it takes effect at once, with nothing to publish. Numbers can also be linked by QR code under WhatsApp agent (admins).',
@@ -36516,7 +36499,7 @@ npm run migrate            # run it`}</Block>
           // Snapshotted here, so anything that appears afterwards is theirs.
           rememberKnownAgents(state.agents);
           setTour(null);
-          setAutopilot({ startStep: 1, resumed: null });
+          handleCreate();
         }}
       />
     ) : tour === 'editor' && mine[0] ? (

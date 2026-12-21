@@ -136,8 +136,8 @@ ok(!src.includes("if (state.agents.length > 0) { firstRunDone.current = true; re
    'Autopilot no longer waits for an empty account');
 ok(src.includes('if (tourSeen()) return;') && src.includes("setTour('platform');"),
    'the platform tour is what opens by itself now');
-ok(src.includes('setAutopilot({ startStep: 1, resumed: null });') && src.includes("finishLabel={L('Build one of my own'"),
-   'and the platform tour\'s last card is what hands over to Autopilot');
+ok(/setTour\(null\);\s*handleCreate\(\);/.test(src) && src.includes("finishLabel={L('Build one of my own'"),
+   'and the platform tour\'s last card opens New AI Agent');
 ok(src.includes('rememberKnownAgents(state.agents);'),
    'which is also when the account\'s chatbots are snapshotted, so what comes after is theirs');
 ok(src.includes('if (isMobile) { markTourSeen(); markEditorTourSeen(); }'),

@@ -98,7 +98,9 @@ ok(bare.split('\n').every(line => line.trim()), 'and no blank lines either');
 /* ── the wizard must not be reachable without its wiring ── */
 ok(src.includes('function AutopilotWizard('), 'the wizard is in the page');
 ok(src.includes('setAutopilot({ startStep: 0'), 'and "new chatbot" opens the fork');
-ok(src.includes("setAutopilot({ startStep: 1, resumed: null })"), 'and an empty account goes straight in');
+const fork = lift('{/* 0 · the fork */}', '{/* 1 · the business */}');
+ok(!fork.includes('go(1)') && !fork.includes('>Autopilot<'), 'but the fork no longer offers Autopilot — only the editor and a recording analyzer');
+ok(fork.includes('onAdvanced(') && fork.includes('onAnalyzer('), 'and it still offers both of those');
 ok(src.includes('loadAutopilot()') && src.includes('gmail_connected'),
    'and the Gmail round trip comes back into the wizard, not the editor');
 ok(/onAdvanced=\{existingId =>/.test(src), 'skipping hands the half-built chatbot to the editor rather than orphaning it');
