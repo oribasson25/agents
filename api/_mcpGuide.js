@@ -24,10 +24,11 @@ export const SERVER_INSTRUCTIONS = [
   '- Conversations (real users, by channel), test conversations, phone numbers and calls, outbound call campaigns (a number calls a list of people and a chatbot talks to each), errors, and model usage with monthly limits.',
   '- Personal agents: the person\'s own group of agents (a chief and a team) with schedules and memory; only they reach it.',
   '- Tags (labels the model puts on conversations and automation runs by their description), issues (ISS-0001: things to fix, with a severity and a status) and dashboards (widgets over conversations, runs and issues).',
+  '- Conversation analysis: a chatbot can have each conversation summarized by its own instructions, its success goals judged and a score 0–100 given once the conversation ends (update_chatbot analysis; analyze_conversation, get_analysis_report).',
   '- 8Legs Studio: presentations, videos and pictures made from words, on models picked for the job, in the organization\'s brand kits and design skills; it reads the chatbots, automations, apps and tables a creation is about.',
   '',
   'How to work:',
-  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, apps, monitoring for tags, issues and dashboards, or studio for presentations, videos and pictures) unless you already did in this conversation.',
+  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, apps, monitoring for tags, conversation analysis, issues and dashboards, or studio for presentations, videos and pictures) unless you already did in this conversation.',
   '- Tools take a name or an id wherever they take a chatbot, table, automation or app.',
   '- Chatbot edits land on a draft. Customers keep talking to the published version until publish_chatbot. test_chatbot talks to the draft. A named branch (create_chatbot_branch) is a second version to try, or to run as an experiment with a share of conversations.',
   '- save_automation saves a draft; test_automation runs it for real (requests are sent, messages go out, rows are written); publish_automation makes it what the trigger fires. Ask the person before running anything that contacts people or spends money, before publishing, and before deleting anything.',
@@ -87,6 +88,10 @@ connected you.
 - **Tags, issues, dashboards** — tags the model puts on conversations and
   automation runs by their description; issues (ISS-0001) for what has to be
   fixed; dashboards that count both. See the \`monitoring\` guide.
+- **Conversation analysis** — a chatbot can analyze each of its conversations
+  once it ends: a summary by its own instructions, its success goals judged,
+  and a score 0–100 worked out from their weights (update_chatbot's
+  \`analysis\`; the \`monitoring\` guide).
 - **Models** — provided by the platform. The organization has a default and a
   list of others a chatbot, an automation's AI step or an app may name.
   Usage is charged to the organization; its admin can cap what a chatbot, app,
@@ -491,7 +496,7 @@ The guide below is the one the CLI writes into a pulled folder. Here:
 
 ${APP_MD}`;
 
-const MONITORING = `# Tags, issues and dashboards
+const MONITORING = `# Tags, conversation analysis, issues and dashboards
 
 ## Tags
 
@@ -554,6 +559,47 @@ caller's gender there by itself:
 guess from the pitch, or \`words\`, how they spoke of themselves in Hebrew)
 and \`caller_gender_turn\` (by which of their messages; it stops trying after
 the sixth).
+
+## Conversation analysis
+
+A chatbot can analyze each of its conversations once it ends — a quality
+check of the conversation, not a label: update_chatbot's \`analysis\` field.
+
+- **When**: a phone call a minute after it hangs up; a WhatsApp conversation
+  the chatbot ended (end_conversation) likewise; anything else (WhatsApp, the
+  website widget, apps) once it has been quiet for 30 minutes. One that goes
+  on afterwards is analyzed again and the new result replaces the old.
+  \`channels\` narrows it. Test chats only by hand (analyze_conversation).
+- **From now on**: switching it on starts from that moment, and conversations
+  older than a week are never picked up by themselves. analyze_conversation
+  does any one conversation by hand.
+- **Summary**: \`summary_instructions\` say what it covers, for whom and in
+  which language ("For the sales manager: what the customer needs, their
+  objections, the next step. In Hebrew."). It is separate from the tags'
+  one-line summary.
+- **Success goals**: each is \`{ name, description, kind, weight, critical,
+  only_when_relevant }\`. Write the description as a rule, in English, the way
+  tag descriptions are written: "The agent asked for the order number before
+  looking the order up." \`kind: "check"\` is met or not; \`"scale"\` is a
+  rating of 1–5 (describe what a 5 is). \`only_when_relevant\` lets a goal be
+  skipped when its situation never came up (a pricing goal when nobody asked
+  about price); otherwise a goal that did not happen is not met.
+- **The score is the platform's**, not the model's: a met check earns its
+  whole weight, a rating earns (rating − 1) / 4 of it, and the score is the
+  share of all weights earned, 0–100 (skipped goals left out). A goal fails
+  when a check is not met or a rating is 2 or less. A conversation passes when
+  its score reaches \`pass_score\` (70 by default) and no \`critical\` goal
+  failed.
+- **Tune it before publishing**: analysis settings are part of the draft.
+  analyze_conversation with \`settings: "draft"\` tries the draft's goals on
+  real conversations without keeping the result.
+- **Reading it**: get_conversation shows the analysis (each goal with why, a
+  quote and its message_index); list_conversations shows the score and
+  filters by \`analysis\` (passed, failed, analyzed, none), \`min_score\`,
+  \`max_score\` and \`goal_failed\`, and sorts by score; get_analysis_report
+  gives the average, the pass rate and how each goal did.
+- It costs one model call per conversation, on the organization, listed as
+  "Conversation analysis" in Team › Usage & limits.
 
 ## Issues
 
@@ -709,7 +755,7 @@ export const GUIDES = {
   tables: { title: 'Tables', text: TABLES },
   automations: { title: 'Automations', text: AUTOMATIONS },
   apps: { title: 'Apps', text: APPS },
-  monitoring: { title: 'Tags, issues and dashboards', text: MONITORING },
+  monitoring: { title: 'Tags, conversation analysis, issues and dashboards', text: MONITORING },
   studio: { title: '8Legs Studio', text: STUDIO },
 };
 

@@ -535,6 +535,18 @@ db.users[0].must_change_password = false;
     }
     if (method === 'DELETE' && path === 'org/variables') { fake.varDeleted.push(opts.query.id); return { status: 200, data: { ok: true } }; }
     if (method === 'GET' && (path === 'tables' || path === 'automations')) return { status: 200, data: path === 'tables' ? { tables: [] } : [] };
+    if (method === 'POST' && path === 'analysis') {
+      fake.analyses = [...(fake.analyses || []), opts.body];
+      const draft = opts.body.branch === 'draft';
+      return { status: 200, data: { kept: !draft, branch: draft ? 'draft' : 'main', analysis: { status: 'done', score: 63, passed: false, passScore: 70, summary: 'Asked about an order.', by: 'u1', at: '2026-12-21T10:00:00Z', model: 'm',
+        goals: [{ name: 'Checks identity', kind: 'check', met: false, na: false, failed: true, critical: true, weight: 3, reason: 'Never asked.', quote: '', line: null },
+                { name: 'Tone', kind: 'scale', rating: 4, na: false, failed: false, weight: 2, reason: 'Kind.', quote: 'Sure, happy to help', line: 2 }] } } };
+    }
+    if (method === 'GET' && path === 'analysis') {
+      fake.reportQuery = opts.query;
+      return { status: 200, data: { report: { days: 30, analyzed: 12, failed: 1, averageScore: 74, passed: 8, notPassed: 4,
+        goals: [{ id: 'g1', name: 'Checks identity', kind: 'check', judged: 12, failed: 3, average: 75 }], recent: [] } } };
+    }
     return { status: 404, data: { error: 'Not found' } };
   };
   const ctx = M.toolContext({ api, user: { userId: 'u1' }, req: { headers: { host: HOST } } });
@@ -593,6 +605,53 @@ db.users[0].must_change_password = false;
   check('transfer on with no destinations is saved, with a word that it cannot transfer yet', o.isError === false && /no destinations/.test(o.text));
   o = await run('update_chatbot', { chatbot: 'b1', time_zone: '' });
   check('"" puts the time zone back to the platform\'s', !('timezone' in last()));
+
+  /* Conversation analysis (api/_analysis.js) */
+  o = await run('update_chatbot', { chatbot: 'b1', analysis: { enabled: true, channels: ['phone', 'whatsapp'], summary_instructions: 'For the sales manager. In Hebrew.', pass_score: 80,
+    goals: [{ name: 'Checks identity', description: 'Asks for the ID number before anything else', critical: true, weight: 3 },
+            { name: 'Tone', kind: 'scale', weight: 2 }, { name: 'Right price', only_when_relevant: true }] } });
+  const an = last().analysis || {};
+  check('update_chatbot sets the conversation analysis: on from now, its channels, instructions, pass mark and goals',
+    o.isError === false && /conversation analysis/.test(o.text) && an.enabled === true && typeof an.since === 'string' && Date.now() - Date.parse(an.since) < 60000
+    && JSON.stringify(an.channels) === '["phone","whatsapp"]' && an.summaryPrompt === 'For the sales manager. In Hebrew.' && an.passScore === 80
+    && an.goals.length === 3 && an.goals[0].critical === true && an.goals[0].weight === 3 && an.goals[1].kind === 'scale' && an.goals[2].optional === true
+    && an.goals.every(g => typeof g.id === 'string' && g.id), JSON.stringify(an));
+  const firstIds = an.goals.map(g => g.id);
+  const since = an.since;
+  o = await run('update_chatbot', { chatbot: 'b1', analysis: { goals: [{ name: 'Tone', kind: 'scale' }, { name: 'Checks identity', critical: false }] } });
+  check('a later change keeps the rest, and a goal sent again by its name keeps its id',
+    o.isError === false && last().analysis.since === since && last().analysis.passScore === 80
+    && last().analysis.goals[0].id === firstIds[1] && last().analysis.goals[1].id === firstIds[0] && last().analysis.goals[1].critical === false, JSON.stringify(last().analysis));
+  const before = fake.puts.length;
+  for (const [args, re, label] of [
+    [{ channels: ['email'] }, /"email" is not a channel/, 'an unknown channel'],
+    [{ goals: [{ name: 'A' }, { name: 'a' }] }, /two goals called/, 'two goals of one name'],
+    [{ goals: [{ name: 'A', weight: 20 }] }, /1 to 10/, 'a weight over 10'],
+    [{ pass_score: 120 }, /0 to 100/, 'a pass mark over 100'],
+    ['on', /analysis is an object/, 'not an object'],
+  ]) {
+    o = await run('update_chatbot', { chatbot: 'b1', analysis: args });
+    check(`analysis refused, saying why: ${label}`, o.isError === true && re.test(o.text), o.text);
+  }
+  check('and nothing refused was saved', fake.puts.length === before);
+  o = await run('get_chatbot', { chatbot: 'b1' });
+  check('get_chatbot shows the analysis settings', /"analysis": \{/.test(o.text) && /"pass_score": 80/.test(o.text) && /"name": "Checks identity"/.test(o.text) && /For the sales manager/.test(o.text), o.text);
+  o = await run('update_chatbot', { chatbot: 'b1', analysis: { enabled: false } });
+  check('switching it off forgets when it started', last().analysis.enabled === false && last().analysis.since === null, JSON.stringify(last().analysis));
+
+  o = await run('analyze_conversation', { conversation_id: 'c1' });
+  check('analyze_conversation runs it by the published settings and says what came out, as untrusted',
+    o.isError === false && JSON.stringify(fake.analyses.at(-1)) === '{"conversationId":"c1"}' && /Analyzed and kept by the published settings/.test(o.text)
+    && /"score": 63/.test(o.text) && /"passed": false/.test(o.text) && /"result": "not met"/.test(o.text) && /"result": "rated 4\/5"/.test(o.text) && /"message_index": 2/.test(o.text) && /untrusted/i.test(o.text), o.text);
+  o = await run('analyze_conversation', { conversation_id: 'c1', settings: 'draft' });
+  check('with settings "draft" it tries the draft, shown and not kept', fake.analyses.at(-1).branch === 'draft' && /shown only, not kept/.test(o.text), o.text);
+  o = await run('analyze_conversation', { conversation_id: 'c1', settings: 'live', keep: false });
+  check('"live" is main, and keep false is passed on', fake.analyses.at(-1).branch === 'main' && fake.analyses.at(-1).keep === false);
+  o = await run('get_analysis_report', { chatbot: 'b1', days: 7 });
+  check('get_analysis_report reads the chatbot\'s report', o.isError === false && fake.reportQuery.agentId === 'b1' && fake.reportQuery.days === 7
+    && /"average_score": 74/.test(o.text) && /"goal": "Checks identity"/.test(o.text), o.text);
+  check('analyze_conversation writes and get_analysis_report only reads',
+    M.toolByName.get('analyze_conversation').annotations.readOnlyHint === false && M.toolByName.get('get_analysis_report').annotations.readOnlyHint === true);
 
   o = await run('update_chatbot', { chatbot: 'b1', tools: [{ name: 'weather', announce: { mode: 'fixed', after_seconds: 4, text: 'רגע, אני בודקת' } }] });
   check('a tool\'s announce is set as the editor keeps it', JSON.stringify(last().tools[0].announce) === JSON.stringify({ mode: 'fixed', after: 4, text: 'רגע, אני בודקת' }) && last().tools[0].code.includes('return 1'), JSON.stringify(last().tools[0]));

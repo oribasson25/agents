@@ -7,6 +7,7 @@ import { listIssues } from './_issues.js';
 import { startOf } from './_startTools.js';
 import { changeMeta } from './_sessionMeta.js';
 import { cleanRecords } from './_handoff.js';
+import { analysisOf } from './_analysis.js';
 
 /** The ids of the agents whose conversations this person may read. */
 async function readableAgentIds(user) {
@@ -36,13 +37,18 @@ async function readableAgentIds(user) {
  *   GET ?id=<id>                 → { session } — one conversation, whole, with its tags,
  *                                  its summary, the issues opened about it, `start`:
  *                                  what its start tools returned (api/_startTools.js), or null,
- *                                  and `meta`: its details (api/_sessionMeta.js), {} if none
+ *                                  `meta`: its details (api/_sessionMeta.js), {} if none, and
+ *                                  `analysis`: its conversation analysis (api/_analysis.js), or null
  *   PATCH ?id=<id> { set?, remove? } → { ok, meta } — changes its details, for whoever may
  *                                  edit the chatbot: set { key: value } (null takes a key
  *                                  off), remove [key]
  *
  * Every conversation listed carries its `tags` and `open_issues` (how many are
- * not yet resolved); `tagId` keeps only the conversations with that tag.
+ * not yet resolved), and its analysis's `analysis_score`, `analysis_passed` and
+ * `analysis_status` (null when it has none); `tagId` keeps only the
+ * conversations with that tag, `analysis` (passed, failed, analyzed, none),
+ * `minScore`/`maxScore` and `goalFailed` (a goal's id) filter by the analysis,
+ * and sort=score orders by its score.
  */
 export default async function handler(req, res) {
   const user = await requireSession(req, res);
@@ -62,7 +68,12 @@ export default async function handler(req, res) {
   const maxSeconds   = int(req.query.maxSeconds);
   const minMessages  = int(req.query.minMessages);
   const tagId        = str(req.query.tagId);
-  const sort         = ['started', 'duration', 'messages', 'updated'].includes(req.query.sort) ? req.query.sort : 'started';
+  /* Conversation analysis (api/_analysis.js): passed, failed, analyzed or none; a score range; a goal that failed. */
+  const analysis     = ['passed', 'failed', 'analyzed', 'none'].includes(req.query.analysis) ? req.query.analysis : null;
+  const minScore     = int(req.query.minScore);
+  const maxScore     = int(req.query.maxScore);
+  const goalFailed   = str(req.query.goalFailed);
+  const sort         = ['started', 'duration', 'messages', 'updated', 'score'].includes(req.query.sort) ? req.query.sort : 'started';
   const dir          = req.query.dir === 'asc' ? 'asc' : 'desc';
   const limit        = Math.min(parseInt(req.query.limit) || 25, 200);
   const offset       = Math.max(parseInt(req.query.offset) || 0, 0);
@@ -92,12 +103,14 @@ export default async function handler(req, res) {
       cs.holder_id,
       case when ${full}::boolean then cs.handoffs end as handoffs,
       (select coalesce(array_agg(b.data->>'name'), '{}') from agents b where b.id = any(cs.agent_ids) and b.id <> cs.agent_id) as handed_to,
+      ca.score as analysis_score, ca.passed as analysis_passed, ca.status as analysis_status,
       a.data->>'name'   as agent_name,
       a.data->>'avatar' as agent_avatar,
       u.username        as owner_username
     from chat_sessions cs
     join agents a on a.id = cs.agent_id
     left join users u on u.id = a.user_id
+    left join conversation_analyses ca on ca.session_id = cs.id
     where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]) or cs.agent_ids && ${readable}::text[])
       and (${agentId}::text is null or cs.agent_id = ${agentId} or cs.agent_ids @> array[${agentId}]::text[])
       and (case when ${source}::text is null then cs.source <> 'test' else cs.source = ${source} end)
@@ -108,6 +121,14 @@ export default async function handler(req, res) {
       and (${maxSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) <= ${maxSeconds})
       and (${minMessages}::int is null or jsonb_array_length(cs.messages) >= ${minMessages})
       and (${tagId}::text is null or exists (select 1 from conversation_tags ct where ct.session_id = cs.id and ct.tag_id = ${tagId} and ct.state = 'on'))
+      and (${analysis}::text is null
+        or (${analysis}::text = 'passed' and ca.passed is true)
+        or (${analysis}::text = 'failed' and ca.passed is false)
+        or (${analysis}::text = 'analyzed' and ca.status = 'done')
+        or (${analysis}::text = 'none' and ca.session_id is null))
+      and (${minScore}::int is null or ca.score >= ${minScore})
+      and (${maxScore}::int is null or ca.score <= ${maxScore})
+      and (${goalFailed}::text is null or exists (select 1 from jsonb_array_elements(ca.goals) g where g->>'id' = ${goalFailed} and (g->>'failed')::boolean))
     order by cs.started_at desc
     limit ${limit} offset ${offset}
   `
@@ -123,12 +144,14 @@ export default async function handler(req, res) {
       cs.holder_id,
       case when ${full}::boolean then cs.handoffs end as handoffs,
       (select coalesce(array_agg(b.data->>'name'), '{}') from agents b where b.id = any(cs.agent_ids) and b.id <> cs.agent_id) as handed_to,
+      ca.score as analysis_score, ca.passed as analysis_passed, ca.status as analysis_status,
       a.data->>'name'   as agent_name,
       a.data->>'avatar' as agent_avatar,
       u.username        as owner_username
     from chat_sessions cs
     join agents a on a.id = cs.agent_id
     left join users u on u.id = a.user_id
+    left join conversation_analyses ca on ca.session_id = cs.id
     where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]) or cs.agent_ids && ${readable}::text[])
       and (${agentId}::text is null or cs.agent_id = ${agentId} or cs.agent_ids @> array[${agentId}]::text[])
       and (case when ${source}::text is null then cs.source <> 'test' else cs.source = ${source} end)
@@ -139,11 +162,20 @@ export default async function handler(req, res) {
       and (${maxSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) <= ${maxSeconds})
       and (${minMessages}::int is null or jsonb_array_length(cs.messages) >= ${minMessages})
       and (${tagId}::text is null or exists (select 1 from conversation_tags ct where ct.session_id = cs.id and ct.tag_id = ${tagId} and ct.state = 'on'))
+      and (${analysis}::text is null
+        or (${analysis}::text = 'passed' and ca.passed is true)
+        or (${analysis}::text = 'failed' and ca.passed is false)
+        or (${analysis}::text = 'analyzed' and ca.status = 'done')
+        or (${analysis}::text = 'none' and ca.session_id is null))
+      and (${minScore}::int is null or ca.score >= ${minScore})
+      and (${maxScore}::int is null or ca.score <= ${maxScore})
+      and (${goalFailed}::text is null or exists (select 1 from jsonb_array_elements(ca.goals) g where g->>'id' = ${goalFailed} and (g->>'failed')::boolean))
     order by (
       case ${sort}::text
         when 'duration' then extract(epoch from (cs.updated_at - cs.started_at))
         when 'messages' then jsonb_array_length(cs.messages)::numeric
         when 'updated'  then extract(epoch from cs.updated_at)
+        when 'score'    then coalesce(ca.score, -1)::numeric
         else extract(epoch from cs.started_at)
       end
     ) * (case when ${dir}::text = 'asc' then -1 else 1 end) desc
@@ -154,6 +186,7 @@ export default async function handler(req, res) {
     select count(*)::int as total
     from chat_sessions cs
     join agents a on a.id = cs.agent_id
+    left join conversation_analyses ca on ca.session_id = cs.id
     where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]) or cs.agent_ids && ${readable}::text[])
       and (${agentId}::text is null or cs.agent_id = ${agentId} or cs.agent_ids @> array[${agentId}]::text[])
       and (case when ${source}::text is null then cs.source <> 'test' else cs.source = ${source} end)
@@ -164,6 +197,14 @@ export default async function handler(req, res) {
       and (${maxSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) <= ${maxSeconds})
       and (${minMessages}::int is null or jsonb_array_length(cs.messages) >= ${minMessages})
       and (${tagId}::text is null or exists (select 1 from conversation_tags ct where ct.session_id = cs.id and ct.tag_id = ${tagId} and ct.state = 'on'))
+      and (${analysis}::text is null
+        or (${analysis}::text = 'passed' and ca.passed is true)
+        or (${analysis}::text = 'failed' and ca.passed is false)
+        or (${analysis}::text = 'analyzed' and ca.status = 'done')
+        or (${analysis}::text = 'none' and ca.session_id is null))
+      and (${minScore}::int is null or ca.score >= ${minScore})
+      and (${maxScore}::int is null or ca.score <= ${maxScore})
+      and (${goalFailed}::text is null or exists (select 1 from jsonb_array_elements(ca.goals) g where g->>'id' = ${goalFailed} and (g->>'failed')::boolean))
   `;
 
   // Channels actually present, for the source filter's options.
@@ -213,15 +254,16 @@ async function oneSession(req, res, user) {
     const levels = await Promise.all([row.agent_id, ...held.filter((x) => x !== row.agent_id)].map((id) => accessTo(user, 'agent', id).then((r) => r.level)));
     if (!levels.some((level) => allows(level, 'view'))) return res.status(404).json({ error: 'Not found' });
   }
-  const [tags, issues, start, names] = await Promise.all([
+  const [tags, issues, start, analysis, names] = await Promise.all([
     tagsFor('conversation', [row.id]),
     listIssues(user, { conversationId: row.id, limit: 50 }),
     startOf(row.id),
+    analysisOf(row.id),
     held.length ? sql`select id, data->>'name' as name, data->>'avatar' as avatar from agents where id = any(${held}::text[])` : [],
   ]);
   /* Who each chatbot that held it is, for the labels on its messages. */
   const agents = Object.fromEntries(names.map((r) => [r.id, { name: r.name || 'AI Agent', avatar: r.avatar || null }]));
-  return res.json({ session: { ...row, tags: tags.get(row.id) || [], issues: issues.issues, start, agents } });
+  return res.json({ session: { ...row, tags: tags.get(row.id) || [], issues: issues.issues, start, analysis, agents } });
 }
 
 /**

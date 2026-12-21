@@ -99,7 +99,7 @@ export function diffAgents(main, branch) {
       out.fields.push({ key, main: main?.[key], branch: branch?.[key] });
     }
   }
-  for (const key of ['dlp', 'scrapeUrls', 'saveDetails', 'kvKeys', 'variables']) {
+  for (const key of ['dlp', 'scrapeUrls', 'saveDetails', 'kvKeys', 'variables', 'analysis']) {
     if (JSON.stringify(main?.[key]) !== JSON.stringify(branch?.[key])) {
       out.fields.push({ key, main: main?.[key], branch: branch?.[key] });
     }

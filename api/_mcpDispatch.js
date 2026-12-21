@@ -70,6 +70,7 @@ import gmailStatus from './gmail/status.js';
 import gmailDisconnect from './gmail/disconnect.js';
 import assistantSessions from './assistant-sessions.js';
 import studio from './studio.js';
+import analysis from './analysis.js';
 
 /** Path pattern → handler. `:name` is a path parameter, as Vercel fills req.query. */
 const ROUTES = [
@@ -83,6 +84,7 @@ const ROUTES = [
   ['documents/:docId', documentOne],
   ['tool-run', toolRun],
   ['chat-sessions', chatSessions],
+  ['analysis', analysis],
   ['errors', errors],
   ['models', models],
   ['me', me],
