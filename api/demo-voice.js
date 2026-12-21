@@ -267,7 +267,7 @@ async function greet(req, res, call, demo) {
   let started = false;
   try {
     await speak({
-      cfg, meta, model: s.tts, voice: s.voice, text: brandSaid(call.lang)(GREETING[call.lang]), speed: s.speed, signal: controller.signal,
+      cfg, meta, model: s.tts, voice: s.voice, text: brandSaid(call.lang)(GREETING[call.lang]), speed: s.speed, language: call.lang, signal: controller.signal,
       onAudio: (buf, rate) => {
         if (!started) {
           started = true;

@@ -15,9 +15,16 @@
  * below are what was measured on 2026-12-13 (a Hebrew sentence spoken by each
  * model and transcribed back; time to the first byte from Israel), and
  * voiceGender reads the voice's name.
+ *
+ * Cartesia's models (api/_cartesia.js, `cartesia/…`) come straight from
+ * Cartesia, on the platform's Cartesia key, and are offered beside them.
  */
 import { OPENROUTER_BASE, orHeaders, holdAudio, settleAudio, releaseAudio, llmStream, replyText } from './_llm.js';
 import { logError } from './_errorLog.js';
+import {
+  isCartesia, isCartesiaVoice, cartesiaKey, cartesiaSpeechModels, cartesiaRequest, cartesiaSaid, cartesiaPerChar,
+  CARTESIA_DEFAULT_VOICE,
+} from './_cartesia.js';
 
 const fail = (message, code, status) => Object.assign(new Error(message), { code, status });
 
@@ -124,14 +131,34 @@ async function getJson(url, fetchImpl) {
 }
 
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? 0 : Number(v));
+/* Who makes a model, by OpenRouter's name for it ("ElevenLabs: Eleven v4 Turbo"), else its id ("elevenlabs/…"). */
+export function providerOf(id, name) {
+  const n = String(name || '');
+  if (n.includes(':')) return n.slice(0, n.indexOf(':')).trim();
+  return String(id || '').split('/')[0];
+}
 const about = (s) => String(s || '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
 
 /**
- * OpenRouter's speech models: `{ id, name, about, voices: [{ id, gender }],
- * formats, speed: {min,max}|null, instructions, price: { prompt, completion },
- * perChar, he, ms }`. Public; needs no key.
+ * The speech models a call can speak with: Cartesia's first (when the
+ * platform has a Cartesia key), then OpenRouter's. Each is `{ id, name,
+ * provider, about, voices: [{ id, gender, langs, name?, about? }], formats, speed:
+ * {min,max}|null, instructions, price: { prompt, completion }, perChar, he, ms }`.
+ * Either list missing (its provider unreachable) leaves the other.
  */
 export async function speechModels({ fetchImpl = fetch } = {}) {
+  let failed = null;
+  const [cartesia, openrouter] = await Promise.all([
+    cartesiaSpeechModels({ fetchImpl }).catch(() => []),
+    openRouterSpeechModels({ fetchImpl }).catch((err) => { failed = err; return caches.tts ? caches.tts.list : []; }),
+  ]);
+  const list = [...cartesia, ...openrouter];
+  if (!list.length && failed) throw failed;
+  return list;
+}
+
+/* OpenRouter's speech models, as speechModels describes them. Public; needs no key. */
+async function openRouterSpeechModels({ fetchImpl = fetch } = {}) {
   if (caches.tts && Date.now() - caches.tts.at < CATALOG_TTL_MS) return caches.tts.list;
   const [models, priced] = await Promise.all([
     getJson(`${OPENROUTER_BASE}/audio/speech/models`, fetchImpl),
@@ -145,11 +172,14 @@ export async function speechModels({ fetchImpl = fetch } = {}) {
     const pr = prices.get(m.id) || {};
     const price = { prompt: num(pr.prompt), completion: num(pr.completion) };
     const measured = MEASURED.tts[m.id] || {};
+    /* What its voices speak: every one English, and Hebrew where the model was tested and does (MEASURED). */
+    const langs = measured.he === true ? ['en', 'he'] : ['en'];
     return {
       id: m.id,
       name: m.name || m.id,
+      provider: providerOf(m.id, m.name),
       about: about(m.description),
-      voices: voices.map((v) => ({ id: v, gender: voiceGender(m.id, v) })),
+      voices: voices.map((v) => ({ id: v, gender: voiceGender(m.id, v), langs })),
       formats: Array.isArray(sp.response_format && sp.response_format.values) ? sp.response_format.values : [],
       speed: sp.speed && sp.speed.type === 'range' ? { min: num(sp.speed.min), max: num(sp.speed.max) } : null,
       instructions: !!sp.instructions,
@@ -387,10 +417,11 @@ export function pronounce(text, list) {
  * `words` is the agent's pronunciation list (pronounce): the voice reads the
  * text with them. Returns `{ seconds, rate, cost }`.
  */
-export async function speak({ cfg, meta = {}, model, voice, text, words, speed, instructions, signal, onAudio = () => {}, fetchImpl = fetch }) {
+export async function speak({ cfg, meta = {}, model, voice, text, words, speed, instructions, language, signal, onAudio = () => {}, fetchImpl = fetch }) {
   const input = pronounce(String(text || ''), words).trim();
   if (!input) return { seconds: 0, rate: 24000, cost: 0 };
-  const info = (await speechModels({ fetchImpl }).catch(() => [])).find((m) => m.id === model) || null;
+  if (isCartesia(model)) return speakCartesia({ cfg, meta, model, voice, text: input, speed, language, signal, onAudio, fetchImpl });
+  const info = (await openRouterSpeechModels({ fetchImpl }).catch(() => [])).find((m) => m.id === model) || null;
   const est = speechEstimate(info, input.length, input.length / 12) * 1.5;
   const { key, hold, orgId } = await holdAudio({ cfg, meta, est });
 
@@ -419,21 +450,14 @@ export async function speak({ cfg, meta = {}, model, voice, text, words, speed, 
   const genId = r.headers.get('x-generation-id');
 
   let bytes = 0;
-  let carry = null;
   try {
-    for await (const chunk of r.body) {
-      let buf = Buffer.from(chunk);
-      if (carry) { buf = Buffer.concat([carry, buf]); carry = null; }
-      if (buf.length % 2) { carry = buf.subarray(buf.length - 1); buf = buf.subarray(0, buf.length - 1); }
-      if (!buf.length) continue;
-      bytes += buf.length;
-      try { onAudio(buf, rate); } catch { /* the listener's trouble is its own */ }
-    }
+    bytes = await pipePcm(r.body, rate, onAudio);
   } catch (err) {
     if (!(signal && signal.aborted)) {
-      await settleAudio({ orgId, meta, model, cost: speechEstimate(info, input.length, bytes / (rate * 2)), hold, fetchImpl });
+      await settleAudio({ orgId, meta, model, cost: speechEstimate(info, input.length, (err.bytes || 0) / (rate * 2)), hold, fetchImpl });
       throw err;
     }
+    bytes = err.bytes || 0;
   }
   const seconds = bytes / (rate * 2);
   const estimate = speechEstimate(info, input.length, seconds);
@@ -446,6 +470,82 @@ export async function speak({ cfg, meta = {}, model, voice, text, words, speed, 
     await settleAudio({ orgId, meta, model, cost: real === null ? estimate : real, hold, fetchImpl });
   })());
   return { seconds, rate, cost: estimate };
+}
+
+/*
+ * Hands streamed 16-bit PCM to `onAudio(buffer, rate)`, each piece a whole
+ * number of samples. Returns the bytes handed on; an error thrown midway
+ * carries them as `err.bytes`.
+ */
+async function pipePcm(body, rate, onAudio) {
+  let bytes = 0;
+  let carry = null;
+  try {
+    for await (const chunk of body) {
+      let buf = Buffer.from(chunk);
+      if (carry) { buf = Buffer.concat([carry, buf]); carry = null; }
+      if (buf.length % 2) { carry = buf.subarray(buf.length - 1); buf = buf.subarray(0, buf.length - 1); }
+      if (!buf.length) continue;
+      bytes += buf.length;
+      try { onAudio(buf, rate); } catch { /* the listener's trouble is its own */ }
+    }
+  } catch (err) {
+    err.bytes = bytes;
+    throw err;
+  }
+  return bytes;
+}
+
+/*
+ * The Cartesia voice a call speaks with: its own when it is one of Cartesia's
+ * (an id), else the first Hebrew voice of the gender its name suggests (a
+ * call set up on another model, or none: 'sarah' → a woman's).
+ */
+export function cartesiaVoiceOf(voice) {
+  if (isCartesiaVoice(voice)) return String(voice);
+  return CARTESIA_DEFAULT_VOICE[voiceGender('', voice) === 'male' ? 'male' : 'female'];
+}
+
+/*
+ * speak, on Cartesia (api/_cartesia.js): its key, its voices, its price by
+ * the character. The text is paid for once it is sent, also when the call
+ * cuts it off.
+ */
+async function speakCartesia({ cfg, meta, model, voice, text, speed, language, signal, onAudio, fetchImpl }) {
+  const key = await cartesiaKey();
+  if (!key) throw fail('Cartesia voices are not set up on this platform: it has no Cartesia key.', 'TTS', 503);
+  const cost = text.length * cartesiaPerChar();
+  const { hold, orgId } = await holdAudio({ cfg, meta, est: cost * 1.2 });
+  const rate = 24000;
+  const voiceId = cartesiaVoiceOf(voice);
+  const { url, init } = cartesiaRequest({ key, model, voice: voiceId, text, speed, language, rate, signal });
+
+  let r;
+  try {
+    r = await fetchImpl(url, init);
+  } catch (err) {
+    await releaseAudio(hold);
+    throw err;
+  }
+  if (!r.ok || !r.body) {
+    const said = await cartesiaSaid(r);
+    await releaseAudio(hold);
+    await logError({ source: 'cartesia', message: `Speech failed (${model}): ${said}`, context: { model, voice: voiceId, from: meta.source || null, org: orgId } });
+    throw fail(`The answer could not be spoken: ${said}`, 'TTS', r.status && r.status >= 400 ? r.status : 502);
+  }
+
+  let bytes = 0;
+  try {
+    bytes = await pipePcm(r.body, rate, onAudio);
+  } catch (err) {
+    bytes = err.bytes || 0;
+    if (!(signal && signal.aborted)) {
+      await settleAudio({ orgId, meta, model, cost, hold, fetchImpl });
+      throw err;
+    }
+  }
+  await settleAudio({ orgId, meta, model, cost, hold, fetchImpl });
+  return { seconds: bytes / (rate * 2), rate, cost };
 }
 
 /* ─────────────────── answers, a clause at a time ─────────────────── */

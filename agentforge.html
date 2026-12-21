@@ -10040,9 +10040,41 @@ function markSvgString(color, size = 30) {
     );
   }
 
-  function voiceFirst(model, gender) {
-    const vs = (model && model.voices) || [];
-    return (vs.find((v) => v.gender === gender) || vs[0] || {}).id || '';
+  /* Whether a voice speaks the call's language: a voice that does not say which (most models') is taken to. */
+  const voiceSpeaks = (v, language) => !language || !Array.isArray(v.langs) || !v.langs.length || v.langs.includes(language);
+  function voiceFirst(model, gender, language = '') {
+    const all = (model && model.voices) || [];
+    const vs = all.filter((v) => voiceSpeaks(v, language));
+    return (vs.find((v) => v.gender === gender) || all.find((v) => v.gender === gender) || vs[0] || all[0] || {}).id || '';
+  }
+  /* How many voices show before "all N voices" (Cartesia has hundreds). */
+  const VOICE_CHIPS = 36;
+  /* The languages voices can be filtered by: those spoken in Israel. */
+  const VOICE_LANGS = [['he', 'Hebrew', 'עברית'], ['en', 'English', 'אנגלית'], ['ar', 'Arabic', 'ערבית'], ['ru', 'Russian', 'רוסית']];
+  const voiceProvider = (m) => m.provider || String(m.id || '').split('/')[0];
+  /* Where speech models are listed: Hebrew-tested first, then the fastest. */
+  const byVoiceRank = (a, b) => (b.he === true) - (a.he === true) || (a.ms || 9e9) - (b.ms || 9e9);
+  /*
+   * Every voice of every speech model, once per provider (ElevenLabs' "sarah"
+   * is one voice of several models): `{ key, id, name, about, gender,
+   * provider, langs, models }`, Hebrew-tested and fast providers first.
+   */
+  function voiceEntries(models) {
+    const byKey = new Map();
+    for (const m of [...models].sort(byVoiceRank)) {
+      for (const v of m.voices || []) {
+        const provider = voiceProvider(m);
+        const key = `${provider}|${v.id}`;
+        let e = byKey.get(key);
+        if (!e) {
+          e = { key, id: v.id, name: v.name || v.id, about: v.about || '', gender: v.gender || '', provider, langs: [], models: [] };
+          byKey.set(key, e);
+        }
+        e.models.push(m.id);
+        for (const l of v.langs || []) if (!e.langs.includes(l)) e.langs.push(l);
+      }
+    }
+    return [...byKey.values()];
   }
   const voiceSecs = (ms) => (ms ? `~${(ms / 1000).toFixed(1)}${L('s', ' שנ׳')}` : '');
   const voiceHe = (he) => (he === true ? L('Hebrew', 'עברית') : he === false ? L('no Hebrew', 'בלי עברית') : '');
@@ -10263,12 +10295,13 @@ function markSvgString(color, size = 30) {
     const gender = saved.gender === 'male' ? 'male' : 'female';
     const tts = saved.tts || defaults.tts;
     const ttsModel = ((cat && cat.tts) || []).find((m) => m.id === tts);
+    const language = saved.language !== undefined ? saved.language : (uiHe() ? 'he' : '');
     return {
       stt: saved.stt || defaults.stt,
       tts,
-      voice: saved.voice || (tts === defaults.tts ? defaults.voice[gender] : voiceFirst(ttsModel, gender)),
+      voice: saved.voice || (tts === defaults.tts ? defaults.voice[gender] : voiceFirst(ttsModel, gender, language)),
       gender,
-      language: saved.language !== undefined ? saved.language : (uiHe() ? 'he' : ''),
+      language,
       speed: saved.speed || 1,
       model: saved.model || '',
       hangUp: saved.hangUp !== false,
@@ -10398,6 +10431,10 @@ function markSvgString(color, size = 30) {
   function VoiceTab({ agent, onUpdate, branch, stacked }) {
     const [cat, catError] = useVoiceCatalog();
     const [moreVoices, setMoreVoices] = useState(false);
+    const [allVoices, setAllVoices] = useState(false);
+    const [voiceQuery, setVoiceQuery] = useState('');
+    const [langFilter, setLangFilter] = useState(null);   // null: the call's language
+    const [providerFilter, setProviderFilter] = useState('');
     const [sampling, setSampling] = useState('');
     const [sampleError, setSampleError] = useState('');
 
@@ -10410,7 +10447,7 @@ function markSvgString(color, size = 30) {
     const sttModels = (cat && cat.stt) || [];
     const ttsModel = ttsModels.find((m) => m.id === settings.tts) || null;
     const sttModel = sttModels.find((m) => m.id === settings.stt) || null;
-    const voiceFor = (model, g) => (model && model.id === defaults.tts ? defaults.voice[g] : voiceFirst(model, g));
+    const voiceFor = (model, g) => (model && model.id === defaults.tts ? defaults.voice[g] : voiceFirst(model, g, settings.language));
     const set = (patch) => onUpdate({ ...agent, voice: { ...settings, ...patch } });
 
     const pickGender = (g) => {
@@ -10421,13 +10458,22 @@ function markSvgString(color, size = 30) {
       const m = ttsModels.find((x) => x.id === id);
       set({ tts: id, voice: m && m.voices.some((v) => v.id === settings.voice) ? settings.voice : voiceFor(m, gender) });
     };
-    const sample = (voice) => {
+    const lang = langFilter === null ? settings.language : langFilter;
+    /* The model a voice is spoken with: the chatbot's own when it has the voice, else its provider's best that does (speaks the language, Hebrew-tested, fastest). */
+    const modelFor = (e) => {
+      if (e.models.includes(settings.tts)) return settings.tts;
+      const speaks = (m) => !lang || ((m.voices.find((v) => v.id === e.id) || {}).langs || []).includes(lang);
+      const cands = ttsModels.filter((m) => e.models.includes(m.id)).sort((a, b) => speaks(b) - speaks(a) || byVoiceRank(a, b));
+      return cands.length ? cands[0].id : settings.tts;
+    };
+    const pickVoice = (e) => set({ tts: modelFor(e), voice: e.id });
+    const sample = (e) => {
       setSampleError('');
-      if (sampling === voice) { voiceSampleStop(); setSampling(''); return; }
-      setSampling(voice);
-      voiceSample({ model: settings.tts, voice, speed: settings.speed, gender, language: settings.language, agentId: agent.id })
-        .catch((e) => setSampleError(e.message))
-        .finally(() => setSampling((v) => (v === voice ? '' : v)));
+      if (sampling === e.key) { voiceSampleStop(); setSampling(''); return; }
+      setSampling(e.key);
+      voiceSample({ model: modelFor(e), voice: e.id, speed: settings.speed, gender, language: settings.language, agentId: agent.id })
+        .catch((err) => setSampleError(err.message))
+        .finally(() => setSampling((k) => (k === e.key ? '' : k)));
     };
 
     const sec = (first) => (stacked
@@ -10436,10 +10482,32 @@ function markSvgString(color, size = 30) {
     const label = { fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6, display: 'block' };
     const hint = { fontSize: 12, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 };
 
-    const voices = (ttsModel && ttsModel.voices) || [];
-    const mine = voices.filter((v) => v.gender === gender);
-    const others = voices.filter((v) => v.gender !== gender);
-    const shown = moreVoices || !mine.length ? [...mine, ...others] : mine;
+    /* Every provider's voices, filtered by the language they speak and the provider; the one chosen always shows. */
+    const entries = voiceEntries(ttsModels);
+    const isOn = (e) => e.id === settings.voice && e.models.includes(settings.tts);
+    const inLang = entries.filter((e) => !lang || e.langs.includes(lang));
+    const providers = [];
+    for (const e of inLang) {
+      const p = providers.find((x) => x.name === e.provider);
+      if (p) p.count++; else providers.push({ name: e.provider, count: 1 });
+    }
+    const voices = entries.filter((e) => isOn(e) || ((!lang || e.langs.includes(lang)) && (!providerFilter || e.provider === providerFilter)));
+    /* A chip says its provider when the list has several, or when it is the chosen voice of another. */
+    const oneProvider = providerFilter || new Set(voices.map((e) => e.provider)).size === 1;
+    const tagged = (e) => (providerFilter ? e.provider !== providerFilter : !oneProvider);
+    const mine = voices.filter((e) => e.gender === gender);
+    const others = voices.filter((e) => e.gender !== gender);
+    const q = voiceQuery.trim().toLowerCase();
+    const many = voices.length > VOICE_CHIPS;
+    let shown = q
+      ? voices.filter((e) => `${e.name} ${e.about} ${e.id} ${e.provider}`.toLowerCase().includes(q))
+      : moreVoices || !mine.length ? [...mine, ...others] : mine;
+    const hidden = !q && !allVoices && shown.length > VOICE_CHIPS ? shown.length - VOICE_CHIPS : 0;
+    if (hidden) {
+      const cut = shown.slice(0, VOICE_CHIPS);
+      const chosen = shown.find(isOn);
+      shown = chosen && !cut.includes(chosen) ? [chosen, ...cut.slice(0, -1)] : cut;
+    }
 
     const settingsPane = (
       <div style={stacked
@@ -10455,33 +10523,74 @@ function markSvgString(color, size = 30) {
 
           <label style={{ ...label, marginTop: 16 }}>{L('Voice', 'קול')}</label>
           {!cat && !catError && <div style={hint}>{L('Loading the voices…', 'טוען את הקולות…')}</div>}
-          {cat && !voices.length && <div style={hint}>{L('This speech model has no voices to choose from.', 'למודל ההקראה הזה אין קולות לבחירה.')}</div>}
+          {cat && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+              <div style={{ flex: '1 1 130px', minWidth: 0 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 3 }}>{L('Speaks', 'מדבר')}</div>
+                <select value={lang} onChange={(e) => { setLangFilter(e.target.value); setAllVoices(false); }} style={{ width: '100%' }} data-voice-lang>
+                  {VOICE_LANGS.map(([id, en, he]) => <option key={id} value={id}>{L(en, he)}</option>)}
+                  <option value="">{L('Any language', 'כל שפה')}</option>
+                </select>
+              </div>
+              <div style={{ flex: '1 1 170px', minWidth: 0 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 3 }}>{L('Provider', 'ספק')}</div>
+                <select value={providerFilter} onChange={(e) => { setProviderFilter(e.target.value); setAllVoices(false); }} style={{ width: '100%' }} data-voice-provider>
+                  <option value="">{L(`All providers (${inLang.length})`, `כל הספקים (${inLang.length})`)}</option>
+                  {providerFilter && !providers.some((p) => p.name === providerFilter) && <option value={providerFilter}>{providerFilter} (0)</option>}
+                  {providers.map((p) => <option key={p.name} value={p.name}>{p.name} ({p.count})</option>)}
+                </select>
+              </div>
+            </div>
+          )}
+          {cat && (lang === 'ar' || lang === 'ru') && (
+            <div style={{ ...hint, marginTop: 0, marginBottom: 8 }}>{L('Only Cartesia\'s voices say which languages they speak, so in Arabic and Russian only theirs are listed. Other providers\' voices show under Hebrew (where we tested them) and English.',
+              'רק הקולות של Cartesia אומרים באילו שפות הם מדברים, ולכן בערבית וברוסית מופיעים רק הם. הקולות של ספקים אחרים מופיעים תחת עברית (איפה שבדקנו אותם) ותחת אנגלית.')}</div>
+          )}
+          {cat && !voices.length && <div style={hint}>{L('No voices for this language and provider.', 'אין קולות לשפה ולספק האלה.')}</div>}
+          {many && (
+            <input type="search" value={voiceQuery} onChange={(e) => setVoiceQuery(e.target.value)} data-voice-search
+              placeholder={L(`Search ${voices.length} voices by name or style`, `חיפוש ב-${voices.length} קולות לפי שם או סגנון`)}
+              style={{ width: '100%', marginBottom: 8 }} />
+          )}
+          {q && !shown.length && <div style={hint}>{L('No voice by that name.', 'אין קול בשם הזה.')}</div>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {shown.map((v) => {
-              const on = v.id === settings.voice;
+            {shown.map((e) => {
+              const on = isOn(e);
               return (
-                <div key={v.id} style={{
+                <div key={e.key} style={{
                   display: 'inline-flex', alignItems: 'center', borderRadius: 99, overflow: 'hidden',
                   border: `1px solid ${on ? 'transparent' : 'var(--border)'}`, background: on ? 'var(--sel)' : 'var(--bg-input)',
                   color: on ? 'var(--sel-ink)' : 'var(--text-2)',
                 }}>
-                  <button type="button" onClick={() => set({ voice: v.id })} data-voice={v.id}
+                  <button type="button" onClick={() => pickVoice(e)} data-voice={e.id} data-voice-provider-of={e.provider}
+                    title={[e.about, tagged(e) ? e.provider : ''].filter(Boolean).join(' · ') || undefined}
                     style={{ padding: '6px 4px 6px 12px', fontSize: 12.5, fontWeight: on ? 700 : 550, background: 'transparent', color: 'inherit', cursor: 'pointer' }}>
-                    <span dir="ltr">{v.id}</span>
+                    <span dir={e.name !== e.id ? 'auto' : 'ltr'}>{e.name}</span>
+                    {tagged(e) && <span style={{ fontSize: 10.5, fontWeight: 500, opacity: 0.6, marginInlineStart: 5 }} dir="ltr">{e.provider}</span>}
                   </button>
-                  <button type="button" onClick={() => sample(v.id)} title={L('Hear it', 'האזנה')} aria-label={L('Hear it', 'האזנה')}
+                  <button type="button" onClick={() => sample(e)} title={L('Hear it', 'האזנה')} aria-label={L('Hear it', 'האזנה')}
                     style={{ display: 'flex', alignItems: 'center', padding: '6px 10px 6px 6px', background: 'transparent', color: 'inherit', cursor: 'pointer', opacity: 0.8 }}>
-                    {sampling === v.id ? iconAt(Icons.stopSq, 11) : iconAt(Icons.play, 11)}
+                    {sampling === e.key ? iconAt(Icons.stopSq, 11) : iconAt(Icons.play, 11)}
                   </button>
                 </div>
               );
             })}
           </div>
-          {mine.length > 0 && others.length > 0 && (
-            <button type="button" onClick={() => setMoreVoices((x) => !x)}
-              style={{ marginTop: 8, fontSize: 12, fontWeight: 600, color: 'var(--text-2)', background: 'transparent', cursor: 'pointer', padding: 0 }}>
-              {moreVoices ? L('Fewer voices', 'פחות קולות') : L(`${others.length} more voices`, `עוד ${others.length} קולות`)}
-            </button>
+          {(hidden > 0 || (!q && mine.length > 0 && others.length > 0)) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', marginTop: 8 }}>
+              {hidden > 0 && (
+                <button type="button" onClick={() => setAllVoices(true)} data-voice-all
+                  style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', background: 'transparent', cursor: 'pointer', padding: 0 }}>
+                  {L(`Show all ${VOICE_CHIPS + hidden}`, `להציג את כל ה-${VOICE_CHIPS + hidden}`)}
+                </button>
+              )}
+              {!q && mine.length > 0 && others.length > 0 && (
+                <button type="button" onClick={() => setMoreVoices((x) => !x)}
+                  style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', background: 'transparent', cursor: 'pointer', padding: 0 }}>
+                  {moreVoices ? L('Fewer voices', 'פחות קולות') : L(`${others.length} more voices`, `עוד ${others.length} קולות`)}
+                </button>
+              )}
+            </div>
           )}
           {sampleError && <div style={{ ...hint, color: 'var(--danger)' }}>{sampleError}</div>}
         </div>
@@ -31325,6 +31434,7 @@ npm run migrate            # run it`}</Block>
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
     const [keyDraft, setKeyDraft] = useState('');
+    const [cartesiaDraft, setCartesiaDraft] = useState('');
     const [busy, setBusy] = useState('');
     const [catalog, setCatalog] = useState(null);
     const [picker, setPicker] = useState(null);   // 'default' or an organization's id, while its picker is open
@@ -31400,6 +31510,7 @@ npm run migrate            # run it`}</Block>
                   : data.month.openrouterWhy === 'key-changed'
                     ? <span data-month-openrouter>{L('OpenRouter: the key changed after counting started', 'OpenRouter: המפתח הוחלף אחרי שהספירה התחילה')}</span>
                     : null}
+                {data.month.cartesiaUsd > 0 && <span data-month-cartesia>{L('Cartesia voices', 'קולות Cartesia')} {usdFmt(data.month.cartesiaUsd)}</span>}
                 <span data-month-charged>{L('Charged to organizations', 'חויב לארגונים')} <strong>{usdFmt(data.month.charged)}</strong></span>
                 <span data-month-profit>{L('Your profit', 'הרווח שלך')} <strong style={{ color: data.month.profit > 0 ? 'var(--success)' : 'inherit' }}>{usdFmt(data.month.profit)}</strong></span>
               </div>
@@ -31623,6 +31734,38 @@ npm run migrate            # run it`}</Block>
                        'המפתח נבדק מול OpenRouter לפני שהוא נשמר; מפתח שנדחה לא נשמר.')}
                   </div>
                 </div>
+
+                {/* the Cartesia key: Cartesia's voices on calls */}
+                {(() => {
+                  const ck = data.cartesia || { set: false, stored: false, hint: '' };
+                  return (
+                    <div style={card} data-cartesia-key>
+                      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Cartesia key', 'מפתח Cartesia')}</div>
+                      <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, marginBottom: 12 }}>
+                        {L('Cartesia\'s voices (Sonic) on voice and phone calls, Hebrew among them. Organizations are charged for them on 8Legs tokens, by the character. Without a key they are not offered.',
+                           'הקולות של Cartesia ‏(Sonic) בשיחות קוליות וטלפוניות, גם בעברית. הארגונים מחויבים עליהם בטוקנים של 8Legs, לפי תו. בלי מפתח הם לא מוצעים.')}
+                      </div>
+                      {ck.set && (
+                        <div style={{ fontSize: 13, marginBottom: 12 }}>
+                          {ck.stored
+                            ? <span>{L('Key', 'מפתח')} <code dir="ltr">…{ck.hint}</code></span>
+                            : <span>{L('Set on the server (CARTESIA_API_KEY).', 'מוגדר בשרת (CARTESIA_API_KEY).')}</span>}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <input type="password" dir="ltr" value={cartesiaDraft} onChange={e => setCartesiaDraft(e.target.value)} placeholder="sk_car_…" style={{ flex: '1 1 280px' }} />
+                        <Btn variant="primary" disabled={!cartesiaDraft.trim() || busy === 'cartesia'} onClick={() => put('cartesia', { cartesiaKey: cartesiaDraft }, () => setCartesiaDraft(''))}>
+                          {busy === 'cartesia' ? L('Checking…', 'בודק…') : ck.stored ? L('Replace key', 'החלף מפתח') : L('Save key', 'שמור מפתח')}
+                        </Btn>
+                        {ck.stored && <Btn disabled={busy === 'cartesia'} onClick={() => put('cartesia', { cartesiaKey: '' })}>{L('Remove', 'הסר')}</Btn>}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
+                        {L('Cartesia is asked about the key before it is stored; a key it refuses is not saved.',
+                           'המפתח נבדק מול Cartesia לפני שהוא נשמר; מפתח שנדחה לא נשמר.')}
+                      </div>
+                    </div>
+                  );
+                })()}
 
             </div>
             <div style={{ flex: '1 1 440px', minWidth: 0 }}>

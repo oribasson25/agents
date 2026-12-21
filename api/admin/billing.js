@@ -4,8 +4,9 @@ import { requireAdmin } from '../_auth.js';
 import { listOrgs } from '../_orgs.js';
 import {
   platformKey, savePlatformKey, savePlatformSettings, describeOpenRouterKey, openRouterModels, monthSpendUsd, STOP_MESSAGE_DEFAULT, forgetOrgRoute,
-  forgetSpend,
+  forgetSpend, platformCartesiaKey, platformCartesiaHint, savePlatformCartesiaKey,
 } from '../_llm.js';
+import { checkCartesiaKey, forgetCartesiaVoices } from '../_cartesia.js';
 
 /**
  * The platform's models: the OpenRouter key, the default model, the monthly
@@ -17,6 +18,8 @@ import {
  *   GET                         → { key, defaultModel, ceilingUsd, stopMessage, month, orgs, requests }
  *   GET ?catalog=1              → { models } — OpenRouter's catalog, with prices
  *   PUT { key }                 → stores the key once OpenRouter has accepted it ('' removes it)
+ *   PUT { cartesiaKey }         → stores the platform's Cartesia key (voices on calls, api/_cartesia.js)
+ *                                 once Cartesia has accepted it ('' removes it; migration 063)
  *   PUT { defaultModel?, ceilingUsd?, stopMessage?: { he?, en? }, publicCapPct? }
  *                               ceilingUsd: more than 0 (there is no "no ceiling": 0 would stop everything).
  *                               publicCapPct: the share of the ceiling, 1–100, that strangers on one
@@ -57,6 +60,22 @@ export default async function handler(req, res) {
           if (!info.ok) return res.status(400).json({ error: `OpenRouter refused that key: ${info.why}` });
         }
         await savePlatformKey(key, admin.userId);
+        return res.json(await view());
+      }
+
+      if (has('cartesiaKey')) {
+        const key = String(b.cartesiaKey || '').trim();
+        if (key) {
+          const ok = await checkCartesiaKey(key);
+          if (!ok.ok) return res.status(400).json({ error: `Cartesia refused that key: ${ok.why}` });
+        }
+        try {
+          await savePlatformCartesiaKey(key, admin.userId);
+        } catch (err) {
+          if (/cartesia_key/.test(err.message || '')) return res.status(503).json({ error: 'The database is not ready for a Cartesia key yet (migration 063).' });
+          throw err;
+        }
+        forgetCartesiaVoices();
         return res.json(await view());
       }
 
@@ -273,12 +292,13 @@ async function view() {
   const [p] = await sql`select * from platform_billing where id = true`;
   const key = await platformKey();
   const info = key ? await describeOpenRouterKey(key) : null;
+  const cartesiaStored = !!(await platformCartesiaKey());
 
   const now = new Date();
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const resetAt = p && p.usage_reset_at ? new Date(p.usage_reset_at).toISOString() : null;
   const countingFrom = resetAt && resetAt > monthStart ? resetAt : monthStart;
-  const [orgs, billing, usage, requests] = await Promise.all([
+  const [orgs, billing, usage, requests, [cartesia]] = await Promise.all([
     listOrgs(),
     sql`
       select b.*, k.provider as key_provider, o.signed_up
@@ -290,7 +310,7 @@ async function view() {
       select org_id, count(*)::int as calls,
              coalesce(sum(input_tokens), 0)::bigint  as input,
              coalesce(sum(output_tokens), 0)::bigint as output,
-             -- What the platform paid OpenRouter: own-key calls cost it nothing.
+             -- What the platform paid (OpenRouter, and Cartesia for its voices): own-key calls cost it nothing.
              coalesce(sum(cost_usd) filter (where via = 'openrouter'), 0) as usd,
              coalesce(sum(charged_usd), 0)            as charged,
              coalesce(sum(cost_usd) filter (where charged_usd is not null), 0) as charged_cost,
@@ -308,6 +328,11 @@ async function view() {
       order by (r.status = 'open') desc, r.created_at desc
       limit 100
     `.catch(() => []),
+    /* Cartesia's voices are paid to Cartesia, not on the OpenRouter key: left out when the two are compared. */
+    sql`
+      select coalesce(sum(cost_usd), 0) as usd from llm_usage
+      where at >= ${countingFrom} and via = 'openrouter' and model like 'cartesia/%'
+    `.catch(() => [{ usd: 0 }]),
   ]);
   const own = new Map(billing.map((r) => [r.org_id, r.default_model || '']));
   const money = new Map(billing.map((r) => [r.org_id, r]));
@@ -320,6 +345,7 @@ async function view() {
   const num = (v) => (v === null || v === undefined ? null : Number(v));
 
   const charged = round(usage.reduce((a, u) => a + Number(u.charged || 0), 0));
+  const cartesiaUsd = round(cartesia && cartesia.usd);
   const or = openRouterSince({ p, key, info, monthStart });
   const openrouterUsd = or.usd === null ? null : round(or.usd);
   const rows = orgs.map((o) => {
@@ -368,6 +394,12 @@ async function view() {
 
   return {
     key: { set: !!key, hint: (p && p.key_hint) || '', updatedAt: (p && p.updated_at) || null, info },
+    /* The Cartesia key: stored here, or only in the environment (CARTESIA_API_KEY). */
+    cartesia: {
+      set: cartesiaStored || !!String(process.env.CARTESIA_API_KEY || '').trim(),
+      stored: cartesiaStored,
+      hint: cartesiaStored ? await platformCartesiaHint() : '',
+    },
     defaultModel,
     ceilingUsd: ceiling,
     publicCapPct: publicPct,
@@ -385,7 +417,9 @@ async function view() {
       // platform did not record (calls on the key that did not go through 8Legs, or were lost).
       openrouterUsd,
       openrouterWhy: or.why,
-      gapUsd: openrouterUsd === null ? null : round(openrouterUsd - spent),
+      gapUsd: openrouterUsd === null ? null : round(openrouterUsd - (spent - cartesiaUsd)),
+      // What Cartesia's voices cost over the same stretch (paid to Cartesia, not OpenRouter).
+      cartesiaUsd,
       charged,
       profit: round(charged - usage.reduce((a, u) => a + Number(u.charged_cost || 0), 0)),
       calls: usage.reduce((a, u) => a + u.calls, 0),

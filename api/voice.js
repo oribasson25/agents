@@ -130,7 +130,7 @@ async function models(req, res, user, me) {
     ready: !!ready.ok, why: ready.why || '', code: ready.code || '',
     defaults: VOICE_DEFAULTS,
     tts: tts.map((m) => ({
-      id: m.id, name: m.name, about: m.about, voices: m.voices, speed: m.speed, he: m.he, ms: m.ms,
+      id: m.id, name: m.name, provider: m.provider, about: m.about, voices: m.voices, speed: m.speed, he: m.he, ms: m.ms,
       /* USD per 1,000 characters spoken, what the organization is charged; null when priced otherwise. */
       per1k: m.perChar ? round(m.price.prompt * 1000) : null,
     })),
@@ -166,7 +166,7 @@ async function preview(req, res, user, me) {
   let started = false;
   try {
     await speak({
-      cfg, meta, model: s.tts, voice: s.voice, text, words: s.pronunciation, speed: s.speed, signal: controller.signal,
+      cfg, meta, model: s.tts, voice: s.voice, text, words: s.pronunciation, speed: s.speed, language: s.language, signal: controller.signal,
       onAudio: (buf, rate) => {
         if (!started) {
           started = true;

@@ -75,10 +75,16 @@ async function platform() {
   try { key = row && row.openrouter_key ? String(unseal(row.openrouter_key) || '') : ''; } catch (err) {
     console.warn('[llm] the stored OpenRouter key cannot be read:', err.message);
   }
+  let cartesiaKey = '';
+  try { cartesiaKey = row && row.cartesia_key ? String(unseal(row.cartesia_key) || '') : ''; } catch (err) {
+    console.warn('[llm] the stored Cartesia key cannot be read:', err.message);
+  }
   const pct = row && row.org_public_cap_pct != null && Number.isFinite(Number(row.org_public_cap_pct)) ? Number(row.org_public_cap_pct) : 50;
   platformCache = {
     at: Date.now(),
     key,
+    cartesiaKey,
+    cartesiaHint: (row && row.cartesia_key_hint) || '',
     defaultModel: (row && row.default_model) || '',
     ceiling: row && row.monthly_ceiling_usd != null ? Number(row.monthly_ceiling_usd) : 50,
     publicPct: pct,
@@ -99,6 +105,28 @@ export async function savePlatformKey(key, userId) {
   await sql`
     update platform_billing
     set openrouter_key = ${k ? seal(k) : ''}, key_hint = ${k ? k.slice(-4) : ''},
+        updated_by = ${userId || null}, updated_at = now()
+    where id = true
+  `;
+  platformCache = null;
+}
+
+/** The platform's Cartesia key (text to speech, api/_cartesia.js), or '' when none is set. */
+export async function platformCartesiaKey() {
+  return (await platform()).cartesiaKey;
+}
+
+/** The last four characters of the stored Cartesia key, or ''. */
+export async function platformCartesiaHint() {
+  return (await platform()).cartesiaHint;
+}
+
+/** Stores the platform's Cartesia key (sealed; migration 063). An empty key removes it. */
+export async function savePlatformCartesiaKey(key, userId) {
+  const k = String(key || '').trim();
+  await sql`
+    update platform_billing
+    set cartesia_key = ${k ? seal(k) : ''}, cartesia_key_hint = ${k ? k.slice(-4) : ''},
         updated_by = ${userId || null}, updated_at = now()
     where id = true
   `;

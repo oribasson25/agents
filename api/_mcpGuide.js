@@ -307,7 +307,10 @@ The same chatbot answers voice calls (its Voice call tab) and phone numbers
 update_chatbot sets how it sounds: \`call_gender\`, \`call_language\`,
 \`call_speech_model\` and \`call_voice\`, \`call_transcription_model\`,
 \`call_speed\` and \`call_model\` (list_voices gives the ids, prices and which
-speak Hebrew; \`""\` puts one back to the default). And how it behaves:
+speak Hebrew; \`""\` puts one back to the default). Cartesia's model
+(\`cartesia/sonic-3.6\`) speaks Hebrew fastest, with native Israeli voices: its
+voices are ids with names (list_voices with \`language: "he"\` and a gender), and
+\`call_voice\` takes the id. And how it behaves:
 - \`caller_speaks_first\`: true skips the opening message; the caller starts.
 - \`caller_can_interrupt\`: \`always\`, \`not-opening\` (the opening is heard to
   the end) or \`never\` (what the caller says over it is ignored).

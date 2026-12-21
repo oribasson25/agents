@@ -105,7 +105,10 @@ await check('the speech catalog keeps the models that can stream PCM, with voice
   const list = await voice.speechModels({ fetchImpl: async (url) => catalogFetch(url) });
   assert.deepEqual(list.map((m) => m.id), ['elevenlabs/eleven-v4-turbo', 'google/gemini-3.8-flash-tts']);
   const el = list[0];
-  assert.deepEqual(el.voices, [{ id: 'sarah', gender: 'female' }, { id: 'george', gender: 'male' }]);
+  assert.deepEqual(el.voices, [{ id: 'sarah', gender: 'female', langs: ['en', 'he'] }, { id: 'george', gender: 'male', langs: ['en', 'he'] }], 'tested in Hebrew: its voices speak it');
+  assert.equal(el.provider, 'elevenlabs', 'no "Provider: Model" name: the id says who');
+  assert.deepEqual(list[1].voices.map((v) => v.langs), [['en', 'he'], ['en', 'he']]);
+  assert.equal(voice.providerOf('elevenlabs/eleven-v4', 'ElevenLabs: Eleven v4'), 'ElevenLabs');
   assert.equal(el.perChar, true);
   assert.equal(el.he, true);
   assert.equal(list[1].perChar, false, 'Gemini is priced by tokens');
@@ -1230,6 +1233,146 @@ await check('on a call the voice says the fixed word, and what is shown and kept
     assert.equal(done.text, 'את מדברת עם אורי בסון מ-8Legs.');
     assert.equal(events.find((e) => e.t === 'say').text, 'את מדברת עם אורי בסון מ-8Legs.', 'the caption is as written');
   } finally { globalThis.fetch = realFetch; }
+});
+
+/* ── Cartesia (api/_cartesia.js) ── */
+
+const cartesia = await import('../api/_cartesia.js');
+const AYALA = 'ebc02c0d-61fd-48f2-a6c9-0d6683b7d466';
+const NOAM = '3e32f3c5-9ac0-4192-9994-87fdb277120f';
+const cvoice = (id, name, gender, language, locales, extra = {}) => ({ id, name, gender, language, tagline: `${name} style`, status: 'active', is_owner: false,
+  accents: locales.map((l, i) => ({ locale: l, is_native: i === 0 })), ...extra });
+/* Cartesia's /voices: Hebrew in one page, English in two, and one voice of the platform's own. */
+const cartesiaFetch = (seen) => async (url, opts = {}) => {
+  const u = new URL(url);
+  if (u.host !== 'api.cartesia.ai') return catalogFetch(url) || { ok: false, status: 404, json: async () => ({}) };
+  seen.push({ path: u.pathname, q: Object.fromEntries(u.searchParams), auth: opts.headers && opts.headers.Authorization, version: opts.headers && opts.headers['Cartesia-Version'] });
+  const page = (data, more, next) => ({ ok: true, status: 200, json: async () => ({ data, has_more: more, next_page: next || null }) });
+  if (u.searchParams.get('is_owner') === 'true') return page([cvoice('11111111-1111-4111-8111-111111111111', 'Ori Clone', 'masculine', 'he', ['he-IL'], { is_owner: true })], false);
+  if (u.searchParams.get('language') === 'he') return page([
+    cvoice('22222222-2222-4222-8222-222222222222', 'Multi', 'feminine', 'en', ['en-US', 'he-IL']),
+    cvoice(AYALA, 'Ayala', 'feminine', 'he', ['he-IL']),
+    cvoice(NOAM, 'Noam', 'masculine', 'he', ['he-IL']),
+    cvoice('33333333-3333-4333-8333-333333333333', 'Gone', 'feminine', 'he', ['he-IL'], { status: 'archived' }),
+  ], false);
+  if (u.searchParams.get('language') === 'en') {
+    if (!u.searchParams.get('starting_after')) return page([cvoice('44444444-4444-4444-8444-444444444444', 'Katie', 'feminine', 'en', ['en-US']), cvoice('22222222-2222-4222-8222-222222222222', 'Multi', 'feminine', 'en', ['en-US', 'he-IL'])], true, '22222222-2222-4222-8222-222222222222');
+    return page([cvoice('55555555-5555-4555-8555-555555555555', 'Henry', 'masculine', 'en', ['en-GB']), cvoice('66666666-6666-4666-8666-666666666666', 'Sam', 'gender_neutral', 'en', ['en-US'])], false);
+  }
+  return page([], false);
+};
+const withCartesiaKey = async (fn) => {
+  const before = process.env.CARTESIA_API_KEY;
+  process.env.CARTESIA_API_KEY = 'sk_car_TEST';
+  cartesia.forgetCartesiaVoices();
+  try { await fn(); } finally {
+    if (before === undefined) delete process.env.CARTESIA_API_KEY; else process.env.CARTESIA_API_KEY = before;
+    cartesia.forgetCartesiaVoices();
+  }
+};
+
+await check('without a Cartesia key no Cartesia model is offered, and none is asked about', async () => {
+  delete process.env.CARTESIA_API_KEY;
+  const seen = [];
+  const list = await voice.speechModels({ fetchImpl: cartesiaFetch(seen) });
+  assert.ok(!list.some((m) => m.id.startsWith('cartesia/')));
+  assert.equal(seen.length, 0);
+  await assert.rejects(() => voice.speak({ cfg: CFG, meta: META, model: 'cartesia/sonic-3.6', voice: AYALA, text: 'שלום', fetchImpl: cartesiaFetch(seen) }), (e) => e.code === 'TTS' && /no Cartesia key/.test(e.message));
+});
+
+await check('with a key, Cartesia comes first: its own voices, then native Hebrew, then the rest that speak Hebrew, then English, each named and gendered', async () => {
+  await withCartesiaKey(async () => {
+    const seen = [];
+    const list = await voice.speechModels({ fetchImpl: cartesiaFetch(seen) });
+    assert.equal(list[0].id, 'cartesia/sonic-3.6');
+    assert.equal(list[0].provider, 'Cartesia');
+    assert.deepEqual([...new Set(seen.map((x) => x.q.language || (x.q.is_owner && 'own')))].sort(), ['ar', 'en', 'he', 'own', 'ru'], 'the voices of the languages spoken in Israel, and the platform\'s own');
+    assert.ok(list.some((m) => m.id === 'elevenlabs/eleven-v4-turbo'), 'OpenRouter\'s models are still there');
+    const c = list[0];
+    assert.deepEqual(c.voices.map((v) => v.name), ['Ori Clone', 'Ayala', 'Noam', 'Multi', 'Katie', 'Henry', 'Sam'], 'archived voices left out, none twice, English pages followed');
+    assert.deepEqual(c.voices[1], { id: AYALA, name: 'Ayala', gender: 'female', about: 'Ayala style', langs: ['he'], own: false });
+    assert.equal(c.voices[0].own, true);
+    assert.deepEqual(c.voices.find((v) => v.name === 'Multi').langs, ['en', 'he']);
+    assert.equal(c.voices.find((v) => v.name === 'Sam').gender, '');
+    assert.equal(c.he, true);
+    assert.equal(c.perChar, true);
+    assert.equal(c.price.prompt, 0.00005, '$0.05 per 1,000 characters');
+    assert.deepEqual(c.speed, { min: 0.6, max: 1.5 });
+    assert.ok(seen.every((x) => x.auth === 'Bearer sk_car_TEST' && x.version === cartesia.CARTESIA_VERSION));
+    const n = seen.length;
+    await voice.speechModels({ fetchImpl: cartesiaFetch(seen) });
+    assert.equal(seen.length, n, 'the voices are kept for a while');
+  });
+});
+
+await check('Cartesia speech: its own request, the call\'s language, whole samples, and settled at once by the character', async () => {
+  await withCartesiaKey(async () => {
+    reset();
+    const got = [];
+    let req;
+    const fetchImpl = async (url, opts = {}) => {
+      if (/\/tts\/bytes$/.test(url)) {
+        req = { url, headers: opts.headers, body: JSON.parse(opts.body) };
+        return { ok: true, status: 200, headers: headers({ 'content-type': 'audio/pcm' }), body: chunks([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6, 7, 8])]) };
+      }
+      throw new Error(`nothing else is asked: ${url}`);
+    };
+    const text = 'שלום, אני כאן.';
+    const out = await voice.speak({ cfg: CFG, meta: META, model: 'cartesia/sonic-3.6', voice: AYALA, text, speed: 1.8, onAudio: (b, rate) => got.push([b.length, rate]), fetchImpl });
+    assert.equal(req.url, 'https://api.cartesia.ai/tts/bytes');
+    assert.equal(req.headers.Authorization, 'Bearer sk_car_TEST');
+    assert.equal(req.headers['Cartesia-Version'], cartesia.CARTESIA_VERSION);
+    assert.deepEqual(req.body, {
+      model_id: 'sonic-3.6', transcript: text, voice: { mode: 'id', id: AYALA }, language: 'he',
+      output_format: { container: 'raw', encoding: 'pcm_s16le', sample_rate: 24000 },
+      generation_config: { speed: 1.5 },
+    });
+    assert.deepEqual(got, [[2, 24000], [6, 24000]]);
+    assert.equal(out.rate, 24000);
+    assert.equal(writes.length, 1, 'settled at once: no OpenRouter generation to ask about');
+    const row = usageRow(writes[0]);
+    assert.equal(row.model, 'cartesia/sonic-3.6');
+    assert.equal(Math.round(row.cost * 1e9), Math.round(text.length * 0.00005 * 1e9));
+  });
+});
+
+await check('a call set up on another model\'s voice speaks with a Cartesia voice of the same gender; the text\'s letters set the language', async () => {
+  assert.equal(voice.cartesiaVoiceOf('sarah'), AYALA);
+  assert.equal(voice.cartesiaVoiceOf('george'), NOAM);
+  assert.equal(voice.cartesiaVoiceOf(''), AYALA);
+  assert.equal(voice.cartesiaVoiceOf(NOAM), NOAM);
+  assert.equal(cartesia.speechLanguage('Hello there', ''), 'en');
+  assert.equal(cartesia.speechLanguage('Hello there', 'he'), 'he', 'a Hebrew call reads "3" as a Hebrew number');
+  assert.equal(cartesia.speechLanguage('שלום', 'en'), 'he');
+  assert.equal(cartesia.speechLanguage('مرحبا', ''), 'ar');
+  await withCartesiaKey(async () => {
+    reset();
+    let body;
+    const fetchImpl = async (url, opts = {}) => { body = JSON.parse(opts.body); return { ok: true, status: 200, headers: headers({}), body: chunks([new Uint8Array([0, 0])]) }; };
+    await voice.speak({ cfg: CFG, meta: META, model: 'cartesia/sonic-3.6', voice: 'george', text: 'Good morning', language: 'en', fetchImpl });
+    assert.equal(body.voice.id, NOAM);
+    assert.equal(body.language, 'en');
+    assert.ok(!('generation_config' in body), 'the normal pace is not sent');
+  });
+});
+
+await check('Cartesia refusing gives the hold back and says why', async () => {
+  await withCartesiaKey(async () => {
+    reset();
+    const fetchImpl = async () => ({ ok: false, status: 400, headers: headers({}), body: null,
+      text: async () => '{"error_code":null,"message":"Your request was invalid: invalid voice specification","title":"Invalid request"}' });
+    await assert.rejects(() => voice.speak({ cfg: CFG, meta: META, model: 'cartesia/sonic-3.6', voice: AYALA, text: 'x', fetchImpl }),
+      (e) => e.code === 'TTS' && e.status === 400 && /invalid voice specification/.test(e.message));
+    assert.equal(writes.length, 0);
+    assert.equal(releases.length, 1);
+  });
+});
+
+await check('a Cartesia key is checked with Cartesia before it is kept', async () => {
+  const ok = await cartesia.checkCartesiaKey('sk_car_good', { fetchImpl: async (url, opts) => ({ ok: opts.headers.Authorization === 'Bearer sk_car_good', status: 200, text: async () => '' }) });
+  assert.deepEqual(ok, { ok: true, why: '' });
+  const bad = await cartesia.checkCartesiaKey('sk_car_bad', { fetchImpl: async () => ({ ok: false, status: 401, text: async () => '{"message":"Invalid API key"}' }) });
+  assert.deepEqual(bad, { ok: false, why: 'Invalid API key' });
 });
 
 console.log(`voice-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

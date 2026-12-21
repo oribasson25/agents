@@ -675,7 +675,8 @@ async function applyCallFields(ctx, a, cur, next, touched) {
       const id = String(a.call_voice || '');
       const model = tts.find(m => m.id === (voice.tts || (cat && cat.defaults && cat.defaults.tts)));
       if (id && model && Array.isArray(model.voices) && model.voices.length && !model.voices.some(v => v.id === id)) {
-        throw new ToolError(`"${model.id}" has no voice "${id}". It has: ${model.voices.map(v => v.id).join(', ')}.`);
+        const some = model.voices.length > 30 ? 'list_voices gives its voices' : `It has: ${model.voices.map(v => v.id).join(', ')}`;
+        throw new ToolError(`"${model.id}" has no voice "${id}". ${some}.`);
       }
       if (id) voice.voice = id; else delete voice.voice;
       touched.push('voice');
@@ -2819,15 +2820,30 @@ def('disconnect_whatsapp', 'Disconnect a WhatsApp number', D,
   });
 
 def('list_voices', 'Voices and speech models', R,
-  'What voice and phone calls can sound like: the speech models with their voices (and which speak Hebrew), the speech-to-text models, what each costs, and the defaults. Use the ids in update_chatbot (call_speech_model, call_voice, call_transcription_model).',
-  input(),
-  async (ctx) => {
+  'What voice and phone calls can sound like: the speech models with their voices (and which speak Hebrew), the speech-to-text models, what each costs, and the defaults. Use the ids in update_chatbot (call_speech_model, call_voice, call_transcription_model). There are thousands of voices: narrow them with language, gender, provider or speech_model. Cartesia\'s (cartesia/…) are named, and say which languages each speaks.',
+  input({
+    language: S('Only voices that speak this language: "he", "en", "ar" or "ru". Other providers\' voices are known to speak English, and Hebrew where it was tested; only Cartesia\'s say more'),
+    gender: S('Only "female" or "male" voices'),
+    provider: S('Only this provider\'s models, e.g. "Cartesia", "ElevenLabs", "Google"'),
+    speech_model: S('Only this speech model (its id)'),
+  }),
+  async (ctx, a) => {
     const c = await ctx.call('GET', 'voice', { query: { op: 'models' } });
+    const lang = /^[a-z]{2}$/.test(String(a.language || '')) ? String(a.language) : '';
+    const gender = a.gender === 'female' || a.gender === 'male' ? a.gender : '';
+    const keep = (v) => (!lang || !Array.isArray(v.langs) || !v.langs.length || v.langs.includes(lang)) && (!gender || v.gender === gender);
+    const provider = String(a.provider || '').trim().toLowerCase();
+    const ofProvider = (m) => !provider || String(m.provider || '').toLowerCase() === provider || m.id.split('/')[0].toLowerCase() === provider;
+    /* "id (Name, female, he/en: style)": a named voice (Cartesia's) is chosen by its id. */
+    const label = (v) => {
+      const bits = [v.name && v.name !== v.id ? v.name : '', v.gender || '', Array.isArray(v.langs) && v.langs.length ? v.langs.slice(0, 4).join('/') : ''].filter(Boolean).join(', ');
+      return `${v.id}${bits ? ` (${bits}${v.about ? `: ${v.about}` : ''})` : ''}`;
+    };
     return json(drop({
       calls_available: c.ready ? true : `no: ${c.why || 'voice calls are not available for this organization yet'}`,
       defaults: c.defaults,
-      speech_models: (c.tts || []).map(m => drop({ id: m.id, name: m.name, about: m.about || undefined, hebrew: m.he || undefined, first_audio_ms: m.ms ?? undefined,
-        usd_per_1000_characters: m.per1k ?? undefined, voices: (m.voices || []).map(v => `${v.id}${v.gender ? ` (${v.gender})` : ''}`) })),
+      speech_models: (c.tts || []).filter(m => (!a.speech_model || m.id === a.speech_model) && ofProvider(m)).map(m => drop({ id: m.id, name: m.name, provider: m.provider || undefined, about: m.about || undefined, hebrew: m.he || undefined, first_audio_ms: m.ms ?? undefined,
+        usd_per_1000_characters: m.per1k ?? undefined, voices: (m.voices || []).filter(keep).map(label) })),
       transcription_models: (c.stt || []).map(m => drop({ id: m.id, name: m.name, about: m.about || undefined, hebrew: m.he || undefined, ms: m.ms ?? undefined, usd_per_minute: m.perMin ?? undefined })),
     }));
   });

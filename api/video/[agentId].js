@@ -172,7 +172,7 @@ async function greet(req, res, call, setup) {
   let started = false;
   try {
     await speak({
-      cfg: setup.cfg, meta: setup.meta, model: s.tts, voice: s.voice, text: setup.opening, words: s.pronunciation, speed: s.speed, signal: controller.signal,
+      cfg: setup.cfg, meta: setup.meta, model: s.tts, voice: s.voice, text: setup.opening, words: s.pronunciation, speed: s.speed, language: s.language, signal: controller.signal,
       onAudio: (buf, rate) => {
         if (!started) {
           started = true;

@@ -864,6 +864,10 @@ db.users[0].must_change_password = false;
   o = await run('list_voices');
   check('list_voices lists the speech models with their voices, latency and which speak Hebrew',
     /"id": "el\/v4"/.test(o.text) && /Rachel \(female\)/.test(o.text) && /"first_audio_ms": 610/.test(o.text) && /"hebrew": true/.test(o.text) && /aai\/u3/.test(o.text), o.text);
+  o = await run('list_voices', { gender: 'male', provider: 'el' });
+  check('list_voices narrows by gender and provider', /Adam \(male\)/.test(o.text) && !/Rachel/.test(o.text), o.text);
+  o = await run('list_voices', { provider: 'Cartesia' });
+  check('and a provider with no models leaves none', !/"id": "el\/v4"/.test(o.text), o.text);
 
   /* Branches. */
   o = await run('update_chatbot', { chatbot: 'b1', branch: 'shorter', base_prompt: 'Be brief.' });
