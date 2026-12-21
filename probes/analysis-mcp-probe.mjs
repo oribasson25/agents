@@ -145,7 +145,7 @@ globalThis.__db = (raw, p) => {
     if (/count\(\*\)/.test(t) && !/message_count/.test(t)) return [{ n: db.sessions.length, total: db.sessions.length, count: db.sessions.length }];
     return db.sessions.filter(s => s.source !== 'test').map(withAnalysis);
   }
-  if (/from chat_sessions cs/.test(t) && /where cs\.id = \?/.test(t)) {
+  if (/from chat_sessions cs/.test(t) && /cs\.id = \?/.test(t)) {   /* by its id, or by its ref (a link) */
     const s = sessionById(p.find(x => typeof x === 'string' && sessionById(x)));
     return s ? [withAnalysis(s)] : [];
   }

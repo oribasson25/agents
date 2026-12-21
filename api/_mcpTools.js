@@ -1806,13 +1806,33 @@ def('delete_app', 'Delete an app', D,
 
 /* ── conversations and errors ── */
 
+/* Every conversation has a short ref of its own (migration 060), and its link,
+   /app#conversation/<ref>, opens it in Interactions. A tool that takes a
+   conversation takes its id, its ref or that link. */
+const conversationLink = (ctx, ref) => (ref ? `${ctx.baseUrl}/app#conversation/${ref}` : undefined);
+const CONVERSATION_REF = /^[2-9a-hjkmnp-z]{10}$/i;
+function conversationKey(given) {
+  const v = String(given == null ? '' : given).trim();
+  const m = v.match(/#conversation\/([^\s/?#&]+)/);
+  if (!m) return v;
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+}
+/** The conversation's id, for the calls that take only that: a ref or a link is looked up first. */
+async function conversationIdOf(ctx, given) {
+  const key = conversationKey(given);
+  if (!CONVERSATION_REF.test(key) && key === String(given).trim()) return key;
+  const { session } = await ctx.call('GET', 'chat-sessions', { query: { id: key } });
+  return session.id;
+}
+const CONVERSATION = (what) => S(`${what}: its conversation_id, its ref, or its link (…/app#conversation/<ref>)`);
+
 def('list_conversations', 'List conversations', R,
-  'Conversations real users had with the AI Chatbots you can see — widget, WhatsApp, phone, apps — newest first, with the first thing each person said, their tags, how many issues are open about each, the chatbots each was passed to, and their analysis score and whether they passed (when the chatbot analyzes its conversations). Filter by chatbot (also finds the conversations passed to it), channel, tag, text, dates, or the analysis (passed or not, a score range, a goal that failed).',
+  'Conversations real users had with the AI Chatbots you can see — widget, WhatsApp, phone, apps — newest first, with the first thing each person said, their tags, how many issues are open about each, the chatbots each was passed to, their analysis score and whether they passed (when the chatbot analyzes its conversations), and each one\'s link (it opens that conversation in Interactions; share it with whoever should look). Filter by chatbot (also finds the conversations passed to it), channel, tag, text, dates, or the analysis (passed or not, a score range, a goal that failed); search also finds a conversation by its ref or id.',
   input({
     chatbot: S('Only this AI Chatbot (id or name)'),
     tag: S('Only conversations with this tag (id or name)'),
     channel: S('Only this channel, e.g. widget, whatsapp, app'),
-    search: S('Only conversations containing this text'),
+    search: S('Only conversations containing this text (or with this ref or id)'),
     since: S('From this date, YYYY-MM-DD'),
     until: S('Up to this date, YYYY-MM-DD'),
     min_seconds: I('Only conversations at least this long, in seconds'),
@@ -1848,7 +1868,8 @@ def('list_conversations', 'List conversations', R,
       limit: clamp(a.limit, 1, 100, 20), offset: Math.max(parseInt(a.offset, 10) || 0, 0),
     } });
     const rows = (d.sessions || []).map(s => drop({
-      conversation_id: s.id, chatbot: s.agent_name, channel: s.source, started: s.started_at,
+      conversation_id: s.id, ref: s.ref || undefined, link: conversationLink(ctx, s.ref),
+      chatbot: s.agent_name, channel: s.source, started: s.started_at,
       duration_seconds: s.duration_seconds, messages: s.message_count, first_user_message: s.first_user_message || undefined,
       tags: s.tags && s.tags.length ? s.tags.map(t => t.name) : undefined, open_issues: s.open_issues || undefined,
       passed_to: Array.isArray(s.handed_to) && s.handed_to.length ? s.handed_to : undefined,
@@ -1862,10 +1883,10 @@ def('list_conversations', 'List conversations', R,
   });
 
 def('get_conversation', 'Read a conversation', R,
-  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), which chatbot wrote each answer and every time the conversation was passed to another chatbot (why, and the notes handed over), its tags (and why the model put each on), its one-line summary, its analysis (score, passed, the summary by the chatbot\'s instructions, and each success goal with why and the message it rests on), its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
-  input({ conversation_id: S('From list_conversations') }, ['conversation_id']),
+  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), which chatbot wrote each answer and every time the conversation was passed to another chatbot (why, and the notes handed over), its tags (and why the model put each on), its one-line summary, its analysis (score, passed, the summary by the chatbot\'s instructions, and each success goal with why and the message it rests on), its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), the issues opened about it, and its link (it opens the conversation in Interactions, for whoever may see its chatbot). Each message is numbered [n]: that is the message_index create_issue takes. Takes the link someone shared as well.',
+  input({ conversation_id: CONVERSATION('The conversation, from list_conversations or a link someone shared') }, ['conversation_id']),
   async (ctx, a) => {
-    const { session: s } = await ctx.call('GET', 'chat-sessions', { query: { id: a.conversation_id } });
+    const { session: s } = await ctx.call('GET', 'chat-sessions', { query: { id: conversationKey(a.conversation_id) } });
     const numbered = (s.messages || []).map((m, n) => ({ ...m, content: `[${n}] ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}` }));
     const about = drop({
       ran_as_it_started: Array.isArray(s.start) && s.start.length
@@ -1881,6 +1902,7 @@ def('get_conversation', 'Read a conversation', R,
       analysis: describeResult(s.analysis),
     });
     return `${s.agent_name} · ${s.source} · started ${s.started_at} · ${s.message_count} messages\n`
+      + `conversation_id: ${s.id}${s.ref ? ` · ref: ${s.ref} · link: ${conversationLink(ctx, s.ref)}` : ''}\n`
       + untrusted('conversation', transcript(numbered, { perMessage: 4000, names: s.agents || null }))
       + (Object.keys(about).length ? `\n${untrusted('about this conversation', about)}` : '');
   });
@@ -1888,13 +1910,13 @@ def('get_conversation', 'Read a conversation', R,
 def('set_conversation_details', 'Set details on a conversation', WI,
   'Keeps facts taken from a conversation with it, as keys and values: its details, a small key-value store each conversation has (get_conversation shows them). Use it for what was learned in the conversation, such as a name, an order number or what the person asked for. set adds or replaces keys (a value of null takes a key off); remove takes keys off; other keys stay as they are. Keys: up to 64 letters, digits, _ . or -. Values: text (up to 2000 characters), numbers or true/false; up to 100 keys a conversation. A voice call keeps caller_gender (female, male or unknown), caller_gender_by (voice: a guess from the pitch; words: how they spoke of themselves) and caller_gender_turn here by itself. Needs edit access to the chatbot.',
   input({
-    conversation_id: S('A conversation, from list_conversations'),
+    conversation_id: CONVERSATION('A conversation'),
     set: Obj('Keys to add or replace, e.g. { "customer_name": "Dana", "order": 1182 }; null takes a key off'),
     remove: Arr({ type: 'string' }, 'Keys to take off'),
   }, ['conversation_id']),
   async (ctx, a) => {
     if (a.set === undefined && a.remove === undefined) throw new ToolError('Give set, remove or both.');
-    const d = await ctx.call('PATCH', 'chat-sessions', { query: { id: a.conversation_id }, body: drop({ set: a.set, remove: a.remove }) });
+    const d = await ctx.call('PATCH', 'chat-sessions', { query: { id: await conversationIdOf(ctx, a.conversation_id) }, body: drop({ set: a.set, remove: a.remove }) });
     const keys = Object.keys(d.meta || {});
     return `Done. The conversation now has ${keys.length} detail(s)${keys.length ? `: ${keys.join(', ')}` : ''}.`;
   });
@@ -2044,7 +2066,7 @@ def('tag_item', 'Tag a conversation or run', WI,
   'Puts a tag on one conversation or automation run, or takes it off (remove: true). A person\'s choice wins over the model: a tag taken off is never put back by it.',
   input({
     tag: TAG,
-    conversation_id: S('A conversation, from list_conversations'),
+    conversation_id: CONVERSATION('A conversation'),
     run_id: S('An automation run, from get_automation_runs'),
     remove: Bo('Take the tag off instead'),
   }, ['tag']),
@@ -2053,7 +2075,7 @@ def('tag_item', 'Tag a conversation or run', WI,
     const hit = await findTag(ctx, a.tag);
     await ctx.call('POST', `tags/${seg(hit.id)}`, { body: {
       action: a.remove ? 'remove' : 'apply',
-      itemType: a.conversation_id ? 'conversation' : 'run', itemId: a.conversation_id || a.run_id,
+      itemType: a.conversation_id ? 'conversation' : 'run', itemId: a.conversation_id ? await conversationIdOf(ctx, a.conversation_id) : a.run_id,
     } });
     return `"${hit.name}" ${a.remove ? 'taken off' : 'put on'} that ${a.conversation_id ? 'conversation' : 'run'}.`;
   });
@@ -2090,7 +2112,7 @@ def('list_issues', 'List issues', R,
     status: ISSUE_STATUS, severity: SEVERITY,
     chatbot: CHATBOT, automation: AUTOMATION,
     assignee: S('"me", "none", or a username'),
-    conversation_id: S('Only issues about this conversation'),
+    conversation_id: CONVERSATION('Only issues about this conversation'),
     run_id: S('Only issues about this run'),
     tag: S('Only issues this tag opened (id or name)'),
     search: S('Text in the title, description or quoted message'),
@@ -2100,7 +2122,7 @@ def('list_issues', 'List issues', R,
   async (ctx, a) => {
     const query = {
       status: a.status, severity: a.severity, q: a.search, sort: a.sort,
-      conversationId: a.conversation_id, runId: a.run_id,
+      conversationId: a.conversation_id ? await conversationIdOf(ctx, a.conversation_id) : undefined, runId: a.run_id,
       limit: clamp(a.limit, 1, 200, 30), offset: Math.max(parseInt(a.offset, 10) || 0, 0),
     };
     if (a.chatbot) query.agentId = (await findChatbot(ctx, a.chatbot)).id;
@@ -2132,7 +2154,7 @@ def('create_issue', 'Open an issue', W,
     severity: SEVERITY,
     status: ISSUE_STATUS,
     assignee: S('Username of who should fix it'),
-    conversation_id: S('The conversation it showed in'),
+    conversation_id: CONVERSATION('The conversation it showed in'),
     message_index: I('Which message of that conversation (the [n] in get_conversation)'),
     run_id: S('The automation run it showed in'),
     step: S('Which step of that run (its step id)'),
@@ -2141,7 +2163,7 @@ def('create_issue', 'Open an issue', W,
   async (ctx, a) => {
     const body = drop({
       title: a.title, description: a.description, severity: a.severity, status: a.status, assignee: a.assignee,
-      conversationId: a.conversation_id, messageIndex: a.message_index, runId: a.run_id, stepId: a.step,
+      conversationId: a.conversation_id ? await conversationIdOf(ctx, a.conversation_id) : undefined, messageIndex: a.message_index, runId: a.run_id, stepId: a.step,
     });
     if (!a.conversation_id && !a.run_id) {
       if (a.chatbot) body.agentId = (await findChatbot(ctx, a.chatbot)).id;
@@ -2465,9 +2487,9 @@ def('list_voices', 'Voices and speech models', R,
 
 def('delete_conversation', 'Delete a conversation', D,
   'Deletes one conversation (a real user\'s or a test one) for good: its transcript, tags and summary. Needs edit access to its chatbot. Ask the person first.',
-  input({ conversation_id: S('The conversation\'s id (list_conversations, list_test_conversations)') }, ['conversation_id']),
+  input({ conversation_id: CONVERSATION('The conversation (list_conversations, list_test_conversations)') }, ['conversation_id']),
   async (ctx, a) => {
-    await ctx.call('DELETE', 'chat-sessions', { query: { id: String(a.conversation_id) } });
+    await ctx.call('DELETE', 'chat-sessions', { query: { id: await conversationIdOf(ctx, a.conversation_id) } });
     return `Deleted the conversation ${a.conversation_id}.`;
   });
 

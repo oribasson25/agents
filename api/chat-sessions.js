@@ -34,7 +34,7 @@ async function readableAgentIds(user) {
  *   GET ?…filters                → { sessions, total, sources } — each with its whole transcript
  *                                  and its details (`meta`, api/_sessionMeta.js)
  *   GET ?…filters&preview=1      → the same, each with first_user_message instead of messages
- *   GET ?id=<id>                 → { session } — one conversation, whole, with its tags,
+ *   GET ?id=<id> | ?ref=<ref>    → { session } — one conversation, whole, with its tags,
  *                                  its summary, the issues opened about it, `start`:
  *                                  what its start tools returned (api/_startTools.js), or null,
  *                                  `meta`: its details (api/_sessionMeta.js), {} if none, and
@@ -49,6 +49,11 @@ async function readableAgentIds(user) {
  * conversations with that tag, `analysis` (passed, failed, analyzed, none),
  * `minScore`/`maxScore` and `goalFailed` (a goal's id) filter by the analysis,
  * and sort=score orders by its score.
+ *
+ * Every conversation also has `ref`, a short id of its own (migration 060)
+ * that a link carries: /app#conversation/<ref>. Its full id cannot go in a
+ * link, since a call's and a WhatsApp chat's carry the person's number. `q`
+ * finds a conversation by its ref or its id as well as by what was said.
  */
 export default async function handler(req, res) {
   const user = await requireSession(req, res);
@@ -57,7 +62,7 @@ export default async function handler(req, res) {
   if (req.method === 'DELETE') return deleteSession(req, res, user);
   if (req.method === 'PATCH')  return changeDetails(req, res, user);
   if (req.method !== 'GET') return res.status(405).end();
-  if (req.query.id) return oneSession(req, res, user);
+  if (req.query.id || req.query.ref) return oneSession(req, res, user);
 
   const q            = str(req.query.q);
   const agentId      = str(req.query.agentId);
@@ -93,7 +98,7 @@ export default async function handler(req, res) {
   const listed = byStarted
     ? sql`
     select
-      cs.id, cs.agent_id, cs.source,
+      cs.id, cs.ref, cs.agent_id, cs.source,
       case when ${full}::boolean then cs.messages end as messages,
       case when ${full}::boolean then null else left((select m->>'content' from jsonb_array_elements(cs.messages) m where m->>'role' = 'user' limit 1), 300) end as first_user_message,
       cs.started_at, cs.updated_at,
@@ -114,7 +119,7 @@ export default async function handler(req, res) {
     where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]) or cs.agent_ids && ${readable}::text[])
       and (${agentId}::text is null or cs.agent_id = ${agentId} or cs.agent_ids @> array[${agentId}]::text[])
       and (case when ${source}::text is null then cs.source <> 'test' else cs.source = ${source} end)
-      and (${q}::text is null or cs.messages::text ilike '%' || ${q} || '%')
+      and (${q}::text is null or cs.messages::text ilike '%' || ${q} || '%' or cs.ref = ${refOf(q)} or cs.id = ${q})
       and (${from}::timestamptz is null or cs.started_at >= ${from}::timestamptz)
       and (${toEnd}::timestamptz is null or cs.started_at <= ${toEnd}::timestamptz)
       and (${minSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) >= ${minSeconds})
@@ -134,7 +139,7 @@ export default async function handler(req, res) {
   `
     : sql`
     select
-      cs.id, cs.agent_id, cs.source,
+      cs.id, cs.ref, cs.agent_id, cs.source,
       case when ${full}::boolean then cs.messages end as messages,
       case when ${full}::boolean then null else left((select m->>'content' from jsonb_array_elements(cs.messages) m where m->>'role' = 'user' limit 1), 300) end as first_user_message,
       cs.started_at, cs.updated_at,
@@ -155,7 +160,7 @@ export default async function handler(req, res) {
     where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]) or cs.agent_ids && ${readable}::text[])
       and (${agentId}::text is null or cs.agent_id = ${agentId} or cs.agent_ids @> array[${agentId}]::text[])
       and (case when ${source}::text is null then cs.source <> 'test' else cs.source = ${source} end)
-      and (${q}::text is null or cs.messages::text ilike '%' || ${q} || '%')
+      and (${q}::text is null or cs.messages::text ilike '%' || ${q} || '%' or cs.ref = ${refOf(q)} or cs.id = ${q})
       and (${from}::timestamptz is null or cs.started_at >= ${from}::timestamptz)
       and (${toEnd}::timestamptz is null or cs.started_at <= ${toEnd}::timestamptz)
       and (${minSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) >= ${minSeconds})
@@ -190,7 +195,7 @@ export default async function handler(req, res) {
     where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]) or cs.agent_ids && ${readable}::text[])
       and (${agentId}::text is null or cs.agent_id = ${agentId} or cs.agent_ids @> array[${agentId}]::text[])
       and (case when ${source}::text is null then cs.source <> 'test' else cs.source = ${source} end)
-      and (${q}::text is null or cs.messages::text ilike '%' || ${q} || '%')
+      and (${q}::text is null or cs.messages::text ilike '%' || ${q} || '%' or cs.ref = ${refOf(q)} or cs.id = ${q})
       and (${from}::timestamptz is null or cs.started_at >= ${from}::timestamptz)
       and (${toEnd}::timestamptz is null or cs.started_at <= ${toEnd}::timestamptz)
       and (${minSeconds}::int is null or extract(epoch from (cs.updated_at - cs.started_at)) >= ${minSeconds})
@@ -235,8 +240,8 @@ export default async function handler(req, res) {
 /** One conversation, whole, for whoever may see the chatbot it was with. */
 async function oneSession(req, res, user) {
   const id = str(req.query.id);
-  const [row] = await sql`
-    select cs.id, cs.agent_id, cs.source, cs.messages, cs.started_at, cs.updated_at, cs.summary, cs.tagged_at,
+  const read = (byId, byRef) => sql`
+    select cs.id, cs.ref, cs.agent_id, cs.source, cs.messages, cs.started_at, cs.updated_at, cs.summary, cs.tagged_at,
            coalesce(to_jsonb(cs) -> 'meta', '{}'::jsonb) as meta,
            to_jsonb(cs) -> 'holder_id' as holder_id,
            coalesce(to_jsonb(cs) -> 'handoffs', '[]'::jsonb) as handoffs,
@@ -245,8 +250,12 @@ async function oneSession(req, res, user) {
            jsonb_array_length(cs.messages) as message_count,
            a.data->>'name' as agent_name, a.data->>'avatar' as agent_avatar
     from chat_sessions cs join agents a on a.id = cs.agent_id
-    where cs.id = ${id}
+    where (${byId}::text is not null and cs.id = ${byId}) or (${byRef}::text is not null and cs.ref = ${byRef})
   `;
+  /* By its id, or by its short ref (from a link): ?ref= asks for the ref
+     alone, and an id that matches no conversation is tried as a ref. */
+  let [row] = req.query.ref ? await read(null, refOf(req.query.ref)) : await read(id, null);
+  if (!row && !req.query.ref && refOf(id)) [row] = await read(null, refOf(id));
   if (!row) return res.status(404).json({ error: 'Not found' });
   /* Every chatbot that held it (api/_handoff.js): whoever may see any of them may read it. */
   const held = Array.isArray(row.agent_ids) ? row.agent_ids.filter((x) => typeof x === 'string') : [];
@@ -356,6 +365,12 @@ async function deleteSession(req, res, user) {
 function str(value) {
   const v = (value ?? '').toString().trim();
   return v === '' ? null : v;
+}
+
+/** A conversation's short ref, as typed or pasted (any case), or null when it cannot be one. */
+function refOf(value) {
+  const v = (str(value) || '').toLowerCase();
+  return /^[2-9a-hjkmnp-z]{10}$/.test(v) ? v : null;
 }
 
 function int(value) {
