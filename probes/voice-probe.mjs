@@ -542,6 +542,59 @@ await check('a caller who speaks English is answered in English, even on a Hebre
   } finally { globalThis.fetch = realFetch; }
 });
 
+await check('a sentence said with a tool call is not said again after the tool, in a call or a chat', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const heard = [];
+  const realFetch = globalThis.fetch;
+  /* Seen in a test chat on 2026-12-22: the question, a tool, and the same question again. */
+  globalThis.fetch = modelRounds([{ text: 'איפה הרכב ייסע בעיקר?', tools: ['lookup'] }, { pieces: ['איפה הרכב', ' ייסע בעיקר?'] }], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'היא גדולה ונראית טוב' }],
+      baseUrl: 'http://x', meta: META, language: 'he', onText: (d) => heard.push(d),
+    });
+    assert.equal(bodies.length, 2);
+    assert.equal(out.text.trim(), 'איפה הרכב ייסע בעיקר?');
+    assert.equal(heard.join('').trim(), 'איפה הרכב ייסע בעיקר?');
+  } finally { globalThis.fetch = realFetch; }
+  const g = runner.speechGuard('en', 'Where will you drive it most?');
+  assert.equal(g.push('Where will you drive it most? And how many ride with you?') + g.end(), ' And how many ride with you?', 'an English call too: only the new sentence');
+  assert.equal(runner.dropRepeats('איפה הרכב ייסע בעיקר?', 'איפה הרכב ייסע בעיקר?'), '');
+  assert.equal(runner.dropRepeats('איפה הרכב ייסע בעיקר? וכמה אנשים בדרך כלל?', 'איפה הרכב ייסע בעיקר?'), 'וכמה אנשים בדרך כלל?');
+  assert.equal(runner.dropRepeats('כן. כן.', 'כן.'), 'כן. כן.', 'a short word may come twice');
+});
+
+await check('an answer that asked its question and only kept a detail is over: no second question', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const realFetch = globalThis.fetch;
+  try {
+    /* Seen in a test chat on 2026-12-22: "איזה יום נוח לך לנסיעת מבחן, ובערך באיזו שעה?" and then "איזה יום נוח לך?". */
+    let bodies = [];
+    globalThis.fetch = modelRounds([{ text: 'איזה יום נוח לך לנסיעת מבחן, ובערך באיזו שעה?', tools: [{ name: 'save_conversation_detail', args: { key: 'next_step', value: 'test drive' } }] }, { text: 'איזה יום נוח לך?' }], bodies);
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'אני רוצה לנסות אותה' }],
+      baseUrl: 'http://x', meta: META, details: {}, language: 'he',
+    });
+    assert.equal(bodies.length, 1, 'the model is not asked again');
+    assert.equal(out.text.trim(), 'איזה יום נוח לך לנסיעת מבחן, ובערך באיזו שעה?');
+    assert.deepEqual(out.details, { set: { next_step: 'test drive' }, remove: [] });
+    /* Not a question yet ("נעים מאוד."): it still goes on after the detail. */
+    bodies = [];
+    globalThis.fetch = modelRounds([{ text: 'נעים מאוד.', tools: [{ name: 'save_conversation_detail', args: { key: 'customer_name', value: 'Dana' } }] }, { text: 'במה אפשר לעזור?' }], bodies);
+    const on = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'קוראים לי דנה' }],
+      baseUrl: 'http://x', meta: META, details: {}, language: 'he',
+    });
+    assert.equal(bodies.length, 2);
+    assert.equal(on.text, 'נעים מאוד.\nבמה אפשר לעזור?');
+  } finally { globalThis.fetch = realFetch; }
+  assert.equal(runner.dropAsides("Budget is still missing, so I'll ask it now.", 'רק אני'), '', 'a note to itself, to a person writing Hebrew');
+  assert.equal(runner.dropAsides('Sure, here it is in English.', 'can you say it in English'), 'Sure, here it is in English.', 'a person writing English gets English');
+});
+
 await check('on a call, table tools are used without a word, and nothing is said twice after a tool', () => {
   const told = voice.callInstructions('he', { hangUp: true });
   assert.match(told, /table tools \(table_list, table_find and the rest\) answer at once: use them without a word first/);

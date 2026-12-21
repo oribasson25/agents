@@ -595,9 +595,11 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
     const choice = d.choices[0];
     const calls = (choice.message && choice.message.tool_calls) || [];
     /* Passing the conversation on: whatever it wrote after transfer_to_agent is its last word, and whatever else it asked for is not run. */
-    if (passing) return result([...said, replyText(d)].filter(Boolean).join('\n\n'));
+    /* What it writes after a tool ran, less what it wrote with the tool call: a question asked twice was seen on 2026-12-22. */
+    const fresh = dropRepeats(replyText(d), said.join('\n'));
+    if (passing) return result([...said, fresh].filter(Boolean).join('\n\n'));
     if (!calls.length) {
-      const text = [...said, replyText(d)].filter(Boolean).join('\n\n');
+      const text = [...said, fresh].filter(Boolean).join('\n\n');
       /* It ran tools (often only saving a detail) and then wrote nothing: asked once to answer. */
       if (!text && round > 0 && !nudged && !ended) {
         nudged = true;
@@ -607,7 +609,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
       // A refusal or an empty answer: the callers turn '' into their own apology.
       return result(text);
     }
-    const alongside = replyText(d);
+    const alongside = dropAsides(fresh, lastUserMsg);
     if (alongside) said.push(alongside);
 
     const toolResultMsgs = await Promise.all(calls.map(async tc => {
@@ -623,6 +625,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
     if (passing && alongside && calls.every((tc) => [HANDOFF_TOOL, DETAIL_TOOL.name].includes(tc.function.name))) {
       return result(said.join('\n\n'));
     }
+    if (!passing && kept && ASKED.test(alongside) && calls.every((tc) => tc.function.name === DETAIL_TOOL.name)) return result(said.join('\n\n'));
     msgs = [...msgs, choice.message, ...toolResultMsgs];
   }
   if (passing) return result(said.join('\n\n'));
@@ -638,25 +641,68 @@ const SENTENCE_END = /[.!?\n]/;
 /* Words of English prose: all small letters ("the", "cheapest", "let"). A car's name ("MG ZS EV", "Model Y", "RAV4") has none. */
 const proseWords = (s) => (String(s).match(/[A-Za-z]+/g) || []).filter((w) => w.length > 1 && w === w.toLowerCase()).length;
 
+/* Sentences, each with the mark that ends it; and one as compared with another. */
+const sentences = (text) => String(text || '').split(/(?<=[.!?\n])/);
+const same = (x) => String(x).replace(/\s+/g, ' ').trim();
+/* A sentence this short ("כן.", "אוקיי.") may be said twice on purpose. */
+const REPEAT_MIN = 6;
+
 /**
+ * What an answer already said, taken out of what it writes next: after a
+ * tool ran, Claude Haiku sometimes writes again the question it wrote with
+ * the tool call ("איפה הרכב ייסע בעיקר?" twice in one test chat answer,
+ * 2026-12-22). Only whole sentences said before are taken out.
+ */
+export function dropRepeats(text, before) {
+  const said = new Set(sentences(before).map(same).filter((x) => x.length >= REPEAT_MIN));
+  if (!said.size) return text;
+  return sentences(text).filter((x) => !said.has(same(x))).join('').trim();
+}
+
+/**
+ * What a chat answer writes alongside its tool calls, less its notes to
+ * itself: to a person writing Hebrew it once wrote "Budget is still
+ * missing, so I'll ask it now." before saving a detail (2026-12-22). Only
+ * sentences of English prose are taken out, and only when the person writes
+ * in a language with a script of its own.
+ */
+export function dropAsides(text, theirs) {
+  const language = Object.keys(SCRIPTS).find((k) => SCRIPTS[k].test(String(theirs || '')));
+  const g = language ? speechGuard(language) : null;
+  return g ? (g.push(text) + g.end()).trim() : text;
+}
+
+/* An answer that asked the person something and then only kept a detail is over: asked again, it asked a second question (2026-12-22). */
+const ASKED = /\?\s*$/;
+
+/**
+ * What a voice answer writes, sentence by sentence, before it is said.
+ *
  * On a Hebrew call Claude Haiku sometimes thinks aloud in English, right
  * after a tool ran ("The cheapest car on the list that starts at or near
  * fifty thousand is about eighty-five thousand... I should", heard on
- * 2026-12-21). Each sentence is held until it shows a letter of the call's
- * script, which lets it through at once, or three words of English prose,
- * which marks it foreign: it is never said. A sentence that opens with a
- * name in Latin letters ("RAV4", "MG ZS EV") goes on through.
+ * 2026-12-21). On a call in a language with a script of its own, each
+ * sentence is held until it shows a letter of that script, which lets it
+ * through at once, or three words of English prose, which marks it foreign:
+ * it is never said. A sentence that opens with a name in Latin letters
+ * ("RAV4", "MG ZS EV") goes on through.
+ *
+ * `before` is what this answer said already (in the rounds before a tool
+ * ran): a sentence is held while it could still be one of those, and one
+ * that turns out the same is not said again.
  *
  * `push(piece)` returns what may be said now, `end()` what is left once the
- * answer is written; `foreign` is set once a sentence was held back. Null for
- * a language without a script of its own (English and the like).
+ * answer is written; `foreign` is set once a sentence was held back as
+ * foreign. Null when there is nothing to watch for.
  */
-export function speechGuard(language) {
-  const script = SCRIPTS[language];
-  if (!script) return null;
+export function speechGuard(language, before = '') {
+  const script = SCRIPTS[language] || null;
+  const earlier = sentences(before).map(same).filter((x) => x.length >= REPEAT_MIN);
+  if (!script && !earlier.length) return null;
   let pending = '';
-  /* 'start': not known yet; 'say': in the call's language, to its end; 'drop': foreign, to its end. */
+  /* 'start': not known yet; 'say': going out, to its end; 'drop': not said, to its end. */
   let mode = 'start';
+  const mayRepeat = (x) => { const t = same(x); return !t || earlier.some((e) => e.startsWith(t)); };
   const g = {
     foreign: false,
     push(piece) {
@@ -666,17 +712,22 @@ export function speechGuard(language) {
         if (mode === 'say') { out += ch; if (ends) mode = 'start'; continue; }
         if (mode === 'drop') { if (ends) mode = 'start'; continue; }
         pending += ch;
-        if (script.test(ch)) { out += pending; pending = ''; mode = 'say'; }
-        else if (proseWords(pending) >= 3) { pending = ''; g.foreign = true; mode = ends ? 'start' : 'drop'; }
-        else if (ends) { out += pending; pending = ''; }
+        const ours = !script || script.test(pending);
+        if (!ours && proseWords(pending) >= 3) { pending = ''; g.foreign = true; mode = ends ? 'start' : 'drop'; continue; }
+        if (ends) {
+          if (!earlier.includes(same(pending))) out += pending;
+          pending = '';
+          continue;
+        }
+        if (ours && !mayRepeat(pending)) { out += pending; pending = ''; mode = 'say'; }
       }
       return out;
     },
     end() {
       const rest = pending;
       pending = '';
-      if (proseWords(rest) >= 3) { g.foreign = true; return ''; }
-      return rest;
+      if (script && !script.test(rest) && proseWords(rest) >= 3) { g.foreign = true; return ''; }
+      return earlier.includes(same(rest)) ? '' : rest;
     },
   };
   return g;
@@ -803,7 +854,8 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
 
     let said = '';
     const say = (d) => { if (d) { said += d; text += d; onText(d); } };
-    const guard = theirs ? null : speechGuard(language);
+    /* Not held back for its language when the person speaks English; still never said twice. */
+    const guard = speechGuard(theirs ? '' : language, text);
     /* An answer that begins in English, before a word of this round was said: the round is stopped and written again, once. */
     const stop = guard ? new AbortController() : null;
     const relay = () => stop.abort();
@@ -905,6 +957,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
     if (signal && signal.aborted) return done({ text, safeMessages, tools, aborted: true });
     /* It said its goodbye (or that it is transferring them, or who continues with them) in the same reply as these calls: the saves have run, and nothing more is asked of the model. */
     if (ending && said.trim()) return done({ text, safeMessages, tools, aborted: false, ended: !handing || !!target, transfer: target, handoff: target ? null : handing, knowledge });
+    if (!ending && kept && ASKED.test(said) && calls.every((tc) => tc.function.name === DETAIL_TOOL.name)) return done({ text, safeMessages, tools, aborted: false, ended: false, transfer: null, handoff: null, knowledge });
     if (ending) hangingUp = true;
     if (target) passingTo = target;
     if (handing && !target) handingTo = handing;
