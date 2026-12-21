@@ -495,6 +495,15 @@ organization (create_tag; its admin, or someone who may edit everything).
 list_conversations and get_automation_runs filter by \`tag\`; get_conversation
 shows each tag with the model's reason.
 
+## A link to one conversation
+
+Every conversation has a short \`ref\` of its own (ten letters and digits) and a
+\`link\`, …/app#conversation/<ref>, that opens it in Interactions for anyone
+who may see its chatbot. list_conversations and get_conversation give both:
+hand the person the link when they want to share or look at a conversation.
+Every tool that takes a conversation_id also takes the ref or the whole link,
+so a link someone pasted goes straight to get_conversation.
+
 ## Conversation details (KV)
 
 Each conversation has its details, its KV: a small key-value store for facts

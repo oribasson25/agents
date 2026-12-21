@@ -984,7 +984,15 @@ db.users[0].must_change_password = false;
     if (method === 'GET' && path === 'assistant-sessions') return ok({ sessions: [{ id: 'as1', kind: 'platform', title: 'Build a bot', agent_name: 'Front desk', message_count: 2, updated_at: '2026-12-14',
       messages: [{ role: 'user', content: 'Make a lead bot' }, { role: 'assistant', content: 'Done.' }] }] });
     if (method === 'DELETE' && path === 'assistant-sessions') return ok({ ok: true });
-    if (method === 'GET' && path === 'chat-sessions') return ok({ sessions: [], total: 0 });
+    if (method === 'GET' && path === 'chat-sessions') {
+      /* A call's id carries the caller's number; its ref is what a link carries. */
+      const call = { id: 'call:+972501234567:CA1', ref: 'k7m2x9q4ab', agent_name: 'Front desk', source: 'phone', started_at: '2026-12-21T10:00:00Z', message_count: 1 };
+      const key = (opts.query || {}).id;
+      if (key) return key === call.id || String(key).toLowerCase() === call.ref ? ok({ session: { ...call, messages: [{ role: 'user', content: 'hi' }], tags: [], issues: [] } }) : { status: 404, data: { error: 'Not found' } };
+      return ok({ sessions: [{ ...call, first_user_message: 'hi' }], total: 1 });
+    }
+    if (method === 'PATCH' && path === 'chat-sessions') return ok({ ok: true, meta: { order: 7 } });
+    if (method === 'POST' && path === 'issues') return ok({ key: 'ISS-0001', severity: 'medium', title: opts.body.title });
     if (method === 'GET' && path === 'phone/calls') return ok({ call: { id: 'c1', lines: [], events: [], recording: { url: '/api/phone/calls?audio=c1&exp=1&sig=s', at: 1 } } });
     if (method === 'GET' && (path === 'tables' || path === 'org/tools')) return ok(path === 'tables' ? { tables: [] } : { tools: [] });
     return { status: 404, data: { error: `Not found: ${method} ${path}` } };
@@ -1055,6 +1063,23 @@ db.users[0].must_change_password = false;
   await run('list_conversations', { min_seconds: 60, max_seconds: 600, min_messages: 4, sort: 'duration', order: 'asc' });
   const q = lastCall('GET', 'chat-sessions').query;
   check('list_conversations has every filter the Interactions screen has', q.minSeconds === 60 && q.maxSeconds === 600 && q.minMessages === 4 && q.sort === 'duration' && q.dir === 'asc', JSON.stringify(q));
+
+  /* A conversation's own link: its ref, never the id with the caller's number in it. */
+  o = await run('list_conversations', {});
+  check('list_conversations gives each conversation its ref and link',
+    /"ref": "k7m2x9q4ab"/.test(o.text) && /"link": "https?:\/\/platform\.test\/app#conversation\/k7m2x9q4ab"/.test(o.text), o.text);
+  o = await run('get_conversation', { conversation_id: 'https://platform.test/app#conversation/k7m2x9q4ab' });
+  check('get_conversation takes a link someone pasted, and gives the link back',
+    lastCall('GET', 'chat-sessions').query.id === 'k7m2x9q4ab' && !o.isError && /link: https?:\/\/platform\.test\/app#conversation\/k7m2x9q4ab/.test(o.text)
+    && !/app#conversation\/call/.test(o.text), o.text);
+  o = await run('set_conversation_details', { conversation_id: 'K7M2X9Q4AB', set: { order: 7 } });
+  check('a ref (any case) is looked up to the id before a change', lastCall('PATCH', 'chat-sessions').query.id === 'call:+972501234567:CA1' && !o.isError, o.text);
+  o = await run('create_issue', { title: 'Wrong price', conversation_id: 'https://platform.test/app#conversation/k7m2x9q4ab', message_index: 0 });
+  check('create_issue takes the link too', lastCall('POST', 'issues').body.conversationId === 'call:+972501234567:CA1', o.text);
+  const before = g.calls.length;
+  o = await run('set_conversation_details', { conversation_id: 'call:+972501234567:CA1', set: { order: 7 } });
+  check('an id goes straight through, with no lookup', g.calls.length === before + 1 && lastCall('PATCH', 'chat-sessions').query.id === 'call:+972501234567:CA1', o.text);
+
   o = await run('get_phone_call', { call_id: 'c1' });
   check('get_phone_call gives a link to the recording', /https?:\/\/platform\.test\/api\/phone\/calls\?audio=c1/.test(o.text) && /6 hours/.test(o.text), o.text);
 
