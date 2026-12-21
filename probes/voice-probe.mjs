@@ -433,6 +433,50 @@ await check('a chatbot that hangs up without a word is asked for its goodbye fir
   } finally { globalThis.fetch = realFetch; }
 });
 
+await check('a goodbye said with saves and end_call ends the turn once the saves ran: no second goodbye', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelRounds([{ text: 'תודה רבה, ויום נעים!', tools: ['lookup', 'end_call'] }, { text: 'תודה רבה, ויום נעים!' }], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'ביום רביעי' }],
+      baseUrl: 'http://x', meta: META, hangUp: true,
+    });
+    assert.equal(bodies.length, 1, 'the model is not asked again');
+    assert.equal(out.text.trim(), 'תודה רבה, ויום נעים!');
+    assert.equal(out.ended, true);
+    assert.deepEqual(out.tools.map((t) => t.name).sort(), ['end_call', 'lookup'], 'the save still ran');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('a goodbye said rounds before end_call is quoted back, and an empty reply then hangs up', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelRounds([{ text: 'תודה רבה, ויום נעים!', tools: ['lookup'] }, { tools: ['end_call'] }, {}], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'ביום רביעי' }],
+      baseUrl: 'http://x', meta: META, hangUp: true,
+    });
+    assert.equal(bodies.length, 3);
+    const told = bodies[2].messages.at(-1).content;
+    assert.match(told, /תודה רבה, ויום נעים!/);
+    assert.match(told, /If that was a goodbye, write nothing more/);
+    assert.equal(out.text.trim(), 'תודה רבה, ויום נעים!');
+    assert.equal(out.ended, true);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('on a call, table tools are used without a word, and nothing is said twice after a tool', () => {
+  const told = voice.callInstructions('he', { hangUp: true });
+  assert.match(told, /table tools \(table_list, table_find and the rest\) answer at once: use them without a word first/);
+  assert.match(told, /never say again what you already said in this answer/);
+});
+
 await check('a voice turn reports each detail it keeps as it keeps it, so a turn cut off right after still has it', async () => {
   reset();
   const runner = await import('../api/_agentRunner.js');

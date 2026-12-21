@@ -668,15 +668,20 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
 
     /* Between what it said before the tool and what it says after, a pause in the voice. */
     if (said && !/\s$/.test(said)) { text += '\n'; onText('\n'); }
+    /* Everything it has said in this answer so far, every round. */
+    const earlier = text.trim();
     const results = await Promise.all(calls.map(async (tc) => {
       let inputs = {};
       try { inputs = JSON.parse(tc.function.arguments || '{}'); } catch { /* a model that wrote broken JSON gets an empty call */ }
       const name = tc.function.name;
       let result;
       if (name === END_CALL_TOOL.name && hangUp) {
+        /* A goodbye said in an earlier round of this answer (before the saves) is not asked for again: it was heard twice on 2026-12-21. */
         result = target
           ? 'The call is being transferred instead; see transfer_call.'
-          : 'The call ends after your next words: say a short goodbye now, and nothing else.';
+          : earlier
+            ? `Before the line drops the person hears what you already said in this answer, which ends: "${earlier.slice(-160)}". If that was a goodbye, write nothing more. If it was not, say a short goodbye now, and nothing else.`
+            : 'The call ends after your next words: say a short goodbye now, and nothing else.';
       } else if (name === TRANSFER_CALL && passOn) {
         const to = transferTarget(transfer, inputs.to);
         result = to
@@ -697,6 +702,8 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
       return { role: 'tool', tool_call_id: tc.id, content: result };
     }));
     if (signal && signal.aborted) return done({ text, safeMessages, tools, aborted: true });
+    /* It said its goodbye (or that it is transferring them) in the same reply as these calls: the saves have run, and nothing more is asked of the model. */
+    if (ending && said.trim()) return done({ text, safeMessages, tools, aborted: false, ended: true, transfer: target, knowledge });
     if (ending) hangingUp = true;
     if (target) passingTo = target;
     msgs = [...msgs, { role: 'assistant', content: message.content || '', tool_calls: calls }, ...results];
