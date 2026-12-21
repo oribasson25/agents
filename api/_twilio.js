@@ -262,7 +262,7 @@ export async function callRecord(account, callSid, { fetchImpl } = {}) {
  * answer with the audio or with a redirect to where it is kept; a redirect is
  * not followed, so the caller can send the browser there.
  */
-export async function recordingAudio(account, recordingSid, { range = '', fetchImpl = fetch } = {}) {
+export async function recordingAudio(account, recordingSid, { range = '', fetchImpl = fetch, timeoutMs = 20000 } = {}) {
   if (!RECORDING_SID.test(recordingSid || '')) throw new Error('Not a Twilio recording id.');
   return fetchImpl(`${API}/Accounts/${account.sid}/Recordings/${recordingSid}.mp3`, {
     redirect: 'manual',
@@ -270,7 +270,8 @@ export async function recordingAudio(account, recordingSid, { range = '', fetchI
       Authorization: `Basic ${Buffer.from(`${account.sid}:${account.token}`).toString('base64')}`,
       ...(range ? { Range: range } : {}),
     },
-    signal: AbortSignal.timeout(20000),
+    /* The wait covers reading the body too: a whole recording downloaded to a slow connection is given longer (timeoutMs). */
+    signal: AbortSignal.timeout(timeoutMs),
   });
 }
 

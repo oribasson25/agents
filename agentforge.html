@@ -1026,6 +1026,7 @@
     chat: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>,
     copy: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>,
     link: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>,
+    download: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>,
     export: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>,
     trash: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>,
     target: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>,
@@ -2563,8 +2564,9 @@
    * The ⋯ button and the menu it opens: where a card or a row keeps the
    * actions that are not the one you came for. `items` are { label, icon,
    * onClick, danger } or '-' for a divider; falsy ones are skipped.
+   * `icon` (and `label`) put a named button in place of the ⋯: "Download ▾".
    */
-  function OverflowMenu({ items, title, size = 30, up }) {
+  function OverflowMenu({ items, title, size = 30, up, icon, label }) {
     const [open, setOpen] = useState(false);
     const ref = useRef(null);
     useEffect(() => {
@@ -2582,12 +2584,13 @@
         <button type="button" onClick={() => setOpen(v => !v)} title={title || L('More', 'עוד')} aria-label={title || L('More', 'עוד')}
           aria-haspopup="menu" aria-expanded={open} data-actions={shown.filter(it => it !== '-').map(it => it.label).join('|')}
           style={{
-            width: size, height: size, borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            ...(label ? { height: size, padding: '0 11px', gap: 6, fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' } : { width: size, height: size }),
+            borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center',
             background: open ? 'var(--bg-hover)' : 'var(--bg-card)', color: 'var(--text-2)', border: '1px solid var(--border)',
           }}
           onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; }}
           onMouseLeave={e => { if (!open) e.currentTarget.style.background = 'var(--bg-card)'; }}
-        >{Icons.more}</button>
+        >{icon || Icons.more}{label}</button>
         {open && (
           <div role="menu" className="fade-in" style={{
             position: 'absolute', [up ? 'bottom' : 'top']: 'calc(100% + 6px)', insetInlineEnd: 0, zIndex: 40, minWidth: 210,
@@ -12168,6 +12171,14 @@ await legs.calls.cancel(id);    // not placed if it is not on yet`}</Block>
           <H3>A link to one conversation</H3>
           <P>Every conversation has an ID of its own, ten letters and digits such as <Code>k7m2x9q4ab</Code>, shown beside its date when it is open, and a link made of it: <Code>…/app#conversation/k7m2x9q4ab</Code>. <strong>Copy link</strong> at the top of an open conversation copies the link, and while a conversation is open the address bar shows the same link. Whoever opens it, after signing in, lands in Interactions with that conversation open. It works for anyone who can see that AI Agent; for anyone else it says the conversation is not there.</P>
           <P>The ID is not the conversation&rsquo;s internal id: that one carries the caller&rsquo;s phone number on a call or WhatsApp, so it never goes in a link. The search box finds a conversation by its ID, and over MCP <Code>get_conversation</Code> takes the ID or the whole link, so you can paste a link to an assistant and ask about it.</P>
+
+          <H3>Downloading a conversation</H3>
+          <P><strong>Download</strong> at the top of an open conversation keeps it as files, named after the AI Agent, the date and time, and the conversation&rsquo;s ID (never the caller&rsquo;s number):</P>
+          <UL>
+            <li><strong>Transcript (.txt)</strong>, for every conversation: a few lines about it (the AI Agent, the channel, when it started and how long it was, its ID and link), then who said what. A call&rsquo;s lines carry the time into the call, and an answer the caller cut off says so; a chat&rsquo;s carry the time of day. Tool calls are left out. It is plain UTF-8, so Hebrew opens right in any editor.</li>
+            <li><strong>Recording</strong>, where there is one: a phone call&rsquo;s (.mp3, both sides) once the call is over, and a recording sent to a recording analyzer, in the format it was sent in, while it is kept (two days). While a call is still on, or when there is no recording, the item is greyed and says why. Twilio finishes a call&rsquo;s recording a minute or two after it ends; asked for sooner, it says it is not ready yet.</li>
+          </UL>
+          <P>Website voice chats, the demo on the site and the Test panel are not recorded, so they have a transcript only. Over MCP, <Code>get_phone_call</Code> and <Code>get_recording_analysis</Code> give a link that downloads the recording.</P>
         </div>
       ),
 
@@ -21429,20 +21440,103 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /** The analyzer job a recording's conversation came from (its id is the job's), or null while it loads or when there is none. */
+  function useAnalyzerJob(id) {
+    const [job, setJob] = useState(null);
+    useEffect(() => {
+      let live = true;
+      setJob(null);
+      if (id) apiAnalyzerJob(id).then(j => { if (live) setJob(j || null); }).catch(() => {});
+      return () => { live = false; };
+    }, [id]);
+    return job;
+  }
+
+  /* ─── a conversation to keep: its transcript as a text file, its recording as audio ─── */
+
+  /** What a file name cannot hold, hidden direction marks included; api/_download.js takes out the same. */
+  function fileSafe(s) { return String(s || '').normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, ''); }
+  /** "<AI Agent> 2026-12-21 20-15 <ref>": one name for a conversation's transcript and its recording. */
+  function conversationFileName(session) {
+    const d = new Date(session.started_at);
+    const p = (n) => String(n).padStart(2, '0');
+    const when = Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}`;
+    return fileSafe([session.agent_name || L('conversation', 'שיחה'), when, session.ref].filter(Boolean).join(' ')).slice(0, 110) || 'conversation';
+  }
+  /** Text kept as a file (saveBlob, below with Studio's downloads): UTF-8 with a byte-order mark, so Hebrew opens right in every editor. */
+  function saveTextFile(name, text) {
+    saveBlob(new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' }), name);
+  }
+  /**
+   * A recording's signed address, asked for whole (?download=1, api/_download.js)
+   * and kept as `name`.ext. Fetched in the page rather than left to the browser,
+   * so a recording Twilio has not finished yet says so instead of a bare "Failed".
+   * Resolves to '' when saved, or to why not.
+   */
+  async function saveRecording(url, name, ext) {
+    let r;
+    try { r = await fetch(`${url}${url.includes('?') ? '&' : '?'}${new URLSearchParams({ download: '1', name })}`); }
+    catch (_) { return L('The recording could not be downloaded. Check the connection and try again.', 'לא הצלחנו להוריד את ההקלטה. כדאי לבדוק את החיבור ולנסות שוב.'); }
+    if (!r.ok) {
+      if (r.status === 404) return L('The recording is not ready yet, or is no longer kept. A call\'s recording is ready a minute or two after it ends.', 'ההקלטה עוד לא מוכנה, או שכבר לא נשמרת. הקלטה של שיחה מוכנה דקה-שתיים אחרי שהיא מסתיימת.');
+      if (r.status === 403) return L('The link to the recording expired. Open the conversation again.', 'הקישור להקלטה פג. כדאי לפתוח את השיחה שוב.');
+      return L('The recording could not be downloaded. Try again in a minute.', 'לא הצלחנו להוריד את ההקלטה. כדאי לנסות שוב בעוד דקה.');
+    }
+    saveBlob(await r.blob(), `${name}.${ext}`);
+    return '';
+  }
+  /**
+   * A conversation as plain text: a few lines about it, then who said what,
+   * with the time into the call or recording where it is known. A call is
+   * read from its lines (they carry the times and who cut whom off); a
+   * recording's speakers are the representative and the customer.
+   */
+  function conversationTranscript(session, call) {
+    const agent = session.agent_name || 'AI Agent';
+    const names = session.agents || {};
+    const log = Array.isArray(session.handoffs) ? session.handoffs : [];
+    const recording = session.source === 'api';
+    const nameOf = (id) => (recording ? L('Representative', 'נציג')
+      : id ? ((names[id] && names[id].name) || (log.find((r) => r && r.to === id) || {}).toName || L('Another AI Agent', 'AI Agent אחר')) : agent);
+    const person = session.source === 'phone' ? L('Caller', 'מתקשר') : L('Customer', 'לקוח');
+    const cutWord = session.source === 'phone' ? L('cut off by the caller', 'המתקשר קטע') : L('cut off', 'נקטע');
+    const head = [
+      `${agent} · ${SOURCE_LABELS[session.source] || session.source}`,
+      `${L('Started', 'התחילה')}: ${new Date(session.started_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ${L('Length', 'משך')}: ${fmtSessionDuration(session.duration_seconds)}`,
+      ...(session.ref ? [`${L('ID', 'מזהה')}: ${session.ref} · ${conversationLink(session.ref)}`] : []),
+    ];
+    const out = [];
+    const callLines = call && Array.isArray(call.lines) ? call.lines.filter((l) => l && (l.role === 'user' || l.role === 'assistant')) : [];
+    if (callLines.length) {
+      for (const l of callLines) {
+        const ms = Number.isFinite(l.start) ? l.start : l.at;
+        const at = Number.isFinite(ms) ? `[${callAt(ms)}] ` : '';
+        if (l.role === 'user') {
+          if (l.text) out.push(`${at}${l.keys ? L('Caller (keypad)', 'מתקשר (מקשים)') : person}: ${l.text}`);
+        } else {
+          const said = voiceText(l.text);
+          if (said.text || l.cut) out.push(`${at}${nameOf(l.agent)}: ${said.text}${l.cut || said.cut ? ` [${cutWord}]` : ''}`);
+        }
+      }
+    } else {
+      for (const m of session.messages || []) {
+        if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
+        const said = m.role === 'assistant' ? voiceText(contentText(m.content)) : { text: contentText(m.content), cut: false };
+        if (!said.text && !said.cut) continue;
+        const clock = chatTime(m.at || m.timestamp || m.created_at);
+        const at = Number.isFinite(m.start) ? `[${callAt(m.start * 1000)}] ` : clock ? `[${clock}] ` : '';
+        out.push(`${at}${m.role === 'user' ? person : nameOf(m.agent || null)}: ${said.text}${said.cut ? ` [${cutWord}]` : ''}`);
+      }
+    }
+    return `${head.join('\n')}\n\n${out.join('\n\n')}\n`;
+  }
+
   /**
    * A recording sent to an analyzer, above its transcript: the audio while it
    * is kept (two days), and each line's time plays it from there.
    */
-  function RecordingPanel({ session }) {
-    const [job, setJob] = useState(null);
-    const [failed, setFailed] = useState(false);
-    useEffect(() => {
-      let live = true;
-      setJob(null); setFailed(false);
-      apiAnalyzerJob(session.id).then(j => { if (live) setJob(j); }).catch(() => { if (live) setFailed(true); });
-      return () => { live = false; };
-    }, [session.id]);
-    if (failed || !job) return null;
+  function RecordingPanel({ job }) {
+    if (!job) return null;
     const rec = job.recording;
     if (!rec) return null;
     return (
@@ -21519,6 +21613,49 @@ npm run migrate            # run it`}</Block>
     const onFlag = (i, text) => setIssueFor({ conversationId: session.id, messageIndex: i, quote: text });
     const phoneLoading = isPhone && !call && !missing && !callError;
     const side = stacked || (panel && panelWidth < 900);
+    /* Download: the transcript always; the recording where there is one (a
+       phone call once it is over, a recording sent to an analyzer while it is
+       kept). Its address is asked for again on the click: the one on screen
+       is signed for a few hours only. */
+    const job = useAnalyzerJob(session.source === 'api' && session.id ? session.id : null);
+    const [recBusy, setRecBusy] = useState(false);
+    useEffect(() => { setRecBusy(false); }, [session.id]);
+    let recUrl = null;
+    let recWhy = '';
+    let recExt = 'mp3';
+    if (isPhone) {
+      if (call && call.recording && call.recording.url && !call.live) recUrl = call.recording.url;
+      else if (call && call.live) recWhy = L('The recording is ready a minute or two after the call ends.', 'ההקלטה מוכנה דקה-שתיים אחרי שהשיחה מסתיימת.');
+      else if (call && call.recording && call.recording.error) recWhy = L(`Twilio did not record this call: ${call.recording.error}`, `Twilio לא הקליט את השיחה: ${call.recording.error}`);
+      else if (call) recWhy = L('This call has no recording.', 'לשיחה הזאת אין הקלטה.');
+    } else if (job && job.recording) {
+      recExt = job.recording.format || 'mp3';
+      if (job.recording.url) recUrl = job.recording.url;
+      else recWhy = L('Recordings are kept for two days, then only their text.', 'הקלטות נשמרות יומיים, ואחר כך רק הטקסט שלהן.');
+    }
+    const fileBase = conversationFileName(session);
+    const downloadTranscript = () => saveTextFile(`${fileBase}.txt`, conversationTranscript(session, call));
+    const downloadRecording = async () => {
+      if (recBusy) return;
+      setRecBusy(true);
+      let url = recUrl;
+      try {
+        if (isPhone) { const d = await apiPhoneCall(session.id); url = (d && d.call && d.call.recording && d.call.recording.url) || url; }
+        else { const j = await apiAnalyzerJob(session.id); url = (j && j.recording && j.recording.url) || null; }
+      } catch (_) { /* the one on screen, then */ }
+      const why = url ? await saveRecording(url, fileBase, recExt) : L('The recording is no longer kept.', 'ההקלטה כבר לא נשמרת.');
+      setRecBusy(false);
+      if (why) alert(why);
+    };
+    const downloads = session.id && !loading ? [
+      { label: L('Transcript (.txt)', 'תמלול (.txt)'), icon: iconAt(Icons.file, 14), onClick: downloadTranscript, title: L('Who said what, as a text file', 'מי אמר מה, כקובץ טקסט') },
+      recUrl ? { label: L(`Recording (.${recExt})`, `הקלטה (.${recExt})`), icon: iconAt(Icons.mic, 14), onClick: downloadRecording, title: L('The audio file', 'קובץ השמע') }
+        : recWhy ? { label: L('Recording', 'הקלטה'), icon: iconAt(Icons.mic, 14), disabled: true, onClick: () => {}, title: recWhy } : null,
+    ] : [];
+    const downloadMenu = (labeled) => (downloads.length ? (
+      <OverflowMenu items={downloads} title={recBusy ? L('Downloading the recording…', 'ההקלטה יורדת…') : L('Download the transcript or the recording', 'הורדת התמלול או ההקלטה')}
+        icon={iconAt(Icons.download, labeled ? 13 : 15)} label={labeled ? (recBusy ? L('Downloading…', 'מוריד…') : L('Download', 'הורדה')) : null} size={labeled ? 31 : 30} />
+    ) : null);
     const linkLabel = copied === 'link' ? L('Link copied', 'הקישור הועתק') : L('Copy link', 'העתקת קישור');
     const linkTitle = L('Copy a link to this conversation. It opens here for anyone who can see this AI Agent.', 'העתקת קישור לשיחה הזאת. הוא פותח אותה כאן לכל מי שרואה את ה-AI Agent הזה.');
     const linkIcon = iconAt(copied === 'link' ? Icons.check : Icons.link, 13);
@@ -21534,7 +21671,7 @@ npm run migrate            # run it`}</Block>
               {(loading || phoneLoading) && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading the conversation…', 'טוען את השיחה…')}</div>}
               {session.loadError && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{session.loadError}</div>}
               {callError && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{callError}</div>}
-              {session.source === 'api' && session.id && <RecordingPanel session={session} />}
+              {session.source === 'api' && session.id && <RecordingPanel job={job} />}
               {!phoneLoading && (
                 <TranscriptThread messages={msgs} avatar={avatar} issues={issues} onFlag={onFlag} onOpenIssue={(x) => goToIssue(x.id)}
                   agents={session.agents} handoffs={session.handoffs} entryName={session.agent_name} />
@@ -21583,6 +21720,7 @@ npm run migrate            # run it`}</Block>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: hasKv ? '12px 14px 4px 18px' : '12px 14px 12px 18px', borderBottom: hasKv ? 'none' : '1px solid var(--border)', background: 'var(--bg-card)' }}>
             <AvatarDisplay value={session.agent_avatar} size={28} />
             {title}
+            {downloadMenu(panelWidth >= 760)}
             {session.ref && (panelWidth >= 560
               ? <Btn size="sm" icon={linkIcon} onClick={() => copy('link')} title={linkTitle}>{linkLabel}</Btn>
               : <IconBtn onClick={() => copy('link')} title={copied === 'link' ? linkLabel : linkTitle} style={{ display: 'flex' }}>{iconAt(copied === 'link' ? Icons.check : Icons.link, 15)}</IconBtn>)}
@@ -21605,6 +21743,7 @@ npm run migrate            # run it`}</Block>
           {title}
           {(session.tags || []).length > 0 && <div style={{ marginInlineStart: 6 }}><TagChips tags={session.tags} max={4} /></div>}
           <div style={{ marginInlineStart: 'auto', display: 'flex', gap: 8 }}>
+            {downloadMenu(true)}
             {session.ref && <Btn size="sm" icon={linkIcon} onClick={() => copy('link')} title={linkTitle}>{linkLabel}</Btn>}
             {known && <Btn size="sm" icon={iconAt(Icons.flag, 13)} onClick={() => setIssueFor({ conversationId: session.id })}>{L('Open issue', 'פתיחת בעיה')}</Btn>}
             {onOpenAgent && session.agent_id && <Btn size="sm" onClick={() => onOpenAgent(session.agent_id)}>{L('Open AI Agent', 'פתיחת ה-AI Agent')}</Btn>}

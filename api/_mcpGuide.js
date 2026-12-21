@@ -564,6 +564,11 @@ hand the person the link when they want to share or look at a conversation.
 Every tool that takes a conversation_id also takes the ref or the whole link,
 so a link someone pasted goes straight to get_conversation.
 
+To hand the person a conversation as files: get_conversation is its transcript;
+get_phone_call's recording_download and get_recording_analysis's
+recording.download are links that save the recording itself (they work for 6
+hours). In 8Legs, Download at the top of an open conversation does the same.
+
 ## Conversation details (KV)
 
 Each conversation has its details, its KV: a small key-value store for facts

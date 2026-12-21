@@ -1096,6 +1096,7 @@ db.users[0].must_change_password = false;
 
   o = await run('get_phone_call', { call_id: 'c1' });
   check('get_phone_call gives a link to the recording', /https?:\/\/platform\.test\/api\/phone\/calls\?audio=c1/.test(o.text) && /6 hours/.test(o.text), o.text);
+  check('and one to download it as a file', /"recording_download": "https?:\/\/platform\.test\/api\/phone\/calls\?audio=c1&exp=1&sig=s&download=1 /.test(o.text), o.text);
 
   /* The assistant's conversations. */
   o = await run('list_assistant_conversations', {});

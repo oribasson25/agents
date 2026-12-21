@@ -2071,7 +2071,7 @@ async function findAnalyzer(ctx, ref) {
 const clockOf = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 
 /** A job as the tools show it. Its transcript and summary come from a stranger's recording: the caller wraps it as untrusted. */
-function describeJob(j) {
+function describeJob(j, ctx) {
   return drop({
     job_id: j.id,
     status: j.status === 'queued' ? 'waiting' : j.status === 'working' ? `working${j.step ? ` (${j.step})` : ''}` : j.status === 'uploading' ? 'waiting for its parts' : j.status,
@@ -2081,7 +2081,11 @@ function describeJob(j) {
     error: j.error || undefined,
     length: j.seconds ? clockOf(j.seconds) : undefined,
     conversation: j.conversation ? j.conversation.link : undefined,
-    recording: j.recording ? drop({ format: j.recording.format || undefined, kept_until: j.recording.keptUntil || 'no longer kept (only the text is)' }) : undefined,
+    recording: j.recording ? drop({
+      format: j.recording.format || undefined,
+      kept_until: j.recording.keptUntil || 'no longer kept (only the text is)',
+      download: j.recording.url ? `${absolute(ctx, j.recording.url)}&download=1 (the file itself; the link works for 6 hours)` : undefined,
+    }) : undefined,
     metadata: j.metadata && Object.keys(j.metadata).length ? j.metadata : undefined,
     analysis: j.analysis ? drop({
       score: j.analysis.score === null ? 'none (no goal applied)' : j.analysis.score,
@@ -2193,7 +2197,7 @@ def('analyze_recording', 'Analyze a recording', OUT,
       }
       await new Promise(ok => setTimeout(ok, analyzerPollMs));
     }
-    const out = describeJob(job);
+    const out = describeJob(job, ctx);
     if (job.status !== 'done' && job.status !== 'failed') {
       return `${json(out)}\nStill ${out.status}. Read it in a minute with get_recording_analysis (job_id ${job.id}).`;
     }
@@ -2212,9 +2216,9 @@ def('get_recording_analysis', 'Read a recording\'s analysis', R,
     } else throw new ToolError('Pass job_id, or analyzer with external_id.');
     const job = d.job;
     if (job.status === 'failed' && job.error) {
-      return `${untrusted('recording analysis', describeJob(job))}\nIt failed. retry_recording tries it again.`;
+      return `${untrusted('recording analysis', describeJob(job, ctx))}\nIt failed. retry_recording tries it again.`;
     }
-    return untrusted('recording analysis', describeJob(job));
+    return untrusted('recording analysis', describeJob(job, ctx));
   });
 
 def('retry_recording', 'Try a recording again', WI,
@@ -2877,6 +2881,7 @@ def('get_phone_call', 'Read a phone call', R,
       started: c.startedAt, ended: c.endedAt || undefined,
       twilio: c.twilio ? drop({ status: c.twilio.status, billed_seconds: c.twilio.duration, price: c.twilio.price, currency: c.twilio.priceUnit }) : undefined,
       recording: c.recording && c.recording.url ? `${absolute(ctx, c.recording.url)} (both sides, MP3; the link works for 6 hours)` : c.recording && c.recording.error ? `none: ${c.recording.error}` : undefined,
+      recording_download: c.recording && c.recording.url ? `${absolute(ctx, c.recording.url)}&download=1 (the same recording as an .mp3 file to keep)` : undefined,
     });
     return `${json(head)}\n\n` + untrusted('phone call transcript', lines || '(nothing said yet)') + (log ? `\n\n` + untrusted('call log', log) : '');
   });

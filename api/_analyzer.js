@@ -34,6 +34,7 @@ import { OPENROUTER_BASE, orHeaders, holdAudio, settleAudio, releaseAudio, llmFe
 import { readAnalysis, judge, keepAnalysis, analysisOf, configFor } from './_analysis.js';
 import { loadForConversation } from './_branches.js';
 import { logError } from './_errorLog.js';
+import { downloadName, attachmentHeader } from './_download.js';
 
 export const ANALYZER_KIND = 'analyzer';
 export const isAnalyzer = (agent) => !!agent && typeof agent === 'object' && agent.kind === ANALYZER_KIND;
@@ -268,12 +269,14 @@ export function audioAllowed(id, exp, sig, now = Date.now()) {
 export async function sendAudio(req, res) {
   const id = String(req.query.audio || '').slice(0, 80);
   if (!audioAllowed(id, req.query.exp, req.query.sig)) return res.status(403).json({ error: 'This link has expired. Open the conversation again.' });
-  const [job] = await sql`select id, format, size, parts, audio_deleted_at from analyzer_jobs where id = ${id}`;
+  /* ?download=1&name=: the whole file, to keep, under that name (api/_download.js). */
+  const download = req.query.download === '1';
+  const [job] = await sql`select id, name, format, size, parts, audio_deleted_at from analyzer_jobs where id = ${id}`;
   if (!job || job.audio_deleted_at || !Number(job.parts)) return res.status(404).json({ error: 'The recording is no longer kept: recordings are kept for two days, then only their text.' });
   const size = Number(job.size) || 0;
   let start = 0;
   let end = size - 1;
-  const range = typeof req.headers.range === 'string' ? req.headers.range.match(/^bytes=(\d*)-(\d*)$/) : null;
+  const range = !download && typeof req.headers.range === 'string' ? req.headers.range.match(/^bytes=(\d*)-(\d*)$/) : null;
   if (range) {
     if (range[1] === '' && range[2] !== '') start = Math.max(size - Number(range[2]), 0);
     else { start = Number(range[1]) || 0; if (range[2] !== '') end = Math.min(Number(range[2]), size - 1); }
@@ -283,7 +286,9 @@ export async function sendAudio(req, res) {
     'Content-Type': mimeOf(job.format),
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, max-age=3600',
-    'Content-Disposition': 'inline',
+    'Content-Disposition': download
+      ? attachmentHeader(downloadName(req.query.name || (job.name || '').replace(/\.[a-z0-9]{2,5}$/i, ''), 'recording', job.format || 'mp3'))
+      : 'inline',
     'X-Content-Type-Options': 'nosniff',
   };
   /* Asked for whole (a download): sent a part at a time as it is read. */

@@ -149,7 +149,7 @@
       "maxDuration": 800
     },
     "api/phone/calls.js": {
-      "maxDuration": 60
+      "maxDuration": 300
     },
     "api/phone/twilio.js": {
       "maxDuration": 30

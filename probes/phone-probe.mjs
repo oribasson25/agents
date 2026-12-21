@@ -678,6 +678,45 @@ await check('a recording plays from a signed address that only this call opens, 
   assert.equal(tw.callSidOf(id), `CA${'1'.repeat(32)}`);
 });
 
+await check('with download=1 a recording is the whole file, an attachment under the name asked for, the caller\'s number left out', async () => {
+  const { audioUrl, default: handler } = await import('../api/phone/calls.js');
+  const { Writable } = await import('node:stream');
+  const id = `call:+972501234567:CA${'2'.repeat(32)}`;
+  const q = Object.fromEntries(new URL(audioUrl(id), 'https://x').searchParams);
+  const before = globalThis.__db;
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  const FILE = Buffer.from('ID3-the-whole-recording');
+  globalThis.__db = (text, params) => (/select recording from phone_calls/.test(text) ? [{ recording: { sid: `RE${'6'.repeat(32)}` } }] : before(text, params));
+  globalThis.fetch = async (url, opts = {}) => {
+    asked.push({ url: String(url), range: (opts.headers || {}).Range });
+    /* Twilio may answer with a redirect to where the file is kept: followed here, not by the browser. */
+    if (String(url).startsWith('https://api.twilio.com/')) return new Response(null, { status: 302, headers: { Location: 'https://media.twilio.test/RE6.mp3' } });
+    return new Response(FILE, { status: 200, headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(FILE.length) } });
+  };
+  try {
+    const chunks = [];
+    const res = new Writable({ write(c, _e, cb) { chunks.push(Buffer.from(c)); cb(); } });
+    res.code = 0; res.headers = {};
+    res.status = (c) => { res.code = c; return res; };
+    res.json = (b) => { res.body = b; return res; };
+    res.setHeader = (k, v) => { res.headers[k.toLowerCase()] = v; };
+    res.redirect = (c, to) => { res.code = c; res.location = to; return res; };
+    res.writeHead = (c, h) => { res.code = c; for (const [k, v] of Object.entries(h || {})) res.setHeader(k, v); return res; };
+    await handler({ method: 'GET', query: { ...q, download: '1', name: 'נועה 2026-12-21 20-15 58nbtetzgz' }, headers: { range: 'bytes=0-9' } }, res);
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.ok(Buffer.concat(chunks).equals(FILE), 'the whole file');
+    assert.equal(asked[0].range, undefined, 'no range asked of Twilio');
+    assert.equal(asked[1].url, 'https://media.twilio.test/RE6.mp3');
+    assert.match(res.headers['content-disposition'], /^attachment; filename="[^"]*58nbtetzgz\.mp3"; filename\*=UTF-8''%D7%A0%D7%95%D7%A2%D7%94%202026-12-21%2020-15%2058nbtetzgz\.mp3$/);
+    assert.ok(!/972/.test(res.headers['content-disposition']));
+    assert.equal(res.headers['accept-ranges'], undefined);
+  } finally {
+    globalThis.__db = before;
+    globalThis.fetch = realFetch;
+  }
+});
+
 await check('what of an answer was heard: whole clauses, then the words of the one cut short', () => {
   const says = [{ seq: 0, text: 'one two', said: true }, { seq: 1, text: 'three four five six', said: true }];
   const spans = new Map([[0, { start: 0, end: 1000, secs: 1 }], [1, { start: 1000, end: 3000, secs: 2 }]]);

@@ -208,7 +208,7 @@ globalThis.__db = (raw, p) => {
   }
   if (t.startsWith('select * from analyzer_jobs where id = ? and agent_id = ?')) { const j = db.jobs.get(p[0]); return j && j.agent_id === p[1] ? [{ ...j }] : []; }
   if (t.startsWith('select * from analyzer_jobs where id = ?')) { const j = db.jobs.get(p[0]); return j ? [{ ...j }] : []; }
-  if (t.startsWith('select id, format, size, parts, audio_deleted_at from analyzer_jobs where id')) { const j = db.jobs.get(p[0]); return j ? [j] : []; }
+  if (/^select id, (name, )?format, size, parts, audio_deleted_at from analyzer_jobs where id/.test(t)) { const j = db.jobs.get(p[0]); return j ? [j] : []; }
   if (t.startsWith('select j.*, ca.score as analysis_score')) {
     return [...db.jobs.values()].filter(j => j.agent_id === p[0]).sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, p[1])
       .map(j => { const a = db.analyses.get(j.session_id); return { ...j, analysis_score: a ? a.score : null, analysis_passed: a ? a.passed : null, analysis_status: a ? a.status : null }; });
@@ -469,6 +469,16 @@ check('the link plays without a sign-in: a range of it (206)', res.statusCode ==
 res = fakeRes();
 await signedIn(fakeReq({ method: 'GET', query: { ...q, sig: q.sig.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')) } }), res);
 check('a changed link does not', res.statusCode === 403);
+/* The same link as a file to keep (the Download menu in Interactions; get_recording_analysis's download). */
+res = fakeRes();
+await signedIn(fakeReq({ method: 'GET', query: { ...q, download: '1', name: 'נועה – שיחה 2026-12-21 14-00 k7m2x9q4ab' }, headers: { range: 'bytes=0-99' } }), res);
+check('with download=1 it is the whole file, as an attachment under the name given',
+  res.statusCode === 200 && Buffer.concat(res.chunks).equals(RECORDING) && !res.headers['content-range']
+  && /^attachment; filename="[^"]*k7m2x9q4ab\.mp3"; filename\*=UTF-8''%D7%A0%D7%95%D7%A2%D7%94%20%E2%80%93%20/.test(res.headers['content-disposition'] || ''),
+  `${res.statusCode} ${res.headers['content-disposition']} ${res.headers['content-range']}`);
+res = fakeRes();
+await signedIn(fakeReq({ method: 'GET', query: { ...q, download: '1', name: '../../etc/passwd\u202e' } }), res);
+check('and a name cannot reach out of the downloads folder', /filename\*=UTF-8''etc%20passwd\.mp3$/.test(res.headers['content-disposition'] || ''), res.headers['content-disposition']);
 r = await callSignedIn('x1', { method: 'GET', query: { job: job.id } });
 check('another organization cannot read the job', r.statusCode === 404);
 

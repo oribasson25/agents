@@ -6,6 +6,7 @@ import { sql } from '../_db.js';
 import { member, accessTo, allows, visible, isOrgAdmin } from '../_access.js';
 import { STALE_SECONDS } from '../_phoneLive.js';
 import { twilioAccount, callRecord, recordingAudio, callSidOf } from '../_twilio.js';
+import { downloadName, attachmentHeader } from '../_download.js';
 
 /**
  * The organization's phone calls: the ones going on now, and the last few.
@@ -20,6 +21,8 @@ import { twilioAccount, callRecord, recordingAudio, callSidOf } from '../_twilio
  *   GET ?audio=<id>&exp=&sig=   the recording itself (an MP3 of both sides), for an <audio>
  *                    element, which cannot send the sign-in: the address is signed instead,
  *                    and only ?id= hands it out, for a few hours
+ *       …&download=1&name=<file name>   the same recording as a file to keep: whole, never
+ *                    a redirect to Twilio, and named (api/_download.js)
  *
  * A call is live while its function keeps writing it (api/_phoneLive.js); one
  * that stopped being written for STALE_SECONDS is over, whatever it says.
@@ -81,18 +84,27 @@ async function withTwilio(r) {
   }
 }
 
-/* The recording, from Twilio to the browser: where Twilio keeps it, or the bytes passed on. */
+/* The recording, from Twilio to the browser: where Twilio keeps it, or the bytes passed on.
+   A download (?download=1) is always the bytes, whole, with a file name: a
+   browser does not keep a file under its name from another site's address. */
+const DOWNLOAD_MS = 280_000;
 async function sendAudio(req, res) {
   const id = String(req.query.audio || '').slice(0, 120);
   if (!audioAllowed(id, req.query.exp, req.query.sig)) return res.status(403).json({ error: 'This link has expired. Open the call again.' });
+  const download = req.query.download === '1';
   const [r] = await sql`select recording from phone_calls where id = ${id}`;
   const sid = r && r.recording && r.recording.sid;
   const account = twilioAccount();
   if (!sid || !account) return res.status(404).json({ error: 'This call has no recording.' });
-  const up = await recordingAudio(account, sid, { range: typeof req.headers.range === 'string' ? req.headers.range : '' });
+  let up = await recordingAudio(account, sid, download
+    ? { timeoutMs: DOWNLOAD_MS }
+    : { range: typeof req.headers.range === 'string' ? req.headers.range : '' });
   if (up.status >= 300 && up.status < 400 && up.headers.get('location')) {
-    res.setHeader('Cache-Control', 'private, max-age=60');
-    return res.redirect(302, up.headers.get('location'));
+    if (!download) {
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      return res.redirect(302, up.headers.get('location'));
+    }
+    up = await fetch(up.headers.get('location'), { signal: AbortSignal.timeout(DOWNLOAD_MS) });
   }
   if (!up.ok) {
     /* Twilio finishes the file a little after the call is over. */
@@ -100,6 +112,11 @@ async function sendAudio(req, res) {
   }
   const headers = { 'Content-Type': up.headers.get('content-type') || 'audio/mpeg', 'Cache-Control': 'private, max-age=3600', 'Accept-Ranges': 'bytes' };
   for (const h of ['content-length', 'content-range']) if (up.headers.get(h)) headers[h.replace(/(^|-)\w/g, (x) => x.toUpperCase())] = up.headers.get(h);
+  if (download) {
+    headers['Content-Type'] = 'audio/mpeg';
+    headers['Content-Disposition'] = attachmentHeader(downloadName(req.query.name, 'call recording', 'mp3'));
+    delete headers['Accept-Ranges'];
+  }
   res.writeHead(up.status, headers);
   if (!up.body) return res.end();
   await pipeline(Readable.fromWeb(up.body), res).catch(() => {});
