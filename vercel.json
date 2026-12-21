@@ -39,6 +39,10 @@
     {
       "path": "/api/cron/analysis",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/analyzer",
+      "schedule": "* * * * *"
     }
   ],
   "functions": {
@@ -172,6 +176,15 @@
     },
     "api/analysis.js": {
       "maxDuration": 120
+    },
+    "api/analyzer.js": {
+      "maxDuration": 300
+    },
+    "api/analyze/[id].js": {
+      "maxDuration": 300
+    },
+    "api/cron/analyzer.js": {
+      "maxDuration": 300
     }
   },
   "headers": [

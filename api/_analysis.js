@@ -225,7 +225,7 @@ export function scoreOf(goals, results, passScore = PASS_SCORE) {
 /* ─────────────────── the model ─────────────────── */
 
 const WHO = { user: 'Customer', assistant: 'Agent' };
-const CHANNEL_NAMES = { phone: 'phone call', whatsapp: 'WhatsApp', widget: 'website chat', app: 'web app', test: 'test chat', demo: 'website voice demo' };
+const CHANNEL_NAMES = { phone: 'phone call', whatsapp: 'WhatsApp', widget: 'website chat', app: 'web app', test: 'test chat', demo: 'website voice demo', api: 'recording sent to be analyzed' };
 
 function contentOf(c) {
   if (typeof c === 'string') return c;
@@ -272,6 +272,8 @@ export function hasCustomer(messages) {
 }
 
 function minutesOf(s) {
+  /* A recording knows its own length; a conversation's is the time between its first and last message. */
+  if (Number.isFinite(Number(s.seconds)) && Number(s.seconds) > 0) return Math.max(1, Math.round(Number(s.seconds) / 60));
   const a = Date.parse(s.started_at);
   const b = Date.parse(s.updated_at);
   return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, Math.round((b - a) / 60000)) : null;
@@ -291,7 +293,11 @@ export function analysisPrompt({ settings, session, agentName = '' }) {
     mins !== null ? `length: about ${mins} minute(s)` : '',
   ].filter(Boolean).join('; ');
   const system = [
-    `You are a quality analyst. You read one conversation between a person (the Customer) and an organization's AI agent${agentName ? ` called "${String(agentName).slice(0, 80)}"` : ''} (the Agent) — ${about} — and you:`,
+    session.source === 'api'
+      /* A recording an analyzer was sent: two people, transcribed, the speakers told apart by a model. */
+      ? `You are a quality analyst. You read one transcribed conversation between a customer (the Customer) and a representative of an organization (the Agent) — ${about} — and you:`
+      : `You are a quality analyst. You read one conversation between a person (the Customer) and an organization's AI agent${agentName ? ` called "${String(agentName).slice(0, 80)}"` : ''} (the Agent) — ${about} — and you:`,
+    ...(session.source === 'api' ? ['It was transcribed from audio, so a word may be misheard and who said a line may now and then be wrong: judge what was clearly said.'] : []),
     '1. write a summary of it, following the organization\'s instructions below;',
     goals.length ? '2. judge each of the organization\'s goals by what the conversation shows.' : '',
     '',
@@ -403,7 +409,7 @@ export function judgedGoals(goals, results) {
 }
 
 /** The model config analysis runs on: the agent's own analysis model, or the organization's default. */
-async function configFor(ownerUserId, settings) {
+export async function configFor(ownerUserId, settings) {
   const s = ownerUserId ? await getUserSettings(ownerUserId) : null;
   return resolveApiConfig(s, { model: settings.model || undefined });
 }

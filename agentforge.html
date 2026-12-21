@@ -17106,7 +17106,7 @@ npm run migrate            # run it`}</Block>
    * `startStep` is 0 for the Autopilot/Advanced fork and 1 to go straight in,
    * which is what a brand new account gets.
    */
-  function AutopilotWizard({ startStep = 0, onAdvanced, onClose, onBuilt, resumed }) {
+  function AutopilotWizard({ startStep = 0, onAdvanced, onAnalyzer, onClose, onBuilt, resumed }) {
     const blank = {
       step: startStep, biz: '', bizFree: '', jobs: {}, jobsFree: '',
       provider: 'claude', apiKey: '', ollamaHost: '',
@@ -17566,6 +17566,22 @@ npm run migrate            # run it`}</Block>
                     <div style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>{L('The full editor, as it is today', 'העורך המלא, כמו היום')}</div>
                   </button>
                 </div>
+                {onAnalyzer && (
+                  /* Not a chatbot: it is sent recordings over an API, and analyzes each one. */
+                  <button data-new-analyzer onClick={() => { clearAutopilot(); onAnalyzer(); }}
+                    style={{ width: '100%', marginTop: 20, textAlign: 'start', padding: '18px 22px', borderRadius: 18, background: 'var(--bg-card)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 14 }}>
+                    <div style={{ width: 40, height: 40, borderRadius: 12, background: 'var(--bg-input)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', flexShrink: 0 }}>
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 10v3" /><path d="M6 6v11" /><path d="M10 3v18" /><path d="M14 8v7" /><path d="M18 5v13" /><path d="M22 10v3" /></svg>
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 16, fontWeight: 800 }}>{L('Recording analyzer', 'מנתח הקלטות')}</div>
+                      <div style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--text-2)', marginTop: 3 }}>
+                        {L('Not a chatbot. Your system sends it call recordings (or transcripts) over an API; it transcribes each one, tells the representative from the customer, and gives a summary, your success goals and a score.',
+                          'לא צ׳אטבוט. המערכת שלכם שולחת לו הקלטות שיחה (או תמלולים) ב-API, והוא מתמלל כל אחת, מבחין בין הנציג ללקוח, ומחזיר סיכום, את יעדי ההצלחה שלכם וציון.')}
+                      </div>
+                    </div>
+                  </button>
+                )}
               </div>
             )}
 
@@ -19918,7 +19934,7 @@ npm run migrate            # run it`}</Block>
     return `${h}h ${m % 60}m`;
   }
 
-  const SOURCE_LABELS = { widget: 'Widget', whatsapp: 'WhatsApp', phone: 'Phone call', app: 'App', test: 'Test chat', demo: 'Website voice demo' };
+  const SOURCE_LABELS = { widget: 'Widget', whatsapp: 'WhatsApp', phone: 'Phone call', app: 'App', test: 'Test chat', demo: 'Website voice demo', api: 'Recording' };
 
   const EMPTY_FILTERS = {
     q: '', agentId: '', source: '', from: '', to: '',
@@ -35652,6 +35668,21 @@ npm run migrate            # run it`}</Block>
       apiList().then(agents => dispatch({ type: 'HYDRATE', agents })).catch(() => {});
     }
 
+    /** A recording analyzer: an agent that does not chat, sent recordings over its API (api/_analyzer.js). */
+    async function handleCreateAnalyzer() {
+      const agent = makeAnalyzer();
+      dispatch({ type: 'UPDATE_AGENT', agent });
+      dispatch({ type: 'SET_VIEW', view: 'editor', editingId: agent.id, tab: 'analysis' });
+      try {
+        await apiCreate(agent);
+      } catch (err) {
+        alert(L(`The new analyzer was not saved: ${err.message}`, `המנתח החדש לא נשמר: ${err.message}`));
+        dispatch({ type: 'SET_VIEW', view: 'list' });
+        return;
+      }
+      apiList().then(agents => dispatch({ type: 'HYDRATE', agents })).catch(() => {});
+    }
+
     /* Deleting an agent takes its documents, conversations and channels with
        it, so every route to it goes through the same question first. */
     const [pendingDelete, setPendingDelete] = useState(null);   // agent id
@@ -35821,6 +35852,7 @@ npm run migrate            # run it`}</Block>
           resumed={autopilot.resumed}
           onClose={() => setAutopilot(null)}
           onAdvanced={existingId => { setAutopilot(null); handleCreateAdvanced(existingId); }}
+          onAnalyzer={() => { setAutopilot(null); handleCreateAnalyzer(); }}
           onBuilt={agent => {
             setAutopilot(null);
             setNav('agents');
@@ -36055,6 +36087,7 @@ npm run migrate            # run it`}</Block>
             resumed={autopilot.resumed}
             onClose={() => setAutopilot(null)}
             onAdvanced={existingId => { setAutopilot(null); handleCreateAdvanced(existingId); }}
+          onAnalyzer={() => { setAutopilot(null); handleCreateAnalyzer(); }}
             onBuilt={agent => {
               setAutopilot(null);
               setNav('agents');
