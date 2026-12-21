@@ -579,6 +579,16 @@ db.users[0].must_change_password = false;
   o = await run('update_chatbot', { chatbot: 'b1', keypad_enabled: true, keypad_end_key: '#' });
   check('update_chatbot lets callers type on the keypad, with its end key', o.isError === false && last().voice.keypad === true && last().voice.keypadEnd === '#' && last().voice.interrupt === 'never', o.text);
 
+  o = await run('update_chatbot', { chatbot: 'b1', call_pronunciation: [{ word: 'בסון', say_as: 'בָּסוֹן' }, { word: ' טל ', say_as: 'טַל', also_after_prefixes: false }] });
+  check('update_chatbot sets how its voice says words, keeping the other call settings',
+    o.isError === false && JSON.stringify(last().voice.pronunciation) === JSON.stringify([{ id: 'w1', word: 'בסון', say: 'בָּסוֹן', prefixes: true }, { id: 'w2', word: 'טל', say: 'טַל', prefixes: false }])
+    && last().voice.keypad === true && /pronunciation/.test(o.text), o.text);
+  const pronSaved = last().voice.pronunciation;
+  o = await run('update_chatbot', { chatbot: 'b1', call_pronunciation: [{ word: 'טל', say_as: 'x' }, { word: 'טַל', say_as: 'y' }] });
+  check('a word given twice in call_pronunciation is refused by name', o.isError === true && /"טַל" is in call_pronunciation twice/.test(o.text) && last().voice.pronunciation === pronSaved, o.text);
+  o = await run('update_chatbot', { chatbot: 'b1', call_pronunciation: [{ word: 'בסון' }] });
+  check('a word without say_as is refused', o.isError === true && /say_as/.test(o.text), o.text);
+
   o = await run('update_chatbot', { chatbot: 'b1', video_enabled: true, video_can_show: 'camera', video_hint: 'נתבים', video_sites: ['Shop.Example.com', '*.example.co.il'], video_minutes: 20 });
   check('update_chatbot switches video calls on: what can be shown, the hint, the websites and the longest call',
     o.isError === false && last().video.enabled === true && last().video.camera === true && last().video.screen === false && last().video.hint === 'נתבים'
@@ -594,6 +604,7 @@ db.users[0].must_change_password = false;
     /"time_zone": "Europe\/London"/.test(o.text) && /"caller_can_interrupt": "never"/.test(o.text) && /the caller \(the opening message is not said\)/.test(o.text)
     && /"name": "Sales"/.test(o.text) && /"extension": "12"/.test(o.text) && /"end_call_enabled": false/.test(o.text)
     && /"keypad_enabled": true/.test(o.text) && /"keypad_end_key": "#"/.test(o.text), o.text);
+  check('and the pronunciation list', /"word": "בסון",\s*"say_as": "בָּסוֹן",\s*"also_after_prefixes": true/.test(o.text) && /"also_after_prefixes": false/.test(o.text), o.text);
   check('and the video call settings', /"video_calls"/.test(o.text) && /"can_show": "camera"/.test(o.text) && /"minutes": 20/.test(o.text) && /"sites": "any website"/.test(o.text) && /"only_listed_sites": false/.test(o.text), o.text);
   check('and which shared tools it has', /"name": "crm_lookup",\s*"on": false/.test(o.text) && /"name": "weather",\s*"on": true/.test(o.text), o.text);
 

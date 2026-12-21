@@ -30,7 +30,7 @@ import { resolveAgentApiConfig } from './_settings.js';
 import { loadApp, appUrl } from './_apps.js';
 import { appToFiles } from './_appFiles.js';
 import { redactAgentSecrets } from './_agentFiles.js';
-import { cleanTransfer, INTERRUPT } from './_voice.js';
+import { cleanTransfer, cleanPronunciation, PRONUNCIATION_MAX, INTERRUPT } from './_voice.js';
 import { cleanVideo, cleanSite } from './_video.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
 import { avatarSvg, markColor } from './_mark.js';
@@ -186,6 +186,17 @@ const DESTINATION_ITEM = {
   required: ['name', 'number', 'description'],
 };
 
+/* A word the voice says its own way (agent.voice.pronunciation, api/_voice.js pronounce). */
+const PRONUNCIATION_ITEM = {
+  type: 'object',
+  properties: {
+    word: S('The word or name as the chatbot writes it, e.g. "בסון" or "8Legs"'),
+    say_as: S('How the voice is to read it: the word with nikud ("בָּסוֹן"), spelled the way it sounds ("באסון"), or in another script ("אייט לגס")'),
+    also_after_prefixes: Bo('Also when one of Hebrew\'s one-letter prefixes (ו ה ב כ ל מ ש) is written before it, as in "לבסון" (the prefix is kept). Default true; false for a short word that is part of other words ("טל" in "בטל").'),
+  },
+  required: ['word', 'say_as'],
+};
+
 /* Settings on calls, shared by create_chatbot and update_chatbot. */
 const CALL_FIELDS = {
   time_zone: S(`The time zone of the date and time it is told every turn: an IANA name such as "Asia/Jerusalem" or "America/New_York", or "" for the platform's default (${PLATFORM_TZ})`),
@@ -205,6 +216,7 @@ const CALL_FIELDS = {
   call_language: S('The language of its calls: "he", "en", or "" for either (it follows the caller)', { enum: ['he', 'en', ''] }),
   call_speed: { type: 'number', description: 'How fast it speaks, 0.5 to 2 (1 is normal)' },
   call_model: S('The model it answers with on calls (a model id from get_account): calls run on a model of their own, quick to start answering; "" for the platform\'s default for calls'),
+  call_pronunciation: Arr(PRONUNCIATION_ITEM, `The complete list of words its voice says its own way, on every call (voice, phone, video): wherever it would say "word" the voice reads "say_as" instead, so a name it gets wrong sounds the same every time. Only the speech changes: the transcript keeps the word as written. Matched as a whole word, Latin in any case. Up to ${PRONUNCIATION_MAX}. [] clears it. The person can hear each one in the Voice call tab.`),
   video_enabled: Bo('Video calls: a page any website can show (get_video_call_code) where visitors talk with it out loud and show it things with their camera or by sharing their screen. It speaks with the call settings above. Reaches visitors once published.'),
   video_can_show: S('What visitors can show it on a video call', { enum: ['camera_and_screen', 'camera', 'screen'] }),
   video_hint: S('One or two lines on what people will show it on video calls (e.g. "routers: the lights and the model sticker"): it steers what it looks for and the line kept about each picture. How to handle what it sees belongs in a skill. "" for none.'),
@@ -582,6 +594,25 @@ function shapeDestinations(list) {
   return out;
 }
 
+/** A pronunciation list as kept, each word checked on its own so a bad one is named rather than dropped. */
+function shapePronunciation(list) {
+  if (!Array.isArray(list)) throw new ToolError('call_pronunciation is a list of { word, say_as, also_after_prefixes }.');
+  if (list.length > PRONUNCIATION_MAX) throw new ToolError(`A chatbot can have up to ${PRONUNCIATION_MAX} words in call_pronunciation.`);
+  const out = [];
+  for (const d of list) {
+    const word = String((d && d.word) || '').replace(/\s+/g, ' ').trim();
+    const say = String((d && d.say_as) || '').replace(/\s+/g, ' ').trim();
+    if (!word) throw new ToolError('Every call_pronunciation entry needs its word.');
+    if (word.length > 60) throw new ToolError(`"${clip(word, 60)}" is too long for call_pronunciation: 60 characters at most.`);
+    if (!say) throw new ToolError(`Say how to read "${word}" (say_as).`);
+    if (say.length > 120) throw new ToolError(`How to read "${word}" is too long: 120 characters at most.`);
+    const raw = { word, say, prefixes: !(d && d.also_after_prefixes === false) };
+    if (cleanPronunciation([...out, raw]).length === out.length) throw new ToolError(`"${word}" is in call_pronunciation twice.`);
+    out.push(raw);
+  }
+  return out.map((w, i) => ({ id: `w${i + 1}`, ...w }));
+}
+
 /**
  * The fields in CALL_FIELDS onto `next` (the chatbot as it will be saved),
  * naming each one changed in `touched`. Returns notes worth telling the model.
@@ -604,6 +635,11 @@ async function applyCallFields(ctx, a, cur, next, touched) {
   }
   if (a.end_call_enabled !== undefined) { voice.hangUp = !!a.end_call_enabled; voiceTouched = true; touched.push('end_call'); }
   if (a.check_hearing !== undefined) { voice.checkHearing = !!a.check_hearing; voiceTouched = true; touched.push('checking short answers'); }
+  if (a.call_pronunciation !== undefined) {
+    voice.pronunciation = shapePronunciation(a.call_pronunciation === null ? [] : a.call_pronunciation);
+    voiceTouched = true;
+    touched.push('pronunciation');
+  }
   if (a.keypad_enabled !== undefined) { voice.keypad = !!a.keypad_enabled; voiceTouched = true; touched.push('typing on the keypad'); }
   if (a.keypad_end_key !== undefined) {
     if (a.keypad_end_key !== '*' && a.keypad_end_key !== '#') throw new ToolError('keypad_end_key is "*" or "#".');
@@ -789,6 +825,7 @@ async function describeChatbot(ctx, data) {
       language: voice.language === 'he' || voice.language === 'en' ? voice.language : 'either (follows the caller)',
       speed: Number(voice.speed) || 1,
       model: voice.model || '(the platform\'s default for calls)',
+      pronunciation: cleanPronunciation(voice.pronunciation).map(w => ({ word: w.word, say_as: w.say, also_after_prefixes: w.prefixes })),
     },
     video_calls: (() => {
       const v = cleanVideo(safe.video);

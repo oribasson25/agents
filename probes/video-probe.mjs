@@ -377,6 +377,13 @@ await check('a video call is a voice call on the agent\'s own settings, with no 
   assert.equal(s.meta.public, true);
 });
 
+await check('a video call speaks with the chatbot\'s pronunciation list', async () => {
+  agentRow = { id: 'a1', data: { ...agentData({ enabled: true }), voice: { language: 'he', gender: 'female', pronunciation: [{ id: 'p1', word: 'נועה', say: 'נוֹעָה' }] } }, user_id: 'u1', org_id: 'org-1' };
+  const s = await endpoint.videoSetup('a1', null);
+  assert.deepEqual(s.settings.pronunciation, [{ word: 'נועה', say: 'נוֹעָה', prefixes: true }]);
+  assert.deepEqual(s.agent.voice.pronunciation, s.settings.pronunciation);
+});
+
 await check('a recording analyzer has no video call, even switched on', async () => {
   agentRow = { id: 'a1', data: { ...agentData({ enabled: true }), kind: 'analyzer' }, user_id: 'u1', org_id: 'org-1' };
   assert.equal(await endpoint.videoSetup('a1', null), null);

@@ -1152,4 +1152,84 @@ await check('a call is told its words may be misheard, and to stay in Hebrew aft
   assert.match(text, /Speak Hebrew unless the person speaks another language, also right after using a tool/);
 });
 
+/* ── pronunciation (the Voice call tab's list, api/_voice.js pronounce) ── */
+
+const WORDS = [
+  { word: 'בסון', say: 'בָּסוֹן' },
+  { word: 'אורי', say: 'אוּרִי' },
+  { word: 'טל', say: 'טַל' },
+  { word: 'בטל', say: 'בַּטֵּל' },
+  { word: 'מור', say: 'מוֹר', prefixes: false },
+  { word: '8Legs', say: 'אייט לגס' },
+  { word: '8Legs AI', say: 'אייט לגס איי איי' },
+  { word: 'WhatsApp', say: 'וואטסאפ' },
+  { word: 'Claude', say: 'Klod' },
+  { word: 'דָּן', say: 'דאן' },
+];
+
+await check('a listed word is said its own way: whole words only, behind Hebrew prefixes, Latin in any case', async () => {
+  const say = (t) => voice.pronounce(t, WORDS);
+  assert.equal(say('שלום, אני מדבר עם בסון?'), 'שלום, אני מדבר עם בָּסוֹן?');
+  assert.equal(say('לאורי ואורי ושבאורי, אוריה ואורית'), 'לאוּרִי ואוּרִי ושבאוּרִי, אוריה ואורית', 'the prefix is kept; longer words are left alone');
+  assert.equal(say('דן עדן דני ודן'), 'דאן עדן דני ודאן', 'a word typed with nikud matches the text, which has none');
+  assert.equal(say('טל, בטל, ובטל'), 'טַל, בַּטֵּל, ובַּטֵּל', 'a listed word that starts like a prefix is taken as itself');
+  assert.equal(say('מור שמור ולמור'), 'מוֹר שמור ולמור', 'prefixes off: only the word alone');
+  assert.equal(say('ברוכים הבאים ל-8Legs AI ול-8Legs.'), 'ברוכים הבאים לאייט לגס איי איי ולאייט לגס.', 'the longer entry first; the hyphen goes before Hebrew');
+  assert.equal(say('שלחו ב-WhatsApp, בwhatsapp או WHATSAPP'), 'שלחו בוואטסאפ, בוואטסאפ או וואטסאפ');
+  assert.equal(say('תשאלו את ל-Claude'), 'תשאלו את ל-Klod', 'the hyphen stays before Latin letters');
+  assert.equal(say('8Legs   AI'), 'אייט לגס איי איי', 'any run of spaces inside a phrase');
+  assert.equal(voice.pronounce('בלי רשימה', []), 'בלי רשימה');
+  assert.equal(voice.pronounce('בלי רשימה', null), 'בלי רשימה');
+  assert.equal(voice.pronounce('a.b (c)', [{ word: '(c)', say: 'see' }, { word: 'a.b', say: 'ab' }]), 'ab see', 'regex characters are only characters');
+});
+
+await check('the list is kept whole entries only, each word once, up to its limit', async () => {
+  assert.deepEqual(voice.cleanPronunciation([
+    { word: '  שם   משפחה ', say: ' שֵׁם ' }, { word: 'שֵׁם משפחה', say: 'x' }, { word: '', say: 'y' }, { word: 'z', say: '' }, null, 'word',
+    { word: 'Ori', say: 'אורי', prefixes: false },
+  ]), [{ word: 'שם משפחה', say: 'שֵׁם', prefixes: true }, { word: 'Ori', say: 'אורי', prefixes: false }]);
+  const many = Array.from({ length: voice.PRONUNCIATION_MAX + 5 }, (_, i) => ({ word: `w${i}`, say: `s${i}` }));
+  assert.equal(voice.cleanPronunciation(many).length, voice.PRONUNCIATION_MAX);
+  assert.equal(voice.cleanPronunciation([{ word: 'x'.repeat(100), say: 'y'.repeat(300) }])[0].say.length, 120);
+});
+
+await check('a call takes the list saved on the chatbot', async () => {
+  assert.deepEqual(cleanSettings({}).pronunciation, []);
+  assert.deepEqual(cleanSettings({}, { pronunciation: [{ id: 'a1', word: 'בסון', say: 'בָּסוֹן' }, { word: 'bad' }] }).pronunciation,
+    [{ word: 'בסון', say: 'בָּסוֹן', prefixes: true }]);
+  assert.deepEqual(cleanSettings({ pronunciation: 'nope' }).pronunciation, []);
+});
+
+await check('the voice reads the fixed words, and is charged for what it read', async () => {
+  reset();
+  let body;
+  const fetchImpl = async (url, opts = {}) => {
+    const c = catalogFetch(url); if (c) return c;
+    body = JSON.parse(opts.body);
+    return { ok: true, status: 200, headers: headers({ 'content-type': 'audio/pcm;rate=24000;channels=1' }), body: chunks([new Uint8Array([1, 2])]) };
+  };
+  await voice.speak({ cfg: CFG, meta: META, model: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', text: 'שלום מבסון', words: WORDS, fetchImpl });
+  assert.equal(body.input, 'שלום מבָּסוֹן');
+  assert.equal(Math.round(usageRow(writes[0]).cost * 1e8), Math.round('שלום מבָּסוֹן'.length * 0.00004 * 1e8));
+});
+
+await check('on a call the voice says the fixed word, and what is shown and kept is the word as written', async () => {
+  const events = [];
+  const spoken = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = audioFetch(spoken);
+  try {
+    const { voiceTurn } = await import('../api/_voiceCall.js');
+    await voiceTurn({
+      agent: { tools: [] }, agentId: 'a1', settings: { ...cleanSettings({}, { pronunciation: WORDS }), language: 'he' }, history: [], prior: 'עם מי אני מדבר?',
+      cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal, emit: (e) => events.push(e),
+      runTurn: async ({ onText }) => { onText('את מדברת עם אורי בסון מ-8Legs.'); return { text: 'את מדברת עם אורי בסון מ-8Legs.', tools: [] }; },
+    });
+    assert.deepEqual(spoken, ['את מדברת עם אוּרִי בָּסוֹן מאייט לגס.']);
+    const done = events.find((e) => e.t === 'done');
+    assert.equal(done.text, 'את מדברת עם אורי בסון מ-8Legs.');
+    assert.equal(events.find((e) => e.t === 'say').text, 'את מדברת עם אורי בסון מ-8Legs.', 'the caption is as written');
+  } finally { globalThis.fetch = realFetch; }
+});
+
 console.log(`voice-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

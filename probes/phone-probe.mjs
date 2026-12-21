@@ -929,6 +929,30 @@ await check('the caller speaks first: with no opening, nothing is said until the
   } finally { AGENT.data.voice = voiceWas; }
 });
 
+await check('a phone call says the opening with the chatbot\'s pronunciation list, and keeps the words as written', async () => {
+  const { callSetup } = await import('../api/_phoneNumbers.js');
+  const voiceWas = AGENT.data.voice;
+  try {
+    AGENT.data.voice = { gender: 'female', pronunciation: [{ word: 'מאיה', say: 'מָאיָה' }] };
+    const setup = await callSetup(NUMBER);
+    assert.deepEqual(setup.settings.pronunciation, [{ word: 'מאיה', say: 'מָאיָה', prefixes: true }]);
+    const asked = [];
+    const call = new PhoneCall({
+      agent: {}, agentId: 'agent-1', settings: setup.settings, cfg: {}, meta: {}, baseUrl: 'https://8legs.example', sessionId: 'call:+1:CA9',
+      opening: 'שלום, כאן מאיה', send: () => {}, hangUp: () => {}, save: async () => true, details: async () => true, readDetails: async () => ({}),
+      say: async (args) => { asked.push(args); },
+      turn: async () => {},
+    });
+    call.start();
+    await tick(); await tick();
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].text, 'שלום, כאן מאיה');
+    assert.deepEqual(asked[0].words, [{ word: 'מאיה', say: 'מָאיָה', prefixes: true }]);
+    const { pronounce } = await import('../api/_voice.js');
+    assert.equal(pronounce(asked[0].text, asked[0].words), 'שלום, כאן מָאיָה');
+  } finally { AGENT.data.voice = voiceWas; }
+});
+
 /* ── passing the call on ── */
 const SALES = { id: 'sales', name: 'מכירות', number: '031234567', ext: '12', description: '' };
 

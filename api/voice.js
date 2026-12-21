@@ -6,7 +6,7 @@ import { loadAgent } from './_branches.js';
 import { appBaseUrl } from './_agentRunner.js';
 import { voiceReady } from './_llm.js';
 import { rateLimit } from './_throttle.js';
-import { speechModels, transcriptionModels, speak, cleanTransfer, INTERRUPT, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
+import { speechModels, transcriptionModels, speak, cleanTransfer, cleanPronunciation, INTERRUPT, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
 import { voiceTurn } from './_voiceCall.js';
 import { cleanDetails } from './_sessionMeta.js';
 import { cleanStart } from './_startTools.js';
@@ -18,8 +18,9 @@ import { callLinks } from './_handoffTurn.js';
  *
  *   GET  ?op=models → { ready, why, code, defaults, tts: [...], stt: [...] }
  *        the speech and transcription models, their voices, and what they cost
- *   POST { op: 'speak', model, voice, text?, speed?, gender?, language?, agentId? }
- *        → the voice saying a sample (or `text`), as audio/pcm (16-bit mono; rate in Content-Type)
+ *   POST { op: 'speak', model, voice, text?, words?, speed?, gender?, language?, agentId? }
+ *        → the voice saying a sample (or `text`), as audio/pcm (16-bit mono; rate in Content-Type);
+ *        `words`: a pronunciation list (agent.voice.pronunciation) it reads `text` with
  *   POST { op: 'turn', agentId, branch?, history, prior?, audio?, settings, start?, caller?, details? }   (caller: the last turn's 'caller' event, given back;
  *                                   details: the test conversation's details so far, which the page keeps and writes)
  *        → text/event-stream, one JSON event per `data:` line:
@@ -88,6 +89,8 @@ export function cleanSettings(s, saved = {}) {
     /* On phone calls, what the caller types on the keypad reaches the chatbot, sent when they press this key. */
     keypad: v.keypad === true,
     keypadEnd: v.keypadEnd === '#' ? '#' : '*',
+    /* How it says words it would otherwise get wrong (api/_voice.js pronounce): the voice only, on every call. */
+    pronunciation: cleanPronunciation(v.pronunciation),
   };
 }
 
@@ -152,7 +155,7 @@ function onGone(req, res, controller) {
 
 async function preview(req, res, user, me) {
   const b = req.body || {};
-  const s = cleanSettings({ tts: b.model, voice: b.voice, speed: b.speed, gender: b.gender, language: b.language });
+  const s = cleanSettings({ tts: b.model, voice: b.voice, speed: b.speed, gender: b.gender, language: b.language, pronunciation: b.words });
   const lang = s.language === 'en' ? 'en' : 'he';
   const text = typeof b.text === 'string' && b.text.trim() ? b.text.trim().slice(0, 300) : SAMPLE[lang][s.gender || 'female'];
   const cfg = resolveApiConfig(await getUserSettings(user.userId), {});
@@ -163,7 +166,7 @@ async function preview(req, res, user, me) {
   let started = false;
   try {
     await speak({
-      cfg, meta, model: s.tts, voice: s.voice, text, speed: s.speed, signal: controller.signal,
+      cfg, meta, model: s.tts, voice: s.voice, text, words: s.pronunciation, speed: s.speed, signal: controller.signal,
       onAudio: (buf, rate) => {
         if (!started) {
           started = true;

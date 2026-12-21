@@ -9577,7 +9577,7 @@ function markSvgString(color, size = 30) {
       const s = this.settings();
       try {
         const r = await apiFetch('/api/voice', { method: 'POST', signal: reply.controller.signal,
-          body: JSON.stringify({ op: 'speak', model: s.tts, voice: s.voice, speed: s.speed, gender: s.gender, language: s.language, agentId: this.agentId, text }) });
+          body: JSON.stringify({ op: 'speak', model: s.tts, voice: s.voice, speed: s.speed, gender: s.gender, language: s.language, agentId: this.agentId, text, words: s.pronunciation || [] }) });
         if (!r.ok) {
           const d = await r.json().catch(() => null);
           throw Object.assign(new Error((d && d.error && d.error.message) || `HTTP ${r.status}`), { code: (d && d.error && d.error.code) || '' });
@@ -10282,7 +10282,117 @@ function markSvgString(color, size = 30) {
       keypadEnd: saved.keypadEnd === '#' ? '#' : '*',
       /* Short turns are also heard by a model that knows the conversation (api/_hearing.js). */
       checkHearing: saved.checkHearing !== false,
+      /* Words it says its own way (Pronunciation, api/_voice.js pronounce). */
+      pronunciation: Array.isArray(saved.pronunciation) ? saved.pronunciation : [],
     };
+  }
+
+  /*
+   * The Voice call tab's "Pronunciation": words the voice says wrong, and how
+   * to say them (agent.voice.pronunciation). The voice reads each one that
+   * way on every call (api/_voice.js pronounce); what is shown and kept stays
+   * as written. Each can be heard as written and as fixed, in this agent's
+   * voice, and a sentence can be heard with all of them.
+   */
+  const PRONUNCIATION_MAX = 200;
+  const pronKey = (s) => String(s || '').replace(/[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  function PronunciationEditor({ settings, agentId, onChange }) {
+    const list = Array.isArray(settings.pronunciation) ? settings.pronunciation : [];
+    const [playing, setPlaying] = useState('');
+    const [error, setError] = useState('');
+    const [sentence, setSentence] = useState('');
+
+    const setAt = (i, patch) => onChange(list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+    const hear = (key, text, words) => {
+      setError('');
+      if (playing === key) { voiceSampleStop(); setPlaying(''); return; }
+      const t = String(text || '').trim().slice(0, 300);
+      if (!t) return;
+      setPlaying(key);
+      voiceSample({ model: settings.tts, voice: settings.voice, speed: settings.speed, gender: settings.gender, language: settings.language, agentId, text: t, words: words || [] })
+        .catch((e) => setError(e.message))
+        .finally(() => setPlaying((k) => (k === key ? '' : k)));
+    };
+    const problem = (x, i) => {
+      const k = pronKey(x.word);
+      if (!k) return x.say && x.say.trim() ? L('Write the word, as the agent writes it.', 'כתבו את המילה, כמו שהסוכן כותב אותה.') : '';
+      if (list.some((y, j) => j < i && pronKey(y.word) === k)) return L('This word is already on the list.', 'המילה הזאת כבר ברשימה.');
+      if (!String(x.say || '').trim()) return L('Write how to say it.', 'כתבו איך להגיד אותה.');
+      return '';
+    };
+
+    const label = { fontSize: 11.5, fontWeight: 600, color: 'var(--text-2)', marginBottom: 4, display: 'block' };
+    const pill = (on) => ({
+      display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 11px', borderRadius: 99, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+      border: `1px solid ${on ? 'transparent' : 'var(--border)'}`, background: on ? 'var(--sel)' : 'var(--bg-input)', color: on ? 'var(--sel-ink)' : 'var(--text-2)',
+    });
+    const play = (key) => iconAt(playing === key ? Icons.stopSq : Icons.play, 10);
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-pronunciation>
+        {list.map((x, i) => {
+          const bad = problem(x, i);
+          const word = String(x.word || '').trim();
+          const key = x.id || `w${i}`;
+          return (
+            <div key={key} data-pronunciation-row style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: 12, background: 'var(--bg-panel)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
+                <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                  <label style={label}>{L('The word, as written', 'המילה, כמו שנכתבת')}</label>
+                  <input value={x.word || ''} onChange={(e) => setAt(i, { word: e.target.value })} dir="auto" maxLength={60}
+                    placeholder={L('e.g. Basson', 'למשל בסון')} data-pron-word style={{ width: '100%' }} />
+                </div>
+                <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                  <label style={label}>{L('Say it as', 'להגיד כך')}</label>
+                  <input value={x.say || ''} onChange={(e) => setAt(i, { say: e.target.value })} dir="auto" maxLength={120}
+                    placeholder={L('e.g. בָּסוֹן', 'למשל בָּסוֹן')} data-pron-say style={{ width: '100%', fontSize: 15 }} />
+                </div>
+                <IconBtn danger title={L('Remove', 'הסרה')} onClick={() => onChange(list.filter((_, j) => j !== i))}>{Icons.trash}</IconBtn>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" style={pill(playing === `${key}:before`)} disabled={!word} data-pron-before
+                  title={L('How the agent says it without this', 'איך הסוכן אומר את זה בלי התיקון')}
+                  onClick={() => hear(`${key}:before`, word)}>
+                  {play(`${key}:before`)}{L('As written', 'כמו שנכתב')}
+                </button>
+                <button type="button" style={pill(playing === `${key}:after`)} disabled={!word || !String(x.say || '').trim()} data-pron-after
+                  title={L('How the agent will say it', 'איך הסוכן יגיד את זה')}
+                  onClick={() => hear(`${key}:after`, word, [{ word: x.word, say: x.say, prefixes: true }])}>
+                  {play(`${key}:after`)}{L('Fixed', 'עם התיקון')}
+                </button>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)', cursor: 'pointer', marginInlineStart: 'auto' }}
+                  title={L('Also when ו ה ב כ ל מ or ש is written before it, as in לאורי or ובאורי. Turn it off for a short word that is part of others: טל would also catch בטל.',
+                    'גם כשלפניה כתובה ו, ה, ב, כ, ל, מ או ש, כמו לאורי או ובאורי. כבו את זה למילה קצרה שהיא חלק ממילים אחרות: טל יתפוס גם את בטל.')}>
+                  <input type="checkbox" checked={x.prefixes !== false} onChange={(e) => setAt(i, { prefixes: e.target.checked })} style={{ width: 'auto', margin: 0 }} data-pron-prefixes />
+                  {L('Also after ו/ה/ב/כ/ל/מ/ש', 'גם אחרי ו/ה/ב/כ/ל/מ/ש')}
+                </label>
+              </div>
+              {bad && <div style={{ fontSize: 11.5, color: 'var(--danger)' }}>{bad}</div>}
+            </div>
+          );
+        })}
+        {list.length < PRONUNCIATION_MAX && (
+          <button type="button" onClick={() => onChange([...list, { id: uid().slice(0, 8), word: '', say: '', prefixes: true }])} data-pron-add
+            style={{ alignSelf: 'flex-start', padding: '7px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 650, cursor: 'pointer', background: 'transparent', border: '1px dashed var(--border)', color: 'var(--text-2)' }}>
+            {L('＋ Add a word', '＋ הוספת מילה')}
+          </button>
+        )}
+        {list.some((x) => pronKey(x.word) && String(x.say || '').trim()) && (
+          <div style={{ marginTop: 4 }}>
+            <label style={label}>{L('Hear a sentence the way the agent will say it', 'לשמוע משפט כמו שהסוכן יגיד אותו')}</label>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input value={sentence} onChange={(e) => setSentence(e.target.value)} dir="auto" maxLength={300} data-pron-sentence
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); hear('sentence', sentence, list); } }}
+                placeholder={L('A sentence with one of the words', 'משפט עם אחת המילים')} style={{ flex: 1, minWidth: 0 }} />
+              <button type="button" style={pill(playing === 'sentence')} disabled={!sentence.trim()} onClick={() => hear('sentence', sentence, list)} data-pron-hear-sentence>
+                {play('sentence')}{L('Hear', 'השמעה')}
+              </button>
+            </div>
+          </div>
+        )}
+        {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
+      </div>
+    );
   }
 
   function VoiceTab({ agent, onUpdate, branch, stacked }) {
@@ -10374,6 +10484,15 @@ function markSvgString(color, size = 30) {
             </button>
           )}
           {sampleError && <div style={{ ...hint, color: 'var(--danger)' }}>{sampleError}</div>}
+        </div>
+
+        <div style={sec(false)} data-voice-pronunciation>
+          <div style={{ fontWeight: 700, marginBottom: 6, fontSize: 15 }}>{L('Pronunciation', 'הגייה')}</div>
+          <div style={{ ...hint, marginTop: 0, marginBottom: 12 }}>
+            {L('A word the agent says wrong: write how to say it, with nikud, spelled the way it sounds, or in other letters. The voice says it that way on every call; the transcript keeps the word as written. Some voices ignore nikud, so hear it: if nothing changes, spell it the way it sounds.',
+              'מילה שהסוכן הוגה לא נכון: כתבו איך להגיד אותה, עם ניקוד, בכתיב לפי הצליל או באותיות אחרות. הקול יגיד אותה כך בכל שיחה, והתמליל ישאיר את המילה כמו שנכתבה. יש קולות שמתעלמים מניקוד, אז כדאי לשמוע: אם לא השתנה כלום, כתבו את המילה לפי הצליל.')}
+          </div>
+          <PronunciationEditor settings={settings} agentId={agent.id} onChange={(pronunciation) => set({ pronunciation })} />
         </div>
 
         <div style={sec(false)}>

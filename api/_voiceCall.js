@@ -239,7 +239,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
           const job = waiting.shift();
           inFlight++;
           speak({
-            cfg, meta, model: settings.tts, voice: settings.voice, text: sayAs(job.text), speed: settings.speed, signal,
+            cfg, meta, model: settings.tts, voice: settings.voice, text: sayAs(job.text), words: settings.pronunciation, speed: settings.speed, signal,
             onAudio: (buf, rate) => { job.rate = rate; job.chunks.push(buf); news.ring(); },
           }).catch((err) => { job.error = err; })
             .finally(() => { job.done = true; inFlight--; startNext(); news.ring(); });

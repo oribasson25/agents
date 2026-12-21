@@ -321,6 +321,13 @@ speak Hebrew; \`""\` puts one back to the default). And how it behaves:
   caller can type numbers on the keypad, such as an ID number, and press the end
   key; the chatbot gets exactly what was typed and knows it can ask for it. Say
   in the prompt or a skill what to ask for this way.
+- \`call_pronunciation\`: words its voice says wrong, each with \`say_as\`, how
+  to read it (with nikud, spelled the way it sounds, or in another script). The
+  voice reads it that way on every call; the transcript keeps the word as
+  written, and the prompt needs no change. Hebrew prefixes are covered
+  ("לבסון") unless \`also_after_prefixes\` is false. Nikud is ignored by some
+  voices: tell the person to hear each word in the Voice call tab, and to spell
+  it the way it sounds when nikud changes nothing. The list is whole each time.
 - \`transfer_enabled\` + \`transfer_destinations\`: on phone calls it may pass
   the call to a number, with an extension dialled once it answers. Give each
   destination a short name and a description of who belongs there: the chatbot

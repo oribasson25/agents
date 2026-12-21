@@ -291,16 +291,104 @@ async function later(work) {
   } catch { await work; }
 }
 
+/* ─────────────────── how the agent says a word ─────────────────── */
+
+/*
+ * The agent's pronunciation list (agent.voice.pronunciation, the Voice call
+ * tab's "Pronunciation"): `[{ word, say, prefixes }]`. Wherever the voice
+ * would read `word` it reads `say` instead (the word with nikud, spelled as
+ * it sounds, or in another script), so it sounds the same every time. Only
+ * the speech changes: what is shown, kept and analysed is the word as written.
+ *
+ * A word is matched whole ("דן" is not "עדן" or "דני"), Latin letters in any
+ * case, and spaces inside it as any run of spaces. With `prefixes` (the
+ * default) it is matched behind Hebrew's one-letter prefixes too, up to three
+ * (ו ה ב כ ל מ ש: "לאורי", "ובשמור"), and before a Latin word or a number
+ * with a hyphen ("ל-8Legs"); the prefix is kept, and the hyphen is dropped
+ * when what is said is in Hebrew letters. A word on the list that is spelled
+ * like a prefix and another word ("בטל" beside "טל") is taken as itself.
+ */
+export const PRONUNCIATION_MAX = 200;
+const PRON_WORD_MAX = 60;
+const PRON_SAY_MAX = 120;
+/* Nikud and cantillation marks: a word typed with them still matches the text the model writes, which has none. */
+const HE_POINTS = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/g;
+const NOT_AFTER_LETTER = '(?<![\\p{L}\\p{M}\\p{N}])';
+const NOT_BEFORE_LETTER = '(?![\\p{L}\\p{M}\\p{N}])';
+const HE_PREFIX = '[והבכלמש]{1,3}?[-\u05BE]?';
+const STARTS_HEBREW = /^[\u0591-\u05F4]/;
+
+/** The list as kept: whole entries only, each word once, at most PRONUNCIATION_MAX. */
+export function cleanPronunciation(list) {
+  const out = [];
+  const seen = new Set();
+  for (const x of Array.isArray(list) ? list : []) {
+    if (out.length >= PRONUNCIATION_MAX) break;
+    if (!x || typeof x !== 'object') continue;
+    const word = String(x.word || '').replace(/\s+/g, ' ').trim().slice(0, PRON_WORD_MAX);
+    const say = String(x.say || '').replace(/\s+/g, ' ').trim().slice(0, PRON_SAY_MAX);
+    const key = pronKey(word);
+    if (!key || !say || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ word, say, prefixes: x.prefixes !== false });
+  }
+  return out;
+}
+
+const pronKey = (s) => String(s || '').replace(HE_POINTS, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/* One regular expression per list, kept for the lists in use (a call speaks every clause through the same one). */
+const PRON_CACHE = new Map();
+function pronMatcher(list) {
+  const cacheKey = JSON.stringify(list);
+  const hit = PRON_CACHE.get(cacheKey);
+  if (hit) return hit;
+  const entries = list.map((w) => ({ ...w, key: pronKey(w.word) })).filter((w) => w.key)
+    .sort((a, b) => b.key.length - a.key.length);
+  const byKey = new Map(entries.map((w) => [w.key, w]));
+  const pattern = (w) => escapeRe(w.key).replace(/ /g, '\\s+');
+  const whole = entries.map(pattern).join('|');
+  const prefixed = entries.filter((w) => w.prefixes).map(pattern).join('|');
+  /* The word as itself first, so a listed word that starts like a prefix is not split. */
+  const re = new RegExp(`${NOT_AFTER_LETTER}(?:(${whole})${prefixed ? `|(${HE_PREFIX})(${prefixed})` : ''})${NOT_BEFORE_LETTER}`, 'giu');
+  const m = { re, byKey };
+  PRON_CACHE.set(cacheKey, m);
+  if (PRON_CACHE.size > 64) PRON_CACHE.delete(PRON_CACHE.keys().next().value);
+  return m;
+}
+
+/** `text` as the voice is to read it: every word on the list said its own way. */
+export function pronounce(text, list) {
+  const s = String(text || '');
+  const words = cleanPronunciation(list);
+  if (!s || !words.length) return s;
+  /* A list that cannot be applied never keeps the voice from speaking: it says the text as written. */
+  try {
+    const { re, byKey } = pronMatcher(words);
+    re.lastIndex = 0;
+    return s.replace(re, (all, whole, prefix, after) => {
+      const w = byKey.get(pronKey(whole !== undefined ? whole : after));
+      if (!w) return all;
+      if (whole !== undefined) return w.say;
+      return (STARTS_HEBREW.test(w.say) ? prefix.replace(/[-\u05BE]$/, '') : prefix) + w.say;
+    });
+  } catch {
+    return s;
+  }
+}
+
 /**
  * Speaks `text` with a model and voice. The audio (16-bit little-endian mono
  * PCM) is handed to `onAudio(buffer, rate)` as it arrives, each piece a whole
  * number of samples. Held and settled on the platform's tokens: a model priced
  * by the character is settled at once; any other is asked of OpenRouter in the
  * background. Aborting `signal` stops it (the text is paid for all the same).
- * Returns `{ seconds, rate, cost }`.
+ * `words` is the agent's pronunciation list (pronounce): the voice reads the
+ * text with them. Returns `{ seconds, rate, cost }`.
  */
-export async function speak({ cfg, meta = {}, model, voice, text, speed, instructions, signal, onAudio = () => {}, fetchImpl = fetch }) {
-  const input = String(text || '').trim();
+export async function speak({ cfg, meta = {}, model, voice, text, words, speed, instructions, signal, onAudio = () => {}, fetchImpl = fetch }) {
+  const input = pronounce(String(text || ''), words).trim();
   if (!input) return { seconds: 0, rate: 24000, cost: 0 };
   const info = (await speechModels({ fetchImpl }).catch(() => [])).find((m) => m.id === model) || null;
   const est = speechEstimate(info, input.length, input.length / 12) * 1.5;
