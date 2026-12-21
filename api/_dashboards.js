@@ -17,6 +17,11 @@
  * it was opened: "open issues" means open now.
  * Days, weeks and months are the platform's (Asia/Jerusalem), like every
  * other date a person reads here.
+ *
+ * A conversation also carries its conversation analysis (api/_analysis.js),
+ * when its AI Agent analyzes them: `analysis` is passed, failed or none (not
+ * analyzed, or no goal applied), and `score` its 0–100, which a conversation
+ * that was not scored does not have: an average of scores is of the scored ones.
  */
 import { randomUUID } from 'node:crypto';
 import { sql } from './_db.js';
@@ -33,10 +38,10 @@ export const RANGES = ['today', '7d', '30d', '90d', 'month', '365d'];
 /* What each source can be grouped, filtered and averaged by. */
 export const FIELDS = {
   conversations: {
-    group: ['tag', 'chatbot', 'channel', 'day', 'week', 'month'],
-    filter: ['tag', 'chatbot', 'channel', 'messages', 'duration'],
-    avg: ['messages', 'duration'],
-    columns: ['started', 'chatbot', 'channel', 'tags', 'messages', 'duration', 'summary'],
+    group: ['tag', 'chatbot', 'channel', 'analysis', 'day', 'week', 'month'],
+    filter: ['tag', 'chatbot', 'channel', 'analysis', 'messages', 'duration', 'score'],
+    avg: ['messages', 'duration', 'score'],
+    columns: ['started', 'chatbot', 'channel', 'tags', 'messages', 'duration', 'score', 'summary'],
   },
   runs: {
     group: ['tag', 'automation', 'status', 'trigger', 'day', 'week', 'month'],
@@ -51,7 +56,8 @@ export const FIELDS = {
     columns: ['key', 'title', 'severity', 'status', 'assignee', 'chatbot', 'created'],
   },
 };
-const NUMERIC = new Set(['messages', 'duration', 'days_open']);
+const NUMERIC = new Set(['messages', 'duration', 'days_open', 'score']);
+export const ANALYSIS_VALUES = ['passed', 'failed', 'none'];
 const OPS = { list: ['is', 'is_not'], number: ['gt', 'lt'] };
 
 const fail = (message, code, status = 400) => Object.assign(new Error(message), { code, status });
@@ -218,17 +224,24 @@ function valuesOf(row, field) {
     case 'trigger': return [row.trigger || '(none)'];
     case 'severity': return [row.severity || '(none)'];
     case 'assignee': return [row.assignee_id || '(none)'];
+    case 'analysis': return [ANALYSIS_VALUES.includes(row.analysis) ? row.analysis : 'none'];
     default: return [];
   }
 }
-const numberOf = (row, field) => (field === 'messages' ? row.messages : field === 'duration' ? row.duration : field === 'days_open' ? row.days_open : null);
+/* A number a row has for a field, or null when it has none (a conversation never scored). */
+const numberOf = (row, field) => {
+  const v = field === 'messages' ? row.messages : field === 'duration' ? row.duration : field === 'days_open' ? row.days_open : field === 'score' ? row.score : null;
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
 
 /** Whether a row passes every filter. A filter's values may name a tag (or chatbot…) by id or by name. */
 export function passes(row, filters, names) {
   for (const f of filters || []) {
     if (NUMERIC.has(f.field)) {
-      const n = Number(numberOf(row, f.field));
-      if (!Number.isFinite(n)) return false;
+      const n = numberOf(row, f.field);
+      if (n === null) return false;
       if (f.op === 'gt' ? !(n > f.value) : !(n < f.value)) return false;
       continue;
     }
@@ -247,7 +260,7 @@ function measureOf(rows, w, names) {
     return Math.round((n / rows.length) * 1000) / 10;
   }
   if (w.measure === 'avg') {
-    const nums = rows.map((r) => Number(numberOf(r, w.field))).filter(Number.isFinite);
+    const nums = rows.map((r) => numberOf(r, w.field)).filter((n) => n !== null);
     return nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 10) / 10 : 0;
   }
   return rows.length;
@@ -283,7 +296,9 @@ export function computeWidget(w, allRows, { from, to, names } = {}) {
   const rows = inRange.filter((r) => passes(r, w.filters, names));
   const unit = w.measure === 'percent' ? '%' : null;
 
-  if (w.type === 'number') return { value: measureOf(rows, w, names), unit, of: rows.length };
+  /* An average is of the rows that have the number: "of 12" is the 12 conversations that were scored. */
+  const of = (list) => (w.measure === 'avg' ? list.filter((r) => numberOf(r, w.field) !== null).length : list.length);
+  if (w.type === 'number') return { value: measureOf(rows, w, names), unit, of: of(rows) };
 
   if (w.type === 'table') {
     const list = [...rows].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, w.limit || 10);
@@ -350,8 +365,12 @@ async function readRows(source, me, seen, from) {
       select cs.id, cs.agent_id, cs.source as channel, cs.started_at as at, cs.summary,
              jsonb_array_length(cs.messages) as messages,
              greatest(extract(epoch from (cs.updated_at - cs.started_at)), 0)::int as duration,
-             coalesce((select array_agg(ct.tag_id) from conversation_tags ct where ct.session_id = cs.id and ct.state = 'on'), '{}') as tags
+             coalesce((select array_agg(ct.tag_id) from conversation_tags ct where ct.session_id = cs.id and ct.state = 'on'), '{}') as tags,
+             case when ca.status = 'done' then ca.score end as score,
+             case when ca.status = 'done' and ca.passed is true then 'passed'
+                  when ca.status = 'done' and ca.passed is false then 'failed' else 'none' end as analysis
       from chat_sessions cs join agents a on a.id = cs.agent_id
+      left join conversation_analyses ca on ca.session_id = cs.id
       where a.org_id = ${me.orgId} and cs.source <> 'test' and cs.started_at >= ${from}
         and (${seen.all}::boolean or cs.agent_id = any(${agents}::text[]))
       order by cs.started_at desc
@@ -406,7 +425,8 @@ async function namesFor(me) {
   const words = {
     status: { open: 'Open', in_progress: 'In progress', resolved: 'Resolved', closed: 'Closed', done: 'Done', failed: 'Failed', stopped: 'Stopped', running: 'Running', waiting: 'Waiting', queued: 'Queued' },
     severity: { high: 'High', medium: 'Medium', low: 'Low' },
-    channel: { widget: 'Widget', whatsapp: 'WhatsApp', app: 'App' },
+    channel: { widget: 'Widget', whatsapp: 'WhatsApp', app: 'App', phone: 'Phone', video: 'Video', api: 'API', demo: 'Demo' },
+    analysis: { passed: 'Passed', failed: 'Did not pass', none: 'Not analyzed' },
     trigger: { manual: 'Manual', webhook: 'Webhook', schedule: 'Schedule', whatsapp: 'WhatsApp', email: 'Email', table: 'Table row', call: 'Another automation' },
   };
   return {

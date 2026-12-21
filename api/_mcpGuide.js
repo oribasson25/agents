@@ -695,18 +695,21 @@ A widget:
 | \`title\` | what it shows |
 | \`source\` | conversations, runs (live automation runs), issues |
 | \`measure\` | count (default), percent (the share of the filtered rows that also match \`match\`), avg (of \`field\`) |
-| \`field\` | for avg — conversations: messages, duration (seconds); runs: duration; issues: days_open |
-| \`groupBy\` | bar/pie/line — conversations: tag, chatbot, channel, day, week, month; runs: tag, automation, status, trigger, day, week, month; issues: severity, status, chatbot, automation, assignee, tag, day, week, month. A line takes day, week or month. |
+| \`field\` | for avg — conversations: messages, duration (seconds), score (the conversation analysis's 0–100, of the scored conversations only); runs: duration; issues: days_open |
+| \`groupBy\` | bar/pie/line — conversations: tag, chatbot, channel, analysis (passed, failed, none), day, week, month; runs: tag, automation, status, trigger, day, week, month; issues: severity, status, chatbot, automation, assignee, tag, day, week, month. A line takes day, week or month. |
 | \`splitBy\` | bar/line: a second, non-date grouping (one bar segment / one line each) |
-| \`filters\` | \`[{ field, op, value }]\`, all must hold. Fields — conversations: tag, chatbot, channel, messages, duration; runs: tag, automation, status, trigger, duration; issues: severity, status, chatbot, automation, assignee, tag. \`op\`: is / is_not with a value or a list (tags, chatbots and automations by name or id), gt / lt for numbers. |
+| \`filters\` | \`[{ field, op, value }]\`, all must hold. Fields — conversations: tag, chatbot, channel, analysis (passed, failed or none: not analyzed or no goal applied), messages, duration, score; runs: tag, automation, status, trigger, duration; issues: severity, status, chatbot, automation, assignee, tag. \`op\`: is / is_not with a value or a list (tags, chatbots and automations by name or id), gt / lt for numbers. |
 | \`match\` | percent only: the filters of the part, e.g. \`[{ "field": "tag", "op": "is", "value": "Lead" }]\` |
 | \`limit\` | bars/slices/rows shown (default 10) |
 | \`size\` | 1, 2 or 3 columns of a 3-column grid |
 | \`range\` | overrides the dashboard's |
-| \`columns\` | table — conversations: started, chatbot, channel, tags, messages, duration, summary; runs: started, automation, status, trigger, tags, duration; issues: key, title, severity, status, assignee, chatbot, created |
+| \`columns\` | table — conversations: started, chatbot, channel, tags, messages, duration, score, summary; runs: started, automation, status, trigger, tags, duration; issues: key, title, severity, status, assignee, chatbot, created |
 
 A conversation with two tags counts once under each when grouped by tag; one
-with none is under "No tag". Days are Israel time.
+with none is under "No tag". Days are Israel time. The conversation analysis
+(an AI Agent's success goals and score) is on dashboards too: an average
+\`score\` with a \`chatbot\` filter is that agent's quality over time (a line
+by day), and percent with \`match\` analysis is passed is its pass rate.
 
 Examples:
 

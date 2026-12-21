@@ -12492,10 +12492,11 @@ await legs.calls.cancel(id);    // not placed if it is not on yet`}</Block>
           <UL>
             <li><strong>Show as</strong> — a number, bars, a line over time, a pie, or a table of the newest rows.</li>
             <li><strong>Of</strong> — conversations, automation runs (live ones) or issues.</li>
-            <li><strong>Count</strong> — how many; the percent of them that match a part (&ldquo;Lead rate&rdquo;: conversations tagged Lead out of all); or an average (messages, length, days an issue stayed open).</li>
-            <li><strong>Grouped by</strong> and <strong>Split by</strong> — tag, agent, channel, automation, status, severity, assignee, or day, week, month. A conversation with two tags counts under each.</li>
+            <li><strong>Count</strong> — how many; the percent of them that match a part (&ldquo;Lead rate&rdquo;: conversations tagged Lead out of all); or an average (messages, length, the conversation analysis score, days an issue stayed open).</li>
+            <li><strong>Grouped by</strong> and <strong>Split by</strong> — tag, agent, channel, analysis (passed, did not pass, not analyzed), automation, status, severity, assignee, or day, week, month. A conversation with two tags counts under each.</li>
             <li><strong>Only these</strong> — filters, all of which must hold: a tag is or is not, an agent, a channel, more or less than so many messages or seconds…</li>
           </UL>
+          <P>When an AI Agent analyzes its conversations (its Analysis tab), a dashboard can show how they do: the average score, filtered to that agent and drawn as a line by day, and the share that passed. An average score is of the conversations that were scored; one not analyzed is not a zero.</P>
           <P>The range is the dashboard&rsquo;s (today, 7, 30 or 90 days, this month, a year), changed at the top; a widget can keep its own. Days are Israel time. Edit adds, changes, moves and removes widgets, with a live preview; Duplicate makes any dashboard, the Overview included, your own to change.</P>
           <Tip>Ask an AI connected over MCP: &ldquo;make me a dashboard of leads per day by channel and the lead rate per agent&rdquo; — it builds it, and get_dashboard lets it read the numbers back to you.</Tip>
         </div>
@@ -26249,9 +26250,9 @@ npm run migrate            # run it`}</Block>
     sources: {
       conversations: {
         label: () => L('Conversations', 'שיחות'),
-        group: ['tag', 'chatbot', 'channel', 'day', 'week', 'month'],
-        filter: ['tag', 'chatbot', 'channel', 'messages', 'duration'],
-        avg: ['messages', 'duration'],
+        group: ['tag', 'chatbot', 'channel', 'analysis', 'day', 'week', 'month'],
+        filter: ['tag', 'chatbot', 'channel', 'analysis', 'messages', 'duration', 'score'],
+        avg: ['messages', 'duration', 'score'],
       },
       runs: {
         label: () => L('Automation runs', 'ריצות אוטומציה'),
@@ -26272,12 +26273,15 @@ npm run migrate            # run it`}</Block>
       severity: () => L('Severity', 'חומרה'), assignee: () => L('Assignee', 'אחראי'),
       day: () => L('Day', 'יום'), week: () => L('Week', 'שבוע'), month: () => L('Month', 'חודש'),
       messages: () => L('Messages', 'הודעות'), duration: () => L('Length (seconds)', 'משך (שניות)'), days_open: () => L('Days open', 'ימים פתוחה'),
+      analysis: () => L('Analysis: passed or not', 'ניתוח: עברה או לא'), score: () => L('Analysis score', 'ציון ניתוח'),
     },
     types: [['number', () => L('Number', 'מספר')], ['bar', () => L('Bars', 'עמודות')], ['line', () => L('Line', 'קו')], ['pie', () => L('Pie', 'עוגה')], ['table', () => L('Table', 'טבלה')]],
     ranges: [['today', () => L('Today', 'היום')], ['7d', () => L('Last 7 days', '7 ימים אחרונים')], ['30d', () => L('Last 30 days', '30 ימים אחרונים')],
       ['90d', () => L('Last 90 days', '90 ימים אחרונים')], ['month', () => L('This month', 'החודש')], ['365d', () => L('Last year', 'השנה האחרונה')]],
   };
   const DATE_GROUPS = ['day', 'week', 'month'];
+  /* The fields a filter compares as a number (more than / less than). */
+  const DASH_NUMERIC = ['messages', 'duration', 'days_open', 'score'];
   const fieldWord = (f) => (DASH.field[f] ? DASH.field[f]() : f);
 
   /* A series' colour, in a fixed order; a single series is the brand's amber. */
@@ -26417,7 +26421,7 @@ npm run migrate            # run it`}</Block>
 
   const TABLE_COLUMN = {
     started: () => L('Started', 'התחילה'), created: () => L('Opened', 'נפתחה'), chatbot: () => L('AI Agent', 'AI Agent'), channel: () => L('Channel', 'ערוץ'),
-    tags: () => L('Tags', 'תגיות'), messages: () => L('Messages', 'הודעות'), duration: () => L('Length', 'משך'), summary: () => L('Summary', 'סיכום'),
+    tags: () => L('Tags', 'תגיות'), messages: () => L('Messages', 'הודעות'), duration: () => L('Length', 'משך'), summary: () => L('Summary', 'סיכום'), score: () => L('Score', 'ציון'),
     automation: () => L('Automation', 'אוטומציה'), status: () => L('Status', 'סטטוס'), trigger: () => L('Trigger', 'טריגר'),
     key: () => L('Issue', 'בעיה'), title: () => L('Title', 'כותרת'), severity: () => L('Severity', 'חומרה'), assignee: () => L('Assignee', 'אחראי'),
   };
@@ -26460,9 +26464,22 @@ npm run migrate            # run it`}</Block>
   }
 
   /** One widget's numbers, drawn the way its type says. */
-  function WidgetBody({ widget, data }) {
-    if (!data) return <div style={{ height: 60, display: 'grid', placeItems: 'center', color: 'var(--text-muted)', fontSize: 12 }}>…</div>;
-    if (data.error) return <MonError>{data.error}</MonError>;
+  /* The words for an analysis group, in the reader's language (the server names them in English). */
+  const ANALYSIS_WORD = { passed: () => L('Passed', 'עברה'), failed: () => L('Did not pass', 'לא עברה'), none: () => L('Not analyzed', 'לא נותחה') };
+  function inOwnWords(widget, data) {
+    if (!data || (widget.groupBy !== 'analysis' && widget.splitBy !== 'analysis')) return data;
+    const word = (field, g) => (field === 'analysis' && ANALYSIS_WORD[g.key] ? { ...g, label: ANALYSIS_WORD[g.key]() } : g);
+    return {
+      ...data,
+      ...(data.groups ? { groups: data.groups.map((g) => ({ ...word(widget.groupBy, g), ...(g.parts ? { parts: g.parts.map((p) => word(widget.splitBy, p)) } : {}) })) } : {}),
+      ...(data.series ? { series: data.series.map((x) => word(widget.splitBy, x)) } : {}),
+    };
+  }
+
+  function WidgetBody({ widget, data: raw }) {
+    if (!raw) return <div style={{ height: 60, display: 'grid', placeItems: 'center', color: 'var(--text-muted)', fontSize: 12 }}>…</div>;
+    if (raw.error) return <MonError>{raw.error}</MonError>;
+    const data = inOwnWords(widget, raw);
     if (widget.type === 'number') {
       return (
         <div>
@@ -26512,13 +26529,13 @@ npm run migrate            # run it`}</Block>
   /** One filter row: field, is / is not (or more / less than), and a value from what exists. */
   function FilterRow({ source, filter, options, onChange, onRemove }) {
     const fields = DASH.sources[source].filter;
-    const numeric = ['messages', 'duration', 'days_open'].includes(filter.field);
+    const numeric = DASH_NUMERIC.includes(filter.field);
     const choices = options[filter.field] || [];
     const value = Array.isArray(filter.value) ? filter.value[0] : filter.value;
     return (
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.8fr 1.3fr auto', gap: 6, alignItems: 'center' }}>
         <select value={filter.field} onChange={(e) => {
-          const f = e.target.value; const num = ['messages', 'duration', 'days_open'].includes(f);
+          const f = e.target.value; const num = DASH_NUMERIC.includes(f);
           onChange({ field: f, op: num ? 'gt' : 'is', value: num ? 0 : '' });
         }} style={{ ...monInput, height: 34 }}>
           {fields.map((f) => <option key={f} value={f}>{fieldWord(f)}</option>)}
@@ -26552,7 +26569,8 @@ npm run migrate            # run it`}</Block>
       tag: tags.map((t) => ({ value: t.id, label: t.name })),
       chatbot: (agents || []).map((a) => ({ value: a.id, label: a.name })),
       automation: automations.map((a) => ({ value: a.id, label: a.name })),
-      channel: [['widget', 'Widget'], ['whatsapp', 'WhatsApp'], ['app', 'App']].map(([v, l]) => ({ value: v, label: l })),
+      channel: [['widget', 'Widget'], ['whatsapp', 'WhatsApp'], ['phone', L('Phone', 'טלפון')], ['app', 'App'], ['video', L('Video', 'וידאו')], ['api', 'API']].map(([v, l]) => ({ value: v, label: l })),
+      analysis: [['passed', L('Passed', 'עברה')], ['failed', L('Did not pass', 'לא עברה')], ['none', L('Not analyzed', 'לא נותחה')]].map(([v, l]) => ({ value: v, label: l })),
       severity: SEVERITIES.map((s) => ({ value: s, label: severityWord(s) })),
       status: [...ISSUE_STATUSES.map((s) => ({ value: s, label: statusWord(s) })),
         ...['done', 'failed', 'stopped', 'waiting', 'running'].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))],
@@ -26604,7 +26622,7 @@ npm run migrate            # run it`}</Block>
               onChange={(nf) => set({ [field]: w[field].map((x, j) => (j === i ? nf : x)) })}
               onRemove={() => set({ [field]: w[field].filter((_, j) => j !== i) })} />
           ))}
-          <div><Btn size="sm" icon={Icons.plus} onClick={() => set({ [field]: [...(w[field] || []), { field: src.filter[0], op: ['messages', 'duration', 'days_open'].includes(src.filter[0]) ? 'gt' : 'is', value: '' }] })}>{L('Add a filter', 'הוספת סינון')}</Btn></div>
+          <div><Btn size="sm" icon={Icons.plus} onClick={() => set({ [field]: [...(w[field] || []), { field: src.filter[0], op: DASH_NUMERIC.includes(src.filter[0]) ? 'gt' : 'is', value: '' }] })}>{L('Add a filter', 'הוספת סינון')}</Btn></div>
         </div>
       </MonField>
     );

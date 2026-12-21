@@ -372,6 +372,22 @@ await check('a table lists the newest rows, with names for ids', () => {
   assert.equal(r.of, 3);
 });
 
+await check('the conversation analysis: an average score is of the scored ones, and passed / not / none group and filter', () => {
+  const rows = [
+    { id: '1', at: '2026-12-04T08:00:00Z', agent_id: 'a', tags: [], score: 90, analysis: 'passed' },
+    { id: '2', at: '2026-12-03T08:00:00Z', agent_id: 'a', tags: [], score: 40, analysis: 'failed' },
+    { id: '3', at: '2026-12-02T08:00:00Z', agent_id: 'a', tags: [], score: null, analysis: 'none' },
+  ];
+  const go = (w) => computeWidget(cleanWidget(w), rows, { ...R7, names: NAMES });
+  assert.deepEqual(go({ type: 'number', measure: 'avg', field: 'score' }), { value: 65, unit: null, of: 2 }, 'the unscored one is not a zero');
+  assert.equal(go({ type: 'number', measure: 'percent', match: [{ field: 'analysis', op: 'is', value: 'passed' }] }).value, 33.3);
+  assert.equal(go({ type: 'number', filters: [{ field: 'score', op: 'lt', value: 50 }] }).value, 1, 'a conversation with no score is never below 50');
+  assert.deepEqual(go({ type: 'pie', groupBy: 'analysis' }).groups.map((g) => [g.key, g.value]), [['passed', 1], ['failed', 1], ['none', 1]]);
+  assert.deepEqual(go({ type: 'line', groupBy: 'day', measure: 'avg', field: 'score' }).series[0].values.slice(-3), [0, 40, 90]);
+  assert.deepEqual(go({ type: 'table', columns: ['started', 'score'] }).rows.map((r) => r.score), [90, 40, null]);
+  throwsCode(() => cleanWidget({ type: 'bar', source: 'runs', groupBy: 'analysis' }), 'BAD_DASHBOARD');
+});
+
 /* ── the sidebar's dots ── */
 await check('writes to tags, issues and dashboards mark their sections; a preview and a price do not', () => {
   assert.equal(changeOf('POST', 'tags', { name: 'Lead' }, { id: 't1', name: 'Lead' }).area, 'tags');
