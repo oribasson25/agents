@@ -10484,9 +10484,18 @@ function markSvgString(color, size = 30) {
               </div>
             </div>
           )}
-          {cat && (lang === 'ar' || lang === 'ru') && (
+          {cat && (lang === 'ar' || lang === 'ru') && ttsModels.some((m) => voiceProvider(m) === 'Cartesia') && (
             <div style={{ ...hint, marginTop: 0, marginBottom: 8 }}>{L('Only Cartesia\'s voices say which languages they speak, so in Arabic and Russian only theirs are listed. Other providers\' voices show under Hebrew (where we tested them) and English.',
               'רק הקולות של Cartesia אומרים באילו שפות הם מדברים, ולכן בערבית וברוסית מופיעים רק הם. הקולות של ספקים אחרים מופיעים תחת עברית (איפה שבדקנו אותם) ותחת אנגלית.')}</div>
+          )}
+          {/* No Cartesia key on the platform: its voices (Hebrew, Arabic, Russian) are not offered. */}
+          {cat && !ttsModels.some((m) => voiceProvider(m) === 'Cartesia') && (isPlatformAdminNow() || lang === 'ar' || lang === 'ru') && (
+            <div style={{ ...hint, marginTop: 0, marginBottom: 8 }} data-voice-no-cartesia>
+              {isPlatformAdminNow()
+                ? L('Cartesia\'s voices (native Hebrew, Arabic and Russian among them) are not on yet: paste the platform\'s Cartesia key in Admin › Platform › Cartesia key.',
+                    'הקולות של Cartesia (גם עברית מקומית, ערבית ורוסית) עוד לא פעילים: צריך להדביק את מפתח Cartesia של הפלטפורמה ב-Admin › Platform › Cartesia key.')
+                : L('There are no Arabic or Russian voices on this platform yet.', 'עוד אין בפלטפורמה קולות בערבית או ברוסית.')}
+            </div>
           )}
           {cat && !voices.length && <div style={hint}>{L('No voices for this language and provider.', 'אין קולות לשפה ולספק האלה.')}</div>}
           {many && (
