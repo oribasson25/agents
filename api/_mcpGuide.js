@@ -209,7 +209,8 @@ prompt; search_knowledge shows what a question would retrieve.
   use; it gets table_list/find/add/update and automation_list/run tools for them.
   It can never delete a row or reshape a table.
 - Widget: get_widget_code gives the code for a website (inline, or a floating
-  button), as on the chatbot's Export tab. WhatsApp: the person connects a number
+  button), as on the chatbot's Export tab. A video call on a website:
+  get_video_call_code (see Video calls). WhatsApp: the person connects a number
   on its WhatsApp tab; get_whatsapp_status shows it, set_whatsapp_enabled pauses
   or resumes it, disconnect_whatsapp forgets it.
 - duplicate_chatbot copies a chatbot (not its knowledge) as a new, live one.
@@ -324,6 +325,22 @@ speak Hebrew; \`""\` puts one back to the default). And how it behaves:
 - A tool's \`announce\` is what the chatbot says when that tool is still running
   after a few seconds on a call (\`fixed\` text, or \`ai\` writes it), so the
   caller does not wait in silence. Give one to every slow tool.
+
+### Video calls
+
+A chatbot can also take video calls on a website: a page (get_video_call_code
+gives its link and the iframe code) where visitors talk with it out loud, as on
+a call, and show it things with their camera or by sharing their screen
+(computers only). It sees still pictures taken while they speak, not live
+video, and is told so; the conversation (source \`video\`) keeps one line
+about each picture, never the picture. It speaks with the call settings above,
+from the published version. update_chatbot sets \`video_enabled\`,
+\`video_can_show\` (\`camera_and_screen\`, \`camera\` or \`screen\`),
+\`video_hint\` (a line on what people will show: it steers what it looks for;
+how to handle what it sees goes in a skill), \`video_sites\` (the websites that
+may show it; set it, or any website can) and \`video_minutes\` (5, 10, 20 or
+30). It may ask another chatbot (ask_agent) on a video call; it does not pass
+the call to one.
 
 ### One call to one person: place_call
 

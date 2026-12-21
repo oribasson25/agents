@@ -117,6 +117,17 @@ export function oneVoiceEach(messages) {
   return out;
 }
 
+/* A video call's pictures (api/_video.js framesForModel), with the person's last message: the pictures first, then their words. */
+export function withImages(messages, images) {
+  if (!Array.isArray(images) || !images.length) return messages;
+  const at = messages.map((m) => m && m.role).lastIndexOf('user');
+  if (at < 0) return messages;
+  const out = messages.slice();
+  const words = typeof out[at].content === 'string' ? out[at].content : '';
+  out[at] = { ...out[at], content: [...images, ...(words ? [{ type: 'text', text: words }] : [])] };
+  return out;
+}
+
 /* Conversation ids WhatsApp stores under (wa_<agent>_<phone>, wal_…). A
    widget or app visitor must not be able to create one first: that row would
    then belong to the widget, and the phone's real history could no longer be
@@ -658,7 +669,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
  * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, transfer, handoff, knowledge, details }`,
  * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
-export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, handoff = null, brief = '', extraTools = [], details = null, variables = null, onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
+export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, handoff = null, brief = '', extraTools = [], details = null, variables = null, images = [], lookup = '', onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
   /* A recording analyzer (api/_analyzer.js) does not chat, on any channel. */
   if (own && own.kind === 'analyzer') throw Object.assign(new Error(ANALYZER_NO_CHAT), { code: 'ANALYZER_NO_CHAT', status: 400 });
   /* The organization's own tools, which every agent of it has unless switched
@@ -675,7 +686,9 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
     err.code = 'NO_API_KEY';
     throw err;
   }
-  const ragChunks = lastUserMsg.trim() ? await retrieveRagChunks(agentId, lastUserMsg) : [];
+  /* On a video call, the line about what they showed is searched with what they said (api/_video.js). */
+  const query = [lastUserMsg, String(lookup || '')].map((x) => x.trim()).filter(Boolean).join('\n');
+  const ragChunks = query ? await retrieveRagChunks(agentId, query) : [];
   const knowledge = [...new Set(ragChunks.map((c) => c.title).filter(Boolean))];
   const store = details ? detailCollector(details, agent) : null;
   const kept = store && detailsOn(agent) ? store : null;
@@ -711,7 +724,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
     try { onDetails(change); } catch { /* the transport's own trouble is not the turn's */ }
   };
   let text = '';
-  let msgs = [system, ...oneVoiceEach(safeMessages)];
+  let msgs = withImages([system, ...oneVoiceEach(safeMessages)], images);
   let hangingUp = false;
   let passingTo = null;
   /* transfer_to_agent: `{ target, reason, summary }`. */

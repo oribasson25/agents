@@ -1060,6 +1060,7 @@
     clock: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>,
     check: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>,
     play: <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5l12 7.5-12 7.5z"/></svg>,
+    video: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="m15.5 10.5 6-3.5v10l-6-3.5z"/></svg>,
     mic: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21.5"/></svg>,
     micOff: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 9.5V5.5a3 3 0 0 0-5.8-1.1"/><path d="M9 9v2.5a3 3 0 0 0 5.1 2.1"/><path d="M18.5 11a6.5 6.5 0 0 1-1.2 3.8M5.5 11a6.5 6.5 0 0 0 10.4 5.2"/><line x1="12" y1="17.5" x2="12" y2="21.5"/><line x1="3" y1="3" x2="21" y2="21"/></svg>,
     phoneForward: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 2 22 6 18 10"/><line x1="14" y1="6" x2="22" y2="6"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>,
@@ -10469,6 +10470,163 @@ function markSvgString(color, size = 30) {
     );
   }
 
+  /* ─────────────────── VIDEO CALL ─────────────────── */
+  /*
+   * A chatbot's video call (api/video/[agentId].js): a page any website can
+   * frame, where a visitor talks with the chatbot out loud and shows it things
+   * with their camera or by sharing their screen. The settings are agent.video,
+   * on the draft like every other setting, so they reach visitors once the
+   * chatbot is published; the voice is the Voice call tab's.
+   */
+  const VIDEO_MINUTES = [5, 10, 20, 30];
+  /* As api/_video.js cleanSite: a scheme, a host and a port, or '' when it is not a site. */
+  function videoSite(raw) {
+    const m = /^(?:(https?):\/\/)?((?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::(\d{1,5}))?$/.exec(String(raw || '').trim().toLowerCase().replace(/\/+$/, ''));
+    if (!m) return '';
+    const local = m[2] === 'localhost' || m[2] === '127.0.0.1';
+    return `${local && m[1] !== 'https' ? 'http' : 'https'}://${m[2]}${m[3] ? `:${m[3]}` : ''}`;
+  }
+  function videoSettingsFor(agent) {
+    const v = (agent && agent.video) || {};
+    return {
+      enabled: v.enabled === true,
+      camera: v.camera !== false,
+      screen: v.screen !== false,
+      sites: Array.isArray(v.sites) ? v.sites.filter((s) => typeof s === 'string') : [],
+      hint: typeof v.hint === 'string' ? v.hint : '',
+      minutes: VIDEO_MINUTES.includes(Number(v.minutes)) ? Number(v.minutes) : 10,
+    };
+  }
+
+  function VideoTab({ agent, onUpdate, stacked }) {
+    const v = videoSettingsFor(agent);
+    const set = (patch) => onUpdate({ ...agent, video: { ...v, ...patch } });
+    const [sitesText, setSitesText] = useState(v.sites.join('\n'));
+    const [accent, setAccent] = useState('');
+    const [height, setHeight] = useState(620);
+    const [copied, setCopied] = useState('');
+
+    const lines = sitesText.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+    const bad = lines.filter((s) => !videoSite(s));
+    const saveSites = (text) => {
+      setSitesText(text);
+      set({ sites: text.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean).slice(0, 20) });
+    };
+
+    const baseUrl = window.location.origin.startsWith('file') ? 'https://8legs.vercel.app' : window.location.origin;
+    const mark = avatarColor(agent.avatar);
+    const safeAccent = /^#[0-9a-fA-F]{6}$/.test(accent) ? accent : '';
+    const pageUrl = `${baseUrl}/video/${encodeURIComponent(String(agent.id || ''))}${safeAccent ? `?accent=${encodeURIComponent(safeAccent)}` : ''}`;
+    const safeHeight = Math.max(420, Math.min(1000, Number(height) || 620));
+    /* Pasted into someone else's site: only the URL (encoded) and numbers go in. */
+    const iframeTag = `<iframe src="${pageUrl}" width="100%" height="${safeHeight}" style="border:none;border-radius:16px;max-width:520px" allow="camera; microphone; display-capture; autoplay; fullscreen" allowfullscreen></iframe>`;
+    const copy = (text, key) => navigator.clipboard.writeText(text).then(() => { setCopied(key); setTimeout(() => setCopied(''), 2000); }).catch(() => {});
+
+    const sec = (first) => (stacked
+      ? { background: 'var(--bg-panel)', borderRadius: 'var(--r-lg)', padding: 24, border: '1px solid var(--border)' }
+      : { padding: '20px 22px', borderTop: first ? 'none' : '1px solid var(--border)' });
+    const label = { fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6, display: 'block' };
+    const hint = { fontSize: 12, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 };
+    const shows = v.camera && v.screen ? 'both' : v.screen ? 'screen' : 'camera';
+
+    const settingsPane = (
+      <div data-video-settings style={stacked
+        ? { display: 'flex', flexDirection: 'column', gap: 14 }
+        : { flex: '0 1 440px', minWidth: 300, display: 'flex', flexDirection: 'column', overflowY: 'auto', alignSelf: 'flex-start', maxHeight: '100%',
+            background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)' }}>
+        <div style={sec(true)}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>{L('Video calls', 'שיחות וידאו')}</div>
+              <div style={hint}>{L('A page you can put on any website: visitors talk with the agent out loud and show it things with their camera or by sharing their screen. It speaks in the voice set in Voice call.',
+                'דף שאפשר לשים בכל אתר: מבקרים מדברים עם הסוכן בקול ומראים לו דברים במצלמה או בשיתוף מסך. הוא מדבר בקול שהוגדר ב-Voice call.')}</div>
+            </div>
+            <JvToggle on={v.enabled} onChange={(on) => set({ enabled: on })} label={L('Video calls', 'שיחות וידאו')} />
+          </div>
+          <div style={{ ...hint, marginTop: 12 }}>{L('Visitors get the published version: publish after changing anything here.', 'המבקרים מקבלים את הגרסה המפורסמת: פרסמו אחרי כל שינוי כאן.')}</div>
+        </div>
+
+        <div style={sec(false)}>
+          <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('What it sees', 'מה הוא רואה')}</div>
+          <label style={label}>{L('Visitors can show', 'המבקרים יכולים להראות')}</label>
+          <AutoSeg value={shows} onChange={(x) => set({ camera: x !== 'screen', screen: x !== 'camera' })}
+            options={[{ id: 'both', label: L('Camera and screen', 'מצלמה ומסך') }, { id: 'camera', label: L('Camera', 'מצלמה') }, { id: 'screen', label: L('Screen', 'מסך') }]} />
+          <div style={hint}>{L('Screen sharing works on computers only; on phones visitors show things with the camera, front or back.', 'שיתוף מסך עובד רק במחשב. בטלפון מראים דברים במצלמה, קדמית או אחורית.')}</div>
+
+          <label style={{ ...label, marginTop: 16 }}>{L('What people will show it', 'מה יראו לו')}</label>
+          <textarea data-video-hint value={v.hint} rows={3} dir="auto" maxLength={400}
+            onChange={(e) => set({ hint: e.target.value })}
+            placeholder={L('For example: routers and modems, mostly the lights and the model sticker', 'למשל: נתבים ומודמים, בעיקר הנורות ומדבקת הדגם')}
+            style={{ width: '100%', resize: 'vertical' }} />
+          <div style={hint}>{L('One or two lines. It tells the agent what to look for, and what to note about each picture (model names, codes). How to handle what it sees goes in a skill.',
+            'שורה או שתיים. זה אומר לסוכן על מה להסתכל ומה לרשום על כל תמונה (שמות דגמים, קודים). איך לטפל במה שהוא רואה כותבים בסקיל.')}</div>
+          <div style={hint}>{L('The agent sees still pictures taken while the visitor speaks, not live video. The pictures are not saved: the conversation keeps one line about them.',
+            'הסוכן רואה תמונות שמצולמות בזמן שהמבקר מדבר, לא וידאו רציף. התמונות לא נשמרות: השיחה שומרת שורה אחת שמתארת אותן.')}</div>
+        </div>
+
+        <div style={sec(false)}>
+          <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('Limits', 'מגבלות')}</div>
+          <label style={label}>{L('Longest call', 'שיחה ארוכה ביותר')}</label>
+          <AutoSeg value={String(v.minutes)} onChange={(x) => set({ minutes: Number(x) })}
+            options={VIDEO_MINUTES.map((m) => ({ id: String(m), label: L(`${m} min`, `${m} דק'`) }))} />
+
+          <label style={{ ...label, marginTop: 16 }}>{L('Websites that may show it', 'אתרים שמותר להם להציג אותו')}</label>
+          <textarea data-video-sites value={sitesText} rows={3} dir="ltr" spellCheck={false}
+            onChange={(e) => saveSites(e.target.value)}
+            placeholder={'shop.example.com\n*.example.co.il'}
+            style={{ width: '100%', resize: 'vertical', fontFamily: "'JetBrains Mono','Fira Code',monospace", fontSize: 12.5 }} />
+          {bad.length > 0 && <div style={{ ...hint, color: 'var(--danger)' }}>{L(`Not a website address: ${bad.join(', ')}`, `לא כתובת של אתר: ${bad.join(', ')}`)}</div>}
+          <div style={lines.length - bad.length ? hint : { ...hint, color: 'var(--warning)' }}>
+            {lines.length - bad.length
+              ? L('One per line. Only these sites can show the call; *.example.com takes every subdomain.', 'אחד בכל שורה. רק האתרים האלה יכולים להציג את השיחה. ‎*.example.com מכסה את כל תתי-הדומיינים.')
+              : L('None yet: any website can show the call, and every call is charged to your organization. List your sites to allow only them.', 'עדיין אין: כל אתר יכול להציג את השיחה, וכל שיחה מחויבת לארגון שלכם. רשמו את האתרים שלכם כדי לאפשר רק אותם.')}
+          </div>
+        </div>
+      </div>
+    );
+
+    const embedPane = (
+      <div data-video-embed style={stacked
+        ? { display: 'flex', flexDirection: 'column', gap: 14 }
+        : { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' }}>
+        <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>{L('Put it on a website', 'הצבה באתר')}</div>
+          {!v.enabled && <div style={{ ...hint, marginTop: 0, marginBottom: 10, color: 'var(--warning)' }}>{L('Video calls are off: switch them on and publish, then the page works.', 'שיחות הווידאו כבויות: הפעילו ופרסמו, ואז הדף יעבוד.')}</div>}
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
+            <div>
+              <label style={label}>{L('Button colour', 'צבע הכפתור')}</label>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input type="color" value={safeAccent || mark} onChange={(e) => setAccent(e.target.value)} style={{ width: 44, flexShrink: 0 }} />
+                <input value={accent} onChange={(e) => setAccent(e.target.value)} placeholder={mark} dir="ltr" style={{ width: 110, fontFamily: 'monospace', fontSize: 13 }} />
+              </div>
+            </div>
+            <div style={{ flex: 1, minWidth: 180 }}>
+              <label style={{ ...label, display: 'flex', justifyContent: 'space-between' }}><span>{L('Height', 'גובה')}</span><span style={{ color: 'var(--text)' }}>{safeHeight}px</span></label>
+              <input type="range" min="420" max="900" value={safeHeight} onChange={(e) => setHeight(Number(e.target.value))} style={{ width: '100%' }} />
+            </div>
+          </div>
+          <label style={label}>{L('Code to paste where the call should appear', 'קוד להדבקה במקום שבו השיחה תופיע')}</label>
+          <pre dir="ltr" style={{ background: 'var(--bg-app)', borderRadius: 'var(--r-md)', padding: 14, fontSize: 12, fontFamily: "'JetBrains Mono','Fira Code',monospace", color: 'var(--text-2)', whiteSpace: 'pre-wrap', wordBreak: 'break-all', userSelect: 'all', margin: 0 }}>{iframeTag}</pre>
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+            <Btn variant="primary" size="sm" icon={Icons.copy} onClick={() => copy(iframeTag, 'iframe')}>{copied === 'iframe' ? L('Copied', 'הועתק') : L('Copy code', 'העתקת הקוד')}</Btn>
+            <Btn size="sm" icon={Icons.link} onClick={() => copy(pageUrl, 'link')}>{copied === 'link' ? L('Copied', 'הועתק') : L('Copy link', 'העתקת הקישור')}</Btn>
+            <Btn size="sm" icon={Icons.export} onClick={() => window.open(pageUrl, '_blank', 'noopener')}>{L('Open the call', 'פתיחת השיחה')}</Btn>
+          </div>
+          <div style={hint}>{L('The link works on its own too: send it to someone, and the call opens in their browser. The allow="…" part is what lets the page use the camera and microphone inside your site; keep it.',
+            'הקישור עובד גם לבד: אפשר לשלוח אותו למישהו, והשיחה תיפתח אצלו בדפדפן. החלק allow="…" הוא מה שמאפשר לדף להשתמש במצלמה ובמיקרופון בתוך האתר שלכם, אל תמחקו אותו.')}</div>
+        </div>
+      </div>
+    );
+
+    return (
+      <div style={stacked
+        ? { display: 'flex', flexDirection: 'column', gap: 14 }
+        : { display: 'flex', gap: 18, height: '100%', minHeight: 560, alignItems: 'stretch' }}>
+        {settingsPane}{embedPane}
+      </div>
+    );
+  }
+
   /** The tabs of an agent, as the rail down the left of the editor. */
   const AGENT_NAV = [
     { id: 'configuration', label: 'Configuration', icon: Icons.sliders },
@@ -10479,6 +10637,7 @@ function markSvgString(color, size = 30) {
     { id: 'kv',            label: 'KV',            icon: Icons.key },
     { id: 'analysis',      label: 'Analysis',      icon: iconAt(Icons.target, 16) },
     { id: 'voice',         label: 'Voice call',    icon: Icons.mic },
+    { id: 'video',         label: 'Video call',    icon: Icons.video },
     { id: 'whatsapp',      label: 'WhatsApp',      icon: Icons.whatsapp },
     { id: 'manual tests',  label: 'Manual tests',  icon: Icons.flask },
     { id: 'export',        label: 'Export',        icon: Icons.export },
@@ -10684,6 +10843,7 @@ function markSvgString(color, size = 30) {
             {shownTab === 'api' && <AnalyzerApiTab agent={agent} branch={branchNow} readOnly={readOnly} />}
             {shownTab === 'export' && <ExportTab agent={agent} />}
             {shownTab === 'voice' && <VoiceTab agent={agent} onUpdate={update} branch={branchNow} />}
+            {shownTab === 'video' && <VideoTab agent={agent} onUpdate={update} />}
             {shownTab === 'whatsapp' && <WhatsAppTab agent={agent} onReload={onReload} />}
             {shownTab === 'manual tests' && <ManualTestsTab agent={agent} onTest={testThis} />}
           </ReadOnlyArea>
@@ -20443,7 +20603,7 @@ npm run migrate            # run it`}</Block>
     return `${h}h ${m % 60}m`;
   }
 
-  const SOURCE_LABELS = { widget: 'Widget', whatsapp: 'WhatsApp', phone: 'Phone call', app: 'App', test: 'Test chat', demo: 'Website voice demo', api: 'Recording' };
+  const SOURCE_LABELS = { widget: 'Widget', whatsapp: 'WhatsApp', phone: 'Phone call', video: 'Video call', app: 'App', test: 'Test chat', demo: 'Website voice demo', api: 'Recording' };
 
   const EMPTY_FILTERS = {
     q: '', agentId: '', source: '', from: '', to: '',
@@ -35482,6 +35642,7 @@ npm run migrate            # run it`}</Block>
             {tab === 'analysis' && <AnalysisTab agent={agent} onUpdate={onUpdate} />}
             {tab === 'api' && <AnalyzerApiTab agent={agent} branch={agentBranch(agent)} readOnly={viewOnly(agent)} />}
             {tab === 'voice' && <VoiceTab agent={agent} onUpdate={onUpdate} branch={agentBranch(agent)} stacked />}
+            {tab === 'video' && <VideoTab agent={agent} onUpdate={onUpdate} stacked />}
             {tab === 'whatsapp' && <WhatsAppTab agent={agent} onReload={onReload} stacked />}
             {tab === 'manual tests' && <ManualTestsTab agent={agent} onTest={onTest} />}
             {tab === 'export' && <ExportTab agent={agent} stacked />}

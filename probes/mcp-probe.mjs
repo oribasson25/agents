@@ -579,11 +579,19 @@ db.users[0].must_change_password = false;
   o = await run('update_chatbot', { chatbot: 'b1', keypad_enabled: true, keypad_end_key: '#' });
   check('update_chatbot lets callers type on the keypad, with its end key', o.isError === false && last().voice.keypad === true && last().voice.keypadEnd === '#' && last().voice.interrupt === 'never', o.text);
 
+  o = await run('update_chatbot', { chatbot: 'b1', video_enabled: true, video_can_show: 'camera', video_hint: 'נתבים', video_sites: ['Shop.Example.com', '*.example.co.il'], video_minutes: 20 });
+  check('update_chatbot switches video calls on: what can be shown, the hint, the websites and the longest call',
+    o.isError === false && last().video.enabled === true && last().video.camera === true && last().video.screen === false && last().video.hint === 'נתבים'
+    && JSON.stringify(last().video.sites) === '["https://shop.example.com","https://*.example.co.il"]' && last().video.minutes === 20 && last().voice.keypad === true, o.text);
+  o = await run('update_chatbot', { chatbot: 'b1', video_sites: [] });
+  check('with no websites, it says any website can show it', o.isError === false && last().video.sites.length === 0 && last().video.minutes === 20 && /Any website can show this video call/.test(o.text), o.text);
+
   o = await run('get_chatbot', { chatbot: 'b1' });
   check('get_chatbot shows the time zone, the call settings and the destinations',
     /"time_zone": "Europe\/London"/.test(o.text) && /"caller_can_interrupt": "never"/.test(o.text) && /the caller \(the opening message is not said\)/.test(o.text)
     && /"name": "Sales"/.test(o.text) && /"extension": "12"/.test(o.text) && /"end_call_enabled": false/.test(o.text)
     && /"keypad_enabled": true/.test(o.text) && /"keypad_end_key": "#"/.test(o.text), o.text);
+  check('and the video call settings', /"video_calls"/.test(o.text) && /"can_show": "camera"/.test(o.text) && /"minutes": 20/.test(o.text) && /"sites": "any website"/.test(o.text), o.text);
   check('and which shared tools it has', /"name": "crm_lookup",\s*"on": false/.test(o.text) && /"name": "weather",\s*"on": true/.test(o.text), o.text);
 
   const puts = fake.puts.length;
@@ -591,6 +599,9 @@ db.users[0].must_change_password = false;
     [{ time_zone: 'Mars/Olympus' }, /not a time zone/, 'an unknown time zone'],
     [{ caller_can_interrupt: 'sometimes' }, /one of always, not-opening, never/, 'an unknown interrupt mode'],
     [{ keypad_end_key: '5' }, /keypad_end_key is "\*" or "#"/, 'an end key other than * or #'],
+    [{ video_sites: ['example.com; script-src *'] }, /Not a website address/, 'a website that is not one'],
+    [{ video_minutes: 7 }, /video_minutes is 5, 10, 20 or 30/, 'a call length not offered'],
+    [{ video_can_show: 'everything' }, /video_can_show is/, 'an unknown way to show'],
     [{ transfer_destinations: [{ name: 'X', number: 'call me', description: 'd' }] }, /not a number that can be dialled/, 'a number that cannot be dialled'],
     [{ transfer_destinations: [{ name: 'X', number: '+97231234567', extension: '12; drop', description: 'd' }] }, /extension of "X"/, 'an extension with other characters'],
     [{ transfer_destinations: [{ name: 'X', number: '+97231234567', description: 'a' }, { name: 'x', number: '+97231234568', description: 'b' }] }, /Two transfer destinations/, 'two destinations of one name'],
@@ -877,6 +888,9 @@ db.users[0].must_change_password = false;
     /<iframe src="https?:\/\/[^"]+\/api\/widget\/b1\?/.test(o.text) && /_agentbtn/.test(o.text) && /\/api\/widget\/b1\/meta/.test(o.text), o.text.slice(0, 400));
   check('with a colour that is not one dropped, the height kept in range and the title encoded',
     !/<script>"/.test(o.text) && !o.text.includes('red;') && /height="2000px"/.test(o.text) && /title=Hi\+%22there%22/.test(o.text));
+  o = await run('get_video_call_code', { chatbot: 'b1', accent: 'red;"><script>', height: 99999 });
+  check('get_video_call_code gives the page and the iframe, with the camera and microphone allowed',
+    /<iframe src="https?:\/\/[^"]+\/video\/b1"/.test(o.text) && /allow="camera; microphone; display-capture/.test(o.text) && /height="1000"/.test(o.text) && !o.text.includes('red;') && !/<script>/.test(o.text), o.text.slice(0, 600));
   o = await run('get_whatsapp_status', { chatbot: 'b1' });
   check('get_whatsapp_status shows the number and whether it answers', /"\+972 50-000-0000"/.test(o.text) && /"answering": true/.test(o.text) && !o.text.includes('wa-secret'), o.text);
   o = await run('set_whatsapp_enabled', { chatbot: 'b1', enabled: false });
@@ -947,7 +961,7 @@ db.users[0].must_change_password = false;
   check('a personal agent asks the person before changes that real users meet at once',
     ['duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch', 'set_whatsapp_enabled', 'set_phone_number', 'update_connection', 'set_spending_limit', 'disconnect_whatsapp', 'delete_chatbot_branch', 'delete_conversation', 'delete_connection']
       .every(n => reach.platformNeedsApproval(M.toolByName.get(n))));
-  check('but reads without asking', ['list_chatbot_branches', 'compare_chatbot_branch', 'get_whatsapp_status', 'list_voices', 'get_widget_code', 'list_phone_numbers', 'list_phone_calls', 'get_phone_call']
+  check('but reads without asking', ['list_chatbot_branches', 'compare_chatbot_branch', 'get_whatsapp_status', 'list_voices', 'get_widget_code', 'get_video_call_code', 'list_phone_numbers', 'list_phone_calls', 'get_phone_call']
     .every(n => M.toolByName.get(n).annotations.readOnlyHint === true && !reach.platformNeedsApproval(M.toolByName.get(n))));
   check('every new endpoint is routed for MCP', ['agents/b1/whatsapp', 'voice', 'phone/numbers', 'phone/calls', 'connections/cn1', 'psa', 'psa/tasks', 'psa/memory', 'psa/p1', 'psa/p1/chat'].every(p => !!route(p)));
   check('and psa/tasks is not read as an agent called "tasks"', !('id' in route('psa/tasks').params) && !('id' in route('psa/memory').params));

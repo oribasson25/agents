@@ -15,7 +15,7 @@ const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathn
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
 
 /* Hand the probe the components it wants to render. */
-const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore', 'PsaApproval', 'VariablesView', 'VariableDialog', 'withPromptVars', 'orgVarsStore', 'TranscriptThread', 'HandoffNote', 'handoffMarks', 'AgentLinkPanel', 'HandedTo'];
+const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore', 'PsaApproval', 'VariablesView', 'VariableDialog', 'withPromptVars', 'orgVarsStore', 'TranscriptThread', 'HandoffNote', 'handoffMarks', 'AgentLinkPanel', 'HandedTo', 'VideoTab', 'videoSite'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -376,6 +376,17 @@ const evil = { id: 'a"b/../x', name: 'Shop --><script>alert(1)</script><!--', sk
 const exported = render('ExportTab (hostile name)', React.createElement(probe.ExportTab, { agent: evil }));
 if (exported && (exported.includes('a&quot;b/../x') || !exported.includes('/api/widget/a%22b%2F..%2Fx?'))) { console.log('✗ the embed code carries the id unencoded'); failed++; }
 if (!probe.apWidgetTag('a"b').includes('a%22b')) { console.log('✗ the wizard embed tag does not encode the id'); failed++; }
+
+/* ── the video call tab: its code carries the id encoded, and says when any website can show it ── */
+const videoOn = render('VideoTab (on, no websites)', React.createElement(probe.VideoTab, { agent: { ...evil, video: { enabled: true, sites: [] } }, onUpdate() {} }));
+if (videoOn && !videoOn.includes('/video/a%22b%2F..%2Fx')) { console.log('✗ the video call code carries the id unencoded'); failed++; }
+if (videoOn && !videoOn.includes('allow=&quot;camera; microphone; display-capture')) { console.log('✗ the video call code does not let the page use the camera'); failed++; }
+if (videoOn && !/any website can show the call/i.test(videoOn)) { console.log('✗ the video call tab does not warn that any website can show it'); failed++; }
+const videoSites = render('VideoTab (websites set)', React.createElement(probe.VideoTab, { agent: { id: 'a1', name: 'x', avatar: '#EF9F27', video: { enabled: true, sites: ['shop.example.com', 'bad site'] } }, onUpdate() {} }));
+if (videoSites && !videoSites.includes('Not a website address: bad site')) { console.log('✗ the video call tab does not point out a website that is not one'); failed++; }
+const videoEmoji = videoOn && videoOn.match(/\p{Extended_Pictographic}/u);
+if (videoEmoji) { console.log(`✗ the video call tab shows an emoji: ${videoEmoji[0]}`); failed++; }
+if (probe.videoSite('localhost:3000') !== 'http://localhost:3000' || probe.videoSite('x.com; y') !== '' || probe.videoSite('*.a.co.il') !== 'https://*.a.co.il') { console.log('✗ the editor reads websites differently from the server'); failed++; }
 
 /* ── a phone: an automation as a list of steps, in the order a run reaches them ── */
 const flow = {

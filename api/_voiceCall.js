@@ -3,6 +3,7 @@ import { isStopped, openRouterModels } from './_llm.js';
 import { logError } from './_errorLog.js';
 import { transcribe, speak, speechModels, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine, transferTool } from './_voice.js';
 import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.js';
+import { describeFrames, framesForModel, seenNote, videoInstructions } from './_video.js';
 import { CONSULT_TOOL, consultToolDef, pickTarget } from './_handoff.js';
 
 /**
@@ -33,6 +34,9 @@ import { CONSULT_TOOL, consultToolDef, pickTarget } from './_handoff.js';
  *   { t: 'details', details }       what the chatbot kept so far this turn ({ set, remove }), each
  *                                   time it changes: the turn's details as `done` would give them,
  *                                   for a turn that is cut off before its `done`
+ *   { t: 'seen', text, note }       a video call's pictures, in one line (api/_video.js), and the note
+ *                                   that stands in for them afterwards: the transport puts `note`
+ *                                   before what was heard, in the conversation it keeps
  *   { t: 'error', message, code }
  *
  * Hearing is one call on a finished stretch of speech (`wav`), with `prior`
@@ -67,8 +71,14 @@ import { CONSULT_TOOL, consultToolDef, pickTarget } from './_handoff.js';
  * that had the call before it (takeoverBlock). `takeover`: the chatbot the
  * call was just passed to speaks first, with nothing new heard: it answers
  * the person's last words.
+ *
+ * A video call (api/video/[agentId].js) passes `video` (agent.video, cleaned)
+ * and the turn's `frames` (cleanFrames): the chatbot sees them with what was
+ * said, is told how seeing works (videoInstructions), and its knowledge is
+ * searched with the line about them too. `describe` stands in for
+ * describeFrames in probes.
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [], caller = null, details = null, variables = null, handoff = null, consult = null, brief = '', takeover = false }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [], caller = null, details = null, variables = null, handoff = null, consult = null, brief = '', takeover = false, frames = [], video = null, describe = describeFrames }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -80,6 +90,13 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     openRouterModels().catch(() => {});
     speechModels().catch(() => {});
     let heard = String(prior || '').trim();
+    /* A video call's pictures: one line about them is written while the words are transcribed (api/_video.js). */
+    const shown = video && !takeover && Array.isArray(frames) ? frames : [];
+    const seeing = shown.length
+      ? describe({ cfg, meta, frames: shown, hint: video.hint || '', language: settings.language, signal }).catch(() => '')
+      : null;
+    /* Once had, the line goes to the transport: it keeps it as the note before what was said. */
+    if (seeing) seeing.then((line) => { if (line) send({ t: 'seen', text: line, note: seenNote(line, shown) }); });
     /* The voice's pitch is worked out while the words are being transcribed. */
     const before = cleanCaller(caller);
     const voice = wav && !takeover && !before.done ? new Promise((r) => setImmediate(() => { try { r(voiceOf(wav)); } catch { r([]); } })) : null;
@@ -108,6 +125,9 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       messages = [...past, { role: 'user', content: heard }];
     }
     const begun = await Promise.resolve(start).catch(() => []);
+    if (signal.aborted) return;
+    /* The line about the pictures helps find the right knowledge, if it comes soon enough: past SEEN_WAIT_MS the chatbot answers without it. */
+    const seen = seeing ? await Promise.race([seeing, pause(SEEN_WAIT_MS).then(() => '')]) : '';
     if (signal.aborted) return;
 
     /* ask_agent: asking another chatbot is a tool of this turn's, and a slow one, so the call says something while it waits. */
@@ -232,8 +252,9 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       out = await runTurn({
         agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools: tools, details, variables,
         handoff, brief,
+        images: shown.length ? framesForModel(shown) : [], lookup: seen,
         start: Array.isArray(begun) ? begun : [],
-        extraPrompt: [`${callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad, handoff: Array.isArray(handoff) && handoff.length > 0 })}\n${callerLine(known)}`, context].filter(Boolean).join('\n\n'),
+        extraPrompt: [`${callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad, handoff: Array.isArray(handoff) && handoff.length > 0 })}\n${callerLine(known)}`, video ? videoInstructions(video) : '', context].filter(Boolean).join('\n\n'),
         onText: (d) => { buffer += d; sayText(d); cut(false); },
         onTool: toolStarts,
         onToolDone: toolEnds,
@@ -247,6 +268,8 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       news.ring();
     }
     await outbox;
+    /* The line about the pictures, if it is still on its way: 'seen' goes out before 'done', so the transport has it to keep. */
+    if (seeing) await Promise.race([seeing, pause(SEEN_LATE_MS)]);
     /* Cut off (they talked over it): what it saved still came from what they said, so it is handed on anyway. */
     if (out.aborted || signal.aborted) { if (out && out.details) tellDetails(out.details); return; }
     send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [], transfer: out.transfer || null, handoff: out.handoff || null, details: out.details || null });
@@ -264,6 +287,11 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     send({ t: 'error', message: err.message, code: err.code || '' });
   }
 }
+
+/* How long, after the person was heard, the chatbot waits for the line about the pictures before answering without it; and, at the end of the turn, how much longer it is waited for. */
+export const SEEN_WAIT_MS = 1200;
+const SEEN_LATE_MS = 4000;
+const pause = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); });
 
 /* A promise that a waiting loop can sleep on until something happens. */
 function bell() {

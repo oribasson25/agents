@@ -141,6 +141,10 @@
       "maxDuration": 60,
       "supportsCancellation": true
     },
+    "api/video/[agentId].js": {
+      "maxDuration": 120,
+      "supportsCancellation": true
+    },
     "api/phone/stream.js": {
       "maxDuration": 800
     },
@@ -403,6 +407,10 @@
     {
       "source": "/mcp",
       "destination": "/api/mcp"
+    },
+    {
+      "source": "/video/:agentId",
+      "destination": "/api/video/:agentId"
     },
     {
       "source": "/.well-known/oauth-protected-resource",

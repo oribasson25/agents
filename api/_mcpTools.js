@@ -31,6 +31,7 @@ import { loadApp, appUrl } from './_apps.js';
 import { appToFiles } from './_appFiles.js';
 import { redactAgentSecrets } from './_agentFiles.js';
 import { cleanTransfer, INTERRUPT } from './_voice.js';
+import { cleanVideo, cleanSite } from './_video.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
 import { avatarSvg, markColor } from './_mark.js';
 import { kvKeysOf, KV_KEY_LIMITS } from './_sessionMeta.js';
@@ -203,6 +204,11 @@ const CALL_FIELDS = {
   call_language: S('The language of its calls: "he", "en", or "" for either (it follows the caller)', { enum: ['he', 'en', ''] }),
   call_speed: { type: 'number', description: 'How fast it speaks, 0.5 to 2 (1 is normal)' },
   call_model: S('The model it answers with on calls (a model id from get_account): calls run on a model of their own, quick to start answering; "" for the platform\'s default for calls'),
+  video_enabled: Bo('Video calls: a page any website can show (get_video_call_code) where visitors talk with it out loud and show it things with their camera or by sharing their screen. It speaks with the call settings above. Reaches visitors once published.'),
+  video_can_show: S('What visitors can show it on a video call', { enum: ['camera_and_screen', 'camera', 'screen'] }),
+  video_hint: S('One or two lines on what people will show it on video calls (e.g. "routers: the lights and the model sticker"): it steers what it looks for and the line kept about each picture. How to handle what it sees belongs in a skill. "" for none.'),
+  video_sites: Arr(S('A website address: "shop.example.com", "*.example.com", or "localhost:3000" for a test'), 'The complete list of websites that may show its video call. [] lets any website show it (every call is charged to the organization).'),
+  video_minutes: I('The longest a video call may last, in minutes: 5, 10, 20 or 30 (default 10)'),
 };
 
 /* Conversation analysis (api/_analysis.js), shared by create_chatbot and update_chatbot. */
@@ -657,6 +663,33 @@ async function applyCallFields(ctx, a, cur, next, touched) {
     voiceTouched = true;
   }
   if (voiceTouched) next.voice = voice;
+  const VIDEO_KEYS = ['video_enabled', 'video_can_show', 'video_hint', 'video_sites', 'video_minutes'];
+  if (VIDEO_KEYS.some(k => a[k] !== undefined)) {
+    if (isAnalyzer(cur)) throw new ToolError('A recording analyzer does not talk, so it has no video calls.');
+    const video = cleanVideo(cur.video);
+    if (a.video_enabled !== undefined) { video.enabled = !!a.video_enabled; touched.push('video calls'); }
+    if (a.video_can_show !== undefined) {
+      if (!['camera_and_screen', 'camera', 'screen'].includes(a.video_can_show)) throw new ToolError('video_can_show is "camera_and_screen", "camera" or "screen".');
+      video.camera = a.video_can_show !== 'screen';
+      video.screen = a.video_can_show !== 'camera';
+      touched.push('what visitors can show');
+    }
+    if (a.video_hint !== undefined) { video.hint = String(a.video_hint || ''); touched.push('what people will show'); }
+    if (a.video_sites !== undefined) {
+      if (!Array.isArray(a.video_sites)) throw new ToolError('video_sites is a list of website addresses.');
+      const bad = a.video_sites.filter(x => !cleanSite(x));
+      if (bad.length) throw new ToolError(`Not a website address: ${bad.map(x => `"${String(x).slice(0, 80)}"`).join(', ')}. Use a host such as "shop.example.com" or "*.example.com".`);
+      if (a.video_sites.length > 20) throw new ToolError('Up to 20 websites.');
+      video.sites = a.video_sites.map(cleanSite);
+      touched.push('the websites that may show it');
+    }
+    if (a.video_minutes !== undefined) {
+      if (![5, 10, 20, 30].includes(Number(a.video_minutes))) throw new ToolError('video_minutes is 5, 10, 20 or 30.');
+      video.minutes = Number(a.video_minutes); touched.push('the longest video call');
+    }
+    next.video = cleanVideo(video);
+    if (next.video.enabled && !next.video.sites.length) notes.push('Any website can show this video call: set video_sites to the organization\'s own sites to allow only them.');
+  }
   if (a.shared_tools_off !== undefined) {
     if (!Array.isArray(a.shared_tools_off)) throw new ToolError('shared_tools_off is a list of shared tool names or ids.');
     const shared = await sharedToolsOf(ctx);
@@ -750,6 +783,17 @@ async function describeChatbot(ctx, data) {
       speed: Number(voice.speed) || 1,
       model: voice.model || '(the platform\'s default for calls)',
     },
+    video_calls: (() => {
+      const v = cleanVideo(safe.video);
+      return {
+        enabled: v.enabled,
+        can_show: v.camera && v.screen ? 'camera_and_screen' : v.screen ? 'screen' : 'camera',
+        hint: v.hint || undefined,
+        sites: v.sites.length ? v.sites : 'any website',
+        minutes: v.minutes,
+        note: 'get_video_call_code gives the page and the code to put it on a website; it speaks with the call settings above, from the published version.',
+      };
+    })(),
     shared_tools: shared.map(t => ({ name: t.name, on: !off.has(t.id) })),
     other_agents: {
       note: 'transfer_to_agent passes the conversation to one of handoff.chatbots, which takes it over with everything known; ask_agent asks one of consult.chatbots a question in the background.',
@@ -2610,6 +2654,29 @@ def('duplicate_chatbot', 'Duplicate an AI Chatbot', W,
     delete copy.apiConfig;
     await ctx.call('POST', 'agents', { body: copy });
     return `Made "${copy.name}" (id ${copy.id}), a copy of "${bot.name}". It is live. Its knowledge was not copied: add it with add_knowledge or crawl_website.`;
+  });
+
+def('get_video_call_code', 'Video call code', R,
+  'The page of a chatbot\'s video call, and the code that puts it on a website (its Video call tab): visitors talk with it out loud and show it things with their camera or by sharing their screen. The link also works on its own, sent to someone.',
+  input({
+    chatbot: CHATBOT,
+    accent: S('The colour of its start button, as #rrggbb; leave out for the chatbot\'s own colour'),
+    height: I('Height in pixels, 420–1000 (default 620)'),
+  }, ['chatbot']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    if (isAnalyzer(bot)) throw new ToolError(`"${bot.name}" is a recording analyzer: it does not talk, so it has no video call.`);
+    const v = cleanVideo(bot.video);
+    const accent = /^#[0-9a-fA-F]{6}$/.test(String(a.accent || '')) ? String(a.accent) : '';
+    const height = Math.max(420, Math.min(1000, Number(a.height) || 620));
+    const base = String(ctx.baseUrl || '').replace(/['"<>\\\s`]/g, '');
+    const url = `${base}/video/${encodeURIComponent(String(bot.id))}${accent ? `?accent=${encodeURIComponent(accent)}` : ''}`;
+    const iframe = `<iframe src="${url}" width="100%" height="${height}" style="border:none;border-radius:16px;max-width:520px" allow="camera; microphone; display-capture; autoplay; fullscreen" allowfullscreen></iframe>`;
+    const state = !v.enabled
+      ? 'Video calls are OFF for this chatbot: the page says they are not available. Switch them on with update_chatbot video_enabled: true, then publish_chatbot.'
+      : `Video calls are on (${v.camera && v.screen ? 'camera and screen' : v.screen ? 'screen' : 'camera'}, up to ${v.minutes} minutes). Visitors get the published version.`;
+    const sites = v.sites.length ? `Only these websites may show it: ${v.sites.join(', ')}.` : 'Any website may show it, and every call is charged to the organization: set video_sites to allow only the organization\'s own.';
+    return `${state}\n${sites}\n\nPage (also works as a link on its own): ${url}\n\nCode, where the call should appear (keep allow="…": it lets the page use the camera and microphone inside the site):\n${iframe}`;
   });
 
 def('get_widget_code', 'Website widget code', R,
