@@ -3,7 +3,7 @@ import { drawBranch } from './_branches.js';
 import { resolveAgentApiConfig } from './_settings.js';
 
 /*
- * One AI Agent and another (migrations/059-agent-handoff.sql).
+ * One AI Agent and another (migrations/060-agent-handoff.sql).
  *
  * Handoff: a chatbot passes the conversation to another chatbot of its
  * organization (transfer_to_agent). The conversation stays one conversation,
