@@ -291,11 +291,12 @@ export async function getCampaign(orgId, id, { limit = 200 } = {}) {
 async function checkParts(orgId, { numberId, agentId, tableId }) {
   const [[n], [a], [t]] = await Promise.all([
     numberId ? sql`select id, number from phone_numbers where id = ${numberId} and org_id = ${orgId}` : [],
-    agentId ? sql`select id from agents where id = ${agentId} and org_id = ${orgId}` : [],
+    agentId ? sql`select id, data ->> 'kind' as kind from agents where id = ${agentId} and org_id = ${orgId}` : [],
     tableId ? sql`select id, columns from data_tables where id = ${tableId} and org_id = ${orgId}` : [],
   ]);
   if (numberId && !(n && n.id)) throw fail('No such phone number in this organization.');
   if (agentId && !(a && a.id)) throw fail('No such chatbot in this organization.');
+  if (agentId && a.kind === 'analyzer') throw fail('A recording analyzer does not make calls: choose a chatbot.');
   if (tableId && !(t && t.id)) throw fail('No such table in this organization.');
   return { number: n && n.id ? n : null, table: t && t.id ? t : null };
 }
@@ -1032,8 +1033,9 @@ export async function createAutomationCall({ orgId, userId = null, automationId,
     ? await sql`select * from phone_numbers where org_id = ${orgId} and (id = ${ref} or number = ${e164(ref) || ref}) limit 1`
     : await sql`select * from phone_numbers where org_id = ${orgId} order by created_at limit 1`;
   if (!number) throw fail(ref ? `the organization has no phone number "${ref}"` : 'the organization has no phone number to call from');
-  const [agent] = await sql`select id from agents where id = ${String(agentId || '')} and org_id = ${orgId}`;
+  const [agent] = await sql`select id, data ->> 'kind' as kind from agents where id = ${String(agentId || '')} and org_id = ${orgId}`;
   if (!agent) throw fail('the AI Agent no longer exists, or is not this organization\'s');
+  if (agent.kind === 'analyzer') throw fail('a recording analyzer does not make calls');
   const setup = await callSetup({ ...number, agent_id: agent.id });
   if (!setup) throw fail('the AI Agent and the number must belong to this organization');
   const ready = await voiceReady(setup.cfg, setup.meta);

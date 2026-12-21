@@ -2,7 +2,7 @@ import { sql } from '../_db.js';
 import { logError } from '../_errorLog.js';
 import {
   agentByKey, createJob, putPart, finishUpload, jobRow, jobResult, recentJobs, runJob, shapeJob,
-  rawBody, PART_BYTES, KEY_PREFIX,
+  rawBody, baseUrl, PART_BYTES, KEY_PREFIX,
 } from '../_analyzer.js';
 
 /**
@@ -34,8 +34,8 @@ function keyOf(req) {
   return typeof x === 'string' ? x.trim() : '';
 }
 
-async function jsonBody(req) {
-  const raw = await rawBody(req, MAX_JSON_BYTES);
+async function jsonBody(req, max = MAX_JSON_BYTES) {
+  const raw = await rawBody(req, max);
   if (!raw.length) return {};
   try { return JSON.parse(raw.toString('utf8')); }
   catch { throw Object.assign(new Error('The body is not JSON.'), { status: 400, code: 'BAD_JSON' }); }
@@ -51,7 +51,7 @@ async function later(work) {
 const start = (id) => later(runJob(id).catch((err) => console.error('[analyze] job', id, err.message)));
 
 function uploadSteps(req, agentId, job) {
-  const base = `https://${req.headers.host || '8legs.ai'}/api/analyze/${encodeURIComponent(agentId)}?job=${encodeURIComponent(job.id)}`;
+  const base = `${baseUrl(req)}/api/analyze/${encodeURIComponent(agentId)}?job=${encodeURIComponent(job.id)}`;
   const count = Math.ceil(Number(job.size) / PART_BYTES);
   return { partBytes: PART_BYTES, parts: count, partUrl: `${base}&part={n}`, finishUrl: `${base}&finish=1` };
 }
@@ -75,12 +75,12 @@ export default async function handler(req, res) {
       if (req.query.job) {
         const job = await jobRow(String(req.query.job).slice(0, 80), agent.id);
         if (!job) return res.status(404).json({ error: 'No such recording.', code: 'NOT_FOUND' });
-        return res.json({ job: await jobResult(job) });
+        return res.json({ job: await jobResult(job, { base: baseUrl(req) }) });
       }
       if (req.query.externalId) {
         const [job] = await sql`select * from analyzer_jobs where agent_id = ${agent.id} and external_id = ${String(req.query.externalId).slice(0, 200)}`;
         if (!job) return res.status(404).json({ error: 'No recording was sent with this externalId.', code: 'NOT_FOUND' });
-        return res.json({ job: await jobResult(job) });
+        return res.json({ job: await jobResult(job, { base: baseUrl(req) }) });
       }
       return res.json({ jobs: await recentJobs(agent.id, 30) });
     }
@@ -95,7 +95,8 @@ export default async function handler(req, res) {
         const type = String(req.headers['content-type'] || '');
         let bytes;
         if (/json/i.test(type)) {
-          const b = await jsonBody(req);
+          /* A part as base64 is a third larger than the part. */
+          const b = await jsonBody(req, Math.ceil(PART_BYTES / 3) * 4 + 4096);
           if (typeof b.data !== 'string') return res.status(400).json({ error: 'Send the part\'s bytes as the body, or JSON { data: "<base64>" }.' });
           bytes = Buffer.from(b.data, 'base64');
         } else {
@@ -113,7 +114,7 @@ export default async function handler(req, res) {
 
     const body = await jsonBody(req);
     const { job, existing } = await createJob({ agent, by: 'api', input: body });
-    if (existing) return res.status(200).json({ job: await jobResult(job), existing: true });
+    if (existing) return res.status(200).json({ job: await jobResult(job, { base: baseUrl(req) }), existing: true });
     if (job.status === 'queued') start(job.id);
     return res.status(202).json({
       job: shapeJob(job),

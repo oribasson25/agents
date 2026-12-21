@@ -62,6 +62,14 @@ export const LANGUAGES = ['he', 'en', 'ar', 'ru', 'fr', 'es', 'de', 'am'];
 
 export const ANALYZER_NEEDS_TOKENS_MESSAGE = 'Recordings are transcribed on 8Legs tokens: the transcription models are OpenRouter\'s, and your organization runs on its own model key, which reaches none of them. Its admin can switch to 8Legs tokens in Settings › Models. A ready transcript is analyzed on your own key.';
 
+/** Where the app answers: APP_URL when set (never a header a caller shapes), else the request's host. */
+export function baseUrl(req) {
+  const fixed = String(process.env.APP_URL || '').replace(/[\s\u0000-\u001f\u007f]+/g, '').replace(/\/+$/, '');
+  if (fixed) return /^https?:\/\//i.test(fixed) ? fixed : `https://${fixed}`;
+  const host = req && req.headers && req.headers.host;
+  return host ? `https://${host}` : 'https://8legs.ai';
+}
+
 const fail = (message, status = 400, code = 'BAD_REQUEST', extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
 const newId = () => `rec_${crypto.randomBytes(12).toString('base64url')}`;
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -490,13 +498,13 @@ export async function assignRoles({ turns, agentName, settings, ownerId, orgId, 
       const got = ok ? parseRoles(replyText(data), p.speakers) : null;
       if (data && data.usage && Number.isFinite(Number(data.usage.cost))) cost = Number(data.usage.cost);
       if (got) { for (const [sp, r] of got) if (!roles.has(sp)) roles.set(sp, r); }
-      else by = 'first speaker';
+      else by = 'first_speaker';
     } catch (err) {
       if (err && (err.code === 'NOT_SET_UP' || err.status === 402)) throw err;
-      by = 'first speaker';
+      by = 'first_speaker';
     }
   }
-  if (unknown.length && speakers.length < 2) by = speakers.length ? 'one speaker' : 'none';
+  if (unknown.length && speakers.length < 2) by = speakers.length ? 'one_speaker' : 'none';
   speakers.forEach((sp, i) => { if (!roles.has(sp)) roles.set(sp, i === 0 && speakers.length >= 2 ? 'agent' : 'customer'); });
   /* A line of no known speaker (none were told apart) is taken as the customer's. */
   const roleOf = (t) => (t.speaker === null || t.speaker === '' ? 'customer' : roles.get(t.speaker));
@@ -515,6 +523,30 @@ export async function assignRoles({ turns, agentName, settings, ownerId, orgId, 
 
 /* ─────────────────── jobs ─────────────────── */
 
+const META_KEY = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+
+/**
+ * The conversation's details (chat_sessions.meta, the KV tab: flat keys,
+ * short plain values): what the recording was, and the sender's own fields
+ * (metadata) beside it, an object or list written out as JSON.
+ */
+export function recordingMeta({ job, seconds = null, model = null, speakersBy = null }) {
+  const out = {};
+  const fields = isObject(job.metadata) ? job.metadata : {};
+  for (const [k, v] of Object.entries(fields).slice(0, 40)) {
+    if (!META_KEY.test(k) || k.startsWith('recording_') || v === null || v === undefined) continue;
+    const value = typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) ? v : JSON.stringify(v);
+    out[k] = typeof value === 'string' ? value.slice(0, 2000) : value;
+  }
+  if (job.external_id) out.recording_external_id = String(job.external_id).slice(0, 2000);
+  if (job.name) out.recording_file = String(job.name).slice(0, 200);
+  if (Number.isFinite(Number(seconds)) && Number(seconds) > 0) out.recording_seconds = Math.round(Number(seconds));
+  if (model) out.recording_model = model;
+  if (speakersBy) out.recording_speakers_by = speakersBy;
+  if (job.source === 'transcript') out.recording_source = 'transcript';
+  return out;
+}
+
 const SHORT_FIELDS = (j) => ({
   id: j.id, status: j.status, step: j.step || null, source: j.source, externalId: j.external_id || null,
   conversationId: j.session_id || null, name: j.name || null, seconds: j.seconds === null || j.seconds === undefined ? null : Number(j.seconds),
@@ -525,11 +557,14 @@ const SHORT_FIELDS = (j) => ({
 export const shapeJob = (j) => (j ? SHORT_FIELDS(j) : null);
 
 /** Everything a sender gets about a job: its state and, once done, the transcript and the analysis. */
-export async function jobResult(job, { withAudio = false } = {}) {
+export async function jobResult(job, { withAudio = false, base = baseUrl() } = {}) {
   let transcript = null;
   let analysis = null;
+  let conversation = null;
   if (job.session_id) {
-    const [s] = await sql`select messages from chat_sessions where id = ${job.session_id}`;
+    const [s] = await sql`select messages, ref from chat_sessions where id = ${job.session_id}`;
+    /* Its link opens it in Interactions, for anyone in the organization who may see the analyzer. */
+    if (s && s.ref) conversation = { ref: s.ref, link: `${base}/app#conversation/${s.ref}` };
     transcript = s && Array.isArray(s.messages)
       ? s.messages.map((m) => ({ speaker: m.role === 'assistant' ? 'agent' : 'customer', text: typeof m.content === 'string' ? m.content : '', ...(Number.isFinite(m.start) ? { start: m.start } : {}) }))
       : null;
@@ -542,6 +577,7 @@ export async function jobResult(job, { withAudio = false } = {}) {
   const kept = job.audio_expires_at && !job.audio_deleted_at && Number(job.parts) > 0;
   return {
     ...SHORT_FIELDS(job),
+    conversation,
     recording: job.source === 'transcript' ? null : {
       format: job.format || null, size: job.size === null || job.size === undefined ? null : Number(job.size),
       keptUntil: kept ? job.audio_expires_at : null,
@@ -563,9 +599,19 @@ export async function jobRow(id, agentId = null) {
   return row || null;
 }
 
+/** An analyzer's latest jobs, newest first, each with its score once analyzed. */
 export async function recentJobs(agentId, limit = 30) {
-  const rows = await sql`select * from analyzer_jobs where agent_id = ${agentId} order by created_at desc limit ${Math.min(100, Math.max(1, limit))}`;
-  return rows.map(shapeJob);
+  const rows = await sql`
+    select j.*, ca.score as analysis_score, ca.passed as analysis_passed, ca.status as analysis_status
+    from analyzer_jobs j left join conversation_analyses ca on ca.session_id = j.session_id
+    where j.agent_id = ${agentId}
+    order by j.created_at desc limit ${Math.min(100, Math.max(1, limit))}`;
+  return rows.map((r) => ({
+    ...shapeJob(r),
+    score: r.analysis_score === null || r.analysis_score === undefined ? null : Number(r.analysis_score),
+    passed: r.analysis_passed === null || r.analysis_passed === undefined ? null : !!r.analysis_passed,
+    analysisStatus: r.analysis_status || null,
+  }));
 }
 
 function httpsUrl(v, what) {
@@ -759,11 +805,7 @@ async function work(job, { fetchImpl = fetch, transport } = {}) {
       if (!turns.length) throw fail('Nobody says anything in this recording.', 422, 'EMPTY', { permanent: true });
       const who = await assignRoles({ turns, agentName: data.name, settings, ownerId: agentRow.user_id, orgId: agentRow.org_id, analysis, fetchImpl });
       cost += who.cost;
-      const sessionMeta = {
-        recording: { job: job.id, source: job.source, name: job.name || null, seconds, model, speakersBy: who.by },
-        ...(job.external_id ? { externalId: job.external_id } : {}),
-        ...(job.metadata && Object.keys(job.metadata).length ? { fields: job.metadata } : {}),
-      };
+      const sessionMeta = recordingMeta({ job, seconds, model, speakersBy: who.by });
       const started = job.occurred_at || job.created_at;
       const [s] = await sql`
         insert into chat_sessions (id, agent_id, source, messages, branch_id, started_at, updated_at, meta)

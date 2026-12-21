@@ -4,7 +4,7 @@ import { accessTo, allows, refuse } from './_access.js';
 import { loadAgent } from './_branches.js';
 import {
   isAnalyzer, keyInfo, setKey, revokeKey, callbackSecret, recentJobs, jobRow, jobResult, createJob, putPart,
-  finishUpload, retryJob, runJob, shapeJob, sendAudio, rawBody, readAnalyzer,
+  finishUpload, retryJob, runJob, shapeJob, sendAudio, rawBody, readAnalyzer, baseUrl,
   PART_BYTES, MAX_AUDIO_BYTES, AUDIO_HOURS, RATE_PER_MINUTE, TRANSCRIBERS, LANGUAGES, LIMITS,
 } from './_analyzer.js';
 
@@ -15,6 +15,7 @@ import {
  *   GET  ?audio=<job>&exp=&sig=        the recording (a signed link, for <audio>)
  *   GET  ?agentId=<id>                 → { endpoint, key, callbackSecret, jobs, limits, transcribers }
  *   GET  ?job=<id>                     → { job }  with its transcript, analysis and a link to the audio
+ *   GET  ?agentId=<id>&externalId=<x>  → { job }  the same, by the sender's own id
  *   POST { action: 'key', agentId }    → { key, prefix, callbackSecret }  a new key (the old one stops working)
  *   POST { action: 'revoke', agentId } → { ok }
  *   POST { action: 'send', agentId, audioUrl | transcript | upload, externalId?, metadata?, occurredAt?, language?, published? }
@@ -44,7 +45,7 @@ async function analyzerFor(user, agentId, need) {
   return { level, agent: row };
 }
 
-const endpointOf = (req, agentId) => `https://${req.headers.host || '8legs.ai'}/api/analyze/${encodeURIComponent(agentId)}`;
+const endpointOf = (req, agentId) => `${baseUrl(req)}/api/analyze/${encodeURIComponent(agentId)}`;
 
 export default async function handler(req, res) {
   if (req.method === 'GET' && req.query.audio) return sendAudio(req, res);
@@ -57,7 +58,14 @@ export default async function handler(req, res) {
         if (!job) return res.status(404).json({ error: 'Not found' });
         const { level } = await accessTo(user, 'agent', job.agent_id);
         if (!allows(level, 'view')) return res.status(404).json({ error: 'Not found' });
-        return res.json({ job: await jobResult(job, { withAudio: true }) });
+        return res.json({ job: await jobResult(job, { withAudio: true, base: baseUrl(req) }) });
+      }
+      if (req.query.agentId && req.query.externalId) {
+        const { agent } = await analyzerFor(user, String(req.query.agentId), 'view');
+        if (!agent) return res.status(404).json({ error: 'Not found' });
+        const [job] = await sql`select * from analyzer_jobs where agent_id = ${agent.id} and external_id = ${String(req.query.externalId).slice(0, 200)}`;
+        if (!job) return res.status(404).json({ error: 'Nothing was sent to this analyzer with that externalId.' });
+        return res.json({ job: await jobResult(job, { withAudio: true, base: baseUrl(req) }) });
       }
       if (req.query.agentId) {
         const { level, agent } = await analyzerFor(user, String(req.query.agentId), 'view');

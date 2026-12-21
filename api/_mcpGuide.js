@@ -25,10 +25,11 @@ export const SERVER_INSTRUCTIONS = [
   '- Personal agents: the person\'s own group of agents (a chief and a team) with schedules and memory; only they reach it.',
   '- Tags (labels the model puts on conversations and automation runs by their description), issues (ISS-0001: things to fix, with a severity and a status) and dashboards (widgets over conversations, runs and issues).',
   '- Conversation analysis: a chatbot can have each conversation summarized by its own instructions, its success goals judged and a score 0–100 given once the conversation ends (update_chatbot analysis; analyze_conversation, get_analysis_report).',
+  '- Recording analyzers: AI Agents that do not chat. The organization\'s systems send them call recordings or transcripts over their own API; each is transcribed with the speakers told apart, summarized, judged by its goals and scored (create_recording_analyzer, analyze_recording, get_recording_analysis).',
   '- 8Legs Studio: presentations, videos and pictures made from words, on models picked for the job, in the organization\'s brand kits and design skills; it reads the chatbots, automations, apps and tables a creation is about.',
   '',
   'How to work:',
-  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, apps, monitoring for tags, conversation analysis, issues and dashboards, or studio for presentations, videos and pictures) unless you already did in this conversation.',
+  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, apps, monitoring for tags, conversation analysis, issues and dashboards, analyzers for recording analyzers, or studio for presentations, videos and pictures) unless you already did in this conversation.',
   '- Tools take a name or an id wherever they take a chatbot, table, automation or app.',
   '- Chatbot edits land on a draft. Customers keep talking to the published version until publish_chatbot. test_chatbot talks to the draft. A named branch (create_chatbot_branch) is a second version to try, or to run as an experiment with a share of conversations.',
   '- save_automation saves a draft; test_automation runs it for real (requests are sent, messages go out, rows are written); publish_automation makes it what the trigger fires. Ask the person before running anything that contacts people or spends money, before publishing, and before deleting anything.',
@@ -92,6 +93,10 @@ connected you.
   once it ends: a summary by its own instructions, its success goals judged,
   and a score 0–100 worked out from their weights (update_chatbot's
   \`analysis\`; the \`monitoring\` guide).
+- **Recording analyzers** — AI Agents that do not chat: other systems send
+  them call recordings or transcripts over an API, and each one is
+  transcribed, summarized, judged and scored the same way (the \`analyzers\`
+  guide).
 - **Models** — provided by the platform. The organization has a default and a
   list of others a chatbot, an automation's AI step or an app may name.
   Usage is charged to the organization; its admin can cap what a chatbot, app,
@@ -758,6 +763,75 @@ without pictures.
   instructions.
 `;
 
+const ANALYZERS = `# Recording analyzers
+
+A recording analyzer is an AI Agent that does not chat. The organization's own
+systems (a call center, a CRM, a phone exchange) send it recordings of calls,
+or transcripts, over its own API. For each one it:
+
+1. transcribes the recording in one go with the speakers told apart (a
+   64-minute call takes about 20 seconds);
+2. works out which speaker is the organization's representative ("Agent") and
+   which is the customer: labels a transcript already has ("Agent:", "נציג:")
+   are taken as they are, otherwise a model reads the start of it, helped by
+   \`transcription.representative\`;
+3. keeps it as a conversation of the analyzer (Interactions, channel
+   "Recording"), with the sender's \`metadata\` in its KV;
+4. runs the analyzer's conversation analysis on it: a summary by
+   \`summary_instructions\`, each success goal judged, a 0–100 score (exactly
+   as the \`monitoring\` guide describes for chatbots);
+5. sends the result to \`callbackUrl\` when one was given, signed.
+
+## Building one
+
+- create_recording_analyzer with its name, \`summary_instructions\`, \`goals\`
+  and \`pass_score\` (goals are written as rules, in English, as in the
+  \`monitoring\` guide; the recordings may be in any language).
+- \`transcription\`: \`model\` (microsoft/mai-transcribe-2.5 by default, about
+  $0.10 an hour of audio; elevenlabs/scribe-v3 about $0.20), \`language\`
+  (he, en, ar, ru… or "" to let the model find it), \`key_terms\` (product
+  names, places, people it should spell right) and \`representative\` (who the
+  organization's side is).
+- Edits land on its draft like a chatbot's (update_chatbot with \`analysis\`
+  and \`transcription\`); recordings sent with the key use the published
+  version, so publish_chatbot once it is right. analyze_recording uses the
+  draft unless \`published: true\`.
+- It has no prompt, skills, tools, knowledge or channels; test_chatbot and
+  phone numbers refuse it, and no chatbot can pass a conversation to it.
+
+## Its API
+
+- make_recording_analyzer_key makes its key (shown once; a new one stops the
+  old one) — ask the person first. get_recording_analyzer_api gives the
+  address, \`https://…/api/analyze/<analyzer id>\`, the callback secret and
+  the calls; the analyzer's API tab in 8Legs shows the same with examples.
+- \`Authorization: Bearer <key>\`. POST a JSON body with exactly one of:
+  \`audioUrl\` (an https link to the file), \`transcript\` (a string of
+  "Speaker: text" lines, or a list of { speaker, text, start }), or
+  \`upload: { name, size }\` and then the file in 2 MB parts. Optional:
+  \`externalId\` (the sender's own id: sending it again gives back the first
+  result), \`metadata\` (the sender's fields), \`occurredAt\`, \`language\`,
+  \`callbackUrl\` (https).
+- It answers 202 with a job (rec_…); the work takes about a minute. GET
+  \`?job=<id>\` or \`?externalId=<id>\` gives the status, and once done the
+  transcript, the analysis and the conversation's link.
+- Callbacks: POST { event: "recording.analyzed" | "recording.failed", job }
+  with \`X-8Legs-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of
+  "<t>.<body>">\` keyed by the callback secret. Tried up to 5 times.
+- Limits: 50 MB a recording (MP3, WAV, M4A, OGG/Opus, FLAC, WebM, AAC), 60 a
+  minute per analyzer. A failure is tried again up to 3 times by itself;
+  retry_recording tries one again by hand.
+- The audio is kept two days (to listen to it in Interactions), then deleted;
+  the transcript and the analysis stay.
+
+## Cost
+
+Transcription runs on 8Legs tokens (an organization on its own model key can
+send transcripts, not audio), listed as "Recording transcription"; the
+analysis is one call on the organization's model, "Conversation analysis".
+Both are charged to the organization: ask the person before analyze_recording.
+`;
+
 export const GUIDES = {
   overview: { title: 'The platform', text: OVERVIEW },
   chatbots: { title: 'Building AI Chatbots', text: CHATBOTS },
@@ -765,6 +839,7 @@ export const GUIDES = {
   automations: { title: 'Automations', text: AUTOMATIONS },
   apps: { title: 'Apps', text: APPS },
   monitoring: { title: 'Tags, conversation analysis, issues and dashboards', text: MONITORING },
+  analyzers: { title: 'Recording analyzers', text: ANALYZERS },
   studio: { title: '8Legs Studio', text: STUDIO },
 };
 

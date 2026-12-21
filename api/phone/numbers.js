@@ -70,8 +70,9 @@ async function assign(me, b) {
   let agentId = null;
   if (b.agentId !== null && b.agentId !== undefined && b.agentId !== '') {
     if (typeof b.agentId !== 'string') throw fail(400, 'agentId must be an agent\'s id, or null.');
-    const [a] = await sql`select id, org_id from agents where id = ${b.agentId.slice(0, 80)}`;
+    const [a] = await sql`select id, org_id, data ->> 'kind' as kind from agents where id = ${b.agentId.slice(0, 80)}`;
     if (!a || a.org_id !== me.orgId) throw fail(404, 'No such agent in this organization.');
+    if (a.kind === 'analyzer') throw fail(400, 'A recording analyzer does not take calls: it is sent recordings over its API.');
     agentId = a.id;
   }
   await sql`update phone_numbers set agent_id = ${agentId}, updated_at = now() where id = ${row.id}`;

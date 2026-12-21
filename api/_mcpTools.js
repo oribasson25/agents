@@ -35,6 +35,7 @@ import { validZone, PLATFORM_TZ } from './_now.js';
 import { avatarSvg, markColor } from './_mark.js';
 import { kvKeysOf, KV_KEY_LIMITS } from './_sessionMeta.js';
 import { readAnalysis, checkAnalysis, CHANNELS as ANALYSIS_CHANNELS, PASS_SCORE, SUMMARY_DEFAULT } from './_analysis.js';
+import { isAnalyzer, readAnalyzer, checkAnalyzer, analyzerAgentData, TRANSCRIBERS as ANALYZER_TRANSCRIBERS, LANGUAGES as ANALYZER_LANGUAGES } from './_analyzer.js';
 import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
 import { safeFetch } from './_netGuard.js';
 import { internalSecret } from './_auth.js';
@@ -678,6 +679,17 @@ async function describeChatbot(ctx, data) {
   const off = new Set(Array.isArray(safe.orgToolsOff) ? safe.orgToolsOff : []);
   const gmail = data.id ? await ctx.call('GET', 'gmail/status', { query: { agentId: data.id } }).catch(() => null) : null;
   const bots = (safe.handoff || safe.consult) ? await chatbots(ctx).catch(() => []) : [];
+  if (isAnalyzer(safe)) {
+    return {
+      id: data.id,
+      name: safe.name,
+      kind: 'recording analyzer: it does not chat; recordings and transcripts are sent to its API (get_recording_analyzer_api), and each is transcribed, summarized, judged by its goals and scored',
+      version: data._branch === 'draft' ? 'draft — has changes not yet published (recordings sent with its key use the published version)' : 'live — no unpublished changes',
+      your_access: data._access,
+      transcription: describeTranscription(safe),
+      analysis: describeAnalysis(safe),
+    };
+  }
   return {
     id: data.id,
     name: safe.name,
@@ -855,7 +867,12 @@ def('list_chatbots', 'List AI Chatbots', R,
   async (ctx) => {
     const list = await chatbots(ctx);
     if (!list.length) return 'There are no AI Chatbots yet. Make one with create_chatbot.';
-    return json(list.map(a => drop({
+    return json(list.map(a => isAnalyzer(a) ? drop({
+      id: a.id, name: a.name, kind: 'recording analyzer (sent recordings over its API; does not chat)',
+      unpublished_changes: a._branch === 'draft' || undefined,
+      your_access: a._access,
+      goals: (readAnalysis(a).goals || []).map(g => g.name),
+    }) : drop({
       id: a.id, name: a.name,
       unpublished_changes: a._branch === 'draft' || undefined,
       your_access: a._access,
@@ -927,6 +944,18 @@ def('create_chatbot', 'Create an AI Chatbot', W,
       + 'Try it with test_chatbot; it is in 8Legs under AI Chatbots.' + (notes.length ? ` ${notes.join(' ')}` : '');
   });
 
+/* A recording analyzer's transcription settings (update_chatbot, create_recording_analyzer). */
+const TRANSCRIPTION_FIELD = {
+  type: 'object',
+  description: 'How its recordings are transcribed. Only the fields you pass change.',
+  properties: {
+    model: S(`The transcription model: ${Object.keys(ANALYZER_TRANSCRIBERS).map(id => `${id} (about $${(ANALYZER_TRANSCRIBERS[id].perMin * 60).toFixed(2)} an hour of audio)`).join(', ')}. The first is the default`, { enum: Object.keys(ANALYZER_TRANSCRIBERS) }),
+    language: S(`The recordings' language: ${ANALYZER_LANGUAGES.join(', ')}, or "" to let the model find it`),
+    key_terms: Arr(S('A word or name'), 'Words the recordings use (products, places, people), so the transcription spells them right. The complete list'),
+    representative: S('Who the organization\'s side of the call is, to tell them from the customer: "A service representative of the clinic; answers in its name."'),
+  },
+};
+
 def('update_chatbot', 'Change an AI Chatbot', W,
   'Changes an AI Chatbot\'s draft; only the fields you pass are touched. skills and tools are the complete list in order — for one you keep as it is, pass just its name (its prompt or code stays). Also its time zone, how it behaves on voice and phone calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and where it transfers to) which shared tools it does not get, the other chatbots it passes conversations to (transfer_to_agent) or asks (ask_agent), and its conversation analysis (summary, success goals and score once each conversation ends). Users keep the published version until publish_chatbot.',
   input({
@@ -949,6 +978,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     ...CALL_FIELDS,
     ...AGENT_LINK_FIELDS,
     analysis: ANALYSIS_FIELD,
+    transcription: { ...TRANSCRIPTION_FIELD, description: `A recording analyzer only: ${TRANSCRIPTION_FIELD.description}` },
     branch: S('Change this branch of it (list_chatbot_branches) instead of its draft: its name'),
   }, ['chatbot']),
   async (ctx, a) => {
@@ -990,6 +1020,11 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     }
     const notes = [...await applyCallFields(ctx, a, cur, next, touched), ...await applyLinkFields(ctx, a, cur, next, touched, bot.id)];
     if (a.analysis !== undefined) { next.analysis = await shapeAnalysisInput(ctx, a.analysis, cur.analysis); touched.push('conversation analysis'); }
+    if (a.transcription !== undefined) {
+      if (!isAnalyzer(cur)) throw new ToolError(`"${bot.name}" is a chatbot: transcription is a recording analyzer's.`);
+      next.analyzer = shapeTranscription(a.transcription, cur.analyzer);
+      touched.push('transcription');
+    }
     if (!touched.length) return 'Nothing to change: pass at least one field.';
     await ctx.call('PUT', `agents/${seg(bot.id)}`, { body: next, ...(a.branch ? { query: { branch: String(a.branch) } } : {}) });
     const dropped = (cur.skills || []).filter(s => !(next.skills || []).some(n => n.id === s.id)).map(s => s.name);
@@ -1043,6 +1078,7 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
   }, ['chatbot', 'message']),
   async (ctx, a) => {
     const { bot, data } = await editable(ctx, a.chatbot, a.branch);
+    if (isAnalyzer(data)) throw new ToolError(`"${bot.name}" is a recording analyzer: it does not chat. Send it a recording or a transcript with analyze_recording.`);
     const message = String(a.message || '').trim();
     if (!message) throw new ToolError('Say what to send.');
 
@@ -1953,6 +1989,198 @@ def('get_analysis_report', 'Conversation analysis report', R,
       latest: r.recent.map(x => drop({ conversation_id: x.conversationId, channel: x.source, started: x.startedAt, score: x.score, passed: x.passed, status: x.status === 'failed' ? 'failed' : undefined })),
     }));
   });
+
+/* ─────────────────── recording analyzers ─────────────────── */
+
+const ANALYZER = S('The recording analyzer: its id, or its name');
+
+/** transcription as a tool sent it → agent.analyzer, checked. */
+function shapeTranscription(t, prev) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) throw new ToolError('transcription is an object: { model, language, key_terms, representative }.');
+  try {
+    return checkAnalyzer(drop({ model: t.model, language: t.language, keyterms: t.key_terms, agentHint: t.representative }), prev || {});
+  } catch (err) {
+    throw new ToolError(err.message);
+  }
+}
+
+function describeTranscription(agent) {
+  const t = readAnalyzer(agent);
+  return drop({
+    model: t.model,
+    language: t.language || '(found by the model)',
+    key_terms: t.keyterms.length ? t.keyterms : undefined,
+    representative: t.agentHint || undefined,
+  });
+}
+
+const analyzersOf = async (ctx) => (await chatbots(ctx)).filter(isAnalyzer);
+async function findAnalyzer(ctx, ref) {
+  const bot = await findChatbot(ctx, ref);
+  if (!isAnalyzer(bot)) throw new ToolError(`"${bot.name}" is a chatbot, not a recording analyzer. Make one with create_recording_analyzer.`);
+  return bot;
+}
+
+const clockOf = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+/** A job as the tools show it. Its transcript and summary come from a stranger's recording: the caller wraps it as untrusted. */
+function describeJob(j) {
+  return drop({
+    job_id: j.id,
+    status: j.status === 'queued' ? 'waiting' : j.status === 'working' ? `working${j.step ? ` (${j.step})` : ''}` : j.status === 'uploading' ? 'waiting for its parts' : j.status,
+    external_id: j.externalId || undefined,
+    sent: j.createdAt,
+    by: j.draft ? 'a person, with the draft\'s settings' : j.by === 'person' ? 'a person' : 'the API',
+    error: j.error || undefined,
+    length: j.seconds ? clockOf(j.seconds) : undefined,
+    conversation: j.conversation ? j.conversation.link : undefined,
+    recording: j.recording ? drop({ format: j.recording.format || undefined, kept_until: j.recording.keptUntil || 'no longer kept (only the text is)' }) : undefined,
+    metadata: j.metadata && Object.keys(j.metadata).length ? j.metadata : undefined,
+    analysis: j.analysis ? drop({
+      score: j.analysis.score === null ? 'none (no goal applied)' : j.analysis.score,
+      passed: j.analysis.passed === null ? undefined : j.analysis.passed,
+      pass_score: j.analysis.passScore,
+      summary: j.analysis.summary || undefined,
+      goals: (j.analysis.goals || []).map(g => drop({
+        goal: g.name,
+        result: g.na ? 'did not come up' : g.kind === 'scale' ? `rated ${g.rating}/5` : g.met ? 'met' : 'not met',
+        failed: g.failed || undefined, critical: g.critical || undefined, weight: g.weight,
+        why: g.reason || undefined, quote: g.quote || undefined,
+      })),
+    }) : undefined,
+    transcript: Array.isArray(j.transcript) ? j.transcript.map(t => `${Number.isFinite(t.start) ? `[${clockOf(t.start)}] ` : ''}${t.speaker === 'agent' ? 'Agent' : 'Customer'}: ${t.text}`).join('\n') : undefined,
+    cost_usd: j.costUsd || undefined,
+  });
+}
+
+def('create_recording_analyzer', 'Create a recording analyzer', W,
+  'Creates a recording analyzer: an AI Agent that does not chat. The organization\'s systems send it call recordings (or transcripts) over its own API; it transcribes each one with the speakers told apart, works out which speaker is the representative, and gives a summary by summary_instructions, a check of each success goal and a 0–100 score. Each recording becomes a conversation in Interactions. Next: make_recording_analyzer_key (with the person\'s OK) and get_recording_analyzer_api for the address and examples; analyze_recording tries one. Read get_platform_guide "analyzers" first.',
+  input({
+    name: S('Its name, in its users\' language'),
+    summary_instructions: S(`What each summary says and how, in English (e.g. "For the team lead: what the customer wanted, how the representative handled it, the next step. In Hebrew."). Left out: "${SUMMARY_DEFAULT}"`),
+    goals: Arr(GOAL_ITEM, 'The success goals each recording is judged by (up to 30). Left out: a summary only'),
+    pass_score: I(`The score a recording needs to pass, 0–100 (default ${PASS_SCORE})`),
+    transcription: TRANSCRIPTION_FIELD,
+  }, ['name']),
+  async (ctx, a) => {
+    const agent = { ...analyzerAgentData({ id: newId(), name: String(a.name || '').trim() || 'Recording analyzer' }) };
+    agent.analysis = await shapeAnalysisInput(ctx, drop({ enabled: true, summary_instructions: a.summary_instructions, goals: a.goals, pass_score: a.pass_score }), agent.analysis);
+    agent.analysis.channels = [];
+    if (a.transcription !== undefined) agent.analyzer = shapeTranscription(a.transcription, agent.analyzer);
+    await ctx.call('POST', 'agents', { body: agent });
+    return `Created the recording analyzer "${agent.name}" (id ${agent.id}) with ${agent.analysis.goals.length} goal(s). `
+      + 'It has no key yet, so nothing can send it recordings: make_recording_analyzer_key makes one (ask the person first). '
+      + 'analyze_recording tries a recording or a transcript now; it is in 8Legs under AI Agents.';
+  });
+
+def('get_recording_analyzer_api', 'A recording analyzer\'s API', R,
+  'A recording analyzer\'s API: its address, whether it has a key (its first letters, when made, last used), the secret its callbacks are signed with (for those who may edit it), how to call it, and its latest recordings with their scores.',
+  input({ analyzer: ANALYZER, limit: I('How many of its latest recordings (default 20, max 100)') }, ['analyzer']),
+  async (ctx, a) => {
+    const bot = await findAnalyzer(ctx, a.analyzer);
+    const d = await ctx.call('GET', 'analyzer', { query: { agentId: bot.id, limit: clamp(a.limit, 1, 100, 20) } });
+    return json(drop({
+      analyzer: bot.name,
+      address: d.endpoint,
+      key: d.key ? drop({ starts: `${d.key.prefix}…`, made: d.key.createdAt, last_used: d.key.lastUsedAt || 'not yet' }) : 'none: make_recording_analyzer_key makes one',
+      callback_secret: d.callbackSecret || undefined,
+      how: {
+        auth: 'Authorization: Bearer <key> (or X-Api-Key: <key>)',
+        send_a_link: `POST ${d.endpoint}  { "audioUrl": "https://…/call.mp3", "externalId": "call-1234", "metadata": { … }, "callbackUrl": "https://…" }`,
+        send_a_transcript: `POST ${d.endpoint}  { "transcript": "Agent: …\\nCustomer: …", "externalId": "chat-981" }  (or a list of { speaker, text, start })`,
+        send_a_file: `POST ${d.endpoint}  { "upload": { "name": "call.mp3", "size": <bytes> } } → then POST ?job=<id>&part=<n> with each ${d.limits.partBytes}-byte part (raw bytes), then POST ?job=<id>&finish=1`,
+        result: `GET ${d.endpoint}?job=<id>  or  ?externalId=<your id>  → status, transcript, analysis, conversation link`,
+        callback: 'POSTed to callbackUrl when done or failed: { event: "recording.analyzed" | "recording.failed", job }, signed X-8Legs-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>" with the callback secret>',
+        limits: `up to ${Math.round(d.limits.maxBytes / 1048576)} MB a recording (MP3, WAV, M4A, OGG/Opus, FLAC, WebM, AAC); ${d.limits.perMinute} a minute; recordings kept ${d.limits.audioHours} hours, then only the text`,
+      },
+      latest: d.jobs.map(j => drop({ job_id: j.id, status: j.status, external_id: j.externalId || undefined, sent: j.createdAt,
+        score: j.score ?? undefined, passed: j.passed ?? undefined, error: j.error || undefined })),
+    }));
+  });
+
+def('make_recording_analyzer_key', 'Make a recording analyzer\'s key', W,
+  'Makes the key a system sends recordings to the analyzer with, shown this once. An analyzer has one key: making a new one stops the old one at once, so whatever sends it recordings must be given the new key. Ask the person first. Give the key to the person to keep in their system\'s secrets; never put it in a web page.',
+  input({ analyzer: ANALYZER }, ['analyzer']),
+  async (ctx, a) => {
+    const bot = await findAnalyzer(ctx, a.analyzer);
+    const d = await ctx.call('POST', 'analyzer', { body: { action: 'key', agentId: bot.id } });
+    return json({ analyzer: bot.name, key: d.key, address: d.endpoint, callback_secret: d.callbackSecret,
+      note: 'The key is shown only now. Any key it had before no longer works.' });
+  });
+
+def('revoke_recording_analyzer_key', 'Turn off a recording analyzer\'s API', D,
+  'Removes the analyzer\'s key: nothing can send it recordings until a new one is made. Ask the person first.',
+  input({ analyzer: ANALYZER }, ['analyzer']),
+  async (ctx, a) => {
+    const bot = await findAnalyzer(ctx, a.analyzer);
+    await ctx.call('POST', 'analyzer', { body: { action: 'revoke', agentId: bot.id } });
+    return `"${bot.name}" has no key now: its API is off until make_recording_analyzer_key.`;
+  });
+
+def('analyze_recording', 'Analyze a recording', OUT,
+  'Sends a recording analyzer one recording (a link to the audio file) or a transcript, as its API would, and waits up to about a minute for the result: the transcript, the summary, each goal and the score. Uses the draft\'s settings when it has one (published: true for the published version). Fetching the link reaches the internet, and the transcription and analysis are charged to the organization: ask the person first.',
+  input({
+    analyzer: ANALYZER,
+    audio_url: S('A link (https) to the recording: MP3, WAV, M4A, OGG/Opus, FLAC, WebM or AAC, up to 50 MB'),
+    transcript: S('Or the conversation as text: "Agent: …" / "Customer: …" lines (or any names; they are told apart)'),
+    external_id: S('Your own id for it: the same one twice gives back the first result'),
+    metadata: Obj('Your own fields, shown on the conversation: { "representative": "Dana", "team": "sales" }'),
+    language: S(`The recording's language, when it is not the analyzer's: ${ANALYZER_LANGUAGES.join(', ')}`),
+    published: Bo('Judge it by the published version instead of the draft'),
+  }, ['analyzer']),
+  async (ctx, a) => {
+    const bot = await findAnalyzer(ctx, a.analyzer);
+    if (!a.audio_url === !a.transcript) throw new ToolError('Send exactly one of audio_url or transcript.');
+    const d = await ctx.call('POST', 'analyzer', { body: drop({
+      action: 'send', agentId: bot.id, audioUrl: a.audio_url || undefined, transcript: a.transcript || undefined,
+      externalId: a.external_id || undefined, metadata: a.metadata || undefined, language: a.language || undefined, published: a.published === true || undefined,
+    }) });
+    let job = d.job;
+    /* The work started with the request; wait for it here, a few seconds at a time. */
+    const until = Date.now() + 55_000;
+    while (Date.now() < until) {
+      const r = await ctx.api('GET', 'analyzer', { query: { job: job.id } });
+      if (r.status < 400 && r.data && r.data.job) {
+        job = r.data.job;
+        if (job.status === 'done' || job.status === 'failed') break;
+      }
+      await new Promise(ok => setTimeout(ok, analyzerPollMs));
+    }
+    const out = describeJob(job);
+    if (job.status !== 'done' && job.status !== 'failed') {
+      return `${json(out)}\nStill ${out.status}. Read it in a minute with get_recording_analysis (job_id ${job.id}).`;
+    }
+    return (d.existing ? 'This external_id was sent before; here is the first result.\n' : '') + untrusted('recording analysis', out);
+  });
+
+def('get_recording_analysis', 'Read a recording\'s analysis', R,
+  'One recording sent to a recording analyzer: its state, and once done its transcript, summary, each goal and the score, and a link to it in Interactions. By job_id, or by the analyzer and your own external_id.',
+  input({ job_id: S('The job id (rec_…)'), analyzer: ANALYZER, external_id: S('With analyzer: the external_id it was sent with') }),
+  async (ctx, a) => {
+    let d;
+    if (a.job_id) d = await ctx.call('GET', 'analyzer', { query: { job: String(a.job_id) } });
+    else if (a.analyzer && a.external_id) {
+      const bot = await findAnalyzer(ctx, a.analyzer);
+      d = await ctx.call('GET', 'analyzer', { query: { agentId: bot.id, externalId: String(a.external_id) } });
+    } else throw new ToolError('Pass job_id, or analyzer with external_id.');
+    const job = d.job;
+    if (job.status === 'failed' && job.error) {
+      return `${untrusted('recording analysis', describeJob(job))}\nIt failed. retry_recording tries it again.`;
+    }
+    return untrusted('recording analysis', describeJob(job));
+  });
+
+def('retry_recording', 'Try a recording again', WI,
+  'Tries a recording that failed again, from the start (charged again). Ask the person first.',
+  input({ job_id: S('The job id (rec_…)') }, ['job_id']),
+  async (ctx, a) => {
+    const d = await ctx.call('POST', 'analyzer', { body: { action: 'retry', job: String(a.job_id) } });
+    return `Trying ${d.job.id} again; read it in a minute with get_recording_analysis.`;
+  });
+
+/** How long analyze_recording waits between looks (probes shorten it). */
+let analyzerPollMs = 3000;
+export function setAnalyzerPollMs(ms) { analyzerPollMs = ms; }
 
 def('get_recent_errors', 'Recent errors', R,
   'Recent failures across the chatbots you can see (the last 14 days): tools that raised, replies a channel could not produce, expired WhatsApp tokens, model errors. Call it whenever something is said to be broken, and before saying something works.',

@@ -75,6 +75,7 @@ export async function linkedAgents(agent, agentId, kind, { exclude = [] } = {}) 
       select b.id, b.data ->> 'name' as name
       from agents b join agents a on a.id = ${agentId}
       where b.id = any(${wanted.map((t) => t.agentId)}::text[]) and b.org_id = a.org_id
+        and coalesce(b.data ->> 'kind', '') <> 'analyzer'
     `;
   } catch (err) {
     console.warn('[handoff] could not read the linked chatbots:', err.message);

@@ -28,6 +28,8 @@ const INTERNAL_HEADERS = { 'Content-Type': 'application/json', 'x-internal-secre
  * so the address never depends on headers a caller could shape; otherwise the
  * address this request came in on.
  */
+export const ANALYZER_NO_CHAT = 'This AI Agent is a recording analyzer: it does not chat. Send it recordings, or transcripts, over its API.';
+
 export function appBaseUrl(req) {
   /* Normalised like _gmail.js's: a value pasted without its scheme, or with a
      stray newline, has been set before and must not break these calls. */
@@ -500,6 +502,8 @@ export async function runPythonTool(tool, inputs, { agentId, baseUrl, timeoutMs,
  * the tools it ran this turn, `{ name, input, result }`.
  */
 export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, audience = 'public', start = [], details = null, variables = null, handoff = null, consult = null, brief = '' }) {
+  /* A recording analyzer (api/_analyzer.js) does not chat, on any channel. */
+  if (own && own.kind === 'analyzer') throw Object.assign(new Error(ANALYZER_NO_CHAT), { code: 'ANALYZER_NO_CHAT', status: 400 });
   /* The organization's own tools, which every agent of it has unless switched
      off, and its global variables filled into the prompt (api/_orgVars.js),
      then the conversation's own variables (`variables`, api/_convVars.js). */
@@ -655,6 +659,8 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
  * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
 export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, handoff = null, brief = '', extraTools = [], details = null, variables = null, onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
+  /* A recording analyzer (api/_analyzer.js) does not chat, on any channel. */
+  if (own && own.kind === 'analyzer') throw Object.assign(new Error(ANALYZER_NO_CHAT), { code: 'ANALYZER_NO_CHAT', status: 400 });
   /* The organization's own tools, which every agent of it has unless switched
      off, and its global variables filled into the prompt (api/_orgVars.js),
      then the call's own variables (`variables`, api/_convVars.js). */

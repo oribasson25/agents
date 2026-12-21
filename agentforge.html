@@ -1896,6 +1896,18 @@
     };
   }
 
+  /** A recording analyzer (api/_analyzer.js): an AI Agent that does not chat, sent recordings over its API. */
+  function makeAnalyzer() {
+    return makeAgent({
+      kind: 'analyzer',
+      name: L('Recording analyzer', 'מנתח הקלטות'),
+      openingMessage: '',
+      analysis: { enabled: true, since: new Date().toISOString(), channels: [], summaryPrompt: '', goals: [], passScore: 70 },
+      analyzer: { model: 'microsoft/mai-transcribe-2.5', language: UI_LANG === 'he' ? 'he' : '', keyterms: [], agentHint: '' },
+    });
+  }
+  const isAnalyzerAgent = (agent) => !!agent && agent.kind === 'analyzer';
+
   function reducer(state, action) {
     switch (action.type) {
       /* Only ever a list: anything else (an { error } from a failed call) would
@@ -7693,10 +7705,22 @@ function markSvgString(color, size = 30) {
    * trying things. Same store, source 'test'.
    */
   /* ── a conversation's KV: its details, kept as keys and values (api/_sessionMeta.js) ── */
+  const RECORDING_KV = {
+    recording_external_id: () => L('Your ID', 'המזהה שלכם'),
+    recording_file: () => L('File', 'קובץ'),
+    recording_seconds: () => L('Recording length', 'אורך ההקלטה'),
+    recording_model: () => L('Transcribed by', 'תומלל על ידי'),
+    recording_speakers_by: () => L('Who is who, by', 'מי זה מי, לפי'),
+    recording_source: () => L('Sent as', 'נשלחה בתור'),
+  };
   function kvLabel(k) {
+    if (RECORDING_KV[k]) return RECORDING_KV[k]();
     return k === 'caller_gender' ? L('Caller gender', 'מגדר הדובר') : k === 'caller_gender_by' ? L('Gender from', 'מגדר לפי') : k === 'caller_gender_turn' ? L('Gender by message', 'מגדר עד הודעה') : null;
   }
   function kvValue(k, v) {
+    if (k === 'recording_seconds' && Number.isFinite(Number(v))) return callAt(Number(v) * 1000);
+    if (k === 'recording_speakers_by') return { labels: L('The names in the transcript', 'השמות בתמלול'), model: L('A model read it', 'מודל קרא אותה'), first_speaker: L('Whoever spoke first is the representative', 'מי שדיבר ראשון הוא הנציג'), one_speaker: L('Only one voice was heard', 'נשמע רק קול אחד'), none: L('The speakers could not be told apart', 'לא ניתן היה להפריד בין הדוברים') }[v] || String(v);
+    if (k === 'recording_source') return v === 'transcript' ? L('A transcript', 'תמלול') : String(v);
     if (k === 'caller_gender') return { female: L('Female', 'אישה'), male: L('Male', 'גבר'), unknown: L('Not known', 'לא ידוע') }[v] || String(v);
     if (k === 'caller_gender_by') return { voice: L('Voice pitch (a guess)', 'גובה הקול (הערכה)'), words: L('How they spoke of themselves', 'איך דיברו על עצמם'), none: '–' }[v] || String(v);
     return typeof v === 'string' ? v : JSON.stringify(v);
@@ -8040,7 +8064,75 @@ function markSvgString(color, size = 30) {
    * the summary says, the success goals and the pass mark; trying the
    * settings on its recent conversations; and how its conversations did.
    */
+  const ANALYZER_MODELS = [
+    ['microsoft/mai-transcribe-2.5', 'Microsoft MAI-Transcribe 2.5', () => L('about $0.10 an hour of audio · recommended', 'בערך 0.10$ לשעת שמע · מומלץ')],
+    ['elevenlabs/scribe-v3', 'ElevenLabs Scribe v3', () => L('about $0.20 an hour of audio', 'בערך 0.20$ לשעת שמע')],
+  ];
+  const ANALYZER_LANGUAGES = [
+    ['', () => L('Found by itself', 'מזוהה לבד')], ['he', () => L('Hebrew', 'עברית')], ['en', () => L('English', 'אנגלית')],
+    ['ar', () => L('Arabic', 'ערבית')], ['ru', () => L('Russian', 'רוסית')], ['fr', () => L('French', 'צרפתית')],
+    ['es', () => L('Spanish', 'ספרדית')], ['de', () => L('German', 'גרמנית')], ['am', () => L('Amharic', 'אמהרית')],
+  ];
+  function analyzerSettings(agent) {
+    const a = agent && agent.analyzer && typeof agent.analyzer === 'object' ? agent.analyzer : {};
+    return {
+      model: ANALYZER_MODELS.some(m => m[0] === a.model) ? a.model : ANALYZER_MODELS[0][0],
+      language: typeof a.language === 'string' ? a.language : '',
+      keyterms: Array.isArray(a.keyterms) ? a.keyterms : [],
+      agentHint: typeof a.agentHint === 'string' ? a.agentHint : '',
+    };
+  }
+
+  /** An analyzer's name, and how its recordings are transcribed. */
+  function AnalyzerSetup({ agent, onUpdate, box, title, note, label }) {
+    const t = analyzerSettings(agent);
+    const save = (patch) => onUpdate({ ...agent, analyzer: { ...t, ...patch } });
+    const [terms, setTerms] = useState(t.keyterms.join(', '));
+    useEffect(() => { setTerms(analyzerSettings(agent).keyterms.join(', ')); }, [agent.id]);
+    return (
+      <>
+        <div style={box}>
+          <div style={title}>{L('Name', 'שם')}</div>
+          <input value={agent.name || ''} dir="auto" maxLength={120} onChange={e => onUpdate({ ...agent, name: e.target.value })}
+            style={{ width: '100%', fontSize: 13.5, fontWeight: 600, marginTop: 4 }} />
+        </div>
+        <div style={box} data-analyzer-transcription>
+          <div style={title}>{L('Transcription', 'תמלול')}</div>
+          <div style={{ ...note, marginBottom: 10 }}>
+            {L('Each recording is transcribed in one go, the speakers told apart; then a model works out which of them is the representative. A ready transcript skips this.',
+               'כל הקלטה מתומללת בבת אחת, עם הפרדה בין הדוברים; ואז מודל מזהה מי מהם הנציג. תמלול מוכן מדלג על השלב הזה.')}
+          </div>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <label style={{ ...label, flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+              {L('Model', 'מודל')}
+              <select value={t.model} onChange={e => save({ model: e.target.value })} style={{ fontSize: 12.5, padding: '6px 10px', width: 'auto' }}>
+                {ANALYZER_MODELS.map(([id, name, cost]) => <option key={id} value={id}>{name} — {cost()}</option>)}
+              </select>
+            </label>
+            <label style={{ ...label, flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+              {L('Language', 'שפה')}
+              <select value={t.language} onChange={e => save({ language: e.target.value })} style={{ fontSize: 12.5, padding: '6px 10px', width: 'auto' }}>
+                {ANALYZER_LANGUAGES.map(([id, name]) => <option key={id || 'auto'} value={id}>{name()}</option>)}
+              </select>
+            </label>
+          </div>
+          <div style={{ fontWeight: 650, fontSize: 12.5, marginTop: 12 }}>{L('Who the representative is', 'מי הנציג')}</div>
+          <input value={t.agentHint} dir="auto" maxLength={500} onChange={e => save({ agentHint: e.target.value })}
+            placeholder={L('e.g. A service representative of the clinic; answers the phone in its name.', 'למשל: נציגת שירות של המרפאה; עונה לטלפון בשמה.')}
+            style={{ width: '100%', fontSize: 13, marginTop: 4 }} />
+          <div style={{ fontWeight: 650, fontSize: 12.5, marginTop: 12 }}>{L('Words the recordings use', 'מילים שמופיעות בהקלטות')}</div>
+          <input value={terms} dir="auto" onChange={e => setTerms(e.target.value)}
+            onBlur={() => save({ keyterms: terms.split(/[,\n]/).map(v => v.trim()).filter(Boolean).slice(0, 50) })}
+            placeholder={L('Product names, places, people, separated by commas', 'שמות מוצרים, מקומות, אנשים, מופרדים בפסיקים')}
+            style={{ width: '100%', fontSize: 13, marginTop: 4 }} />
+          <div style={{ ...note, marginTop: 4 }}>{L('Helps the transcription spell them right.', 'עוזר לתמלול לאיית אותן נכון.')}</div>
+        </div>
+      </>
+    );
+  }
+
   function AnalysisTab({ agent, onUpdate }) {
+    const analyzerMode = isAnalyzerAgent(agent);
     const x = analysisSettings(agent);
     const save = (patch) => onUpdate({ ...agent, analysis: { ...x, ...patch } });
     const setGoals = (goals) => save({ goals });
@@ -8083,6 +8175,15 @@ function markSvgString(color, size = 30) {
 
     return (
       <div style={{ maxWidth: 780 }} data-analysis-tab>
+        {analyzerMode ? (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Recording analyzer', 'מנתח הקלטות')}</div>
+            <div style={note}>
+              {L('Your system sends this analyzer call recordings, or transcripts, over its API (the API tab). Each one is transcribed, becomes a conversation in Interactions, and gets a summary by your instructions, a check of each success goal, and a score from 0 to 100. Recordings sent with the key are analyzed by the published version: publish what you change here.',
+                 'המערכת שלכם שולחת למנתח הזה הקלטות שיחה, או תמלולים, דרך ה-API שלו (לשונית API). כל אחת מתומללת, נכנסת כשיחה ל-Interactions, ומקבלת סיכום לפי ההנחיות שלכם, בדיקה של כל יעד הצלחה וציון מ-0 עד 100. הקלטות שנשלחות עם המפתח מנותחות לפי הגרסה המפורסמת: צריך לפרסם את מה שמשנים כאן.')}
+            </div>
+          </div>
+        ) : (
         <div style={{ marginBottom: 16 }}>
           <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Conversation analysis', 'ניתוח שיחות')}</div>
           <div style={note}>
@@ -8090,7 +8191,11 @@ function markSvgString(color, size = 30) {
                'כששיחה מסתיימת, מודל קורא אותה, כותב סיכום לפי ההנחיות שלך ובודק כל אחד מיעדי ההצלחה. השיחה מקבלת ציון מ-0 עד 100, שמחושב מהיעדים ומהמשקלים שלהם, ועוברת כשהיא מגיעה לציון המעבר ואף יעד קריטי לא נכשל. רואים את זה על השיחה ב-Interactions.')}
           </div>
         </div>
+        )}
 
+        {analyzerMode && <AnalyzerSetup agent={agent} onUpdate={onUpdate} box={box} title={title} note={note} label={label} />}
+
+        {!analyzerMode && <>
         <div style={{ ...box, display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ flex: 1 }}>
             <div style={title}>{L('Analyze every conversation when it ends', 'לנתח כל שיחה כשהיא מסתיימת')}</div>
@@ -8114,6 +8219,7 @@ function markSvgString(color, size = 30) {
           </div>
           <div style={{ ...note, marginTop: 8 }}>{L('Test chats are analyzed only when you ask, from the conversation.', 'שיחות בדיקה מנותחות רק כשמבקשים, מתוך השיחה.')}</div>
         </div>
+        </>}
 
         <div style={box}>
           <div style={title}>{L('Summary', 'סיכום')}</div>
@@ -8199,7 +8305,9 @@ function markSvgString(color, size = 30) {
           {recent === null ? (
             <div style={note}>{L('Loading…', 'טוען…')}</div>
           ) : recent.length === 0 ? (
-            <div style={note}>{L('This AI Agent has no conversations yet. A test chat can be analyzed from Manual tests.', 'לסוכן הזה עוד אין שיחות. שיחת בדיקה אפשר לנתח מ-Manual tests.')}</div>
+            <div style={note}>{analyzerMode
+              ? L('No recordings yet. Send one from the API tab.', 'עוד אין הקלטות. אפשר לשלוח אחת מלשונית ה-API.')
+              : L('This AI Agent has no conversations yet. A test chat can be analyzed from Manual tests.', 'לסוכן הזה עוד אין שיחות. שיחת בדיקה אפשר לנתח מ-Manual tests.')}</div>
           ) : recent.map(sx => {
             const t = tried[sx.id] || {};
             return (
@@ -8252,6 +8360,357 @@ function markSvgString(color, size = 30) {
         <div style={{ ...note, marginTop: 4 }}>
           {L('Each analysis is one model call on your organization\'s default model, listed as "Conversation analysis" in Team › Usage & limits.',
              'כל ניתוח הוא קריאה אחת למודל ברירת המחדל של הארגון, ומופיע כ-"Conversation analysis" ב-Team › Usage & limits.')}
+          {analyzerMode && ' ' + L('Transcribing a recording runs on 8Legs tokens and is listed as "Recording transcription".',
+             'תמלול הקלטה רץ על טוקנים של 8Legs ומופיע כ-"Recording transcription".')}
+        </div>
+      </div>
+    );
+  }
+
+  /* ─────────────────── RECORDING ANALYZER: ITS API ─────────────────── */
+
+  const apiAnalyzerInfo = (agentId) => apiJson(`/api/analyzer?agentId=${seg(agentId)}`);
+  const apiAnalyzerJob = (id) => apiJson(`/api/analyzer?job=${seg(id)}`).then(d => d.job);
+  const apiAnalyzerAct = (body) => apiJson('/api/analyzer', { method: 'POST', body: JSON.stringify(body) });
+
+  /** Sends a recording from this computer: in parts of `partBytes`, then closes it, and it is analyzed. */
+  async function apiAnalyzerUpload(agentId, file, onProgress) {
+    const d = await apiAnalyzerAct({ action: 'send', agentId, upload: { name: file.name, size: file.size } });
+    const { partBytes, parts } = d.upload;
+    for (let n = 0; n < parts; n++) {
+      const r = await apiFetch(`/api/analyzer?action=part&job=${seg(d.job.id)}&part=${n}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file.slice(n * partBytes, (n + 1) * partBytes),
+      });
+      if (!r.ok) {
+        const e = await r.json().catch(() => ({}));
+        throw new Error(e.error || L(`Part ${n + 1} was not taken (${r.status}).`, `חלק ${n + 1} לא התקבל (${r.status}).`));
+      }
+      onProgress && onProgress((n + 1) / parts);
+    }
+    return (await apiAnalyzerAct({ action: 'finish', job: d.job.id })).job;
+  }
+
+  const JOB_STATUS = {
+    uploading: () => L('Uploading', 'בהעלאה'),
+    queued: () => L('Waiting', 'ממתין'),
+    working: () => L('Working', 'בעבודה'),
+    done: () => L('Done', 'הסתיים'),
+    failed: () => L('Failed', 'נכשל'),
+  };
+  const JOB_STEP = { transcribing: () => L('transcribing', 'מתמלל'), analyzing: () => L('analyzing', 'מנתח') };
+  const jobBusy = (j) => j && (j.status === 'uploading' || j.status === 'queued' || j.status === 'working');
+  const jobWhen = (t) => (t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
+
+  /** The curl lines a developer starts from. */
+  function analyzerExamples(endpoint) {
+    const key = '$EIGHTLEGS_ANALYZER_KEY';
+    return {
+      link: [
+        `curl -X POST '${endpoint}' \\`,
+        `  -H "Authorization: Bearer ${key}" -H 'Content-Type: application/json' \\`,
+        `  -d '{`,
+        `    "audioUrl": "https://example.com/recordings/call-1234.mp3",`,
+        `    "externalId": "call-1234",`,
+        `    "metadata": { "agentName": "Dana", "team": "sales" },`,
+        `    "callbackUrl": "https://example.com/hooks/8legs"`,
+        `  }'`,
+      ].join('\n'),
+      transcript: [
+        `curl -X POST '${endpoint}' \\`,
+        `  -H "Authorization: Bearer ${key}" -H 'Content-Type: application/json' \\`,
+        `  -d '{`,
+        `    "externalId": "chat-981",`,
+        `    "transcript": "Agent: Hello, Dana speaking, how can I help?\\nCustomer: My order has not arrived."`,
+        `  }'`,
+      ].join('\n'),
+      file: [
+        `# 1. Say what is coming: its name and size in bytes`,
+        `SIZE=$(wc -c < call.mp3)`,
+        `curl -X POST '${endpoint}' -H "Authorization: Bearer ${key}" \\`,
+        `  -H 'Content-Type: application/json' -d "{\\"upload\\": {\\"name\\": \\"call.mp3\\", \\"size\\": $SIZE}}"`,
+        `# → { job: { id }, upload: { partBytes, parts, partUrl, finishUrl } }`,
+        ``,
+        `# 2. Send it in parts of 2 MB (part=0, 1, …), then close it`,
+        `split -b 2097152 -d call.mp3 part_`,
+        `n=0; for f in part_*; do`,
+        `  curl -X POST "${endpoint}?job=$JOB&part=$n" -H "Authorization: Bearer ${key}" \\`,
+        `    -H 'Content-Type: application/octet-stream' --data-binary @"$f"; n=$((n+1)); done`,
+        `curl -X POST "${endpoint}?job=$JOB&finish=1" -H "Authorization: Bearer ${key}"`,
+      ].join('\n'),
+      result: [
+        `curl '${endpoint}?job=$JOB' -H "Authorization: Bearer ${key}"`,
+        `# or by your own id: ?externalId=call-1234`,
+        `# → { job: { status: "done", transcript: [...], analysis: { score, passed, summary, goals: [...] }, conversation: { link } } }`,
+      ].join('\n'),
+      verify: [
+        `// Node: is this callback from 8Legs?`,
+        `const [t, v1] = req.headers['x-8legs-signature'].split(',').map(p => p.split('=')[1]);`,
+        `const want = crypto.createHmac('sha256', process.env.EIGHTLEGS_CALLBACK_SECRET)`,
+        `  .update(\`\${t}.\${rawBody}\`).digest('hex');`,
+        `const ok = want === v1 && Math.abs(Date.now() / 1000 - Number(t)) < 300;`,
+      ].join('\n'),
+    };
+  }
+
+  /** One recording: its state, the audio while it is kept, the analysis and the transcript. */
+  function AnalyzerJobView({ id, onChanged }) {
+    const [job, setJob] = useState(null);
+    const [error, setError] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [tick, setTick] = useState(0);
+    const audioRef = useRef(null);
+    useEffect(() => {
+      let live = true;
+      apiAnalyzerJob(id).then(j => { if (live) { setJob(j); setError(null); } }).catch(err => { if (live) setError(err.message); });
+      return () => { live = false; };
+    }, [id, tick]);
+    useEffect(() => {
+      if (!jobBusy(job)) return undefined;
+      const t = setTimeout(() => setTick(n => n + 1), 4000);
+      return () => clearTimeout(t);
+    }, [job]);
+    if (error) return <div style={{ color: 'var(--danger)', fontSize: 12.5 }}>{error}</div>;
+    if (!job) return <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('Loading…', 'טוען…')}</div>;
+    const retry = async () => {
+      setBusy(true);
+      try { await apiAnalyzerAct({ action: 'retry', job: job.id }); setTick(n => n + 1); onChanged && onChanged(); }
+      catch (err) { setError(err.message); }
+      setBusy(false);
+    };
+    const seek = (sec) => { const a = audioRef.current; if (a && Number.isFinite(sec)) { a.currentTime = sec; a.play().catch(() => {}); } };
+    const rec = job.recording;
+    const fields = Object.entries(job.metadata || {});
+    return (
+      <div data-analyzer-job style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--text-2)' }}>
+          <span>{JOB_STATUS[job.status] ? JOB_STATUS[job.status]() : job.status}{job.step && JOB_STEP[job.step] ? ` · ${JOB_STEP[job.step]()}` : ''}</span>
+          {job.seconds ? <span>{callAt(job.seconds * 1000)}</span> : null}
+          {job.externalId && <span dir="ltr" style={{ fontFamily: MONO }}>{job.externalId}</span>}
+          {job.costUsd ? <span title={L('Transcription and analysis', 'תמלול וניתוח')}>${job.costUsd.toFixed(3)}</span> : null}
+          {job.conversation && <a href={`#conversation/${job.conversation.ref}`} style={{ color: 'var(--primary)' }}>{L('Open in Interactions', 'לפתוח ב-Interactions')}</a>}
+        </div>
+        {job.error && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--danger)', fontSize: 12.5 }}>
+            <span dir="auto" style={{ flex: 1 }}>{job.error}</span>
+            {job.status === 'failed' && <Btn size="sm" disabled={busy} onClick={retry}>{L('Try again', 'לנסות שוב')}</Btn>}
+          </div>
+        )}
+        {rec && rec.url && <audio ref={audioRef} controls preload="metadata" src={rec.url} style={{ width: '100%', height: 36 }} />}
+        {rec && !rec.url && job.status === 'done' && (
+          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('The recording itself is no longer kept: recordings are kept for two days, then only their text.', 'ההקלטה עצמה כבר לא נשמרת: הקלטות נשמרות יומיים, ואחר כך רק הטקסט שלהן.')}</div>
+        )}
+        {fields.length > 0 && (
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 12 }}>
+            {fields.map(([k, v]) => <span key={k}><span style={{ color: 'var(--text-muted)' }}>{k}</span> <span dir="auto">{typeof v === 'string' ? v : JSON.stringify(v)}</span></span>)}
+          </div>
+        )}
+        {job.analysis && (
+          <div style={{ padding: '12px 14px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
+            <AnalysisResult a={{ status: 'done', ...job.analysis }} />
+          </div>
+        )}
+        {job.transcript && (
+          <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: '6px 12px', background: 'var(--bg-card)' }}>
+            {job.transcript.map((t, i) => (
+              <div key={i} style={{ display: 'flex', gap: 10, padding: '6px 0', borderTop: i ? '1px solid var(--border)' : 'none', fontSize: 13 }}>
+                <button onClick={() => seek(t.start)} disabled={!(rec && rec.url) || !Number.isFinite(t.start)}
+                  style={{ background: 'none', border: 'none', padding: 0, width: 44, flexShrink: 0, textAlign: 'start', fontSize: 11.5, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', cursor: rec && rec.url ? 'pointer' : 'default' }}>
+                  {Number.isFinite(t.start) ? callAt(t.start * 1000) : ''}
+                </button>
+                <span style={{ width: 62, flexShrink: 0, fontSize: 12, fontWeight: 650, color: t.speaker === 'agent' ? 'var(--primary)' : 'var(--text-2)' }}>
+                  {t.speaker === 'agent' ? L('Agent', 'נציג') : L('Customer', 'לקוח')}
+                </span>
+                <span dir="auto" style={{ flex: 1, minWidth: 0, lineHeight: 1.55 }}>{t.text}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /** An analyzer's API: its address and key, how to call it, a recording to try, and the latest ones. */
+  function AnalyzerApiTab({ agent, branch, readOnly }) {
+    const [info, setInfo] = useState(null);
+    const [error, setError] = useState(null);
+    const [tick, setTick] = useState(0);
+    const [newKey, setNewKey] = useState(null);
+    const [keyBusy, setKeyBusy] = useState(false);
+    const [showSecret, setShowSecret] = useState(false);
+    const [example, setExample] = useState('link');
+    const [file, setFile] = useState(null);
+    const [text, setText] = useState('');
+    const [sending, setSending] = useState(null);     // null | progress 0..1
+    const [sendError, setSendError] = useState(null);
+    const [open, setOpen] = useState(null);
+    useEffect(() => {
+      let live = true;
+      apiAnalyzerInfo(agent.id).then(d => { if (live) { setInfo(d); setError(null); } }).catch(err => { if (live) setError(err.message); });
+      return () => { live = false; };
+    }, [agent.id, tick]);
+    const busyJobs = info && info.jobs.some(jobBusy);
+    useEffect(() => {
+      if (!busyJobs) return undefined;
+      const t = setTimeout(() => setTick(n => n + 1), 4000);
+      return () => clearTimeout(t);
+    }, [busyJobs, info]);
+
+    const box = { background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '14px 16px', marginBottom: 14 };
+    const title = { fontWeight: 700, fontSize: 14, marginBottom: 4 };
+    const note = { fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.6 };
+
+    if (error) return <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>;
+    if (!info) return <div style={note}>{L('Loading…', 'טוען…')}</div>;
+
+    const makeKey = async () => {
+      if (info.key && !confirm(L('Make a new key? The key in use now stops working at once.', 'ליצור מפתח חדש? המפתח שבשימוש עכשיו יפסיק לעבוד מיד.'))) return;
+      setKeyBusy(true);
+      try { const d = await apiAnalyzerAct({ action: 'key', agentId: agent.id }); setNewKey(d.key); setTick(n => n + 1); }
+      catch (err) { alert(err.message); }
+      setKeyBusy(false);
+    };
+    const revoke = async () => {
+      if (!confirm(L('Turn the API off? The key stops working, and nothing can send this analyzer recordings until you make a new one.', 'לכבות את ה-API? המפתח יפסיק לעבוד, ואי אפשר יהיה לשלוח למנתח הקלטות עד שתיצרו מפתח חדש.'))) return;
+      setKeyBusy(true);
+      try { await apiAnalyzerAct({ action: 'revoke', agentId: agent.id }); setNewKey(null); setTick(n => n + 1); }
+      catch (err) { alert(err.message); }
+      setKeyBusy(false);
+    };
+    const send = async () => {
+      setSendError(null);
+      setSending(0);
+      try {
+        const job = file
+          ? await apiAnalyzerUpload(agent.id, file, setSending)
+          : (await apiAnalyzerAct({ action: 'send', agentId: agent.id, transcript: text })).job;
+        setFile(null); setText(''); setOpen(job.id); setTick(n => n + 1);
+      } catch (err) { setSendError(err.message); }
+      setSending(null);
+    };
+    const tooBig = file && file.size > info.limits.maxBytes;
+    const examples = analyzerExamples(info.endpoint);
+
+    return (
+      <div style={{ maxWidth: 820 }} data-analyzer-api>
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('API', 'API')}</div>
+          <div style={note}>
+            {L(`Send recordings (MP3, WAV, M4A, OGG/Opus, FLAC, WebM; up to ${Math.round(info.limits.maxBytes / 1048576)} MB, about ${Math.round(info.limits.maxBytes / 1048576 * 4)} minutes of a phone-quality MP3) or transcripts to this address. Each takes about a minute; the result comes to your callbackUrl, or ask for it. Recordings are kept for two days, then only their text.`,
+               `שולחים לכתובת הזאת הקלטות (MP3, WAV, M4A, OGG/Opus, FLAC, WebM; עד ${Math.round(info.limits.maxBytes / 1048576)} MB, בערך ${Math.round(info.limits.maxBytes / 1048576 * 4)} דקות של MP3 באיכות טלפון) או תמלולים. כל אחת לוקחת בערך דקה; התוצאה נשלחת ל-callbackUrl שלכם, או שמבקשים אותה. הקלטות נשמרות יומיים, ואחר כך רק הטקסט שלהן.`)}
+          </div>
+        </div>
+
+        <div style={box}>
+          <div style={title}>{L('Address', 'כתובת')}</div>
+          <CopyableCommand command={info.endpoint} />
+        </div>
+
+        <div style={box} data-analyzer-key>
+          <div style={title}>{L('Key', 'מפתח')}</div>
+          {newKey ? (
+            <>
+              <div style={{ ...note, color: 'var(--warning)', marginBottom: 6 }}>{L('Copy it now: it is shown this once. Keep it in your system\'s secrets, never in a web page.', 'העתיקו אותו עכשיו: הוא מוצג רק הפעם. שמרו אותו בסודות של המערכת שלכם, אף פעם לא בדף אינטרנט.')}</div>
+              <CopyableCommand command={newKey} />
+            </>
+          ) : info.key ? (
+            <div style={{ fontSize: 13, color: 'var(--text-2)' }}>
+              <span dir="ltr" style={{ fontFamily: MONO }}>{info.key.prefix}…</span>
+              {' · '}{L(`made ${jobWhen(info.key.createdAt)}`, `נוצר ${jobWhen(info.key.createdAt)}`)}
+              {' · '}{info.key.lastUsedAt ? L(`last used ${jobWhen(info.key.lastUsedAt)}`, `שימוש אחרון ${jobWhen(info.key.lastUsedAt)}`) : L('not used yet', 'עוד לא בשימוש')}
+            </div>
+          ) : (
+            <div style={note}>{L('This analyzer has no key yet, so nothing can send it recordings over the API.', 'למנתח הזה עוד אין מפתח, אז שום דבר לא יכול לשלוח לו הקלטות דרך ה-API.')}</div>
+          )}
+          {!readOnly && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <Btn size="sm" icon={Icons.key} disabled={keyBusy} onClick={makeKey}>{info.key ? L('Make a new key', 'מפתח חדש') : L('Make a key', 'יצירת מפתח')}</Btn>
+              {info.key && <Btn size="sm" disabled={keyBusy} onClick={revoke}>{L('Turn the API off', 'לכבות את ה-API')}</Btn>}
+            </div>
+          )}
+        </div>
+
+        {info.callbackSecret && (
+          <div style={box}>
+            <div style={title}>{L('Callback signature', 'חתימת callback')}</div>
+            <div style={{ ...note, marginBottom: 8 }}>
+              {L('Every callback carries X-8Legs-Signature: t=<time>,v1=<HMAC-SHA256 of "t.body" with this secret>. Check it, so only 8Legs can post results to your address. It changes when the key does.',
+                 'כל callback נושא X-8Legs-Signature: t=<זמן>,v1=<HMAC-SHA256 של "t.body" עם הסוד הזה>. בדקו אותה, כדי שרק 8Legs יוכלו לשלוח תוצאות לכתובת שלכם. הוא משתנה כשהמפתח משתנה.')}
+            </div>
+            {showSecret
+              ? <CopyableCommand command={info.callbackSecret} />
+              : <Btn size="sm" onClick={() => setShowSecret(true)}>{L('Show the secret', 'להציג את הסוד')}</Btn>}
+          </div>
+        )}
+
+        <div style={box}>
+          <div style={title}>{L('How to call it', 'איך קוראים לו')}</div>
+          <SegTabs value={example} onChange={setExample} style={{ margin: '6px 0 10px' }}
+            items={[
+              { id: 'link', label: L('A link', 'קישור') },
+              { id: 'file', label: L('A file', 'קובץ') },
+              { id: 'transcript', label: L('A transcript', 'תמלול') },
+              { id: 'result', label: L('The result', 'התוצאה') },
+              { id: 'verify', label: L('Check a callback', 'בדיקת callback') },
+            ]} />
+          <AutoJson value={examples[example]} maxHeight={320} />
+          <div style={{ ...note, marginTop: 8 }}>
+            {L('Optional fields: externalId (your id: the same one twice gives back the first result), metadata (your own fields, shown on the conversation), occurredAt, language, callbackUrl (https). A transcript is "Agent:" / "Customer:" lines (or "נציג:" / "לקוח:", or any names), or a list of { speaker, text, start }.',
+               'שדות רשות: externalId (המזהה שלכם: אותו מזהה פעמיים מחזיר את התוצאה הראשונה), metadata (שדות משלכם, מוצגים על השיחה), occurredAt, language, callbackUrl (https). תמלול הוא שורות "Agent:" / "Customer:" (או "נציג:" / "לקוח:", או כל שם), או רשימה של { speaker, text, start }.')}
+          </div>
+        </div>
+
+        {!readOnly && (
+          <div style={box} data-analyzer-try>
+            <div style={title}>{L('Try a recording', 'לנסות הקלטה')}</div>
+            <div style={{ ...note, marginBottom: 10 }}>
+              {branch === 'main'
+                ? L('Analyzed by the published version, like a recording sent with the key.', 'מנותחת לפי הגרסה המפורסמת, כמו הקלטה שנשלחת עם המפתח.')
+                : L('Analyzed by the settings on screen (the draft). Recordings sent with the key use the published version.', 'מנותחת לפי ההגדרות שעל המסך (הטיוטה). הקלטות שנשלחות עם המפתח משתמשות בגרסה המפורסמת.')}
+            </div>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.opus,.flac,.webm,.aac" onChange={e => { setFile(e.target.files && e.target.files[0] || null); setSendError(null); }}
+                style={{ fontSize: 12.5, width: 'auto', maxWidth: '100%' }} />
+              {file && <span style={{ fontSize: 12, color: tooBig ? 'var(--danger)' : 'var(--text-muted)' }}>{(file.size / 1048576).toFixed(1)} MB</span>}
+            </div>
+            {!file && (
+              <textarea value={text} dir="auto" rows={4} onChange={e => setText(e.target.value)}
+                placeholder={L('…or paste a transcript:\nAgent: Hello, how can I help?\nCustomer: My order has not arrived.', '…או הדביקו תמלול:\nנציג: שלום, במה אפשר לעזור?\nלקוח: ההזמנה שלי לא הגיעה.')}
+                style={{ width: '100%', fontSize: 13, lineHeight: 1.55, marginTop: 10, resize: 'vertical' }} />
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
+              <Btn variant="primary" disabled={sending !== null || tooBig || (!file && !text.trim())} onClick={send}>
+                {sending !== null ? (file ? L(`Uploading ${Math.round(sending * 100)}%`, `מעלה ${Math.round(sending * 100)}%`) : L('Sending…', 'שולח…')) : L('Analyze', 'לנתח')}
+              </Btn>
+              <span style={note}>{L('Charged to your organization: transcription is about $0.10 an hour of audio, plus one model call for the analysis.', 'על חשבון הארגון: תמלול עולה בערך 0.10$ לשעת שמע, ועוד קריאה אחת למודל בשביל הניתוח.')}</span>
+            </div>
+            {tooBig && <div style={{ color: 'var(--danger)', fontSize: 12.5, marginTop: 6 }}>{L(`Up to ${Math.round(info.limits.maxBytes / 1048576)} MB.`, `עד ${Math.round(info.limits.maxBytes / 1048576)} MB.`)}</div>}
+            {sendError && <div style={{ color: 'var(--danger)', fontSize: 12.5, marginTop: 6 }}>{sendError}</div>}
+          </div>
+        )}
+
+        <div style={box} data-analyzer-jobs>
+          <div style={title}>{L('Latest recordings', 'הקלטות אחרונות')}</div>
+          {info.jobs.length === 0 ? (
+            <div style={note}>{L('Nothing sent yet.', 'עוד לא נשלח כלום.')}</div>
+          ) : info.jobs.map(j => (
+            <div key={j.id} style={{ borderTop: '1px solid var(--border)', padding: '9px 0' }}>
+              <button onClick={() => setOpen(open === j.id ? null : j.id)}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', background: 'none', border: 'none', padding: 0, textAlign: 'start', cursor: 'pointer', color: 'var(--text)' }}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span dir="auto" style={{ display: 'block', fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {j.externalId || j.name || (j.source === 'transcript' ? L('Transcript', 'תמלול') : L('Recording', 'הקלטה'))}
+                  </span>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {jobWhen(j.createdAt)}{j.seconds ? ` · ${callAt(j.seconds * 1000)}` : ''}{j.by === 'person' ? ` · ${L('sent from here', 'נשלחה מכאן')}` : ''}{j.draft ? ` · ${L('draft', 'טיוטה')}` : ''}
+                  </span>
+                </span>
+                {j.status === 'done'
+                  ? <ScoreChip score={j.score} passed={j.passed} status={j.analysisStatus || 'done'} />
+                  : <Chip tone={j.status === 'failed' ? 'danger' : 'neutral'}>{JOB_STATUS[j.status] ? JOB_STATUS[j.status]() : j.status}{j.step && JOB_STEP[j.step] ? ` · ${JOB_STEP[j.step]()}` : ''}</Chip>}
+              </button>
+              {open === j.id && <div style={{ marginTop: 10 }}><AnalyzerJobView id={j.id} onChanged={() => setTick(n => n + 1)} /></div>}
+            </div>
+          ))}
         </div>
       </div>
     );
@@ -10025,8 +10484,15 @@ function markSvgString(color, size = 30) {
     { id: 'export',        label: 'Export',        icon: Icons.export },
   ];
 
+  /* An analyzer has no prompt, tools or channels: what it checks, and its API. */
+  const ANALYZER_NAV = [
+    { id: 'analysis',      label: 'Analysis',      icon: iconAt(Icons.target, 16) },
+    { id: 'api',           label: 'API',           icon: Icons.code },
+    { id: 'export',        label: 'Export',        icon: Icons.export },
+  ];
+
   function AgentEditor({ agent: fromApp, onUpdate, onBack, initialTab, onTest, onReload, onCrumbs }) {
-    const [tab, setTab] = useState(initialTab || 'configuration');
+    const [tab, setTab] = useState(initialTab || (isAnalyzerAgent(fromApp) ? 'analysis' : 'configuration'));
 
     /**
      * Which branch this editor is on.
@@ -10101,6 +10567,10 @@ function markSvgString(color, size = 30) {
        experiment a share of the traffic is routed to. */
     const branchInfo = (branches || []).find(b => b.name === branchNow);
     const liveNow = branchInfo ? branchInfo.live : branchNow === 'main';
+    /* A recording analyzer has its own, shorter rail; a tab it has not falls back to its first. */
+    const analyzerMode = isAnalyzerAgent(agent);
+    const nav = analyzerMode ? ANALYZER_NAV : AGENT_NAV;
+    const shownTab = nav.some(n => n.id === tab) ? tab : nav[0].id;
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
@@ -10140,7 +10610,7 @@ function markSvgString(color, size = 30) {
                         No traffic
                       </Chip>
                     : <Chip tone="neutral">Experiment</Chip>}
-              <MadeOf agent={agent} style={{ marginInlineStart: 2 }} />
+              {analyzerMode ? <span style={{ fontSize: 13, color: 'var(--text-2)' }}>{L('Recording analyzer', 'מנתח הקלטות')}</span> : <MadeOf agent={agent} style={{ marginInlineStart: 2 }} />}
               {readOnly && <ViewOnlyChip />}
             </div>
           </div>
@@ -10150,7 +10620,7 @@ function markSvgString(color, size = 30) {
               <Btn icon={Icons.merge} onClick={() => setMerging(branchNow)}>Merge to main</Btn>
             )}
             <LocalIdeButton agentId={agent.id} />
-            {onTest && (
+            {onTest && !analyzerMode && (
               <Btn variant="primary" icon={Icons.play} onClick={testThis}
                    title={`Talk to ${branchNow} — the conversation is saved in Manual tests`}>
                 Test
@@ -10177,8 +10647,8 @@ function markSvgString(color, size = 30) {
         <div style={{ display: 'flex', gap: 16, flex: 1, minHeight: 0 }}>
           <div style={{ width: 196, flexShrink: 0, alignSelf: 'flex-start' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {AGENT_NAV.map(n => {
-                const on = tab === n.id;
+              {nav.map(n => {
+                const on = shownTab === n.id;
                 return (
                   <React.Fragment key={n.id}>
                   <button onClick={() => setTab(n.id)} data-tour={`rail-${n.id}`}
@@ -10204,17 +10674,18 @@ function markSvgString(color, size = 30) {
           </div>
 
           <ReadOnlyArea on={readOnly} style={{ flex: 1, minWidth: 0, overflowY: 'auto', paddingRight: 4 }}>
-            {tab === 'configuration' && <ConfigurationTab agent={agent} onUpdate={update} />}
-            {tab === 'skills' && <SkillsTab agent={agent} onUpdate={update} onRailList={setRailList} />}
-            {tab === 'tools' && <ToolsTab agent={agent} onUpdate={update} onRailList={setRailList} />}
-            {tab === 'knowledge' && <KnowledgeTab agent={agent} />}
-            {tab === 'tables' && <AgentTablesTab agent={agent} onUpdate={update} />}
-            {tab === 'kv' && <KvTab agent={agent} onUpdate={update} />}
-            {tab === 'analysis' && <AnalysisTab agent={agent} onUpdate={update} />}
-            {tab === 'export' && <ExportTab agent={agent} />}
-            {tab === 'voice' && <VoiceTab agent={agent} onUpdate={update} branch={branchNow} />}
-            {tab === 'whatsapp' && <WhatsAppTab agent={agent} onReload={onReload} />}
-            {tab === 'manual tests' && <ManualTestsTab agent={agent} onTest={testThis} />}
+            {shownTab === 'configuration' && <ConfigurationTab agent={agent} onUpdate={update} />}
+            {shownTab === 'skills' && <SkillsTab agent={agent} onUpdate={update} onRailList={setRailList} />}
+            {shownTab === 'tools' && <ToolsTab agent={agent} onUpdate={update} onRailList={setRailList} />}
+            {shownTab === 'knowledge' && <KnowledgeTab agent={agent} />}
+            {shownTab === 'tables' && <AgentTablesTab agent={agent} onUpdate={update} />}
+            {shownTab === 'kv' && <KvTab agent={agent} onUpdate={update} />}
+            {shownTab === 'analysis' && <AnalysisTab agent={agent} onUpdate={update} />}
+            {shownTab === 'api' && <AnalyzerApiTab agent={agent} branch={branchNow} readOnly={readOnly} />}
+            {shownTab === 'export' && <ExportTab agent={agent} />}
+            {shownTab === 'voice' && <VoiceTab agent={agent} onUpdate={update} branch={branchNow} />}
+            {shownTab === 'whatsapp' && <WhatsAppTab agent={agent} onReload={onReload} />}
+            {shownTab === 'manual tests' && <ManualTestsTab agent={agent} onTest={testThis} />}
           </ReadOnlyArea>
         </div>
       </div>
@@ -10224,10 +10695,10 @@ function markSvgString(color, size = 30) {
   /* ─────────────────── AGENT CARD ─────────────────── */
 
   /** Which channel answers for this agent, and which branch it is on. */
-  function agentChannel(agent) { return agent.whatsapp && agent.whatsapp.enabled ? 'WhatsApp' : 'Widget'; }
+  function agentChannel(agent) { return isAnalyzerAgent(agent) ? 'API' : agent.whatsapp && agent.whatsapp.enabled ? 'WhatsApp' : 'Widget'; }
   function agentBranch(agent)  { return agent._branch || 'main'; }
   /** An agent with no role written is still a blank — say so with the dot. */
-  function agentReady(agent)   { return !!(agent.basePrompt || '').trim(); }
+  function agentReady(agent)   { return isAnalyzerAgent(agent) || !!(agent.basePrompt || '').trim(); }
 
   /**
    * How many skills and how many tools — read, never clicked, so it is text.
@@ -10266,7 +10737,8 @@ function markSvgString(color, size = 30) {
 
   function AgentCard({ agent, onEdit, onEditWithAi, onTest, onDuplicate, onDelete, onExport, isNew }) {
     const ready = agentReady(agent);
-    const about = agentSummary(agent);
+    const analyzer = isAnalyzerAgent(agent);
+    const about = analyzer ? L('Recording analyzer: transcribes and scores the recordings sent to its API', 'מנתח הקלטות: מתמלל ומדרג את ההקלטות שנשלחות ל-API שלו') : agentSummary(agent);
     const branch = agentBranch(agent);
     const fact = (icon, text, mono) => (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -10281,7 +10753,9 @@ function markSvgString(color, size = 30) {
         icon={<AvatarDisplay value={agent.avatar} size={42} />}
         title={agent.name}
         sub={about || L('No base prompt yet', 'עוד אין פרומפט בסיס')}
-        status={ready
+        status={analyzer
+          ? <StatusPill tone="neutral">{L('Analyzer', 'מנתח')}</StatusPill>
+          : ready
           ? <StatusPill tone="live" title={L('It has a base prompt, so it answers', 'יש לו פרומפט בסיס, אז הוא עונה')}>{L('Live', 'פעיל')}</StatusPill>
           : <StatusPill tone="neutral">{L('Blank', 'ריק')}</StatusPill>}
         facts={<>
@@ -10289,8 +10763,8 @@ function markSvgString(color, size = 30) {
           {viewOnly(agent) && <ViewOnlyChip />}
         </>}
         actions={<>
-          <Btn size="sm" icon={Icons.play} onClick={onTest}
-               title={L('A real conversation through the live channel — it lands in Interactions', 'שיחה אמיתית דרך הערוץ החי. היא נשמרת ב-Interactions')}>Test</Btn>
+          {!analyzer && <Btn size="sm" icon={Icons.play} onClick={onTest}
+               title={L('A real conversation through the live channel — it lands in Interactions', 'שיחה אמיתית דרך הערוץ החי. היא נשמרת ב-Interactions')}>Test</Btn>}
           <OverflowMenu items={[
             { label: viewOnly(agent) ? L('Open', 'פתיחה') : L('Edit', 'עריכה'), icon: Icons.edit, onClick: onEdit },
             onEditWithAi && { label: L('Edit with AI', 'עריכה עם AI'), onClick: onEditWithAi },
@@ -10302,8 +10776,12 @@ function markSvgString(color, size = 30) {
         </>}
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', fontSize: 13, color: 'var(--text-2)', fontWeight: 500 }}>
-          {fact(Icons.hash, countOf(agent.skills.length, ['skill', 'skills'], ['סקיל', 'סקילים']))}
-          {fact(Icons.tool, countOf(agent.tools.length, ['tool', 'tools'], ['כלי', 'כלים']))}
+          {analyzer
+            ? fact(Icons.target, countOf(analysisSettings(agent).goals.length, ['goal', 'goals'], ['יעד', 'יעדים']))
+            : <>
+              {fact(Icons.hash, countOf(agent.skills.length, ['skill', 'skills'], ['סקיל', 'סקילים']))}
+              {fact(Icons.tool, countOf(agent.tools.length, ['tool', 'tools'], ['כלי', 'כלים']))}
+            </>}
           {fact(Icons.branch, branch, true)}
           {fact(Icons.chat, agentChannel(agent))}
         </div>
@@ -10314,7 +10792,8 @@ function markSvgString(color, size = 30) {
   /** The same agent as one line, for when the list gets long. */
   function AgentRow({ agent, onEdit, onEditWithAi, onTest, onDuplicate, onDelete, onExport, isNew }) {
     const [hot, setHot] = useState(false);
-    const about = agentSummary(agent);
+    const analyzer = isAnalyzerAgent(agent);
+    const about = analyzer ? L('Recording analyzer', 'מנתח הקלטות') : agentSummary(agent);
     return (
       <div className={`item-card ${isNew ? 'card-highlight fade-in' : 'fade-in'}`}
         role="button" tabIndex={0} onClick={onEdit}
@@ -10334,10 +10813,10 @@ function markSvgString(color, size = 30) {
         <StatusDot on={agentReady(agent)} size={6} />
         <span dir="ltr" style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-muted)', width: 110, flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{agentBranch(agent)}</span>
         <span style={{ fontSize: 12, color: 'var(--text-2)', width: 80, flexShrink: 0 }}>{agentChannel(agent)}</span>
-        <MadeOf agent={agent} short style={{ flexShrink: 0, fontSize: 12 }} />
+        {analyzer ? <span style={{ fontSize: 12, color: 'var(--text-2)', width: 92, flexShrink: 0 }}>{countOf(analysisSettings(agent).goals.length, ['goal', 'goals'], ['יעד', 'יעדים'])}</span> : <MadeOf agent={agent} short style={{ flexShrink: 0, fontSize: 12 }} />}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }} onClick={e => e.stopPropagation()}>
-          <Btn size="sm" icon={Icons.play} onClick={onTest}
-               title={L('A real conversation through the live channel — it lands in Interactions', 'שיחה אמיתית דרך הערוץ החי. היא נשמרת ב-Interactions')}>Test</Btn>
+          {!analyzer && <Btn size="sm" icon={Icons.play} onClick={onTest}
+               title={L('A real conversation through the live channel — it lands in Interactions', 'שיחה אמיתית דרך הערוץ החי. היא נשמרת ב-Interactions')}>Test</Btn>}
           <OverflowMenu items={[
             { label: viewOnly(agent) ? L('Open', 'פתיחה') : L('Edit', 'עריכה'), icon: Icons.edit, onClick: onEdit },
             onEditWithAi && { label: L('Edit with AI', 'עריכה עם AI'), onClick: onEditWithAi },
@@ -10391,6 +10870,7 @@ function markSvgString(color, size = 30) {
       { id: 'interactions', label: 'Interactions' },
       { id: 'tags',         label: 'Tags' },
       { id: 'analysis',     label: 'Conversation analysis' },
+      { id: 'analyzers',    label: 'Recording analyzers' },
       { id: 'issues',       label: 'Issues' },
       { id: 'dashboards',   label: 'Dashboards' },
       { id: 'admin',        label: 'Admin' },
@@ -11570,6 +12050,35 @@ await legs.calls.cancel(id);    // not placed if it is not on yet`}</Block>
             <li>Through MCP: the <Code>analysis</Code> field of update_chatbot, analyze_conversation and get_analysis_report.</li>
           </UL>
           <Tip>Each analysis is one call to your organization&rsquo;s default model, charged like any other and listed as &ldquo;Conversation analysis&rdquo; in Team › Usage &amp; limits.</Tip>
+        </div>
+      ),
+
+      /* ─────────────── RECORDING ANALYZERS ─────────────── */
+      analyzers: (
+        <div dir="ltr">
+          <H2>Recording analyzers</H2>
+          <P>A recording analyzer is an AI Agent that does not chat. Your own systems &mdash; a call center, a CRM, a phone exchange &mdash; send it <strong>recordings of calls, or transcripts</strong>, over its API. It transcribes each one with the speakers told apart, works out which of them is your representative, and gives it the same analysis a chatbot&rsquo;s conversations get: a summary, your success goals and a score from 0 to 100.</P>
+          <H3>Making one</H3>
+          <UL>
+            <li>AI Agents › <strong>New AI Agent</strong> › <strong>Recording analyzer</strong>.</li>
+            <li>On its <strong>Analysis</strong> tab: its name, how recordings are transcribed (the model, the language, who the representative is, and words the recordings use so they are spelled right), the summary instructions, the success goals and the pass mark &mdash; as described under Conversation analysis.</li>
+            <li>It has a draft like any agent: recordings sent with the key are analyzed by the <strong>published</strong> version, so publish once it is right. A recording you try from its API tab uses the draft.</li>
+          </UL>
+          <H3>Its API</H3>
+          <UL>
+            <li>On its <strong>API</strong> tab: its address, <Code>https://…/api/analyze/&lt;its id&gt;</Code>, and <strong>Make a key</strong>. The key is shown once; keep it in your system&rsquo;s secrets. A new key stops the old one.</li>
+            <li>Send <Code>Authorization: Bearer &lt;key&gt;</Code> and a JSON body with one of: <Code>audioUrl</Code> (a link to the file), <Code>transcript</Code> (lines like <Code>Agent: …</Code> / <Code>Customer: …</Code>, or <Code>נציג:</Code> / <Code>לקוח:</Code>, or any names), or <Code>upload</Code> to send the file itself in parts of 2 MB.</li>
+            <li>Optional: <Code>externalId</Code> (your own id: sending it again gives back the first result), <Code>metadata</Code> (your fields, shown on the conversation), <Code>occurredAt</Code>, <Code>language</Code> and <Code>callbackUrl</Code>.</li>
+            <li>It takes about a minute. The result is posted to your callbackUrl, signed with <Code>X-8Legs-Signature</Code> (an HMAC-SHA256 with the callback secret on the API tab), or ask for it with <Code>GET ?job=&lt;id&gt;</Code> or <Code>?externalId=&lt;id&gt;</Code>.</li>
+            <li>Up to 50 MB a recording &mdash; MP3, WAV, M4A, OGG/Opus, FLAC, WebM or AAC &mdash; and 60 a minute.</li>
+          </UL>
+          <H3>Where you see it</H3>
+          <UL>
+            <li>Every recording becomes a conversation in <strong>Interactions</strong>, channel &ldquo;Recording&rdquo;, with its transcript, the recording itself to listen to, your metadata in its KV tab, and its Analysis tab.</li>
+            <li>The recording is kept for <strong>two days</strong>, then deleted; the transcript and the analysis stay.</li>
+            <li>The API tab lists the latest recordings with their scores; through MCP, create_recording_analyzer, analyze_recording and get_recording_analysis.</li>
+          </UL>
+          <Tip>Transcription runs on 8Legs tokens, about $0.10 an hour of audio, listed as &ldquo;Recording transcription&rdquo;; the analysis is one call on your organization&rsquo;s model. An organization on its own model key can send transcripts, not audio.</Tip>
         </div>
       ),
 
@@ -20741,6 +21250,32 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /**
+   * A recording sent to an analyzer, above its transcript: the audio while it
+   * is kept (two days), and each line's time plays it from there.
+   */
+  function RecordingPanel({ session }) {
+    const [job, setJob] = useState(null);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+      let live = true;
+      setJob(null); setFailed(false);
+      apiAnalyzerJob(session.id).then(j => { if (live) setJob(j); }).catch(() => { if (live) setFailed(true); });
+      return () => { live = false; };
+    }, [session.id]);
+    if (failed || !job) return null;
+    const rec = job.recording;
+    if (!rec) return null;
+    return (
+      <div data-recording-panel style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {rec.url
+          ? <audio controls preload="metadata" src={rec.url} data-recording-audio style={{ width: '100%', height: 36 }} />
+          : <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('The recording itself is no longer kept: recordings are kept for two days, then only their text.', 'ההקלטה עצמה כבר לא נשמרת: הקלטות נשמרות יומיים, ואחר כך רק הטקסט שלהן.')}</div>}
+        {rec.url && rec.keptUntil && <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{L(`Kept until ${jobWhen(rec.keptUntil)}`, `נשמרת עד ${jobWhen(rec.keptUntil)}`)}</div>}
+      </div>
+    );
+  }
+
   function ConversationView({ session, onBack, onClose, onOpenAgent, onReload, stacked, panel, panelWidth = 0 }) {
     const [issueFor, setIssueFor] = useState(null);
     const [tab, setTab] = useState('chat');
@@ -20820,6 +21355,7 @@ npm run migrate            # run it`}</Block>
               {(loading || phoneLoading) && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading the conversation…', 'טוען את השיחה…')}</div>}
               {session.loadError && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{session.loadError}</div>}
               {callError && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{callError}</div>}
+              {session.source === 'api' && session.id && <RecordingPanel session={session} />}
               {!phoneLoading && (
                 <TranscriptThread messages={msgs} avatar={avatar} issues={issues} onFlag={onFlag} onOpenIssue={(x) => goToIssue(x.id)}
                   agents={session.agents} handoffs={session.handoffs} entryName={session.agent_name} />
@@ -34874,8 +35410,12 @@ npm run migrate            # run it`}</Block>
     );
   }
 
-  function MobileAgentEditor({ agent, onUpdate, onBack, onTest, initialTab, onReload, onDuplicate, onDelete }) {
-    const [tab, setTab] = useState(initialTab || 'configuration');
+  function MobileAgentEditor({ agent, onUpdate, onBack, onTest: testIt, initialTab, onReload, onDuplicate, onDelete }) {
+    const analyzerMode = isAnalyzerAgent(agent);
+    const nav = analyzerMode ? ANALYZER_NAV : AGENT_NAV;
+    const onTest = analyzerMode ? null : testIt;
+    const [picked, setTab] = useState(initialTab || nav[0].id);
+    const tab = nav.some(n => n.id === picked) ? picked : nav[0].id;
     const [menu, setMenu] = useState(false);
     /* A skill or a tool opened inside a tab is a screen of its own: Monaco in
        the ~270px left over beside the rail is unusable. While one is open the
@@ -34912,7 +35452,7 @@ npm run migrate            # run it`}</Block>
             them gets the whole width of the screen. */}
         {!detail && (
           <div className="m-scroll-x" role="tablist" style={{ display: 'flex', gap: 6, padding: '10px 16px', flexShrink: 0, borderBottom: '1px solid var(--border)' }}>
-            {AGENT_NAV.map(n => {
+            {nav.map(n => {
               const on = tab === n.id;
               return (
                 <button key={n.id} role="tab" aria-selected={on} onClick={() => setTab(n.id)}
@@ -34940,6 +35480,7 @@ npm run migrate            # run it`}</Block>
             {tab === 'tables' && <AgentTablesTab agent={agent} onUpdate={onUpdate} />}
             {tab === 'kv' && <KvTab agent={agent} onUpdate={onUpdate} />}
             {tab === 'analysis' && <AnalysisTab agent={agent} onUpdate={onUpdate} />}
+            {tab === 'api' && <AnalyzerApiTab agent={agent} branch={agentBranch(agent)} readOnly={viewOnly(agent)} />}
             {tab === 'voice' && <VoiceTab agent={agent} onUpdate={onUpdate} branch={agentBranch(agent)} stacked />}
             {tab === 'whatsapp' && <WhatsAppTab agent={agent} onReload={onReload} stacked />}
             {tab === 'manual tests' && <ManualTestsTab agent={agent} onTest={onTest} />}
