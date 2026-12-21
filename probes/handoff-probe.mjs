@@ -470,6 +470,45 @@ await check('the voice turn ends after the line that says who continues, and han
   } finally { globalThis.fetch = realFetch; }
 });
 
+await check('the one taking a call over answers the last words, without hearing anything new', async () => {
+  const { voiceTurn } = await import('../api/_voiceCall.js');
+  const got = [];
+  const events = [];
+  const history = [
+    { role: 'user', content: 'refund please' },
+    { role: 'assistant', content: 'Passing you to Billing.' },
+  ];
+  await voiceTurn({
+    agent: { name: 'Billing', basePrompt: 'You are Billing.', apiConfig: CFG }, agentId: B,
+    settings: { language: 'en', stt: 'x', tts: 'x', voice: 'x' }, history, wav: Buffer.from('not heard'), cfg: CFG, meta: {},
+    baseUrl: 'https://x', signal: new AbortController().signal, emit: (ev) => events.push(ev),
+    handoff: [], brief: 'BRIEF', takeover: true,
+    runTurn: async (args) => { got.push(args); return { text: '', tools: [], ended: false }; },
+  });
+  assert.equal(got.length, 1, 'the model is asked once');
+  assert.deepEqual(got[0].messages, [history[0]], 'it answers up to the person\'s last words');
+  assert.equal(got[0].brief, 'BRIEF');
+  assert.ok(!events.some((e) => e.t === 'heard' || e.t === 'caller'), 'nothing is heard or told about the caller');
+  assert.ok(events.some((e) => e.t === 'done'));
+
+  const none = [];
+  await voiceTurn({
+    agent: { name: 'Billing', apiConfig: CFG }, agentId: B, settings: { language: 'en' }, history: [], cfg: CFG, meta: {},
+    baseUrl: 'https://x', signal: new AbortController().signal, emit: (ev) => none.push(ev), takeover: true,
+    runTurn: async () => { throw new Error('not asked'); },
+  });
+  assert.deepEqual(none.map((e) => e.t), ['empty'], 'with nothing said yet, there is nothing to answer');
+});
+
+await check('the Voice call tab\'s turn takes the next one\'s draft and its brief only when it really was passed', () => {
+  const src = fs.readFileSync(new URL('../api/voice.js', import.meta.url), 'utf8');
+  assert.match(src, /const passed = entryId !== agentId;/);
+  assert.match(src, /const records = passed \? cleanRecords\(b\.handoffs\) : \[\];/);
+  assert.match(src, /const takeover = b\.takeover === true && passed && records\.length > 0;/);
+  assert.match(src, /loadAgent\(\{ agentId, user, branch: 'draft' \}\)/, 'the one it went to is loaded for this member, so another organization\'s is refused');
+  assert.match(src, /callLinks\(\{ entryId, baseUrl: appBaseUrl\(req\), audience: 'internal', version: 'draft' \}\)/);
+});
+
 /* ── the browser: the editor's test chat runs its turns in the page, with its own copy ── */
 
 await check('agentforge.html\'s copy gives the model the same tools, notes and prompts as the server', () => {

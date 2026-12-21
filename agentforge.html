@@ -8577,8 +8577,16 @@ function markSvgString(color, size = 30) {
    */
   class VoiceCall {
     /* `runStart(sessionId)`: runs the chatbot's start tools (runStartToolsHere), beside the greeting. */
-    constructor({ agentId, branch, opening, settings, onChange, onLevel, runStart = null }) {
-      Object.assign(this, { agentId, branch, opening, settings, onChange, onLevel, runStart });
+    /* `takeOver(target)`: the AI Agent it passed the call to (transfer_to_agent), as the call runs it:
+       `{ agentId, name, settings, start }` (its draft's voice, what its start tools return), or null. */
+    constructor({ agentId, branch, opening, settings, onChange, onLevel, runStart = null, takeOver = null }) {
+      Object.assign(this, { agentId, branch, opening, settings, onChange, onLevel, runStart, takeOver });
+      /* The chatbot the call began with, whose test it is; `agentId` is whoever answers now. */
+      this.entryId = agentId;
+      this.entryName = '';
+      /* Passed on: `{ agentId, name, settings }` of the one answering now, and the call's log of handoffs. */
+      this.holder = null;
+      this.handoffs = [];
       this.startP = null;            // what the start tools returned, sent with every turn
       this.started = [];
       this.sessionId = uid();
@@ -8674,7 +8682,7 @@ function markSvgString(color, size = 30) {
 
     /** Whether the person may cut this answer off (the Voice call tab's "The caller can cut the agent off"). */
     canCut(r) {
-      const mode = (this.settings() || {}).interrupt || 'always';
+      const mode = (this.voiceNow() || {}).interrupt || 'always';
       if (mode === 'never') return false;
       if (mode === 'not-opening') return !(r && r.greeting);
       return true;
@@ -8799,9 +8807,57 @@ function markSvgString(color, size = 30) {
       this.setStatus('thinking');
       const body = {
         op: 'turn', agentId: this.agentId, branch: this.branch, history: this.history,
-        prior, audio: frames.length ? voiceWav(frames) : null, settings: this.settings(), caller: this.caller, details: this.known,
+        prior, audio: frames.length ? voiceWav(frames) : null, settings: this.voiceNow(), caller: this.caller, details: this.known,
+        ...(this.holder ? { entryId: this.entryId, handoffs: this.handoffs } : {}),
       };
       this.fetchTurn(t, body);
+    }
+
+    /* The call's settings: the tab's, or those of the AI Agent it was passed to. */
+    voiceNow() { return this.holder ? this.holder.settings : this.settings(); }
+    /* Who said an answer, when it is not the chatbot the call began with. */
+    byWhom() { return this.agentId !== this.entryId ? { agent: this.agentId } : {}; }
+
+    /*
+     * It said who continues with them, and that has been heard: the AI Agent
+     * it passed the call to takes over, in its own voice, on its draft, told
+     * what was handed over, and speaks first (api/voice.js, as a phone call
+     * does in api/_phoneCall.js).
+     */
+    async handOver(r, said) {
+      const { target, reason, summary } = r.handoff;
+      this.setStatus('thinking');
+      let next = null;
+      try { next = await this.takeOver(target); } catch { next = null; }
+      if (this.status === 'ended') return;
+      if (!next) {
+        this.line({ role: 'note', icon: 'handoff', text: L(`${target.name} could not take the call over, so it stayed here.`, `${target.name} לא יכול היה לקבל את השיחה, אז היא נשארה כאן.`) });
+        this.save();
+        this.setStatus(this.inSpeech ? 'hearing' : 'listening');
+        return;
+      }
+      const begun = await Promise.resolve(next.start).catch(() => []);
+      const record = handoffRecord({
+        from: this.agentId, fromName: (this.holder ? this.holder.name : this.entryName) || 'AI Agent', to: next.agentId, toName: next.name || target.name,
+        reason, summary, said, tools: r.runs || [], start: Array.isArray(begun) ? begun : [],
+      });
+      this.handoffs = [...this.handoffs, record];
+      this.holder = { agentId: next.agentId, name: record.toName, settings: next.settings };
+      this.agentId = next.agentId;
+      const before = this.startP;
+      this.startP = Promise.resolve(before || []).then((list) => [...(Array.isArray(list) ? list : []), ...record.start]);
+      this.line({ role: 'note', icon: 'handoff', from: record.fromName, to: record.toName, record });
+      this.save();
+      if (this.turn) this.dropTurn();
+      const t = {
+        id: ++this.turnN, controller: new AbortController(), heard: null, committed: true, playing: false, queue: [], opener: true,
+        says: [], text: '', done: false, tools: [], endedAt: performance.now(), line: null,
+      };
+      this.turn = t;
+      this.fetchTurn(t, {
+        op: 'turn', agentId: this.agentId, branch: this.branch, history: this.history, takeover: true,
+        entryId: this.entryId, handoffs: this.handoffs, settings: this.voiceNow(), caller: this.caller, details: this.known,
+      });
     }
 
     async fetchTurn(t, body) {
@@ -8884,6 +8940,8 @@ function markSvgString(color, size = 30) {
           t.tools = (ev.tools || []).map((x) => x.name);
           t.ended = !!ev.ended;
           t.transfer = ev.transfer && typeof ev.transfer === 'object' ? ev.transfer : null;
+          t.handoff = ev.handoff && typeof ev.handoff === 'object' && ev.handoff.target ? ev.handoff : null;
+          t.runs = Array.isArray(ev.tools) ? ev.tools : [];
           if (ev.details !== undefined) t.details = ev.details || null;
           if (t.playing) this.keepDetails(t);
           if (t.committed && !t.playing) this.begin(t);
@@ -8924,13 +8982,18 @@ function markSvgString(color, size = 30) {
     begin(t) {
       t.playing = true;
       this.reply = t;
-      this.history.push({ role: 'user', content: t.heard || '' });
-      if (t.caller) this.caller = t.caller;
+      /* The first words of the AI Agent the call was just passed to answer what was already heard. */
+      if (!t.opener) {
+        this.history.push({ role: 'user', content: t.heard || '' });
+        if (t.caller) this.caller = t.caller;
+      }
       this.keepDetails(t);
-      this.pending = { prior: '', segments: [] };
-      if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
+      if (!t.opener) {
+        this.pending = { prior: '', segments: [] };
+        if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
+      }
       const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
-      t.line = this.line({ role: 'assistant', text: t.text, ms, tools: t.tools.slice() });
+      t.line = this.line({ role: 'assistant', text: t.text, ms, tools: t.tools.slice(), ...this.byWhom() });
       this.setStatus('speaking');
     }
 
@@ -8939,8 +9002,10 @@ function markSvgString(color, size = 30) {
       this.reply = null;
       if (this.turn === r) this.turn = null;
       const text = r.greeting ? r.text : (r.final || r.text);
-      this.history.push({ role: 'assistant', content: text });
+      this.history.push({ role: 'assistant', content: text, ...this.byWhom() });
       if (r.line) this.edit(r.line, { text, tools: r.tools.slice() });
+      /* It passed the call to another AI Agent: that one carries on, in its voice. */
+      if (r.handoff && this.takeOver) { this.handOver(r, text); return; }
       /* It passed the call on (transfer_call): here, in the browser, the call shows where it would go and ends. */
       if (r.transfer) {
         const x = r.transfer;
@@ -8968,7 +9033,7 @@ function markSvgString(color, size = 30) {
       this.reply = null;
       if (this.turn === r) this.turn = null;
       const part = voiceHeardPart(r.says, spans, now);
-      this.history.push({ role: 'assistant', content: part ? `${part}… ${VOICE_CUT_MARK}` : VOICE_CUT_MARK });
+      this.history.push({ role: 'assistant', content: part ? `${part}… ${VOICE_CUT_MARK}` : VOICE_CUT_MARK, ...this.byWhom() });
       if (r.line) this.edit(r.line, { text: part ? `${part}…` : '', cut: true });
       this.save();
       this.setStatus('hearing');
@@ -8996,7 +9061,7 @@ function markSvgString(color, size = 30) {
         if (i >= 0) history = history.map((m, j) => (j === i ? { ...m, toolCalls: [...toolCalls, ...(m.toolCalls || [])] } : m));
       }
       const id = this.sessionId;
-      saveTestSession(id, this.agentId, [...msgs, ...history]).then(async () => {
+      saveTestSession(id, this.entryId, [...msgs, ...history], this.handoffs).then(async () => {
         /* The conversation's details: what the chatbot kept, and the caller's gender (api/_callerGender.js callerDetails). */
         const c = this.caller;
         const gender = c ? { caller_gender: c.gender || 'unknown', caller_gender_by: c.by || 'none', caller_gender_turn: c.turn || 0 } : null;
@@ -9137,6 +9202,10 @@ function markSvgString(color, size = 30) {
     const threadRef = useRef(null);
     const settingsRef = useRef(settings);
     settingsRef.current = settings;
+    const catRef = useRef(cat);
+    catRef.current = cat;
+    /* The organization's AI Agents, for the marks on answers by one the call was passed to. */
+    const here = useAgentsHere();
 
     useEffect(() => () => { if (callRef.current) callRef.current.end(); }, []);
     useEffect(() => {
@@ -9163,7 +9232,15 @@ function markSvgString(color, size = 30) {
           const el = meterRef.current;
           if (el) el.style.transform = `scale(${1 + Math.min(0.6, Math.sqrt(rms) * 2.2)})`;
         },
+        /* Passed to another AI Agent (transfer_to_agent): its draft, in the voice its Voice call tab set, its start tools running now. */
+        takeOver: async (target) => {
+          const next = (await loadAgentsHere()).find((a) => a.id === target.agentId);
+          if (!next) return null;
+          const start = startToolsOf(next).length ? runStartToolsHere(next, c.sessionId).catch(() => []) : [];
+          return { agentId: next.id, name: next.name, settings: voiceSettingsFor(next, catRef.current), start };
+        },
       });
+      c.entryName = agent.name || '';
       callRef.current = c;
       redraw((n) => n + 1);
       c.start();
@@ -9202,7 +9279,9 @@ function markSvgString(color, size = 30) {
         <div style={{ flex: 1, minWidth: compact ? 0 : 140 }}>
           <div style={{ fontWeight: 700, fontSize: compact ? 14 : 15 }} data-voice-status={status}>{statusText}</div>
           <div style={{ fontSize: compact ? 11 : 12, color: 'var(--text-muted)', marginTop: 2 }}>
-            {L(`Talking to ${branch || 'main'} · saved in Manual tests`, `מדבר עם ${branch || 'main'} · נשמר בבדיקות ידניות`)}
+            {call && call.holder
+              ? L(`Talking to ${call.holder.name} (draft), passed from ${agent.name} · saved in Manual tests`, `מדבר עם ${call.holder.name} (טיוטה), הועבר מ-${agent.name} · נשמר בבדיקות ידניות`)
+              : L(`Talking to ${branch || 'main'} · saved in Manual tests`, `מדבר עם ${branch || 'main'} · נשמר בבדיקות ידניות`)}
           </div>
         </div>
         {inCall && (compact
@@ -9237,8 +9316,9 @@ function markSvgString(color, size = 30) {
         )}
         <div className="cb-thread">
           {lines.map((l, i) => {
-            const lead = i === 0 || lines[i - 1].role !== l.role;
-            if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(l.icon === 'transfer' ? Icons.phoneForward : Icons.phoneOff, 12)}<span>{l.text}</span></div>;
+            const lead = i === 0 || lines[i - 1].role !== l.role || (lines[i - 1].agent || null) !== (l.agent || null);
+            if (l.role === 'note' && l.icon === 'handoff' && l.record) return <HandoffNote key={l.id} from={l.from} to={l.to} record={l.record} />;
+            if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(l.icon === 'transfer' ? Icons.phoneForward : l.icon === 'handoff' ? Icons.users : Icons.phoneOff, 12)}<span dir="auto">{l.text}</span></div>;
             if (l.role === 'tool') return <div key={l.id} className="cb-sys"><InvocationChip msg={l} /></div>;
             if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={<AvatarDisplay value={agent.avatar} size={22} />}>{l.text}</ChatLine>;
             if (l.role === 'user') {
@@ -9246,14 +9326,14 @@ function markSvgString(color, size = 30) {
                 <ChatLine key={l.id} mine lead={lead} style={l.pending ? { opacity: 0.55 } : undefined}>{l.text}</ChatLine>
               );
             }
-            const used = (l.tools || []).filter((n) => n !== 'end_call' && n !== 'transfer_call');
+            const used = (l.tools || []).filter((n) => n !== 'end_call' && n !== 'transfer_call' && n !== 'transfer_to_agent');
             const note = [
               used.length ? `${L('Used', 'השתמש ב')} ${used.join(', ')}` : '',
               l.cut ? L('Cut off', 'נקטע') : '',
               l.ms !== null && l.ms !== undefined ? L(`Answered ${(l.ms / 1000).toFixed(1)}s after you stopped`, `ענה ${(l.ms / 1000).toFixed(1)} שנ׳ אחרי שסיימתם`) : '',
             ].filter(Boolean).join(' · ');
             return (
-              <ChatLine key={l.id} lead={lead} avatar={<AvatarDisplay value={agent.avatar} size={22} />} under={note || undefined}>
+              <ChatLine key={l.id} lead={lead} avatar={<AvatarDisplay value={l.agent && here[l.agent] ? here[l.agent].avatar : agent.avatar} size={22} />} under={note || undefined}>
                 {l.text || (l.cut ? '…' : <span className="cb-typing"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></span>)}
               </ChatLine>
             );
@@ -12744,7 +12824,7 @@ npm run migrate            # run it`}</Block>
                 if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(callNoteIcon(l), 12)}<span dir="auto">{callEndText(l)}</span></div>;
                 if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={avatar}>{l.text}</ChatLine>;
                 if (l.role === 'user') return <ChatLine key={l.id} mine lead={lead} style={l.pending ? { opacity: 0.55 } : undefined}>{l.text}</ChatLine>;
-                const used = (l.tools || []).filter((n) => n !== 'end_call' && n !== 'transfer_call');
+                const used = (l.tools || []).filter((n) => n !== 'end_call' && n !== 'transfer_call' && n !== 'transfer_to_agent');
                 const note = [
                   used.length ? `${L('Used', 'השתמש ב')} ${used.join(', ')}` : '',
                   l.cut ? L('Cut off by the caller', 'המתקשר קטע אותו') : '',

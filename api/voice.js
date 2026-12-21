@@ -10,6 +10,8 @@ import { speechModels, transcriptionModels, speak, cleanTransfer, INTERRUPT, VOI
 import { voiceTurn } from './_voiceCall.js';
 import { cleanDetails } from './_sessionMeta.js';
 import { cleanStart } from './_startTools.js';
+import { cleanRecords } from './_handoff.js';
+import { callLinks } from './_handoffTurn.js';
 
 /**
  * Voice calls with an AI Chatbot, from the editor's Voice call tab.
@@ -34,6 +36,12 @@ import { cleanStart } from './_startTools.js';
  * `start` is what the chatbot's start tools returned (api/_startTools.js):
  * the tab runs them itself as the call opens, as the test chat does, and
  * sends them with every turn.
+ *
+ * Passed to another chatbot (transfer_to_agent, api/_handoff.js): `done`
+ * carries `handoff`, and the tab goes on with that one in its voice, sending
+ * `agentId` (whoever answers now, on its draft), `entryId` (the chatbot the
+ * call began with), `handoffs` (the call's log) and, for its first words,
+ * `takeover`. Each one is run only if this member may see it.
  *
  * A turn runs the chatbot as saved on the branch on screen (the editor saves
  * as you type), with the call's own settings from the request. The browser
@@ -177,17 +185,24 @@ async function turn(req, res, user, me) {
   if (!agentId) return res.status(400).json({ error: { message: 'agentId is required' } });
   const branch = typeof b.branch === 'string' && b.branch ? b.branch.slice(0, 80) : 'main';
   const prior = typeof b.prior === 'string' ? b.prior.slice(0, MAX_MESSAGE_CHARS) : '';
+  /* Another chatbot took the call over: it answers, from its draft, told what it was handed. */
+  const entryId = typeof b.entryId === 'string' && b.entryId ? b.entryId.slice(0, 80) : agentId;
+  const passed = entryId !== agentId;
+  const records = passed ? cleanRecords(b.handoffs) : [];
+  const takeover = b.takeover === true && passed && records.length > 0;
   let wav = null;
   if (b.audio !== undefined && b.audio !== null && b.audio !== '') {
     if (typeof b.audio !== 'string') return res.status(400).json({ error: { message: 'audio must be base64 WAV' } });
     wav = Buffer.from(b.audio, 'base64');
     if (wav.length > MAX_AUDIO_BYTES) return res.status(413).json({ error: { message: `A stretch of speech may be up to ${MAX_SEGMENT_SECONDS} seconds.` } });
   }
-  if (!wav && !prior.trim()) return res.status(400).json({ error: { message: 'audio or prior is required' } });
+  if (!wav && !prior.trim() && !takeover) return res.status(400).json({ error: { message: 'audio or prior is required' } });
 
   let loaded;
   try {
-    loaded = await loadAgent({ agentId, user, branch });
+    loaded = passed
+      ? await loadAgent({ agentId, user, branch: 'draft' }).catch((err) => (err.code === 'NO_BRANCH' ? loadAgent({ agentId, user }) : Promise.reject(err)))
+      : await loadAgent({ agentId, user, branch });
   } catch (err) {
     if (err.code === 'NO_BRANCH') return res.status(404).json({ error: { message: err.message } });
     throw err;
@@ -201,10 +216,15 @@ async function turn(req, res, user, me) {
   const agent = { ...loaded.agent, voice: { ...(loaded.agent.voice || {}), ...settings }, apiConfig: cfg };
   const meta = { orgId: me.orgId, userId: user.userId, source: 'voice', itemType: 'agent', itemId: agentId };
 
+  /* Whom it may pass the call to and ask, as on a phone call, the others on their drafts. */
+  const links = await callLinks({ entryId, baseUrl: appBaseUrl(req), audience: 'internal', version: 'draft' })({ agent, agentId, records, takeover })
+    .catch(() => ({}));
+
   const controller = new AbortController();
   onGone(req, res, controller);
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
   await voiceTurn({
+    ...links, takeover,
     agent, agentId, settings, history: cleanHistory(b.history), prior, wav, cfg, meta,
     baseUrl: appBaseUrl(req), signal: controller.signal, start: cleanStart(b.start), caller: b.caller, details: cleanDetails(b.details),
     emit: (ev) => {
