@@ -67,6 +67,25 @@ export function sipPrompt(headers) {
 
 const clip = (v, n) => { const t = typeof v === 'string' ? v : JSON.stringify(v === undefined ? null : v); return t.length > n ? `${t.slice(0, n)}…` : t; };
 
+/* A tool's input as it was, unless it is long: then the start of it, as text. */
+const shortInput = (v, n) => { const t = JSON.stringify(v === undefined ? null : v) || ''; return t.length > n ? `${t.slice(0, n)}…` : v; };
+
+/**
+ * What an answer's tools were given and gave back, for the conversation to
+ * keep with it (`tools`, as the test chats keep them): the conversation
+ * analysis, Interactions and get_conversation read them there, so they can
+ * tell that the chatbot read a table or saved a lead. An answer cut off
+ * before its tools were reported keeps their names, and whether each was done.
+ */
+export function toolsOfAnswer(r) {
+  if (Array.isArray(r.ran) && r.ran.length) return { tools: r.ran };
+  const started = (Array.isArray(r.runs) ? r.runs : []).filter((x) => x && x.name).map((x) => ({
+    name: x.name,
+    result: x.ms !== undefined ? '(done; the answer was cut off before its result came back)' : '(the answer was cut off before it was done)',
+  }));
+  return started.length ? { tools: started } : {};
+}
+
 /** Error codes after which a call cannot go on. */
 const FATAL = ['VOICE_NEEDS_TOKENS', 'NOT_SET_UP', 'PLATFORM_OFF', 'NO_PLATFORM_KEY', 'NO_MODEL', 'PROVIDER_REFUSED', 'BUDGET', 'ORG_CAP', 'ITEM_LIMIT', 'MEMBER_LIMIT', 'BILLING_UNAVAILABLE'];
 
@@ -601,6 +620,7 @@ export class PhoneCall {
           if (run) used.add(run);
           return { name: x.name, input: clip(x.input, 2000), result: clip(x.result, 1200), ...(run && run.ms !== undefined ? { ms: run.ms } : {}) };
         });
+        t.ran = (ev.tools || []).filter((x) => x && x.name).map((x) => ({ name: x.name, input: shortInput(x.input, 800), result: clip(x.result, 800) }));
         t.knowledge = Array.isArray(ev.knowledge) ? ev.knowledge.slice(0, 12) : [];
         t.ended = !!ev.ended;
         t.transfer = ev.transfer && typeof ev.transfer === 'object' ? ev.transfer : null;
@@ -685,7 +705,7 @@ export class PhoneCall {
     if (this.turn === r) this.turn = null;
     const text = r.greeting ? r.text : (r.final || r.text);
     this.edit(r.line, { text, tools: r.tools.slice(), calls: r.calls, knowledge: r.knowledge, end: this.rel(Math.min(this.now(), this.playEnd || this.now())), mi: this.history.length });
-    this.history.push({ role: 'assistant', content: text, ...this.byWhom() });
+    this.history.push({ role: 'assistant', content: text, ...toolsOfAnswer(r), ...this.byWhom() });
     if (r.transfer && this.transferFn) { this.passOn(r.transfer); return; }
     if (r.handoff && this.takeOverFn) { this.handOver(r); return; }
     if (r.ended) { this.log('the chatbot hung up'); this.end('hangup'); return; }
@@ -776,7 +796,7 @@ export class PhoneCall {
     const part = heardPart(r.says, spans, now);
     this.note('cut', { turn: r.id, heard: part, from: this.rel(byKeys ? now : this.speechAt), ...(byKeys ? { by: 'keys' } : {}) });
     this.edit(r.line, { text: part ? `${part}…` : '', cut: true, end: this.rel(now), mi: this.history.length });
-    this.history.push({ role: 'assistant', content: part ? `${part}… ${CUT_MARK}` : CUT_MARK, ...this.byWhom() });
+    this.history.push({ role: 'assistant', content: part ? `${part}… ${CUT_MARK}` : CUT_MARK, ...toolsOfAnswer(r), ...this.byWhom() });
     this.save();
     this.setState(byKeys ? 'typing' : 'hearing');
   }

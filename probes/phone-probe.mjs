@@ -36,7 +36,7 @@ globalThis.__db = (text) => {
 };
 
 const tw = await import('../api/_twilio.js');
-const { PhoneCall, heardPart, CUT_MARK } = await import('../api/_phoneCall.js');
+const { PhoneCall, heardPart, CUT_MARK, toolsOfAnswer } = await import('../api/_phoneCall.js');
 const { wavInfo } = await import('../api/_voice.js');
 const { callSessionId } = await import('../api/_phoneNumbers.js');
 const { validSessionId } = await import('../api/_agentRunner.js');
@@ -1366,6 +1366,36 @@ await check('an answer talked over keeps what its turn saved', async () => {
   await tick(); await tick();
   assert.deepEqual(lastDetails(r), { set: { customer_name: 'Dana' }, remove: [] });
   assert.deepEqual(r.call.known, { customer_name: 'Dana' });
+});
+
+await check('the tools an answer ran are kept with it in the conversation, for the analysis to see', async () => {
+  const r = rig({ tool: true });
+  r.call.start();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  r.markBack();
+  await r.feed(QUIET, 80);
+  const said = r.call.history.at(-1);
+  assert.deepEqual(said, { role: 'assistant', content: 'בטח, אני כאן.', tools: [{ name: 'check_slots', input: { day: 'tomorrow' }, result: '10:00 is free' }] });
+  assert.deepEqual(r.saves.at(-1)[2].at(-1), said, 'and saved so');
+  assert.deepEqual(r.call.history[0], { role: 'user', content: 'שלום' });
+});
+
+await check('an answer talked over before its tools were reported keeps their names, and that they were done', async () => {
+  const r = rig({ tool: true, cutKept: { set: {}, remove: [] } });
+  r.call.start();
+  await r.feed(QUIET, 10);
+  await r.feed(LOUD, 30);
+  await r.feed(QUIET, 40);
+  assert.ok(r.call.reply, 'the answer is playing');
+  await r.feed(LOUD, 30);                                   // they talk over it
+  await new Promise((res) => setTimeout(res, 10));
+  const cut = r.call.history.find((m) => m.role === 'assistant');
+  assert.deepEqual(cut.tools, [{ name: 'check_slots', result: '(done; the answer was cut off before its result came back)' }]);
+  assert.deepEqual(toolsOfAnswer({ runs: [{ name: 'x', from: 1 }] }), { tools: [{ name: 'x', result: '(the answer was cut off before it was done)' }] });
+  assert.deepEqual(toolsOfAnswer({ runs: [] }), {});
+  assert.equal(toolsOfAnswer({ ran: [{ name: 'y', input: { q: 1 }, result: 'ok' }] }).tools[0].input.q, 1);
 });
 
 await check('a turn dropped before its answer started keeps nothing: what they said goes on to the next turn', async () => {
