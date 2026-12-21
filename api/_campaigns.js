@@ -895,7 +895,10 @@ export async function outboundSetup(targetId, { callSid }) {
       const o = clip(inputs && inputs.outcome, 40);
       state.outcome = s.outcomes.includes(o) ? o : state.outcome;
       state.note = clip(inputs && inputs.note, 300) || state.note;
-      return state.outcome ? 'Recorded.' : `Not recorded: the outcome must be one of ${s.outcomes.join(', ')}.`;
+      /* Told to hang up next: after a bare "Recorded." the chatbot once left the line open after its goodbye (2026-12-21). */
+      return state.outcome
+        ? 'Recorded. Now call end_call to hang up. Say a short goodbye with it only if you have not said one yet.'
+        : `Not recorded: the outcome must be one of ${s.outcomes.join(', ')}.`;
     },
   };
   const optOutTool = {

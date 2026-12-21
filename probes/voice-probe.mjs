@@ -475,6 +475,10 @@ await check('on a call, table tools are used without a word, and nothing is said
   const told = voice.callInstructions('he', { hangUp: true });
   assert.match(told, /table tools \(table_list, table_find and the rest\) answer at once: use them without a word first/);
   assert.match(told, /never say again what you already said in this answer/);
+  assert.match(told, /for example "רגע אחד"/, 'a Hebrew call gets a Hebrew example');
+  assert.ok(!/one moment/i.test(told), 'and no English one to copy');
+  assert.match(voice.callInstructions('en'), /for example "one moment, let me check"/);
+  assert.match(told, /in the same reply, call end_call/);
 });
 
 await check('a voice turn reports each detail it keeps as it keeps it, so a turn cut off right after still has it', async () => {

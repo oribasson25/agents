@@ -436,10 +436,11 @@ export function callInstructions(language, { hangUp = false, transfer = false, k
     '- Write only words to be spoken: no Markdown, lists, headings, emoji, links or code.',
     '- Write numbers, dates, times and amounts the way they are said out loud.',
     '- Ask one question at a time, then stop and let the person answer.',
-    `- Before using a tool other than ${quiet}, say in a few words that you are checking (for example "one moment, let me check"), in the person\'s language. The table tools (table_list, table_find and the rest) answer at once: use them without a word first.`,
+    /* A Hebrew call gets a Hebrew example: given the English one, Claude Haiku said "One moment, let me save the details." on a Hebrew call (2026-12-21). */
+    `- Before using a tool other than ${quiet}, say in a few words that you are checking (for example ${he ? '"רגע אחד"' : '"one moment, let me check"'}), in the person\'s language. The table tools (table_list, table_find and the rest) answer at once: use them without a word first, not even ${he ? '"רגע אחד"' : '"one moment"'}.`,
     '- After a tool has run, go on from where you stopped: never say again what you already said in this answer, and never mention the tool or its result (no "done", no "saved").',
     '- If a message of yours ends with "[the person interrupted here]", they cut in: do not repeat what was cut off unless they ask.',
-    hangUp ? '- When the conversation is over, say a short goodbye and call end_call to hang up. Do not hang up while the person still needs something. Never say that you are hanging up or ending the call: the goodbye is the last thing they hear.' : '',
+    hangUp ? '- When the conversation is over, say a short goodbye and, in the same reply, call end_call to hang up. Do not hang up while the person still needs something. Never say that you are hanging up or ending the call: the goodbye is the last thing they hear.' : '',
     transfer ? '- When the person should speak with someone else, or asks for a person or a department, pick the destination by the descriptions on transfer_call, tell them in a few words that you are transferring them, and call transfer_call. Never say a phone number or an extension out loud.' : '',
     handoff ? '- When another AI agent should take this call over, by the descriptions on transfer_to_agent, tell the person in one short sentence who continues with them, and call transfer_to_agent. It answers them right after you, in its own voice.' : '',
     keypad ? keypadInstruction(keypad, he) : '',
