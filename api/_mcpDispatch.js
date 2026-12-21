@@ -182,8 +182,8 @@ const stringly = (query = {}) => Object.fromEntries(Object.entries(query)
  *   const api = platformApi({ userId, req });
  *   const { status, data } = await api('GET', 'tables');
  *
- * `via` says who is calling for the person — 'mcp' (an outside assistant) or
- * 'psa' (one of their personal agents) — for the sidebar's dots.
+ * `via` says who is calling for the person — 'mcp' (an outside assistant),
+ * 'psa' (one of their personal agents) or 'app' (an app's legs.api) — for the sidebar's dots.
  */
 export function platformApi({ userId, req, via = 'mcp' }) {
   let minted = null;
@@ -210,6 +210,10 @@ export function platformApi({ userId, req, via = 'mcp' }) {
        answer its own cards or widen what it may do (api/_psaReach.js). */
     if (via === 'psa' && /^\/*psa(\/|$)/.test(String(path))) {
       return { status: 403, data: { error: 'A personal agent cannot change the personal agents.' } };
+    }
+    /* Nor does an app (legs.api): the personal agents are their person's alone. */
+    if (via === 'app' && /^\/*psa(\/|$)/.test(String(path))) {
+      return { status: 403, data: { error: 'An app cannot reach the personal agents.' } };
     }
     const fake = {
       method,

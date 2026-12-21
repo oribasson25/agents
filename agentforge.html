@@ -3117,6 +3117,11 @@ function markSvgString(color, size = 30) {
           </div>
         </div>
 
+        {/* Its {{variables}}: what each conversation fills into the opening message and prompts */}
+        <div data-agent-variables style={sec(false)}>
+          <AgentVariables agent={agent} onChange={list => update(['variables'], list)} />
+        </div>
+
         {/* The model: one of what the organization's model source offers, chosen here */}
         <div data-agent-model style={sec(false)}>
           <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Model', 'מודל')}</div>
@@ -4232,13 +4237,116 @@ function markSvgString(color, size = 30) {
   function withPromptVars(agent, list) {
     const plain = {};
     for (const v of list || []) if (v && !v.secret) plain[v.name] = v.value || '';
-    if (!agent || !Object.keys(plain).length) return agent;
-    return {
+    if (!agent || !Object.keys(plain).length) return withConvVars(agent);
+    return withConvVars({
       ...agent,
       basePrompt: fillPromptVars(agent.basePrompt, plain),
       skills: Array.isArray(agent.skills) ? agent.skills.map((sk) => (sk && typeof sk === 'object' ? { ...sk, prompt: fillPromptVars(sk.prompt, plain) } : sk)) : agent.skills,
+    });
+  }
+
+  /* Mirrors api/_convVars.js: a chatbot's own {{name}} variables, filled per
+     conversation. Here (the test chat, the widget preview) with the chatbot's
+     default values; a campaign or an automation brings its own on the server. */
+  const CONV_REF = /\{\{\s*([^{}\r\n]{1,60}?)\s*\}\}/g;
+  const convVarKey = (name) => String(name ?? '').normalize('NFC').trim().toLowerCase().replace(/[\s_-]+/g, '_');
+  const convIsGlobal = (name) => /^\s*vars\./i.test(String(name));
+  const convIsPath = (name) => /^[A-Za-z_][\w]*(\.[\w[\]]+)+$/.test(String(name).trim());
+  function convVarsUsed(agent) {
+    const out = [];
+    const seen = new Set();
+    const a = agent || {};
+    const texts = [a.openingMessage, a.basePrompt, ...(Array.isArray(a.skills) ? a.skills.map((sk) => sk && sk.prompt) : [])];
+    for (const t of texts) {
+      if (typeof t !== 'string' || !t.includes('{{')) continue;
+      for (const m of t.matchAll(CONV_REF)) {
+        const name = m[1].trim();
+        if (!name || convIsGlobal(name) || convIsPath(name) || seen.has(convVarKey(name))) continue;
+        seen.add(convVarKey(name));
+        out.push(name);
+      }
+    }
+    return out;
+  }
+  function convValues(agent, given) {
+    const out = {};
+    const one = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 300);
+    for (const v of Array.isArray(agent && agent.variables) ? agent.variables : []) if (v && v.name && one(v.value)) out[convVarKey(v.name)] = one(v.value);
+    for (const [k, v] of Object.entries(given || {})) if (one(v)) out[convVarKey(k)] = one(v);
+    return out;
+  }
+  function fillConvVars(text, values) {
+    if (typeof text !== 'string' || !text.includes('{{')) return text;
+    return text.replace(CONV_REF, (whole, name) => {
+      if (convIsGlobal(name)) return whole;
+      const k = convVarKey(name);
+      return Object.prototype.hasOwnProperty.call(values, k) ? values[k] : whole;
+    });
+  }
+  function withConvVars(agent, given) {
+    if (!agent || typeof agent !== 'object') return agent;
+    const values = convValues(agent, given);
+    if (!Object.keys(values).length) return agent;
+    return {
+      ...agent,
+      openingMessage: fillConvVars(agent.openingMessage, values),
+      basePrompt: fillConvVars(agent.basePrompt, values),
+      skills: Array.isArray(agent.skills) ? agent.skills.map((sk) => (sk && typeof sk === 'object' ? { ...sk, prompt: fillConvVars(sk.prompt, values) } : sk)) : agent.skills,
     };
   }
+  /** The opening message as a conversation that brings no values of its own hears it. */
+  const convOpening = (agent) => fillConvVars((agent && agent.openingMessage) || '', convValues(agent));
+  /**
+   * A chatbot's conversation variables: the {{names}} its opening message,
+   * base prompt and skills use, each with the value a conversation that
+   * brings none uses (agent.variables, api/_convVars.js).
+   */
+  function AgentVariables({ agent, onChange }) {
+    const used = convVarsUsed(agent);
+    const usedKeys = new Set(used.map(convVarKey));
+    const stored = Array.isArray(agent.variables) ? agent.variables.filter((v) => v && v.name) : [];
+    const byKey = new Map(stored.map((v) => [convVarKey(v.name), v]));
+    const rows = [
+      ...used.map((n) => byKey.get(convVarKey(n)) || { name: n, value: '', description: '' }),
+      ...stored.filter((v) => !usedKeys.has(convVarKey(v.name))),
+    ];
+    const keep = (list) => onChange(list.filter((r) => (r.value || '').trim() || (r.description || '').trim()).map((r) => ({ name: r.name, value: r.value || '', description: r.description || '' })));
+    const set = (name, patch) => keep(rows.map((r) => (convVarKey(r.name) === convVarKey(name) ? { ...r, ...patch } : r)));
+    const chip = { fontFamily: MONO, fontSize: 12, color: 'var(--text)', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 7px', unicodeBidi: 'isolate' };
+    return (
+      <React.Fragment>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Variables', 'משתנים')}</div>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: rows.length ? 10 : 0, lineHeight: 1.65 }}>
+          {L('Write {{name}}, say {{car type}}, in the opening message, the base prompt or a skill, and each conversation fills it in: a call campaign from the person\'s row, an automation from its step. The default is for a conversation that brings no value: the website, a call that came in, the test chat.',
+             'כותבים {{שם}}, למשל {{סוג רכב}}, בהודעת הפתיחה, בפרומפט הבסיס או בסקיל, וכל שיחה ממלאת אותו: קמפיין שיחות מהשורה של האדם, אוטומציה מהצעד שלה. ברירת המחדל היא לשיחה שלא מביאה ערך: האתר, שיחה נכנסת, צ\'אט הבדיקה.')}
+        </div>
+        {rows.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            {rows.map((r, i) => {
+              const unused = !usedKeys.has(convVarKey(r.name));
+              return (
+                <div key={convVarKey(r.name)} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '9px 0', borderTop: i ? '1px solid var(--border)' : 'none' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 24 }}>
+                    <span dir="ltr" style={{ ...chip, opacity: unused ? 0.55 : 1 }}>{'{{'}<bdi>{r.name}</bdi>{'}}'}</span>
+                    {unused && <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{L('no text uses it', 'אף טקסט לא משתמש בו')}</span>}
+                    <span style={{ flex: 1 }} />
+                    {unused && <Btn size="sm" onClick={() => keep(rows.filter((x) => convVarKey(x.name) !== convVarKey(r.name)))}>{L('Remove', 'הסרה')}</Btn>}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <input dir="auto" value={r.value || ''} maxLength={300} onChange={(e) => set(r.name, { value: e.target.value })}
+                           placeholder={L('Default value', 'ערך ברירת מחדל')} style={{ minWidth: 0, fontSize: 13 }} />
+                    <input dir="auto" value={r.description || ''} maxLength={200} onChange={(e) => set(r.name, { description: e.target.value })}
+                           placeholder={L('What it is', 'מה זה')} style={{ minWidth: 0, fontSize: 13 }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </React.Fragment>
+    );
+  }
+
   /** One line under a tool's own variables: the global ones are there too, by name. */
   function GlobalVarsNote() {
     const store = useOrgVars();
@@ -4834,7 +4942,7 @@ function markSvgString(color, size = 30) {
   function MiniChatWidget({ agent, accent, titleColor, radius, height, placeholder, title }) {
     const [messages, setMessages] = useState(() => {
       const ts = new Date();
-      return [{ id: uid(), role: 'agent', content: agent.openingMessage || 'Hello!', timestamp: ts, isOpening: true }];
+      return [{ id: uid(), role: 'agent', content: convOpening(agent) || 'Hello!', timestamp: ts, isOpening: true }];
     });
     const [input, setInput] = useState('');
     const [pending, setPending] = useState(false);
@@ -6613,7 +6721,7 @@ function markSvgString(color, size = 30) {
 
   /* ─────────────────── CHAT TEST DRAWER ─────────────────── */
   function ChatTestDrawer({ agent, onClose, initialSessionId, fullScreen, branch, live }) {
-    const openingMsg = { id: uid(), role: 'agent', content: agent.openingMessage || 'Hello!', timestamp: new Date(), isOpening: true };
+    const openingMsg = { id: uid(), role: 'agent', content: convOpening(agent) || 'Hello!', timestamp: new Date(), isOpening: true };
     const [messages, setMessages] = useState([openingMsg]);
     const [input, setInput] = useState('');
     const [pending, setPending] = useState(false);
@@ -8541,7 +8649,7 @@ function markSvgString(color, size = 30) {
       const runStart = starting.length ? Object.assign((sessionId) => runStartToolsHere(agent, sessionId), { names: starting.map((t) => t.name) }) : null;
       const c = new VoiceCall({
         /* "The caller speaks first": the opening message is not said. */
-        agentId: agent.id, branch, opening: settingsRef.current.skipOpening ? '' : (agent.openingMessage || ''), runStart,
+        agentId: agent.id, branch, opening: settingsRef.current.skipOpening ? '' : convOpening(agent), runStart,
         settings: () => settingsRef.current,
         onChange: () => redraw((n) => n + 1),
         onLevel: (rms) => {
@@ -9532,6 +9640,10 @@ function markSvgString(color, size = 30) {
             <li><strong>Opening message</strong> — the first thing the agent says in the widget and the test chat</li>
           </UL>
 
+          <H3>Variables</H3>
+          <P>Write <Code>{'{{name}}'}</Code>, say <Code>{'{{car type}}'}</Code>, in the opening message, the base prompt or a skill, and each conversation fills it in. A call campaign fills it from the person&rsquo;s row: the column of the same name, or the column the campaign picks for it. An automation&rsquo;s <strong>Phone call</strong> or <strong>Ask AI Agent</strong> step fills it from its Variables. The agent is also told every value it was given, so it knows them all along without having to remember. Case, spaces, <Code>_</Code> and <Code>-</Code> do not matter: <Code>{'{{Car_Type}}'}</Code> is <Code>{'{{car type}}'}</Code>.</P>
+          <P>Under <strong>Variables</strong> in the configuration, give each one a default value: the website, a call that came in and the test chat use it. <Code>{'{{vars.NAME}}'}</Code> is different: an organization&rsquo;s global variable, the same in every conversation.</P>
+
           <H3>Base prompt</H3>
           <P>The agent&rsquo;s standing prompt, sent ahead of every conversation. The editor supports <Code>## Section</Code> headings that fold, and a Preview mode that highlights mentions of <Code>@tool</Code> and <Code>#Skill</Code>.</P>
           <P>The final prompt the model receives is this, then the knowledge pulled in for the conversation, then every skill under a <Code>## Skill: name</Code> heading.</P>
@@ -10114,7 +10226,8 @@ git add -A && git commit -m "…" && git push`}</Block>
             <li><strong>Ask for approval</strong> — asks one person a yes/no question on WhatsApp and waits. The run goes on by <em>yes</em>, <em>no</em>, or <em>no answer</em> once the time allowed is up.</li>
             <li><strong>Send email</strong>, <strong>Find emails</strong> — through a connected Gmail or Microsoft 365 mailbox.</li>
             <li><strong>Table</strong> — find rows, add a row, update a row.</li>
-            <li><strong>Ask AI Agent</strong> — one of your agents answers, with its prompt, knowledge and tools.</li>
+            <li><strong>Ask AI Agent</strong> — one of your agents answers, with its prompt, knowledge and tools. Its <strong>Variables</strong> fill the agent&rsquo;s <Code>{'{{variables}}'}</Code>.</li>
+            <li><strong>Phone call</strong> — one of your agents calls a person from one of the organization&rsquo;s numbers, and the run waits, parked, until the call is over. It goes on by <em>they talked</em> or <em>not reached</em>, with the outcome, a summary, what the agent noted down and the transcript. Its <strong>Variables</strong> fill the agent&rsquo;s <Code>{'{{variables}}'}</Code> (the car type, the date of the appointment). A test run calls for real, and someone on the do-not-call list is never called.</li>
             <li><strong>AI</strong> — one prompt to the organization&rsquo;s model, answered as text or as JSON.</li>
           </UL>
 
@@ -10264,6 +10377,20 @@ await leads.remove(rowId);`}</Block>
 const fields = await legs.ai({ system: 'You extract fields.', prompt: text, json: true });  // parsed JSON
 const reply = await legs.ai({ messages: [{ role: 'user', content: 'hi' }], maxTokens: 500 });`}</Block>
           <Warn>Anyone who can open the app can make it call the model, and every call is charged to the organization. Switch AI on only for an app that needs it, and give it a monthly limit in Team › Usage &amp; limits.</Warn>
+
+          <H3>Anything the platform does: the 8Legs API</H3>
+          <P>Switch on <strong>The 8Legs API</strong> in the app&rsquo;s Links (or put <Code>"api": true</Code> in <Code>app.json</Code>) and the page can run any of the tools an outside assistant gets over MCP, with the same names, arguments and answers. In a private app it acts as whoever opens it, with their access. An app open to anyone with the link acts as the admin who switched it on, and only with the tools it lists: <Code>"api": ["list_tables", "read_table"]</Code>.</P>
+          <Block>{`const bots = await legs.api('list_chatbots');            // parsed JSON, or text
+await legs.api('start_call_campaign', { campaign: 'Reminders', confirm: true });
+const tools = await legs.api.tools();                    // what this app may run
+const me = await legs.me();                              // who opened it (null when anyone can)
+const raw = await legs.api.request('GET', 'tables');     // the REST endpoints, "api": true only`}</Block>
+          <Warn>Only the organization&rsquo;s admin can switch the API on, and while it is on only the admin can change the app. A private app&rsquo;s address acts as the person it was opened for for 12 hours: share the app, not the address.</Warn>
+          <H3>Outside APIs</H3>
+          <P>With <Code>"fetch": true</Code> the page calls any public API through the platform, with no CORS trouble. <Code>{'{{vars.NAME}}'}</Code> is filled from the organization&rsquo;s global variables that are not secret.</P>
+          <Block>{`const r = await legs.fetch('https://api.example.com/items?q=1', { method: 'POST', headers: { Authorization: 'Bearer {{vars.EXAMPLE_TOKEN}}' }, body: { a: 1 } });
+// → { status, ok, headers, body }  (body is parsed JSON when it is JSON)`}</Block>
+          <P>A secret key does not belong in a page: put the call in an automation (its steps take secrets) and run it with <Code>legs.automation(name).run(input)</Code>.</P>
 
           <H3>Versions</H3>
           <P>Every save and every push is kept as a version, and exactly one is live. The <strong>Versions</strong> tab makes an earlier one live again at once; nothing is deleted by going back.</P>
@@ -11010,6 +11137,7 @@ npm run migrate            # run it`}</Block>
     ai: autoSvg('M9 2v3|M15 2v3|M9 19v3|M15 19v3|M2 9h3|M2 15h3|M19 9h3|M19 15h3', <rect x="5" y="5" width="14" height="14" rx="2" />),
     vars: autoSvg('M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1|M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1'),
     doc: autoSvg('M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z|M14 3v5h5|M9 13h6|M9 17h4'),
+    phone: autoSvg('M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z'),
   };
 
   /* What each kind of step is called, looks like, and is for. */
@@ -11037,6 +11165,8 @@ npm run migrate            # run it`}</Block>
                   note: L('A message from one of your linked numbers', 'הודעה מאחד המספרים המקושרים שלך') },
       wa_reply: { label: L('Wait for WhatsApp reply', 'המתנה לתשובה בוואטסאפ'), icon: AutoIcons.reply,
                   note: L('Pause until a person answers on WhatsApp, then use what they wrote', 'עצירה עד שאדם עונה בוואטסאפ, ואז שימוש במה שכתב') },
+      phone_call: { label: L('Phone call', 'שיחת טלפון'), icon: AutoIcons.phone,
+                  note: L('One of your AI Agents calls a person, and the run goes on with how the call went', 'אחד מסוכני ה-AI שלך מתקשר לאדם, והריצה ממשיכה עם מה שקרה בשיחה') },
       approval: { label: L('Ask for approval', 'בקשת אישור'), icon: AutoIcons.approval,
                   note: L('Ask a person yes or no on WhatsApp, and wait for the answer', 'לשאול אדם כן או לא בוואטסאפ, ולחכות לתשובה') },
       email:    { label: L('Send email', 'שליחת מייל'), icon: AutoIcons.mail,
@@ -11075,6 +11205,7 @@ npm run migrate            # run it`}</Block>
     if (node.type === 'if') return ['yes', 'no'];
     if (node.type === 'approval') return ['yes', 'no', 'timeout'];
     if (node.type === 'wa_reply') return ['reply', 'timeout'];
+    if (node.type === 'phone_call') return ['answered', 'no_answer'];
     if (node.type === 'loop') return ['each', 'done'];
     if (node.type === 'output') return [];
     if (node.type === 'switch') return [...((node.config || {}).cases || []).map(c => String(c.id)), 'default'];
@@ -11083,6 +11214,7 @@ npm run migrate            # run it`}</Block>
   const autoPortLabel = (port) => ({
     yes: L('yes', 'כן'), no: L('no', 'לא'), each: L('each item', 'לכל פריט'), done: L('done', 'סיום'),
     default: L('otherwise', 'אחרת'), timeout: L('no answer', 'אין תשובה'), reply: L('they replied', 'ענו'),
+    answered: L('they talked', 'דיברו'), no_answer: L('not reached', 'לא הושג'),
   }[port] || port);
 
   function autoDefaultConfig(type) {
@@ -11102,7 +11234,8 @@ npm run migrate            # run it`}</Block>
       case 'email': return { connection: '', to: '', cc: '', subject: '', body: '' };
       case 'email_search': return { connection: '', query: '', limit: 10 };
       case 'table': return { table: '', action: 'find', q: '', limit: 20, rowId: '', fields: [] };
-      case 'agent': return { agentId: '', message: '' };
+      case 'agent': return { agentId: '', message: '', variables: [] };
+      case 'phone_call': return { agentId: '', from: '', to: '', name: '', variables: [], goal: '', opening: '', outcomes: [], fields: [], language: uiLang() === 'en' ? 'en' : 'he', attempts: 1, retryMinutes: 30, onlyInHours: false, waitHours: 24 };
       case 'ai': return { prompt: '', json: false, model: '' };
       case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
       default: return {};
@@ -11140,6 +11273,7 @@ npm run migrate            # run it`}</Block>
       case 'whatsapp': return c.to ? `→ ${cut(c.to, 26)}` : L('No recipient yet', 'אין עדיין נמען');
       case 'email': return c.to ? `→ ${cut(c.to, 26)}` : L('No recipient yet', 'אין עדיין נמען');
       case 'wa_reply': return c.from ? `← ${cut(c.from, 26)}` : L('Nobody to wait for yet', 'עוד לא נבחר ממי לחכות');
+      case 'phone_call': return c.to ? `→ ${cut(c.to, 26)}` : L('Nobody to call yet', 'עוד לא נבחר למי להתקשר');
       case 'email_search': return cut(c.query || L('Latest mail', 'מיילים אחרונים'));
       case 'table': return ({ find: L('Find rows', 'חיפוש שורות'), add: L('Add a row', 'הוספת שורה'), update: L('Update a row', 'עדכון שורה') })[c.action || 'find'];
       case 'agent': case 'ai': return cut(c.message || c.prompt || '');
@@ -11857,7 +11991,7 @@ npm run migrate            # run it`}</Block>
                   ? <AutoTriggerSettings trigger={def.trigger} onChange={onTrigger} auto={auto} />
                   : <AutoStepSettings node={node} onConfig={config => onStep({ ...node, config })} others={others} selfId={auto.id} onTest={onTest} testing={testing} />}
 
-                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr'].includes(node.type) && (
+                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'phone_call'].includes(node.type) && (
                   <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <AutoField label={L('If this step fails', 'אם הצעד נכשל')}>
                       <AutoSeg value={node.onError === 'continue' ? 'continue' : 'stop'} onChange={onError => onStep({ ...node, onError })} options={[
@@ -12510,7 +12644,7 @@ npm run migrate            # run it`}</Block>
   }
 
   /* What an automation's steps can be pointed at: connections, tables, chatbots. */
-  const AutoResContext = createContext({ connections: [], tables: [], agents: [] });
+  const AutoResContext = createContext({ connections: [], tables: [], agents: [], numbers: [] });
 
   function AutoConnectionSelect({ value, onChange, kinds }) {
     const { connections } = useContext(AutoResContext);
@@ -12534,9 +12668,30 @@ npm run migrate            # run it`}</Block>
 
   /** The step kinds that work through a connection, a table, a chatbot or the model. */
   function AutoConnectedSettings({ node, onConfig }) {
-    const { tables, agents } = useContext(AutoResContext);
+    const { tables, agents, numbers } = useContext(AutoResContext);
     const c = node.config || {};
     const set = (patch) => onConfig({ ...c, ...patch });
+    /* The {{variables}} the chosen agent's texts use, as rows to fill; the ones already there keep their values. */
+    const agentVarRows = () => {
+      const a = agents.find((x) => x.id === c.agentId);
+      const rows = Array.isArray(c.variables) ? c.variables.filter((r) => r && (r.key || r.value)) : [];
+      const missing = ((a && a.vars) || []).filter((v) => !rows.some((r) => convVarKey(r.key) === convVarKey(v)));
+      return { a, rows, missing };
+    };
+    const variablesField = (hint) => {
+      const { rows, missing } = agentVarRows();
+      return (
+        <AutoField label={L('Variables', 'משתנים')} hint={hint}>
+          <AutoRows rows={c.variables} onChange={v => set({ variables: v })} keyPlaceholder={L('variable', 'משתנה')} valuePlaceholder="{{trigger.row.car_type}}" addLabel={L('Add a variable', 'הוסף משתנה')} />
+          {missing.length > 0 && (
+            <button onClick={() => set({ variables: [...rows, ...missing.map((v) => ({ key: v, value: '' }))] })}
+              style={{ background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer', marginTop: 4, textAlign: 'start' }}>
+              + {L('Add the agent\'s variables: ', 'הוסף את המשתנים של הסוכן: ')}{missing.map((v, i) => <React.Fragment key={v}>{i ? ', ' : ''}<bdi>{v}</bdi></React.Fragment>)}
+            </button>
+          )}
+        </AutoField>
+      );
+    };
     switch (node.type) {
       case 'whatsapp':
       case 'approval':
@@ -12653,8 +12808,74 @@ npm run migrate            # run it`}</Block>
               </select>
             </AutoField>
             <AutoField label={L('What to ask', 'מה לשאול')}><AutoExpr multiline rows={5} value={c.message} onChange={v => set({ message: v })} /></AutoField>
+            {variablesField(L('Fill the agent\'s {{variables}} for this question, e.g. car_type → {{trigger.row.car_type}}. It knows them whether or not its prompt names them.', 'ממלאים את ה-{{משתנים}} של הסוכן לשאלה הזו, למשל car_type ← {{trigger.row.car_type}}. הוא יודע אותם גם אם הפרומפט שלו לא מזכיר אותם.'))}
           </div>
         );
+      case 'phone_call': {
+        const fieldRows = (Array.isArray(c.fields) ? c.fields : []).map((f) => (typeof f === 'string' ? { key: f, value: '' } : { key: f.key ?? f.name ?? '', value: f.value ?? f.description ?? '' }));
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-2)', lineHeight: 1.65, padding: '10px 12px', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
+              {L('The agent calls one person and the run waits, parked, until the call is over. Then it goes on by "they talked" or "not reached". This calls for real, in a test run too, and every call costs money.',
+                 'הסוכן מתקשר לאדם אחד והריצה ממתינה בצד עד שהשיחה נגמרת. אחר כך היא ממשיכה ב"דיברו" או ב"לא הושג". השיחה אמיתית, גם בהרצת בדיקה, וכל שיחה עולה כסף.')}
+            </div>
+            <AutoField label="AI Agent" hint={L('It runs the call with its own prompt, knowledge, tools and voice.', 'הוא מנהל את השיחה עם הפרומפט, הידע, הכלים והקול שלו.')}>
+              <select value={c.agentId || ''} onChange={e => set({ agentId: e.target.value })} style={{ fontSize: 13 }}>
+                <option value="">{L('Pick one…', 'בחרו…')}</option>
+                {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </AutoField>
+            <AutoField label={L('Call from', 'להתקשר מ')}>
+              <select value={c.from || ''} onChange={e => set({ from: e.target.value })} style={{ fontSize: 13 }}>
+                <option value="">{(numbers || []).length ? L('The organization\'s first number', 'המספר הראשון של הארגון') : L('No phone numbers yet', 'אין עדיין מספרי טלפון')}</option>
+                {c.from && !(numbers || []).some(n => n.id === c.from || n.number === c.from) && <option value={c.from}>{c.from}</option>}
+                {(numbers || []).map(n => <option key={n.id} value={n.id}>{n.label ? `${n.label} · ${n.number}` : n.number}</option>)}
+              </select>
+            </AutoField>
+            <AutoField label={L('Whom to call', 'למי להתקשר')} hint={L('A phone number: 050-1234567 or +972501234567. From a table row that is {{trigger.row.phone}}.', 'מספר טלפון: 050-1234567 או +972501234567. משורה בטבלה זה {{trigger.row.phone}}.')}>
+              <AutoExpr value={c.to} onChange={v => set({ to: v })} placeholder="{{trigger.row.phone}}" />
+            </AutoField>
+            <AutoField label={L('Their name', 'השם שלהם')} hint={L('Optional. The agent knows whom it is calling.', 'לא חובה. הסוכן יודע למי הוא מתקשר.')}>
+              <AutoExpr value={c.name} onChange={v => set({ name: v })} placeholder="{{trigger.row.name}}" />
+            </AutoField>
+            {variablesField(L('What the agent\'s {{variables}} are on this call: its opening message and prompts are filled with them, and it knows them all along.', 'מה ערכי ה-{{משתנים}} של הסוכן בשיחה הזו: הודעת הפתיחה והפרומפטים מתמלאים בהם, והוא יודע אותם לאורך כל השיחה.'))}
+            <AutoField label={L('What the call is for', 'מטרת השיחה')} hint={L('Optional, added to the agent\'s prompt for this call.', 'לא חובה, מתווסף לפרומפט של הסוכן לשיחה הזו.')}>
+              <AutoExpr multiline rows={3} value={c.goal} onChange={v => set({ goal: v })} placeholder={L('Confirm the appointment on {{trigger.row.date}}.', 'לאשר את התור ב-{{trigger.row.date}}.')} />
+            </AutoField>
+            <AutoField label={L('What it says first', 'מה הוא אומר ראשון')} hint={L('Empty: the agent\'s own opening message, its variables filled in.', 'ריק: הודעת הפתיחה של הסוכן, עם המשתנים שלו.')}>
+              <AutoExpr value={c.opening} onChange={v => set({ opening: v })} />
+            </AutoField>
+            <AutoField label={L('How a call can end', 'איך שיחה יכולה להסתיים')} hint={L('Separated by commas. The agent picks one; later steps read it as {{' + node.id + '.outcome}}. Empty: goal reached, interested, not interested, call back later, wrong person.', 'מופרדים בפסיקים. הסוכן בוחר אחד; צעדים מאוחרים קוראים אותו כ-{{' + node.id + '.outcome}}. ריק: הושגה המטרה, מעוניין, לא מעוניין, לחזור אליו מאוחר יותר, לא האדם הנכון.')}>
+              <AutoExpr value={Array.isArray(c.outcomes) ? c.outcomes.join(', ') : (c.outcomes || '')} onChange={v => set({ outcomes: v })} />
+            </AutoField>
+            <AutoField label={L('What to note down', 'מה לרשום')} hint={L('Details the agent writes down from the call, read later as {{' + node.id + '.fields.name}}.', 'פרטים שהסוכן רושם מהשיחה, ונקראים אחר כך כ-{{' + node.id + '.fields.name}}.')}>
+              <AutoRows rows={fieldRows} onChange={v => set({ fields: v })} keyPlaceholder={L('name', 'שם')} valuePlaceholder={L('what it is', 'מה זה')} addLabel={L('Add a detail', 'הוסף פרט')} />
+            </AutoField>
+            <AutoField label={L('Language of the call', 'שפת השיחה')}>
+              <AutoSeg value={c.language === 'en' ? 'en' : 'he'} onChange={language => set({ language })} options={[{ id: 'he', label: 'עברית' }, { id: 'en', label: 'English' }]} />
+            </AutoField>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <AutoField label={L('Attempts', 'ניסיונות')}>
+                <input type="number" min="1" max="5" value={c.attempts ?? 1} onChange={e => set({ attempts: Number(e.target.value) })} style={{ width: 90, fontSize: 13 }} />
+              </AutoField>
+              <AutoField label={L('Between attempts (minutes)', 'בין ניסיונות (דקות)')}>
+                <input type="number" min="30" max="1440" value={c.retryMinutes ?? 30} onChange={e => set({ retryMinutes: Number(e.target.value) })} style={{ width: 110, fontSize: 13 }} />
+              </AutoField>
+              <AutoField label={L('Give up after (hours)', 'לוותר אחרי (שעות)')}>
+                <input type="number" min="1" max="168" value={c.waitHours ?? 24} onChange={e => set({ waitHours: Number(e.target.value) })} style={{ width: 90, fontSize: 13 }} />
+              </AutoField>
+            </div>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, cursor: 'pointer' }}>
+              <input type="checkbox" checked={!!c.onlyInHours} onChange={e => set({ onlyInHours: e.target.checked })} style={{ width: 'auto', marginTop: 2 }} />
+              <span>{L('Only within calling hours (Sun–Thu 9:00–20:00, Fri 9:00–13:00): otherwise it waits for them', 'רק בשעות חיוג (א׳–ה׳ 9:00–20:00, ו׳ 9:00–13:00): אחרת ממתינה להן')}</span>
+            </label>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              {L(`Later steps read {{${node.id}.answered}}, {{${node.id}.outcome}}, {{${node.id}.summary}}, {{${node.id}.transcript}} and {{${node.id}.fields.name}}. Someone who asked not to be called is not called: the run goes on by "not reached".`,
+                 `צעדים מאוחרים קוראים {{${node.id}.answered}}, {{${node.id}.outcome}}, {{${node.id}.summary}}, {{${node.id}.transcript}} ו-{{${node.id}.fields.name}}. מי שביקש שלא יתקשרו אליו לא מקבל שיחה: הריצה ממשיכה ב"לא הושג".`)}
+            </div>
+          </div>
+        );
+      }
       case 'ai':
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -13221,7 +13442,7 @@ npm run migrate            # run it`}</Block>
     const meta = autoStepMeta();
     const groups = [
       [L('Do something', 'לעשות משהו'), ['http', 'code', 'set', 'call']],
-      [L('Reach people', 'להגיע לאנשים'), ['whatsapp', 'wa_reply', 'approval', 'email', 'email_search']],
+      [L('Reach people', 'להגיע לאנשים'), ['whatsapp', 'wa_reply', 'approval', 'phone_call', 'email', 'email_search']],
       [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai', 'ocr']],
       [L('Decide and repeat', 'להחליט ולחזור'), ['if', 'switch', 'loop', 'wait']],
       [L('Finish', 'לסיים'), ['output']],
@@ -13618,7 +13839,7 @@ npm run migrate            # run it`}</Block>
       else {
         paths.push({ path: s.id });
         const usual = { http: ['status', 'body', 'headers', 'ok'], loop: ['count', 'results'], if: ['result'], switch: ['case'],
-                        approval: ['answer', 'approved', 'text'], wa_reply: ['text', 'replied', 'from', 'name', 'file'], email_search: ['count', 'messages'], agent: ['text'], ai: s.config.json ? [] : ['text'],
+                        approval: ['answer', 'approved', 'text'], wa_reply: ['text', 'replied', 'from', 'name', 'file'], phone_call: ['answered', 'status', 'outcome', 'summary', 'fields', 'transcript', 'note', 'phone', 'attempts', 'duration'], email_search: ['count', 'messages'], agent: ['text'], ai: s.config.json ? [] : ['text'],
                         ocr: ['text', 'name', 'pages', 'method'],
                         table: (s.config.action || 'find') === 'find' ? ['rows', 'first', 'count', 'total'] : ['row', 'row.id'] }[s.type] || [];
         usual.forEach(k => paths.push({ path: `${s.id}.${k}` }));
@@ -13658,7 +13879,7 @@ npm run migrate            # run it`}</Block>
     const [error, setError] = useState('');
     const [showIssues, setShowIssues] = useState(false);
     const [ide, setIde] = useState(false);
-    const [res, setRes] = useState({ connections: [], tables: [] });
+    const [res, setRes] = useState({ connections: [], tables: [], numbers: [] });
     const phone = useIsMobile();
     /* On a phone the steps are a list by default; the canvas is one tap away. */
     const [phoneView, setPhoneView] = useState('list');
@@ -13679,6 +13900,7 @@ npm run migrate            # run it`}</Block>
       apiListAutomations().then(list => setOthers(list || [])).catch(() => {});
       apiListConnections().then(d => setRes(r => ({ ...r, connections: d.connections || [] }))).catch(() => {});
       apiListTables().then(d => setRes(r => ({ ...r, tables: (d && d.tables) || (Array.isArray(d) ? d : []) }))).catch(() => {});
+      apiPhoneNumbers().then(d => setRes(r => ({ ...r, numbers: (d && d.numbers) || [] }))).catch(() => {});
     }, [autoId, take]);
 
     const flush = useCallback(async () => {
@@ -13907,7 +14129,7 @@ npm run migrate            # run it`}</Block>
         </div>
 
         {tab === 'canvas' && (
-          <AutoResContext.Provider value={{ ...res, agents: (agents || []).map(a => ({ id: a.id, name: a.name || '' })) }}>
+          <AutoResContext.Provider value={{ ...res, agents: (agents || []).map(a => ({ id: a.id, name: a.name || '', vars: convVarsUsed(a) })) }}>
           <AutoVarsContext.Provider value={{ groups: autoVarGroups(def, samples, selected, auto.secretNames) }}>
             <div style={{ flex: 1, minHeight: phone ? 0 : 440, display: 'flex', border: '1px solid var(--border)', borderTop: 'none', borderRadius: '0 0 var(--r-lg) var(--r-lg)', overflow: 'hidden', background: 'var(--bg-card)' }}>
               {(
@@ -14216,9 +14438,9 @@ npm run migrate            # run it`}</Block>
     appsCall(`/api/apps/${seg(id)}/versions`, { method: 'POST', body: JSON.stringify({ versionId }) }, 'switch version');
 
   /* The parts of an app the screen edits, in one comparable shape. */
-  const APP_EDITABLE = ['name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'files'];
+  const APP_EDITABLE = ['name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'api', 'fetch', 'files'];
   function appDraft(app) {
-    return Object.fromEntries(APP_EDITABLE.map(k => [k, app[k] === undefined ? (['files', 'agents', 'tables', 'automations'].includes(k) ? {} : k === 'ai' ? null : '') : app[k]]));
+    return Object.fromEntries(APP_EDITABLE.map(k => [k, app[k] === undefined ? (['files', 'agents', 'tables', 'automations'].includes(k) ? {} : ['ai', 'api', 'fetch'].includes(k) ? null : '') : app[k]]));
   }
 
   function AccessChip({ access }) {
@@ -14807,12 +15029,58 @@ npm run migrate            # run it`}</Block>
             </div>
           )}
         </div>
+        <div data-app-api>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('The 8Legs API', 'ה-API של 8Legs')}</div>
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.65, marginBottom: 10 }}>
+            {L('Lets the page do anything the platform does with legs.api(): the same tools an outside assistant gets over MCP — make a chatbot, start a call campaign, read conversations, change a table. In a private app it acts as whoever opens it, with their access. Open to anyone with the link, it acts as the admin who switched it on, and only with the tools listed below. Only the organization\'s admin switches it on, and while it is on only the admin can change the app.',
+               'מאפשר לדף לעשות כל מה שהפלטפורמה עושה עם legs.api(): אותם כלים שעוזר חיצוני מקבל ב-MCP: ליצור צ׳אטבוט, להתחיל קמפיין שיחות, לקרוא שיחות, לשנות טבלה. באפליקציה פרטית הוא פועל בשם מי שפותח אותה, עם ההרשאות שלו. כשכל מי שיש לו את הקישור יכול לפתוח אותה, הוא פועל בשם האדמין שהפעיל אותו, ורק עם הכלים שברשימה למטה. רק אדמין הארגון מפעיל את זה, וכל עוד זה פועל רק האדמין יכול לשנות את האפליקציה.')}
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', marginBottom: draft.api ? 10 : 0 }}>
+            <input type="checkbox" style={{ width: 'auto' }} checked={!!draft.api}
+              onChange={e => onChange({ ...draft, api: e.target.checked ? true : null })} />
+            {L('This app may use the 8Legs API', 'האפליקציה יכולה להשתמש ב-API של 8Legs')}
+          </label>
+          {draft.api && (
+            <div style={{ maxWidth: 560 }}>
+              <AppApiTools value={draft.api} onChange={api => onChange({ ...draft, api })} />
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6, marginTop: 6 }}>
+                {L('Empty: every tool, in a private app. An app anyone with the link can open needs the list, and runs only those.', 'ריק: כל הכלים, באפליקציה פרטית. אפליקציה שכל מי שיש לו קישור יכול לפתוח צריכה רשימה, ומריצה רק אותם.')}
+              </div>
+              <div dir="ltr" style={{ marginTop: 10, fontFamily: MONO, fontSize: 12, color: 'var(--teal)', background: 'var(--bg-hover)', borderRadius: 'var(--r-sm)', padding: '8px 10px', overflowX: 'auto', whiteSpace: 'nowrap' }}>
+                {"const bots = await legs.api('list_chatbots')"}
+              </div>
+            </div>
+          )}
+        </div>
+        <div data-app-fetch>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Outside APIs', 'API חיצוניים')}</div>
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.65, marginBottom: 10 }}>
+            {L('Lets the page call any public API through the platform with legs.fetch(), with no CORS trouble. {{vars.NAME}} in the address, headers or body is filled from the organization\'s global variables that are not secret. A secret key does not belong in a page: put the call in an automation and run it from the app.',
+               'מאפשר לדף לקרוא לכל API ציבורי דרך הפלטפורמה עם legs.fetch(), בלי בעיות CORS. {{vars.NAME}} בכתובת, בכותרות או בגוף מתמלא מהמשתנים הגלובליים של הארגון שאינם סודיים. מפתח סודי לא שייך לדף: שמים את הקריאה באוטומציה ומריצים אותה מהאפליקציה.')}
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+            <input type="checkbox" style={{ width: 'auto' }} checked={!!draft.fetch}
+              onChange={e => onChange({ ...draft, fetch: e.target.checked ? true : null })} />
+            {L('This app may call outside APIs', 'האפליקציה יכולה לקרוא ל-API חיצוניים')}
+          </label>
+        </div>
         {automations !== null && section('automations', 'Automations',
               L('The app can run the ones you link and gets back what their Output returns. Anyone who can open the app can run them — link only what that is safe for. An automation runs only while it is published and switched on.',
                 'האפליקציה יכולה להריץ את אלה שתקשר ומקבלת את מה שה-Output שלהן מחזיר. כל מי שיכול לפתוח את האפליקציה יכול להריץ אותן, אז מקשרים רק מה שבטוח לכך. אוטומציה רצה רק כשהיא מפורסמת ומופעלת.'),
               automations.map(a => ({ id: a.id, name: a.name })),
               alias => `const result = await legs.automation('${alias}').run({ name: 'Dana' })`)}
       </div>
+    );
+  }
+
+  /** Which 8Legs tools an app may run: empty is every tool (true), otherwise the names typed. */
+  function AppApiTools({ value, onChange }) {
+    const [text, setText] = useState(Array.isArray(value) ? value.join(', ') : '');
+    return (
+      <input dir="ltr" value={text}
+        onChange={e => { setText(e.target.value); const list = e.target.value.split(/[\s,]+/).filter(Boolean); onChange(list.length ? list : true); }}
+        placeholder={L('Every tool — or only these: list_tables, read_table, start_call_campaign', 'כל הכלים, או רק אלה: list_tables, read_table, start_call_campaign')}
+        style={{ width: '100%', fontFamily: MONO, fontSize: 12.5 }} />
     );
   }
 
@@ -23273,7 +23541,8 @@ npm run migrate            # run it`}</Block>
       if (!campaignPhone(raw)) { if (campaignCell(raw)) bad++; continue; }
       const p = { phone: typeof raw === 'number' ? String(Math.round(raw)) : campaignCell(raw) };
       if (nameIdx >= 0) p.name = campaignCell(r.cells[nameIdx]);
-      head.forEach((h, i) => { if (i !== phoneIdx && i !== nameIdx && campaignCell(r.cells[i])) p[h] = campaignCell(r.cells[i]); });
+      /* The name column is kept under its own title too, so a {{variable}} can be filled from it. */
+      head.forEach((h, i) => { if (i !== phoneIdx && campaignCell(r.cells[i]) && h !== 'name' && h !== 'phone') p[h] = campaignCell(r.cells[i]); });
       people.push(p);
     }
     return { people, bad, head };
@@ -23331,6 +23600,8 @@ npm run migrate            # run it`}</Block>
     const [sat, setSat] = useState(split(days0[6]));
     const [maxConcurrent, setMaxConcurrent] = useState(s0.maxConcurrent || 3);
     const [maxAttempts, setMaxAttempts] = useState(s0.maxAttempts || 3);
+    /* Which column fills which of the agent's {{variables}}: { variable: column }; one left out is filled by the column of its own name. */
+    const [varMap, setVarMap] = useState(s0.variables && typeof s0.variables === 'object' ? s0.variables : {});
     const [parts, setParts] = useState(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -23381,6 +23652,7 @@ npm run migrate            # run it`}</Block>
           ...(campaign ? {} : { language: uiLang() === 'en' ? 'en' : 'he' }),
           hours: { tz: (s0.hours && s0.hours.tz) || 'Asia/Jerusalem', days: [range(week), range(week), range(week), range(week), range(week), range(fri), range(sat)] },
           maxConcurrent: Number(maxConcurrent) || 3, maxAttempts: Number(maxAttempts) || 3,
+          variables: Object.fromEntries(Object.entries(varMap).filter(([k, v]) => k && String(v || '').trim())),
         },
       };
       try {
@@ -23500,6 +23772,33 @@ npm run migrate            # run it`}</Block>
         </div>
         {note(L('The agent runs the call as it is set up: it says its own opening message when they answer, and its prompt says what the call is for. Make sure the opening says it is an AI agent and that the call is recorded.',
           'הסוכן מנהל את השיחה כמו שהוא מוגדר: הוא אומר את הודעת הפתיחה שלו כשעונים, והפרומפט שלו קובע מה מטרת השיחה. כדאי לוודא שהפתיחה אומרת שזה סוכן AI ושהשיחה מוקלטת.'))}
+        {(() => {
+          const chosen = parts && parts.agents.find((a) => a.id === agentId);
+          const used = chosen ? convVarsUsed(chosen) : [];
+          if (!used.length) return null;
+          const names = source === 'table' ? columns.map((col) => col.name) : source === 'file' && sheet ? sheetHead.filter((h, i) => i !== sheet.phoneIdx) : [];
+          const has = (v) => names.some((n) => convVarKey(n) === convVarKey(v));
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Variables', 'משתנים')}</span>
+              {note(L('The agent\'s opening message and prompts use these. Each person\'s value comes from their row: pick the column, or leave it on the column of the same name.',
+                'הודעת הפתיחה והפרומפטים של הסוכן משתמשים בהם. הערך של כל אדם מגיע מהשורה שלו: בוחרים עמודה, או משאירים את העמודה באותו שם.'))}
+              {used.map((v) => (
+                <div key={convVarKey(v)} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <span dir="ltr" style={{ fontFamily: MONO, fontSize: 12, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 7px', unicodeBidi: 'isolate', flexShrink: 0 }}>{'{{'}<bdi>{v}</bdi>{'}}'}</span>
+                  {names.length ? (
+                    <select value={varMap[v] || ''} onChange={(e) => setVarMap({ ...varMap, [v]: e.target.value })} style={{ ...sel, flex: 1, minWidth: 0 }}>
+                      <option value="">{has(v) ? L('The column of the same name', 'העמודה באותו שם') : L('No column of that name: pick one', 'אין עמודה בשם הזה: בחרו')}</option>
+                      {names.map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  ) : (
+                    <input dir="auto" value={varMap[v] || ''} onChange={(e) => setVarMap({ ...varMap, [v]: e.target.value })} placeholder={L('Column name (empty: the same name)', 'שם העמודה (ריק: אותו שם)')} style={{ ...monInput, flex: 1, minWidth: 0 }} />
+                  )}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>{L('Kind of call', 'סוג השיחה')}</span>
@@ -24879,9 +25178,9 @@ npm run migrate            # run it`}</Block>
         'An automation is one trigger and steps connected by edges.',
         'trigger: { type, config }. Types: manual { fields:[{key,value}] } (value is an example) · webhook { respond:"now"|"wait" } · schedule { mode:"every", every, unit:"minutes"|"hours"|"days" } or { mode:"daily", time:"09:00", days:[0-6] } or { mode:"cron", cron } · whatsapp { connection, match:"any"|"starts"|"contains", text } · email { connection, query } · table { table:<table id> }.',
         'steps: [{ id, type, name, config }]. id is lowercase letters, digits and _. Types and their config:',
-        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items } · wait { amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { connection, to, text, timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message } · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo or Word file and returns its text).',
-        'edges: [{ from, to, port }]. from is "trigger" or a step id. port is omitted for most steps; an if leaves by "yes" or "no", an approval by "yes", "no" or "timeout", a wa_reply by "reply" or "timeout", a switch by a case id or "default", a loop by "each" (run for every item) or "done".',
-        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved · wa_reply → text, replied, file · ocr → text, pages · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
+        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items } · wait { amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { connection, to, text, timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo or Word file and returns its text).',
+        'edges: [{ from, to, port }]. from is "trigger" or a step id. port is omitted for most steps; an if leaves by "yes" or "no", an approval by "yes", "no" or "timeout", a wa_reply by "reply" or "timeout", a phone_call by "answered" or "no_answer", a switch by a case id or "default", a loop by "each" (run for every item) or "done".',
+        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved · wa_reply → text, replied, file · phone_call → answered, status (talked|not_reached|opted_out|skipped), outcome, summary, fields, transcript, note, attempts, duration · ocr → text, pages · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
         'Never put a key or password in a step: use {{secrets.NAME}} and tell the user to add the secret in the automation\'s Settings tab. A connection is referred to by its name from list_automations; if the one needed does not exist, say the organization\'s admin adds it under Connections.',
       ].join('\n'),
       input_schema: {
@@ -24929,6 +25228,9 @@ npm run migrate            # run it`}</Block>
         "  const t = legs.table('leads'); await t.rows({ q: '', limit: 100 }) → { rows: [{ id, data: { column: value } }], total, columns }; await t.add({ column: value }); await t.update(rowId, { column: value }); await t.remove(rowId)",
         "  await legs.automation('new_lead').run({ ... }) → what its Output step returned",
         "  await legs.ai('prompt') → text; await legs.ai({ system, prompt, json: true }) → parsed JSON; only when ai is on",
+        "  await legs.api('tool_name', { ...args }) → that 8Legs tool's answer (parsed JSON or text): any tool of the platform's MCP server (list_chatbots, update_chatbot, start_call_campaign, read_table, …); await legs.api.tools() lists them; only when api is on",
+        "  await legs.fetch(url, { method, headers, body }) → { status, ok, headers, body }: any public API, no CORS; {{vars.NAME}} filled from the visible global variables; only when fetch is on",
+        "  await legs.me() → { id, username, role, organization } of whoever opened a private app (null when anyone with the link can open it)",
         "  legs.thumbnail is true when the page is drawn as a thumbnail on the Apps list, where only info() and rows() work: render the first screen without writing anything.",
         'Every name used in legs.agent / legs.table / legs.automation must be linked: agents, tables and automations are { "alias": "<id>" } (ids from list_apps), and a table may be { "alias": { "id": "<id>", "readonly": true } }. Link a table read-only unless the app must write to it.',
         'ai: true lets legs.ai run on the organization\'s default model (every call is charged to the organization); leave it out unless the app needs a model directly.',
@@ -24946,6 +25248,8 @@ npm run migrate            # run it`}</Block>
           tables: { type: 'object', description: '{ alias: table id, or { id, readonly } } — replaces the links when given' },
           automations: { type: 'object', description: '{ alias: automation id } — replaces the links when given' },
           ai: { type: 'boolean', description: 'Whether legs.ai may call the organization\'s model' },
+          api: { description: 'legs.api: true (every 8Legs tool, private apps), a list of tool names (needed when anyone with the link can open the app), or false. Only the organization\'s admin can switch it on.' },
+          fetch: { type: 'boolean', description: 'Whether legs.fetch may call outside APIs' },
         },
         required: ['name'],
       },
@@ -25101,7 +25405,7 @@ npm run migrate            # run it`}</Block>
   function agentChangePreview(before, after) {
     const short = v => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t && t.length > 120 ? t.slice(0, 120) + '…' : (t || '""'); };
     const lines = [];
-    for (const [key, label] of [['name', 'Name'], ['avatar', 'Avatar'], ['openingMessage', 'Opening message'], ['emailEnabled', 'send_email'], ['dlp', 'DLP']]) {
+    for (const [key, label] of [['name', 'Name'], ['avatar', 'Avatar'], ['openingMessage', 'Opening message'], ['variables', 'Variables'], ['emailEnabled', 'send_email'], ['dlp', 'DLP']]) {
       if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) lines.push(`${label}: ${short(before[key])} → ${short(after[key])}`);
     }
     if ((before.basePrompt || '') !== (after.basePrompt || '')) lines.push(`Base prompt:\n${textDelta(before.basePrompt, after.basePrompt)}`);
@@ -25499,7 +25803,7 @@ npm run migrate            # run it`}</Block>
             return done(JSON.stringify({
               name: app.name, id: app.id, description: app.description || '', address: app.url || `/a/${app.slug}/`, entry: app.entry || 'index.html',
               open_to: app.access === 'link' ? 'anyone with the link' : 'signed-in people of the account',
-              agents: app.agents || {}, tables: app.tables || {}, automations: app.automations || {}, ai: app.ai || null,
+              agents: app.agents || {}, tables: app.tables || {}, automations: app.automations || {}, ai: app.ai || null, api: app.api || null, fetch: !!app.fetch,
               view_only: app._access === 'view' || undefined, files,
             }, null, 1));
           }
@@ -25512,7 +25816,8 @@ npm run migrate            # run it`}</Block>
             hit ? L(`Change the app "${hit.name}"? The change is live at once, and kept as a version you can go back to.`,
                     `לשנות את האפליקציה "${hit.name}"? השינוי עולה לאוויר מיד, ונשמר כגרסה שאפשר לחזור אליה.`)
                 : L(`Create the app "${input.name}"? It starts private.`, `ליצור את האפליקציה "${input.name}"? היא מתחילה כפרטית.`),
-            [sizes && `Files:\n${sizes}`, removed.length && `Removed: ${removed.join(', ')}`, links, input.ai !== undefined && `AI: ${input.ai ? 'on' : 'off'}`]
+            [sizes && `Files:\n${sizes}`, removed.length && `Removed: ${removed.join(', ')}`, links, input.ai !== undefined && `AI: ${input.ai ? 'on' : 'off'}`,
+             input.api !== undefined && `8Legs API: ${input.api ? (Array.isArray(input.api) ? input.api.join(', ') : 'every tool') : 'off'}`, input.fetch !== undefined && `Outside APIs: ${input.fetch ? 'on' : 'off'}`]
               .filter(Boolean).join('\n'))) return done(DECLINED);
 
           let base;
@@ -25526,6 +25831,8 @@ npm run migrate            # run it`}</Block>
           if (hit && input.description !== undefined) patch.description = input.description;
           for (const k of ['entry', 'agents', 'tables', 'automations']) if (input[k] !== undefined) patch[k] = input[k];
           if (input.ai !== undefined) patch.ai = input.ai ? (base.ai || true) : null;
+          if (input.api !== undefined) patch.api = input.api ? input.api : null;
+          if (input.fetch !== undefined) patch.fetch = input.fetch ? true : null;
           try {
             const saved = await apiSaveApp(base.id, patch);
             return done(`${hit ? 'Changed' : 'Created'} the app "${saved.name}"${saved.versionNumber ? ` (version ${saved.versionNumber}, live now)` : ''}. `
@@ -26899,7 +27206,7 @@ npm run migrate            # run it`}</Block>
       ].filter(Boolean).join(' · ');
     }
     if (!(mark.changes > 0)) return '';
-    const how = mark.via === 'cli' ? 'CLI' : 'MCP';
+    const how = mark.via === 'cli' ? 'CLI' : mark.via === 'app' ? L('an app', 'אפליקציה') : 'MCP';
     const names = Array.isArray(mark.names) ? mark.names : [];
     const more = mark.changes - names.length;
     const what = names.length

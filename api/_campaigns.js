@@ -5,6 +5,7 @@ import { numberById, callSetup } from './_phoneNumbers.js';
 import { normalizeColumns, findColumn, updateRow } from './_tables.js';
 import { llmFetch, replyText, voiceReady } from './_llm.js';
 import { logError } from './_errorLog.js';
+import { varKey, varsUsed, cleanName, cleanValue, givenVariables, openingFor, fillTemplate, valuesFor } from './_convVars.js';
 
 /*
  * Outbound call campaigns (migrations/057-call-campaigns.sql): one of the
@@ -110,6 +111,7 @@ export function cleanSettings(input = {}, prev = {}) {
     .filter((f) => f.name)
     .filter((f, n, all) => all.findIndex((g) => g.name === f.name) === n)
     .slice(0, 10);
+  const varsIn = has('variables') ? i.variables : p.variables;
   return {
     /* Whom it calls: the rows of a table ('table'), or a list of its own, from a file or typed in ('list'). */
     source: (has('source') ? i.source : p.source) === 'list' ? 'list' : 'table',
@@ -126,8 +128,53 @@ export function cleanSettings(input = {}, prev = {}) {
     maxAttempts: int(has('maxAttempts') ? i.maxAttempts : p.maxAttempts, 1, 5, 3),
     retryMinutes: int(has('retryMinutes') ? i.retryMinutes : p.retryMinutes, 30, 24 * 60, 120),
     recordingNotice: (has('recordingNotice') ? i.recordingNotice : p.recordingNotice) !== false,
+    /* Which column fills which of the chatbot's {{variables}} (api/_convVars.js); a variable left out is filled by the column of its own name. */
+    variables: cleanVarMap(varsIn),
     ...(p.columns ? { columns: p.columns } : {}),
+    /* A call an automation's Phone call step placed: which run waits for it (createAutomationCall). Never taken from input. */
+    ...(p.automation ? { automation: p.automation } : {}),
   };
+}
+
+/** { variable: column }, as a campaign keeps it: each variable once, at most 40. */
+export function cleanVarMap(m) {
+  const out = {};
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
+  for (const [k, v] of Object.entries(m)) {
+    const name = cleanName(k);
+    const col = clip(v, 80);
+    if (!name || !col || Object.keys(out).some((x) => varKey(x) === varKey(name))) continue;
+    out[name] = col;
+    if (Object.keys(out).length >= 40) break;
+  }
+  return out;
+}
+
+/*
+ * The values a person's call fills the chatbot's {{variables}} with: for each
+ * variable the chatbot (or the campaign's own opening and instructions) uses,
+ * the column the campaign maps it to, else the column of its own name, else
+ * (for name and phone) what the campaign knows of them. `context` is the rest
+ * of their row, by column name.
+ */
+export function targetVariables(settings, target, agent) {
+  const s = settings || {};
+  const ctx = (target && target.context) || {};
+  const byKey = new Map();
+  for (const [k, v] of Object.entries(ctx)) if (!byKey.has(varKey(k))) byKey.set(varKey(k), v);
+  const map = new Map(Object.entries(s.variables || {}).map(([k, v]) => [varKey(k), v]));
+  const out = {};
+  for (const name of varsUsed(agent, [s.opening, s.goal, s.script])) {
+    const k = varKey(name);
+    let v = map.has(k) ? byKey.get(varKey(map.get(k))) : undefined;
+    if (v === undefined || v === '') v = byKey.get(k);
+    if ((v === undefined || v === '') && /^(name|full_name|שם|שם_מלא)$/.test(k)) v = target && target.name;
+    if ((v === undefined || v === '') && /^(phone|טלפון)$/.test(k)) v = target && target.phone;
+    if (v !== undefined && v !== null && v !== '') out[name] = cleanValue(v);
+  }
+  /* An automation's call brings its own values, used whether or not the chatbot names them. */
+  if (s.automation) Object.assign(out, givenVariables(ctx));
+  return out;
 }
 
 /* ─────────────────── calling hours ─────────────────── */
@@ -208,7 +255,8 @@ async function counts(ids) {
 }
 
 export async function listCampaigns(orgId) {
-  const rows = await sql`select * from call_campaigns where org_id = ${orgId} order by created_at desc limit 200`;
+  /* An automation's Phone call step keeps its call as a campaign of its own (kind 'automation'): not one of the screen's. */
+  const rows = await sql`select * from call_campaigns where org_id = ${orgId} and kind <> 'automation' order by created_at desc limit 200`;
   const byId = await counts(rows.map((r) => r.id));
   return rows.map((r) => pub({ ...r, counts: byId.get(r.id) || { pending: 0, calling: 0, done: 0, failed: 0, skipped: 0, total: 0 } }));
 }
@@ -328,6 +376,9 @@ export function peopleOf(columns, rows, settings) {
   if (!phoneCol) return { phoneCol: null, people: [], bad: 0 };
   const nameCol = settings.nameColumn ? findColumn(columns, settings.nameColumn) : columns.find((c) => /^(name|full ?name|שם|שם מלא)$/i.test(c.name));
   const result = new Set(Object.values(settings.columns || {}).flatMap((v) => (typeof v === 'string' ? [v] : Object.values(v || {}))));
+  /* The columns that fill the chatbot's variables go first, so the size limit never drops one. */
+  const wanted = new Set(Object.values(settings.variables || {}).map(varKey));
+  const ordered = [...columns.filter((c) => wanted.has(varKey(c.name)) || wanted.has(varKey(c.key))), ...columns.filter((c) => !(wanted.has(varKey(c.name)) || wanted.has(varKey(c.key))))];
   const seen = new Set();
   const people = [];
   let bad = 0;
@@ -339,7 +390,7 @@ export function peopleOf(columns, rows, settings) {
     seen.add(phone);
     const context = {};
     let size = 0;
-    for (const col of columns) {
+    for (const col of ordered) {
       if (col.key === phoneCol.key || result.has(col.key)) continue;
       const v = data[col.key];
       if (v === null || v === undefined || v === '') continue;
@@ -553,10 +604,12 @@ export async function addOptOut(orgId, phone, { reason = '', source = 'member', 
     values (${orgId}, ${p}, ${clip(reason, 200)}, ${clip(source, 20)}, ${campaignId}, ${userId})
     on conflict (org_id, phone) do nothing`;
   /* Nobody on the organization's campaigns is called at that number again. */
-  await sql`
+  const skipped = await sql`
     update call_campaign_targets t set status = 'skipped', outcome = case when outcome = '' then 'opted_out' else outcome end, updated_at = now()
     from call_campaigns c
-    where c.id = t.campaign_id and c.org_id = ${orgId} and t.phone = ${p} and t.status = 'pending'`;
+    where c.id = t.campaign_id and c.org_id = ${orgId} and t.phone = ${p} and t.status = 'pending'
+    returning t.*, c.settings as campaign_settings`;
+  for (const t of skipped) if (t.campaign_settings && t.campaign_settings.automation) await wakeRun({ settings: t.campaign_settings }, t);
   return { phone: p };
 }
 
@@ -621,7 +674,7 @@ export async function tick({ baseUrl, now = Date.now(), budgetMs = 60000 } = {})
   const report = { campaigns: 0, placed: 0, failed: 0, done: 0, stale: 0 };
   if (!account) return report;
   report.stale = await sweepStale();
-  const campaigns = await sql`select * from call_campaigns where status = 'running' order by updated_at limit 50`;
+  const campaigns = await sql`select * from call_campaigns where status = 'running' order by updated_at limit 200`;
   report.campaigns = campaigns.length;
   const activeByOrg = new Map();
   for (const c of campaigns) {
@@ -671,30 +724,45 @@ export async function tick({ baseUrl, now = Date.now(), budgetMs = 60000 } = {})
       const [opted] = await sql`select 1 from call_opt_outs where org_id = ${c.org_id} and phone = ${t.phone}`;
       if (opted) {
         await sql`update call_campaign_targets set status = 'skipped', attempts = attempts - 1, outcome = 'opted_out', locked_until = null, updated_at = now() where id = ${t.id}`;
+        await wakeRun(c, t);
         continue;
       }
-      try {
-        if (report.placed) await sleep(CALL_GAP_MS);
-        const q = `t=${encodeURIComponent(t.id)}`;
-        const placed = await placeCall(account, {
-          to: t.phone, from: number.number,
-          url: `${baseUrl}/api/phone/outbound?${q}`,
-          statusCallback: `${baseUrl}/api/phone/status?${q}`,
-          amdCallback: `${baseUrl}/api/phone/status?${q}&amd=1`,
-        });
-        await sql`update call_campaign_targets set call_sid = ${placed.sid}, last_status = ${placed.status || 'queued'}, updated_at = now() where id = ${t.id} and status = 'calling'`;
+      /* An automation's call whose run was stopped, or stopped waiting for it, is not placed. */
+      if (!(await runStillWaits(c, t))) {
+        await sql`update call_campaign_targets set status = 'skipped', attempts = attempts - 1, outcome = 'run_stopped', locked_until = null, updated_at = now() where id = ${t.id}`;
+        continue;
+      }
+      if (report.placed) await sleep(CALL_GAP_MS);
+      if (await placeOne(account, c, t, number, baseUrl)) {
         activeByOrg.set(c.org_id, activeByOrg.get(c.org_id) + 1);
         report.placed++;
-        await writeRow(c, t, { status: 'calling' });
-      } catch (err) {
+      } else {
         report.failed++;
-        console.warn('[campaigns] a call could not be placed:', err.message);
-        await sql`update call_campaign_targets set outcome_note = ${clip(err.message, 300)} where id = ${t.id}`;
-        await scheduleNext(c, t, 'failed', null);
       }
     }
   }
   return report;
+}
+
+/* Places one call to a target already marked as calling; false (and tried again later, or given up) when it could not be placed. */
+async function placeOne(account, c, t, number, baseUrl) {
+  try {
+    const q = `t=${encodeURIComponent(t.id)}`;
+    const placed = await placeCall(account, {
+      to: t.phone, from: number.number,
+      url: `${baseUrl}/api/phone/outbound?${q}`,
+      statusCallback: `${baseUrl}/api/phone/status?${q}`,
+      amdCallback: `${baseUrl}/api/phone/status?${q}&amd=1`,
+    });
+    await sql`update call_campaign_targets set call_sid = ${placed.sid}, last_status = ${placed.status || 'queued'}, updated_at = now() where id = ${t.id} and status = 'calling'`;
+    await writeRow(c, t, { status: 'calling' });
+    return true;
+  } catch (err) {
+    console.warn('[campaigns] a call could not be placed:', err.message);
+    await sql`update call_campaign_targets set outcome_note = ${clip(err.message, 300)} where id = ${t.id}`;
+    await scheduleNext(c, t, 'failed', null);
+    return false;
+  }
 }
 
 /*
@@ -718,6 +786,8 @@ async function scheduleNext(campaign, target, why, callSid) {
     where id = ${target.id} and status = 'calling' and (${!callSid}::boolean or call_sid = ${callSid || ''})
     returning *`;
   if (rows.length) await writeRow(campaign, rows[0], { status: status === 'failed' ? 'failed' : machine ? 'voicemail' : 'retry' });
+  if (rows.length && status === 'failed') await wakeRun(campaign, rows[0]);
+  return rows[0] || null;
 }
 
 /* ─────────────────── one call (api/phone/*.js) ─────────────────── */
@@ -840,8 +910,12 @@ export async function outboundSetup(targetId, { callSid }) {
       return 'Done: this number will not be called again. Apologize briefly, say goodbye and hang up.';
     },
   };
+  /* The chatbot's {{variables}}, filled from this person's row (api/_convVars.js): in its opening, its prompt and skills, and the campaign's own words. */
+  const variables = targetVariables(s, t, setup.agent);
+  const values = valuesFor(setup.agent, variables);
+  const filled = { ...s, goal: fillTemplate(s.goal, values), script: fillTemplate(s.script, values) };
   /* The chatbot's own opening message (from its settings), unless the campaign has one of its own. */
-  const opening = s.opening || (typeof setup.agent.openingMessage === 'string' ? setup.agent.openingMessage.trim() : '');
+  const opening = openingFor(setup.agent, variables, s.opening || (typeof setup.agent.openingMessage === 'string' ? setup.agent.openingMessage.trim() : '')).trim();
   const settings = {
     ...setup.settings,
     hangUp: true,
@@ -863,8 +937,9 @@ export async function outboundSetup(targetId, { callSid }) {
       opening,
       turnExtras: {
         ...extras,
-        context: [extras.context, campaignPrompt(c, t, s, opening)].filter(Boolean).join('\n\n'),
+        context: [extras.context, campaignPrompt(c, t, filled, opening)].filter(Boolean).join('\n\n'),
         extraTools: [...(extras.extraTools || []), outcomeTool, optOutTool],
+        variables,
       },
     },
   };
@@ -922,4 +997,159 @@ export async function finish(out, call) {
     where id = ${t.id} and call_sid = ${t.call_sid}
     returning *`;
   if (rows.length) await writeRow(c, rows[0], { status: state.optedOut ? 'optout' : 'done', outcome, summary, fields });
+  if (rows.length) await wakeRun(c, rows[0]);
+}
+
+/* ─────────────────── one call an automation places (api/_automationConnected.js) ─────────────────── */
+
+/*
+ * An automation's Phone call step places its call as a campaign of its own
+ * (kind 'automation', never on the campaigns screen) with one person on it,
+ * so the call is placed, answered, retried, recorded and read exactly as a
+ * campaign's is. settings.automation says which run waits for it: when the
+ * call is over (or given up), wakeRun() tells the run, and the step reads
+ * what came of it from the target (automationCallResult).
+ */
+
+const ALL_DAY = { tz: DEFAULT_HOURS.tz, days: Array(7).fill('00:00-24:00') };
+
+/**
+ * A new call for an automation's step, not yet placed: checks the number, the
+ * chatbot and that calls can be made now (Twilio, tokens) before anything is
+ * kept. `variables` ({ name: value }) fill the chatbot's {{variables}} and are
+ * what it knows of the person. `{ optedOut: true }` when the number asked not
+ * to be called.
+ */
+export async function createAutomationCall({ orgId, userId = null, automationId, runId, stepId, agentId, from, to, name = '', variables = {}, opening = '', goal = '', outcomes = [], fields = [], language = 'he', attempts = 1, retryMinutes = 30, onlyInHours = false, tz = '' }) {
+  const phone = phoneOf(to);
+  if (!phone) throw fail(String(to || '').trim() ? `"${clip(to, 40)}" is not a phone number that can be called` : 'has no phone number to call');
+  if (!twilioAccount()) throw fail('Phone calls are not set up on this platform.', 503);
+  const ref = clip(from, 80);
+  const [number] = ref
+    ? await sql`select * from phone_numbers where org_id = ${orgId} and (id = ${ref} or number = ${e164(ref) || ref}) limit 1`
+    : await sql`select * from phone_numbers where org_id = ${orgId} order by created_at limit 1`;
+  if (!number) throw fail(ref ? `the organization has no phone number "${ref}"` : 'the organization has no phone number to call from');
+  const [agent] = await sql`select id from agents where id = ${String(agentId || '')} and org_id = ${orgId}`;
+  if (!agent) throw fail('the AI Agent no longer exists, or is not this organization\'s');
+  const setup = await callSetup({ ...number, agent_id: agent.id });
+  if (!setup) throw fail('the AI Agent and the number must belong to this organization');
+  const ready = await voiceReady(setup.cfg, setup.meta);
+  if (!ready.ok) throw fail(ready.why, 402);
+  const [opted] = await sql`select 1 from call_opt_outs where org_id = ${orgId} and phone = ${phone}`;
+  if (opted) return { optedOut: true, phone };
+
+  const given = givenVariables(variables);
+  let hours = onlyInHours ? { ...DEFAULT_HOURS, days: [...DEFAULT_HOURS.days] } : ALL_DAY;
+  if (tz) hours = { ...hours, tz };
+  const settings = cleanSettings({
+    source: 'list', goal, opening, outcomes, fields, language, hours,
+    maxAttempts: attempts, retryMinutes, maxConcurrent: 1, recordingNotice: true,
+  });
+  settings.automation = { automationId: automationId || null, runId: runId || null, stepId: stepId || null };
+  const id = crypto.randomUUID();
+  const targetId = crypto.randomUUID();
+  const who = clip(name, 80) || clip(Object.entries(given).find(([k]) => /^(name|full_name|שם|שם_מלא)$/.test(varKey(k)))?.[1], 80);
+  const [c] = await sql`
+    insert into call_campaigns (id, org_id, name, status, kind, number_id, agent_id, table_id, settings, created_by, started_at)
+    values (${id}, ${orgId}, ${clip(`Automation call · ${who || phone}`, 80)}, 'running', 'automation', ${number.id}, ${agent.id}, null,
+            ${JSON.stringify(settings)}::jsonb, ${userId}, now())
+    returning *`;
+  const [t] = await sql`
+    insert into call_campaign_targets (id, campaign_id, row_id, phone, name, context)
+    values (${targetId}, ${c.id}, null, ${phone}, ${who || ''}, ${JSON.stringify(given)}::jsonb)
+    returning *`;
+  return { campaign: c, target: t, number, phone };
+}
+
+/**
+ * Places an automation's call now, when it may be (within its hours, and the
+ * organization has a line free); otherwise the dialler places it within the
+ * minute it may. `{ placed, nextAt, result }`: `result` when the call already
+ * ended (it could not be placed and there is no other attempt).
+ */
+export async function dialAutomationCall(created, baseUrl) {
+  const { campaign: c, number } = created;
+  const s = cleanSettings({}, c.settings);
+  const account = twilioAccount();
+  if (!inHours(s)) {
+    const at = nextWindow(s);
+    await sql`update call_campaign_targets set next_at = ${new Date(at || Date.now()).toISOString()} where id = ${created.target.id} and status = 'pending'`;
+    return { placed: false, nextAt: at ? new Date(at).toISOString() : null };
+  }
+  const [{ n }] = await sql`
+    select count(*)::int as n from call_campaign_targets t join call_campaigns k on k.id = t.campaign_id
+    where k.org_id = ${c.org_id} and t.status = 'calling'`;
+  if (!account || n >= ORG_MAX_ACTIVE || !baseUrl) return { placed: false, nextAt: new Date().toISOString() };
+  const [t] = await sql`
+    update call_campaign_targets
+    set status = 'calling', attempts = attempts + 1, locked_until = now() + ${`${CALL_LOCK_MINUTES} minutes`}::interval,
+        amd = '', call_sid = null, last_status = 'queued', updated_at = now()
+    where id = ${created.target.id} and status = 'pending'
+    returning *`;
+  if (!t) return { placed: false, nextAt: null };
+  if (await placeOne(account, c, t, number, baseUrl)) return { placed: true };
+  return { placed: false, result: await automationCallResult(t.id) };
+}
+
+/** Whether the automation run a call belongs to still waits for it (any other campaign's call: yes). */
+async function runStillWaits(c, t) {
+  const a = c && c.settings && c.settings.automation;
+  if (!a || !a.runId) return true;
+  const [run] = await sql`select status, state->'wait'->>'targetId' as target from automation_runs where id = ${a.runId}`;
+  /* 'running' too: the run may be parking itself right now. */
+  return !!run && (run.status === 'running' || (run.status === 'waiting' && run.target === t.id));
+}
+
+/* The call is over (or given up): the run waiting for it is woken to read what came of it. */
+async function wakeRun(c, t) {
+  const a = c && c.settings && c.settings.automation;
+  if (!a || !a.runId || !t) return;
+  try {
+    await sql`
+      update automation_runs set resume_at = now()
+      where id = ${a.runId} and status = 'waiting' and state->'wait'->>'targetId' = ${t.id}`;
+  } catch (err) {
+    console.warn('[campaigns] could not wake the automation run:', err.message);
+  }
+}
+
+const SAID = { user: 'Person', assistant: 'Agent' };
+
+/**
+ * What came of an automation's call, once it is over; null while it is still
+ * to be placed or on. `answered` is whether a person talked.
+ */
+export async function automationCallResult(targetId) {
+  const [t] = await sql`select * from call_campaign_targets where id = ${String(targetId || '')}`;
+  if (!t || t.status === 'pending' || t.status === 'calling') return null;
+  let transcript = '';
+  if (t.session_id) {
+    const [conv] = await sql`select messages from chat_sessions where id = ${t.session_id}`;
+    transcript = (Array.isArray(conv && conv.messages) ? conv.messages : [])
+      .filter((m) => m && SAID[m.role] && typeof m.content === 'string' && m.content.trim())
+      .map((m) => `${SAID[m.role]}: ${m.content.trim()}`).join('\n').slice(-12000);
+  }
+  const answered = t.status === 'done';
+  return {
+    answered,
+    status: t.status === 'done' ? 'talked' : t.outcome === 'opted_out' ? 'opted_out' : t.status === 'skipped' ? 'skipped' : 'not_reached',
+    phone: t.phone,
+    outcome: t.outcome === 'opted_out' && !answered ? '' : t.outcome || '',
+    note: t.outcome_note || '',
+    summary: t.summary || '',
+    fields: t.details || {},
+    transcript,
+    attempts: t.attempts,
+    duration: t.duration,
+    lastStatus: t.last_status || '',
+    answeredBy: t.amd || '',
+    conversationId: t.session_id || null,
+  };
+}
+
+/** A call the run stopped waiting for: not placed any more (one already on is left to end). */
+export async function dropAutomationCall(targetId) {
+  await sql`
+    update call_campaign_targets set status = 'skipped', outcome = 'run_stopped', locked_until = null, updated_at = now()
+    where id = ${String(targetId || '')} and status = 'pending'`;
 }

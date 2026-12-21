@@ -22,6 +22,7 @@ import crypto from 'crypto';
 import { sql } from './_db.js';
 import { GUIDES, GUIDE_TOPICS } from './_mcpGuide.js';
 import { runAgentTurn, appBaseUrl } from './_agentRunner.js';
+import { varsUsed, cleanAgentVariables, openingFor } from './_convVars.js';
 import { ensureStart, START_FACTS } from './_startTools.js';
 import { resolveAgentApiConfig } from './_settings.js';
 import { loadApp, appUrl } from './_apps.js';
@@ -98,6 +99,17 @@ function shapeKvKeys(list) {
   }
   return out;
 }
+
+const VAR_ITEM = {
+  type: 'object',
+  properties: {
+    name: S('The variable as the prompts write it inside {{ }}: car_type, or in the users\' language, e.g. "סוג רכב"'),
+    value: S('Its default: what a conversation that brings no value of its own gets (the website, a call that came in, the test chat). Empty for none'),
+    description: S('What it holds, for the people who fill it'),
+  },
+  required: ['name'],
+};
+const VARIABLES_NOTE = '{{name}} (any name, e.g. {{car_type}} or {{סוג רכב}}) is a conversation variable: filled for each conversation from a call campaign\'s row (the column of that name, or the one the campaign maps to it), an automation\'s Phone call or Ask AI Agent step, or else the chatbot\'s default (variables).';
 
 const SKILL_ITEM = {
   type: 'object',
@@ -522,6 +534,16 @@ async function describeChatbot(ctx, data) {
     model: safe.model || '(the organization\'s default)',
     opening_message: safe.openingMessage,
     base_prompt: safe.basePrompt,
+    variables: (() => {
+      const used = varsUsed(safe);
+      const defaults = cleanAgentVariables(safe.variables);
+      if (!used.length && !defaults.length) return undefined;
+      return {
+        note: 'Conversation variables, {{name}} in its opening message, prompt and skills: filled from a call campaign\'s row, an automation\'s Phone call or Ask AI Agent step, or else the default here.',
+        used_in_its_texts: used,
+        defaults: defaults.map(v => drop({ name: v.name, value: v.value || undefined, description: v.description || undefined })),
+      };
+    })(),
     skills: (safe.skills || []).map(s => ({ id: s.id, name: s.name, description: s.description, prompt: s.prompt })),
     tools: (safe.tools || []).map(t => drop({
       id: t.id, name: t.name, description: t.description,
@@ -687,7 +709,7 @@ def('list_chatbots', 'List AI Chatbots', R,
   });
 
 def('get_chatbot', 'Read an AI Chatbot', R,
-  'One AI Chatbot in full: base prompt, opening message, skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and its destinations), which of the organization\'s shared tools it has, and the names of the organization\'s global variables its tools and prompts can use. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
+  'One AI Chatbot in full: base prompt, opening message, its conversation variables ({{name}} used in them, and their defaults), skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and its destinations), which of the organization\'s shared tools it has, and the names of the organization\'s global variables its tools and prompts can use. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
   input({ chatbot: CHATBOT, version: S('"draft" (the default: what is being edited) or "live" (what users talk to)', { enum: ['draft', 'live'] }), branch: BRANCH }, ['chatbot']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
@@ -702,8 +724,9 @@ def('create_chatbot', 'Create an AI Chatbot', W,
   'Creates an AI Chatbot, live at once. Pass its skills and tools in the same call: identity and always-on rules in base_prompt, every task procedure as a skill (read get_platform_guide "chatbots" first). Prompts in English; name and opening_message in its users\' language.',
   input({
     name: S('Display name'),
-    base_prompt: S('Always-on instructions, in English, with ## sections: who it is, language and tone, rules, when to switch to each skill. No task procedures. {{vars.NAME}} puts in the value of a global variable that is not secret (a phone number, a link), so it is kept in one place.'),
-    opening_message: S('The first thing it says, in its users\' language'),
+    base_prompt: S(`Always-on instructions, in English, with ## sections: who it is, language and tone, rules, when to switch to each skill. No task procedures. {{vars.NAME}} puts in the value of a global variable that is not secret (a phone number, a link), so it is kept in one place. ${VARIABLES_NOTE}`),
+    opening_message: S('The first thing it says, in its users\' language. May use conversation variables: "Hi {{name}}, about your {{car_type}}…"'),
+    variables: Arr(VAR_ITEM, 'Its conversation variables with their defaults (optional: a {{name}} with no default stays as written when nothing fills it)'),
     avatar: S(`Colour of its mark: ${AVATARS.join(', ')}`),
     model: S('A model id from get_account; leave out for the organization\'s default'),
     skills: Arr(SKILL_ITEM, 'One per job it does'),
@@ -720,6 +743,7 @@ def('create_chatbot', 'Create an AI Chatbot', W,
       avatar: avatarOf(a.avatar) || AVATARS[0],
       openingMessage: a.opening_message || 'Hello! How can I help you today?',
       basePrompt: String(a.base_prompt || ''),
+      ...(Array.isArray(a.variables) ? { variables: cleanAgentVariables(a.variables) } : {}),
       skills: shapeSkills(Array.isArray(a.skills) ? a.skills : []),
       tools: shapeTools(Array.isArray(a.tools) ? a.tools : []),
       dlp: { creditCard: false, israeliId: false },
@@ -744,8 +768,9 @@ def('update_chatbot', 'Change an AI Chatbot', W,
   input({
     chatbot: CHATBOT,
     name: S('New name'),
-    base_prompt: S('Replacement base prompt, in English. {{vars.NAME}} puts in the value of a global variable that is not secret.'),
-    opening_message: S('Replacement opening line, in its users\' language'),
+    base_prompt: S(`Replacement base prompt, in English. {{vars.NAME}} puts in the value of a global variable that is not secret. ${VARIABLES_NOTE}`),
+    opening_message: S('Replacement opening line, in its users\' language. May use conversation variables ({{name}})'),
+    variables: Arr(VAR_ITEM, 'The complete list of its conversation variables with their defaults. [] removes them all'),
     avatar: S(`Colour of its mark: ${AVATARS.join(', ')}`),
     model: S('A model id from get_account, or "" for the organization\'s default'),
     skills: Arr(SKILL_ITEM, 'The complete list of skills'),
@@ -771,6 +796,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     if (a.name !== undefined) { next.name = String(a.name); touched.push('name'); }
     if (a.base_prompt !== undefined) { next.basePrompt = String(a.base_prompt); touched.push('base prompt'); }
     if (a.opening_message !== undefined) { next.openingMessage = String(a.opening_message); touched.push('opening message'); }
+    if (a.variables !== undefined) { next.variables = cleanAgentVariables(a.variables); touched.push('variables'); }
     if (a.avatar !== undefined) {
       const c = avatarOf(a.avatar);
       if (!c) throw new ToolError(`avatar is one of ${AVATARS.join(', ')}.`);
@@ -846,6 +872,7 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     message: S('What the user says'),
     conversation_id: S('To continue a test conversation: the id from the previous reply'),
     branch: S('Talk to this branch of it (list_chatbot_branches) instead of its draft: its name'),
+    variables: Obj('Values for its conversation variables, { "car_type": "Mazda 3" }, as a campaign or an automation would give them. Pass them with every message of the conversation; left out, it gets its defaults'),
   }, ['chatbot', 'message']),
   async (ctx, a) => {
     const { bot, data } = await editable(ctx, a.chatbot, a.branch);
@@ -876,7 +903,7 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     let text;
     let details = null;
     try {
-      ({ text, details } = await runAgentTurn({ agent, agentId: bot.id, messages, baseUrl: ctx.baseUrl, audience: 'internal', start, details: known }));
+      ({ text, details } = await runAgentTurn({ agent, agentId: bot.id, messages, baseUrl: ctx.baseUrl, audience: 'internal', start, details: known, variables: a.variables && typeof a.variables === 'object' ? a.variables : null }));
     } catch (err) {
       throw new ToolError(`The chatbot could not answer: ${err.message}`);
     }
@@ -891,8 +918,10 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
       const said = [...Object.entries(details.set || {}).map(([k, v]) => `${k} = ${v}`), ...(details.remove || []).map(k => `${k} removed`)];
       kept = `\n${untrusted(wrote ? 'conversation details it saved' : 'conversation details it tried to save (not stored)', said.join('\n'))}`;
     }
+    /* A new conversation: the opening it would have said, its variables filled in. */
+    const opened = !a.conversation_id && agent.openingMessage ? `Its opening message: ${untrusted('opening message', openingFor(agent, a.variables))}\n` : '';
     return `Testing the ${a.branch ? `branch "${a.branch}"` : data._branch === 'draft' ? 'draft' : 'live version'} of "${bot.name}". conversation_id: ${conversationId}\n\n`
-      + untrusted('chatbot reply', reply) + kept;
+      + opened + untrusted('chatbot reply', reply) + kept;
   });
 
 def('run_chatbot_tool', 'Run a chatbot\'s tool', OUT,
@@ -1512,6 +1541,15 @@ def('get_app', 'Read an app', R,
       id: hit.id, slug: hit.slug, name: hit.name, url: absolute(ctx, hit.url),
       open_to: (loaded.app.access || 'private') === 'link' ? 'anyone with the link' : 'members only',
       your_access: loaded.access,
+      reaches: drop({
+        model: loaded.app.ai ? 'legs.ai (app.json "ai")' : undefined,
+        api: loaded.app.api
+          ? ((loaded.app.access || 'private') === 'link'
+            ? `legs.api, acting as the admin who switched it on, with: ${Array.isArray(loaded.app.api) ? loaded.app.api.join(', ') : 'nothing — an app open to anyone with the link needs a list of tools'}`
+            : `legs.api, acting as whoever opens it, with ${Array.isArray(loaded.app.api) ? loaded.app.api.join(', ') : 'every tool (and legs.api.request)'}`)
+          : undefined,
+        outside_apis: loaded.app.fetch === true ? 'legs.fetch (app.json "fetch")' : undefined,
+      }),
       versions: versions.slice(0, 10).map(v => drop({ version: v.number, at: v.created_at, message: v.message || undefined, live: v.active || undefined })),
       all_files: all.map(p => `${p} (${files[p].length} chars)`),
       not_shown: left.length ? left : undefined,
@@ -1534,7 +1572,7 @@ async function pushFiles(ctx, ref, changes, message) {
 }
 
 def('create_app', 'Create an app', W,
-  'Makes an app with its own address. Without files it starts from a small chat page that shows how to use legs. Read get_platform_guide "apps" first. Pass files to write the app in the same call ({ "index.html": "…" }); link chatbots, tables and automations in app.json.',
+  'Makes an app with its own address. Without files it starts from a small chat page that shows how to use legs. Read get_platform_guide "apps" first. Pass files to write the app in the same call ({ "index.html": "…" }); link chatbots, tables and automations in app.json. An app can run any of these tools itself (legs.api, "api" in app.json) and call outside APIs (legs.fetch, "fetch").',
   input({ name: S('App name'), description: S('What it is for'), files: Obj('path → content, written over the starter files') }, ['name']),
   async (ctx, a) => {
     const made = await ctx.call('POST', 'apps', { body: { name: a.name, description: a.description || '' } });
@@ -1547,7 +1585,7 @@ def('create_app', 'Create an app', W,
   });
 
 def('write_app_files', 'Write an app\'s files', W,
-  'Changes an app\'s files and makes the result live, kept as a new version. Send only the files you change: path → new content, or null to delete. To change name, description, links or ai, send the whole new app.json (never change its id). If the files do not validate, nothing changes and the reasons come back.',
+  'Changes an app\'s files and makes the result live, kept as a new version. Send only the files you change: path → new content, or null to delete. To change name, description, links, ai, api (legs.api: the 8Legs tools the page may run — admin only) or fetch (legs.fetch: outside APIs), send the whole new app.json (never change its id). If the files do not validate, nothing changes and the reasons come back.',
   input({ app: APP, files: Obj('path → content (or null to delete)'), message: S('A note for the version history') }, ['app', 'files']),
   async (ctx, a) => {
     if (!a.files || typeof a.files !== 'object' || !Object.keys(a.files).length) return 'Nothing to write: pass files.';
@@ -2305,6 +2343,7 @@ const CAMPAIGN_FIELDS = {
   max_concurrent: I('Calls at once, 1–10 (default 3)'),
   max_attempts: I('Attempts per person, 1–5 (default 3)'),
   retry_minutes: I('Wait after no answer or busy before trying again, in minutes (default 120). After a voicemail it tries the next day'),
+  variables: Obj('Which column fills which of the chatbot\'s conversation variables: { "car_type": "סוג רכב" } (variable → the column\'s name, or a key in people). A variable not listed is filled by the column of its own name ({{סוג רכב}} ← the column "סוג רכב"), {{name}} by the name column, {{phone}} by the number. The values go into its opening message, prompt and skills on each person\'s call. Pass {} to drop the mapping'),
 };
 
 async function campaignBody(ctx, a) {
@@ -2321,6 +2360,7 @@ async function campaignBody(ctx, a) {
     phoneColumn: a.phone_column, nameColumn: a.name_column, goal: a.goal, opening: a.opening, script: a.script,
     outcomes: a.outcomes, fields: a.fields, language: a.language, hours: a.hours,
     maxConcurrent: a.max_concurrent, maxAttempts: a.max_attempts, retryMinutes: a.retry_minutes,
+    variables: a.variables && typeof a.variables === 'object' && !Array.isArray(a.variables) ? a.variables : undefined,
   });
   if (Object.keys(settings).length) body.settings = settings;
   return body;
@@ -2354,6 +2394,13 @@ def('get_call_campaign', 'Read a call campaign', R,
       people_from: s.source === 'list' ? 'its own list' : 'a table', table_id: c.tableId || undefined,
       goal: s.goal || undefined, opening: s.opening || undefined, script: s.script || undefined, outcomes: s.outcomes, fields: s.fields && s.fields.length ? s.fields : undefined,
       language: s.language, hours: s.hours, max_concurrent: s.maxConcurrent, max_attempts: s.maxAttempts, retry_minutes: s.retryMinutes,
+      variables: s.variables && Object.keys(s.variables).length ? s.variables : undefined,
+      chatbot_variables: await (async () => {
+        if (!c.agentId) return undefined;
+        const bot = await ctx.call('GET', `agents/${seg(c.agentId)}`, { query: { branch: 'main' } }).catch(() => null);
+        const used = bot ? varsUsed(bot, [s.opening, s.goal, s.script]) : [];
+        return used.length ? { used: used, note: 'Each is filled on a person\'s call from the column named in variables, else the column of its own name (name and phone also from the campaign\'s own).' } : undefined;
+      })(),
       consent: c.consent ? `declared ${c.consent.at}` : c.kind === 'marketing' ? 'not declared yet' : undefined,
     });
     const people = (c.targets || []).slice(0, 100).map(t => drop({

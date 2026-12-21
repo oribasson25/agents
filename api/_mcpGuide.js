@@ -46,7 +46,8 @@ grants allow. Everything you do through these tools is done as the person who
 connected you.
 
 - **AI Chatbot** — a name, a colour, an opening message, a base prompt, skills,
-  Python tools, a knowledge base, the tables and automations it may use, and
+  conversation variables (\`{{car_type}}\` filled per conversation), Python
+  tools, a knowledge base, the tables and automations it may use, and
   channels: the in-app test chat, a website widget, WhatsApp, voice and phone
   calls. Edits land on a draft; publishing makes them what users talk to. A
   named branch is a second version, to test or to run as an experiment. See
@@ -57,8 +58,9 @@ connected you.
 - **Automation** — one trigger and a graph of steps the platform runs. Draft,
   test, publish. See the \`automations\` guide.
 - **App** — a small web interface the platform hosts at its own address, which
-  talks to chatbots, tables, automations and models through \`legs\`. See the
-  \`apps\` guide.
+  talks to chatbots, tables, automations and models through \`legs\`, and,
+  when its app.json allows, to the whole 8Legs API (\`legs.api\`, the same tools
+  as here) and any outside API (\`legs.fetch\`). See the \`apps\` guide.
 - **Global variables** — values the organization's admin keeps once (API keys,
   phone numbers, links) for every chatbot and automation: \`os.environ["NAME"]\`
   in Python tools, \`{{vars.NAME}}\` in prompts (visible ones only) and in
@@ -72,9 +74,10 @@ connected you.
   which chatbot answers each (list_phone_numbers, set_phone_number).
   list_phone_calls and get_phone_call show calls, live ones too.
 - **Call campaigns** — a number calls a list of people (a table, or numbers of
-  its own), and a chatbot talks to each as it is set up (create_call_campaign,
-  start_call_campaign…; see "Outbound call campaigns" in the \`chatbots\`
-  guide).
+  its own), and a chatbot talks to each as it is set up, its \`{{variables}}\`
+  filled from each person's row (create_call_campaign, start_call_campaign…;
+  see "Outbound call campaigns" in the \`chatbots\` guide). One call at a time
+  from an automation: its \`phone_call\` step (the \`automations\` guide).
 - **Conversations** — every conversation real users had, by channel
   (widget, whatsapp, app…), kept apart from the builder's own test
   conversations.
@@ -225,6 +228,31 @@ admin changes them, live at once, so ask first):
   returns it has it masked. When the person has a key to keep, have them type
   it on the Global variables screen rather than paste it into the conversation.
 
+## Conversation variables
+
+\`{{name}}\` in a chatbot's opening message, base prompt or skills is a
+conversation variable, filled for each conversation: \`{{car_type}}\`, or in
+the users' language, \`{{סוג רכב}}\`. Case, spaces, \`_\` and \`-\` do not
+count (\`{{car type}}\` = \`{{Car_Type}}\`). \`{{vars.NAME}}\` stays a global
+variable. Where the value comes from, the later winning:
+1. the chatbot's default, \`variables: [{ name, value, description }]\` in
+   create_chatbot / update_chatbot: used when a conversation brings nothing
+   (the website, a call that came in, the test chat);
+2. a call campaign: each person's row, by the column of the same name, or the
+   column the campaign's \`variables\` maps to it (\`{ "car_type": "סוג רכב" }\`);
+   \`{{name}}\` / \`{{phone}}\` also from the campaign's name column and number;
+3. an automation: the \`variables\` of its \`phone_call\` or \`agent\` step,
+   which take references (\`{{trigger.row.Car}}\`).
+The chatbot is also told the values a conversation brought, in their own
+section, so it knows them on every turn without having to remember. A value is
+one line of text (300 characters at most). A name nothing fills stays as
+written, so give every variable a default or make sure every campaign fills it.
+get_chatbot lists the variables its texts use and their defaults;
+get_call_campaign lists which ones its chatbot needs. test_chatbot takes
+\`variables\` to try values. Use them for what differs per person (their name,
+car, appointment, debt), not for what is the same for everyone (a global
+variable).
+
 ## Voice and phone calls
 
 The same chatbot answers voice calls (its Voice call tab) and phone numbers
@@ -277,6 +305,10 @@ do-not-call list.
 - start_call_campaign without confirm says how many it would call and roughly
   what it costs (about $0.19 a call); ask the person before confirming.
   pause_call_campaign stops new calls. Calls do not transfer.
+- Personalise it with conversation variables: write \`{{car_type}}\` in the
+  chatbot's opening message or prompt, and the campaign fills it from each
+  person's row (the column of that name, or \`variables\` to map another one).
+  get_call_campaign shows which variables the chatbot needs.
 - Before a real campaign, try it with one number: the person's own.
 
 ## Draft, test, publish
@@ -340,8 +372,14 @@ The guide below is the one the CLI writes into a pulled folder. Here:
 - Secrets: **set_automation_secrets**, then refer to them as \`{{secrets.NAME}}\`.
 - The organization's global variables (list_global_variables) are \`{{vars.NAME}}\`
   in any step, secret or not, and a Code step has them in \`os.environ\`.
-- Ids for \`table\`, \`agent\` and \`call\` steps, and connection names, come from
-  list_automations.
+- Ids for \`table\`, \`agent\`, \`phone_call\` and \`call\` steps, and connection
+  names, come from list_automations; a \`phone_call\` step's \`from\` is one of
+  list_phone_numbers (or left out for the first).
+- A \`phone_call\` step makes a real call when the run reaches it, in the
+  organization's name and at its cost: test_automation places it too (tell the
+  person, and test with their own number). test_automation_step does not call;
+  it gives an example result. get_automation_runs shows the step waiting while
+  the call is on, and get_phone_call (or list_phone_calls) the call itself.
 
 ---
 
@@ -354,7 +392,8 @@ The guide below is the one the CLI writes into a pulled folder. Here:
 - **get_app** returns the app's files, \`app.json\` included.
 - **write_app_files** is \`8legs push\`: send only the files you change
   (\`{ "path": "content" }\`, or \`null\` to delete one). Changing \`app.json\`
-  (name, description, the agents/tables/automations it links, \`ai\`) is done the
+  (name, description, the agents/tables/automations it links, \`ai\`, \`api\`,
+  \`fetch\`) is done the
   same way — send the whole new app.json. A push that validates is live at once
   and kept as a version; one that does not changes nothing and lists why.
 - **rollback_app** is \`8legs rollback\`; **update_app** sets the name,
@@ -364,6 +403,21 @@ The guide below is the one the CLI writes into a pulled folder. Here:
 - Write the whole page yourself (HTML, CSS, JS in the files). Keep it
   self-contained: the page is sandboxed and reaches the platform only through
   \`legs\`.
+- An app can do anything these tools do: with \`"api"\` in app.json,
+  \`legs.api('tool_name', { …args })\` runs one of the tools you have here (the
+  same names and arguments, the same answers) — create a chatbot, start a call
+  campaign, read conversations, run an automation. In a private app it acts as
+  whoever opened the app, with their access; in an app open to anyone with the
+  link it acts as the admin who switched it on, and only with the tools listed
+  (\`"api": ["list_tables", "read_table"]\`). Only the organization's admin can
+  switch \`api\` on, and while an app has it only the admin can change the app.
+  The personal agents' tools are never there.
+- \`"fetch": true\` lets the page call any public API through
+  \`legs.fetch(url, { method, headers, body })\` (no CORS trouble;
+  \`{{vars.NAME}}\` filled from the organization's visible global variables). A
+  secret key does not belong in a page: put the call in an automation (its HTTP
+  step takes secrets) and run it with \`legs.automation(name).run(input)\`.
+- \`legs.me()\` says who opened a private app (null in one open to anyone).
 
 ---
 

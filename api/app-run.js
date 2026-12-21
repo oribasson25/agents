@@ -1,6 +1,9 @@
 import { sql } from './_db.js';
-import { loadAppById, mayOpen } from './_apps.js';
-import { linkId, aiOf } from './_appFiles.js';
+import { loadAppById, mayOpen, viewerOf } from './_apps.js';
+import { linkId, aiOf, apiOf, fetchOf } from './_appFiles.js';
+import { personRow } from './_access.js';
+import { safeFetch } from './_netGuard.js';
+import { orgVarsOf, fillVars } from './_orgVars.js';
 import { getTable, listRows, addRow, updateRow, deleteRow } from './_tables.js';
 import { runAgentTurn, saveSession, claimSession, publicHistory, storedTranscript, validSessionId, appBaseUrl } from './_agentRunner.js';
 import { ensureStart } from './_startTools.js';
@@ -11,6 +14,7 @@ import { logError } from './_errorLog.js';
 import { startRun, workRun } from './_automations.js';
 import { rateLimit, clientIp } from './_throttle.js';
 import { getMeta, applyDetails } from './_sessionMeta.js';
+import { openingFor } from './_convVars.js';
 
 /* vercel.json gives this function 90 seconds. An automation it runs must be
    done, or handed over, with time left to answer. */
@@ -29,6 +33,43 @@ const SEND_PER_SESSION_PER_MINUTE = 10;
    read: what they cost is bounded further down (model holds, chain depth). */
 const WRITE_PER_IP_PER_MINUTE = 60;
 const RUN_PER_IP_PER_MINUTE = 10;
+/* legs.api and legs.fetch: per visitor of the app, a minute. */
+const API_PER_IP_PER_MINUTE = 60;
+const FETCH_PER_IP_PER_MINUTE = 60;
+const FETCH_TIMEOUT_MS = 30 * 1000;
+const FETCH_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Who legs.api acts as, and what it may use: in a private app, the person who
+ * opened it (the view token says who); in one open to anyone with the link,
+ * the person who switched api on, and only with a list of tools. Null with
+ * the reason when it may not run at all.
+ */
+async function apiActor(app, token) {
+  const api = apiOf(app.api);
+  if (!api) return { why: 'This app may not use the 8Legs API: add "api" to its app.json (the organization\'s admin switches it on).' };
+  const viewer = app.access === 'link' ? null : viewerOf(token, app.id);
+  if (viewer) return { userId: viewer, api };
+  if (api.all) return { why: 'An app open to anyone with the link lists the 8Legs tools it may use ("api": ["list_tables", …]); "api": true works only in a private app.' };
+  if (!app.apiBy) return { why: 'Nobody switched the 8Legs API on for this app: its admin saves app.json with "api" again.' };
+  return { userId: app.apiBy, api };
+}
+
+/* The MCP server's tools, loaded the first time an app asks for one: not the personal agents' (only their person reaches them). */
+let toolsLoaded = null;
+async function apiTools() {
+  if (!toolsLoaded) {
+    toolsLoaded = Promise.all([import('./_mcpTools.js'), import('./_mcpDispatch.js')])
+      .then(([tools, dispatch]) => ({ ...tools, platformApi: dispatch.platformApi, usable: tools.MCP_TOOLS.filter((t) => !tools.PERSONAL_TOOLS.has(t.name)) }));
+  }
+  return toolsLoaded;
+}
+
+/* What a tool said: its JSON when it answered with JSON, its words otherwise. */
+function toolAnswer(out) {
+  const text = typeof out === 'string' ? out : JSON.stringify(out);
+  try { return { data: JSON.parse(text), text }; } catch { return { data: null, text }; }
+}
 
 async function overLimit(res, checks) {
   const ok = await Promise.all(checks);
@@ -106,6 +147,98 @@ export default async function handler(req, res) {
       }
     }
 
+    /* legs.me — who opened a private app; null in one open to anyone with the link. */
+    if (op === 'me') {
+      const viewer = app.access === 'link' ? null : viewerOf(body.token, app.id);
+      const row = viewer ? await personRow(viewer) : null;
+      if (!row) return res.json({ me: null });
+      return res.json({ me: { id: row.id, username: row.username, role: row.org_role === 'admin' ? 'admin' : 'member', organization: row.org_name || '' } });
+    }
+
+    /* legs.api.tools — the 8Legs tools this app may run. */
+    if (op === 'api.tools') {
+      const who = await apiActor(app, body.token);
+      if (who.why) return res.status(403).json({ error: who.why });
+      const { usable } = await apiTools();
+      const allowed = usable.filter((t) => who.api.all || who.api.tools.includes(t.name));
+      return res.json({ tools: allowed.map(({ name, title, description, inputSchema, readOnly }) => ({ name, title, description, inputSchema, readOnly })) });
+    }
+
+    /* legs.api — one 8Legs tool (or, with "api": true in a private app, one REST endpoint), as the person apiActor says. */
+    if (op === 'api' || op === 'api.request') {
+      const who = await apiActor(app, body.token);
+      if (who.why) return res.status(403).json({ error: who.why });
+      if (await overLimit(res, [rateLimit(`app-api:${app.id}:${clientIp(req)}`, API_PER_IP_PER_MINUTE, 60, { failOpen: app.access !== 'link' })])) return;
+      const { usable, toolContext, ToolError, platformApi } = await apiTools();
+      const row = await personRow(who.userId);
+      if (!row || row.org_id !== orgId) return res.status(403).json({ error: 'The person this app acts as is no longer in its organization.' });
+      const api = platformApi({ userId: who.userId, req, via: 'app' });
+      if (op === 'api.request') {
+        if (!who.api.all) return res.status(403).json({ error: 'legs.api.request needs "api": true in app.json (a private app).' });
+        const method = String(body.method || 'GET').toUpperCase();
+        if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return res.status(400).json({ error: 'method is GET, POST, PUT, PATCH or DELETE' });
+        const path = String(body.path || '').replace(/^\/*(api\/)?/, '');
+        if (!path || /(^|\/)\.\.?(\/|$)/.test(path) || /^psa(\/|$)/.test(path)) return res.status(400).json({ error: 'No such endpoint.' });
+        try {
+          const out = await api(method, path, { query: body.query && typeof body.query === 'object' ? body.query : undefined, body: body.body });
+          return res.json({ status: out.status, data: out.data });
+        } catch (err) {
+          return res.status(400).json({ error: err.message || 'No such endpoint.' });
+        }
+      }
+      const name = String(body.tool || '');
+      const tool = usable.find((t) => t.name === name);
+      if (!tool) return res.status(404).json({ error: `There is no 8Legs tool "${name}". legs.api.tools() lists them.` });
+      if (!who.api.all && !who.api.tools.includes(name)) return res.status(403).json({ error: `This app may not use "${name}": add it to "api" in its app.json.` });
+      const args = body.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {};
+      for (const key of (tool.inputSchema && tool.inputSchema.required) || []) {
+        if (args[key] === undefined || args[key] === null || args[key] === '') return res.status(400).json({ error: `${name} needs ${key}.` });
+      }
+      const ctx = toolContext({ api, user: { userId: row.id, username: row.username, viaToken: true }, req });
+      try {
+        return res.json(toolAnswer(await tool.run(ctx, args)));
+      } catch (err) {
+        if (err instanceof ToolError) return res.status(400).json({ error: err.message });
+        throw err;
+      }
+    }
+
+    /* legs.fetch — any public API, from the platform: no CORS, the organization's visible global variables as {{vars.NAME}}. */
+    if (op === 'fetch') {
+      if (!fetchOf(app.fetch)) return res.status(403).json({ error: 'This app may not reach outside APIs: add "fetch": true to its app.json.' });
+      if (await overLimit(res, [rateLimit(`app-fetch:${app.id}:${clientIp(req)}`, FETCH_PER_IP_PER_MINUTE, 60, { failOpen: app.access !== 'link' })])) return;
+      const vars = await orgVarsOf(orgId);
+      const fill = (v) => (typeof v === 'string' ? fillVars(v, vars.plain) : v);
+      const method = String(body.method || 'GET').toUpperCase();
+      if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(method)) return res.status(400).json({ error: 'method is GET, POST, PUT, PATCH, DELETE or HEAD' });
+      const headers = {};
+      for (const [k, v] of Object.entries(body.headers && typeof body.headers === 'object' ? body.headers : {})) {
+        if (/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}$/.test(k) && !/^(host|content-length|connection|transfer-encoding|cookie)$/i.test(k)) headers[k] = fill(String(v ?? '')).slice(0, 8000);
+      }
+      let payload;
+      if (body.body !== undefined && body.body !== null && method !== 'GET' && method !== 'HEAD') {
+        if (typeof body.body === 'string') payload = fill(body.body);
+        else {
+          payload = fill(JSON.stringify(body.body));
+          if (!Object.keys(headers).some((h) => h.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json';
+        }
+        if (payload.length > FETCH_MAX_BYTES) return res.status(413).json({ error: 'The body is larger than 1 MB.' });
+      }
+      let response;
+      try {
+        response = await safeFetch(fill(String(body.url || '')), { method, headers, body: payload, timeoutMs: FETCH_TIMEOUT_MS, maxBytes: FETCH_MAX_BYTES });
+      } catch (err) {
+        return res.status(502).json({ error: err.code === 'TOO_LARGE' ? 'The answer is larger than 1 MB.' : err.code === 'TIMEOUT' ? 'The API did not answer within 30 seconds.' : (err.message || 'The API could not be reached.') });
+      }
+      const raw = method === 'HEAD' ? '' : await response.text();
+      let parsed = raw;
+      if (raw && ((response.headers.get('content-type') || '').includes('json') || /^[[{]/.test(raw.trim()))) {
+        try { parsed = JSON.parse(raw); } catch { /* left as text */ }
+      }
+      const shownHeaders = Object.fromEntries([...response.headers.entries()].filter(([k]) => !/^set-cookie$/i.test(k)));
+      return res.json({ status: response.status, ok: response.ok, headers: shownHeaders, body: parsed });
+    }
+
     if (op === 'agent.info') {
       const agentId = linkId((app.agents || {})[name]);
       if (!agentId) return res.status(404).json({ error: `This app has no AI Agent linked as "${name}"` });
@@ -113,7 +246,7 @@ export default async function handler(req, res) {
       if (!row) return res.status(404).json({ error: `The AI Agent linked as "${name}" no longer exists` });
       /* What a page needs to introduce the chatbot, and nothing else of it:
          not its prompt, its tools or anything its owner configured. */
-      return res.json({ name: row.data.name || name, openingMessage: row.data.openingMessage || '' });
+      return res.json({ name: row.data.name || name, openingMessage: openingFor(row.data) });
     }
 
     if (op === 'agent.send') {

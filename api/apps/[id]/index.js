@@ -4,7 +4,7 @@ import { appToFiles, filesToApp } from '../../_appFiles.js';
 import { mirrorLinked } from '../../_github.js';
 
 // `ai`: whether legs.ai may call a model, and on which (null switches it off).
-const EDITABLE = ['name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'files'];
+const EDITABLE = ['name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'api', 'fetch', 'files'];
 
 /**
  * One app, as the Apps screen reads and edits it.
@@ -42,9 +42,9 @@ export default async function handler(req, res) {
 
       const { app: next, errors } = filesToApp(appToFiles(draft), app);
       if (errors.length) return res.status(422).json({ error: errors[0], errors });
+      if (patch.access !== undefined) next.access = patch.access;
       const problems = await linkProblems(next, loaded.ownerId, user, loaded.app);
       if (problems.length) return res.status(422).json({ error: problems[0], errors: problems });
-      if (patch.access !== undefined) next.access = patch.access;
 
       const saved = await saveApp({ appId: app.id, user, data: next, source: 'ui',
                                     message: patch.message || 'Edited in the platform' });

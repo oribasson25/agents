@@ -13,6 +13,7 @@ import { usesKv, withKv, kvResult } from './_toolKv.js';
 import { transferTool, transferTarget } from './_voice.js';
 import { withOrgTools } from './_orgTools.js';
 import { orgVarsForAgent, withPromptVars, toolEnv, maskVarSecrets } from './_orgVars.js';
+import { variablesBlock } from './_convVars.js';
 import { DETAIL_TOOL, detailsOn, detailsBlock, detailCollector } from './_sessionMeta.js';
 
 /* This runs server-side with no logged-in user, so it proves it is the
@@ -467,10 +468,11 @@ export async function runPythonTool(tool, inputs, { agentId, baseUrl, timeoutMs,
  * agent.saveDetails is false), and the result's `details` is the change to
  * write once the conversation is stored (`{ set, remove }`, or null).
  */
-export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, audience = 'public', start = [], details = null }) {
+export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, audience = 'public', start = [], details = null, variables = null }) {
   /* The organization's own tools, which every agent of it has unless switched
-     off, and its global variables filled into the prompt (api/_orgVars.js). */
-  const agent = withPromptVars(await withOrgTools(own, agentId), await orgVarsForAgent(agentId));
+     off, and its global variables filled into the prompt (api/_orgVars.js),
+     then the conversation's own variables (`variables`, api/_convVars.js). */
+  const agent = withPromptVars(await withOrgTools(own, agentId), await orgVarsForAgent(agentId), variables);
   /* Whatever a channel passes, a turn reads only the person's and the
      agent's own text: a `system` or `tool` message in a stored or sent
      history would be the platform speaking, and it is not. */
@@ -489,7 +491,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
   /* `store`: the details as this turn changes them (the tool's saves, and what Python tools write to kv); `kept`: it, when the chatbot is given save_conversation_detail. */
   const store = details ? detailCollector(details, agent) : null;
   const kept = store && detailsOn(agent) ? store : null;
-  const systemPrompt = buildSystemPrompt(agent, ragChunks, new Date(), [startBlock(start), kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n'));
+  const systemPrompt = buildSystemPrompt(agent, ragChunks, new Date(), [variablesBlock(variables), startBlock(start), kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n'));
   /* `public`: a stranger set this off (widget, app, WhatsApp), so it counts
      against the organization's share of the platform's budget too. */
   const meta = { orgId: cfg.orgId || null, source: 'agents', itemType: 'agent', itemId: agentId, public: audience !== 'internal' };
@@ -581,10 +583,11 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
  * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, transfer, knowledge, details }`,
  * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
-export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, extraTools = [], details = null, onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
+export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, extraTools = [], details = null, variables = null, onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
   /* The organization's own tools, which every agent of it has unless switched
-     off, and its global variables filled into the prompt (api/_orgVars.js). */
-  const agent = withPromptVars(await withOrgTools(own, agentId), await orgVarsForAgent(agentId));
+     off, and its global variables filled into the prompt (api/_orgVars.js),
+     then the call's own variables (`variables`, api/_convVars.js). */
+  const agent = withPromptVars(await withOrgTools(own, agentId), await orgVarsForAgent(agentId), variables);
   const history = turnHistory(messages);
   const lastUserMsg = [...history].reverse().find(m => m.role === 'user')?.content || '';
   const cfg = agent.apiConfig || {};
@@ -599,7 +602,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
   const knowledge = [...new Set(ragChunks.map((c) => c.title).filter(Boolean))];
   const store = details ? detailCollector(details, agent) : null;
   const kept = store && detailsOn(agent) ? store : null;
-  const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), [extraPrompt, startBlock(start), kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n')) };
+  const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), [extraPrompt, variablesBlock(variables), startBlock(start), kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n')) };
 
   /* The WhatsApp end_conversation tool is not a call's: a call has end_call. */
   const callAgent = { ...agent, canEndConversation: false };

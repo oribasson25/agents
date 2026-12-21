@@ -51,7 +51,7 @@ function sdk(boot) {
   return `<script>(function(){
 var B=${JSON.stringify(boot).replace(/</g, '\\u003c')};
 function call(op,body){
-  if(B.thumb&&!/^(agent\\.info|table\\.info|table\\.rows)$/.test(op))
+  if(B.thumb&&!/^(agent\\.info|table\\.info|table\\.rows|me|api\\.tools)$/.test(op))
     return Promise.reject(new Error('Not run in the Apps list thumbnail'));
   return fetch(B.api,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(Object.assign({app:B.id,token:B.token,op:op},body||{}))})
@@ -89,7 +89,18 @@ window.legs={
     add:function(row){return call('table.add',{name:name,row:row})},
     update:function(rowId,row){return call('table.update',{name:name,rowId:rowId,row:row})},
     remove:function(rowId){return call('table.remove',{name:name,rowId:rowId})}
-  }}
+  }},
+  me:function(){return call('me').then(function(d){return d.me})},
+  fetch:function(url,o){o=o||{};
+    return call('fetch',{url:String(url),method:o.method,headers:o.headers,body:o.body});
+  }
+};
+window.legs.api=function(tool,args){
+  return call('api',{tool:tool,args:args||{}}).then(function(d){return d.data!==null&&d.data!==undefined?d.data:d.text});
+};
+window.legs.api.tools=function(){return call('api.tools').then(function(d){return d.tools})};
+window.legs.api.request=function(method,path,o){o=o||{};
+  return call('api.request',{method:method,path:path,query:o.query,body:o.body});
 };
 })();</script>`;
 }

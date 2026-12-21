@@ -97,7 +97,7 @@ let fileReads = 0;
 /* Each user is the admin of an organization of their own: o-u1, o-u2. */
 const orgOf = (userId) => `o-${userId}`;
 const { accessStub } = await import('./access-stub.mjs');
-const access = accessStub({
+const world = {
   strict: true,
   users: { u1: { org: orgOf('u1'), role: 'admin' }, u2: { org: orgOf('u2'), role: 'admin' } },
   item: (kind, id, slug) => {
@@ -108,7 +108,8 @@ const access = accessStub({
     const owner = kind === 'agent' ? db.agents[id] : db.tables[id];
     return owner ? { org: orgOf(owner), user: owner } : null;
   },
-});
+};
+const access = accessStub(world);
 
 globalThis.__db = (text, p) => {
   const answered = access(text, p);
@@ -500,6 +501,73 @@ check('a failure to make it never fails the sign-up', (await seedDefaultApp('u1'
 globalThis.__db = realDb;
 check('sign-up hands it out', /await seedDefaultApp\(id\)/.test(fs.readFileSync(`${ROOT}/api/auth/register.js`, 'utf8')));
 check('its script parses', (() => { try { new Function(defaultAppFiles()['app.js']); return true; } catch (e) { console.log('    ' + e.message); return false; } })());
+
+/* ── the 8Legs API and outside APIs (legs.api, legs.fetch, legs.me) ──────── */
+{
+  const parsed = (json) => filesToApp({ 'app.json': JSON.stringify({ id: 'x', ...json }), 'index.html': '' }, {});
+  check('app.json "api": true is every tool', parsed({ api: true }).app?.api === true);
+  check('"api" may list tools', same(parsed({ api: ['list_tables', 'get_platform_guide'] }).app?.api, ['list_tables', 'get_platform_guide']));
+  check('"api" with anything else is refused', parsed({ api: 'yes' }).app === null && /api is true/.test(parsed({ api: 'yes' }).errors.join(';')));
+  check('a tool name that is not one is refused', parsed({ api: ['../x'] }).app === null);
+  check('"fetch" is true or false', parsed({ fetch: true }).app?.fetch === true && parsed({ fetch: 'yes' }).app === null);
+  const withApi = { ...full, api: ['read_table'], fetch: true };
+  const { app: back, errors } = filesToApp(appToFiles(withApi), withApi);
+  check('api and fetch survive a pull and a push', !errors.length && same(back, withApi), errors.join('; '));
+}
+{
+const realDbApi = globalThis.__db;
+/* The visitor's rate limit: never reached here (its sweep of old counts runs now and then, and answers nothing). */
+globalThis.__db = (text, p) => (/auth_throttle/.test(text) ? (/^\s*insert/.test(text) ? [{ locked_until: null }] : []) : realDbApi(text, p));
+world.users.u3 = { org: orgOf('u1'), role: 'member', access: 'edit' };
+const member = `Bearer ${signJWT({ userId: 'u3', username: 'mia', isAdmin: false })}`;
+const tok = (u = 'u1') => viewToken(APP, u);
+await call(appHandler, 'PUT', { id: APP }, { access: 'private', api: null, fetch: null }, session);
+check('an app without "api" may not use it', (await ask({ op: 'api', tool: 'get_platform_guide', args: { topic: 'apps' }, token: tok() })).statusCode === 403);
+const byMember = await call(appHandler, 'PUT', { id: APP }, { api: true }, member);
+check('only the organization\'s admin switches the API on', byMember.statusCode === 422 && /only the organization's admin/.test(byMember.payload.error), JSON.stringify(byMember.payload));
+const byAdmin = await call(appHandler, 'PUT', { id: APP }, { api: true }, session);
+check('the admin can', byAdmin.statusCode === 200 && db.apps.get(APP).data.api === true && db.apps.get(APP).data.apiBy === 'u1', JSON.stringify(byAdmin.payload).slice(0, 200));
+check('nobody sets who it acts as', (await call(appHandler, 'PUT', { id: APP }, { files: { ...db.apps.get(APP).data.files, 'app.json': JSON.stringify({ id: APP, api: true, apiBy: 'u2' }) } }, session)).statusCode === 200
+      && db.apps.get(APP).data.apiBy === 'u1');
+const memberEdit = await call(appHandler, 'PUT', { id: APP }, { name: 'Taken over' }, member);
+check('while it is on, a member cannot change the app at all', memberEdit.statusCode === 422 && /only the organization's admin can change it/.test(memberEdit.payload.error), JSON.stringify(memberEdit.payload));
+const memberPublish = await call(appHandler, 'PUT', { id: APP }, { access: 'link' }, member);
+check('nor open it to anyone with the link', memberPublish.statusCode === 422 && db.apps.get(APP).data.access === 'private');
+const guide = await ask({ op: 'api', tool: 'get_platform_guide', args: { topic: 'apps' }, token: tok() });
+check('a private app runs a tool as whoever opened it', guide.statusCode === 200 && /legs\.api/.test(guide.payload.text), JSON.stringify(guide.payload).slice(0, 200));
+check('a missing argument is said plainly', /needs topic/.test((await ask({ op: 'api', tool: 'get_platform_guide', args: {}, token: tok() })).payload.error || ''));
+const tools = await ask({ op: 'api.tools', token: tok() });
+const names = (tools.payload.tools || []).map(t => t.name);
+check('it lists the MCP tools', tools.statusCode === 200 && names.includes('get_platform_guide') && names.includes('start_call_campaign') && names.includes('create_chatbot'));
+check('but never the personal agents\'', !names.some(n => /personal/.test(n)) && (await ask({ op: 'api', tool: 'list_personal_agents', token: tok() })).statusCode === 404);
+check('the personal agents\' endpoints are out of reach too', (await ask({ op: 'api.request', method: 'GET', path: 'psa/agents', token: tok() })).statusCode === 400
+      && (await ask({ op: 'api.request', method: 'GET', path: '../auth/me', token: tok() })).statusCode === 400);
+const me = await ask({ op: 'me', token: tok() });
+check('legs.me says who opened it', me.payload.me && me.payload.me.id === 'u1' && me.payload.me.role === 'admin', JSON.stringify(me.payload));
+await call(appHandler, 'PUT', { id: APP }, { access: 'link' }, session);
+check('open to anyone, "api": true runs nothing', (await ask({ op: 'api', tool: 'get_platform_guide', args: { topic: 'apps' } })).statusCode === 403);
+check('and nobody is "me"', (await ask({ op: 'me' })).payload.me === null);
+await call(appHandler, 'PUT', { id: APP }, { api: ['get_platform_guide'] }, session);
+const listed = await ask({ op: 'api', tool: 'get_platform_guide', args: { topic: 'apps' } });
+check('a listed tool runs, as the admin who listed it', listed.statusCode === 200 && db.apps.get(APP).data.apiBy === 'u1');
+check('one it does not list is refused', (await ask({ op: 'api', tool: 'list_tables' })).statusCode === 403);
+check('and the raw endpoints need "api": true', (await ask({ op: 'api.request', method: 'GET', path: 'tables' })).statusCode === 403);
+check('only listed tools are listed', same(((await ask({ op: 'api.tools' })).payload.tools || []).map(t => t.name), ['get_platform_guide']));
+check('a member may take the API out', (await call(appHandler, 'PUT', { id: APP }, { api: null }, member)).statusCode === 200 && !db.apps.get(APP).data.api && !db.apps.get(APP).data.apiBy);
+const back = db.versions.filter(v => v.app_id === APP && v.data.api).at(-1);
+const rolled = await call(versionsHandler, 'POST', { id: APP }, { versionId: back.id }, member);
+check('but not put back a version that has it', rolled.statusCode === 403 && !db.apps.get(APP).data.api, JSON.stringify(rolled.payload));
+check('without "fetch", no outside API', (await ask({ op: 'fetch', url: 'https://example.com/' })).statusCode === 403);
+await call(appHandler, 'PUT', { id: APP }, { fetch: true }, session);
+const inside = await ask({ op: 'fetch', url: 'http://127.0.0.1:5432/' });
+check('with it, still never the platform\'s own network', inside.statusCode === 502, JSON.stringify(inside.payload));
+const page = (await get('/a/leads-desk/')).body;
+check('the page handle has legs.api, legs.fetch and legs.me',
+      page.includes("window.legs.api=function") && page.includes("call('fetch'") && page.includes("call('me')") && page.includes("call('api.request'"));
+await call(appHandler, 'PUT', { id: APP }, { fetch: null }, session);
+delete world.users.u3;
+globalThis.__db = realDbApi;
+}
 
 /* ── delete ─────────────────────────────────────────────────────────────── */
 check('deleting an app takes it off the air',

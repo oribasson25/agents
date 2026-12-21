@@ -21,6 +21,7 @@ import { fieldsToObject, waitSeconds } from './_automationSpec.js';
 import { internalSecret } from './_auth.js';
 import { safeFetch } from './_netGuard.js';
 import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
+import { givenVariables } from './_convVars.js';
 
 const source = (ctx) => `automation:${ctx.automationId || ''}`;
 
@@ -159,8 +160,76 @@ async function agent(config, ctx) {
   const message = String(config.message ?? '').trim();
   if (!message) throw new Error('has nothing to ask');
   const bot = { ...row.data, apiConfig: await resolveAgentApiConfig(row) };
-  const { text } = await runAgentTurn({ agent: bot, agentId: row.id, messages: [{ role: 'user', content: message }], baseUrl: ctx.baseUrl, audience: 'internal' });
+  /* Its Variables fill the chatbot's {{variables}} (api/_convVars.js). */
+  const variables = givenVariables(config.variables);
+  const { text } = await runAgentTurn({ agent: bot, agentId: row.id, messages: [{ role: 'user', content: message }], baseUrl: ctx.baseUrl, audience: 'internal', variables });
   return { output: { text, chatbot: row.data.name || '' }, port: 'out' };
+}
+
+/* ─────────────────── Phone call ─────────────────── */
+
+/* Looked at again this often while the call is on, in case the word that it ended was missed. */
+const CALL_CHECK_MS = 10 * 60 * 1000;
+
+const outcomeList = (v) => (Array.isArray(v) ? v : String(v ?? '').split(/[,\n]/)).map((x) => String(x ?? '').trim()).filter(Boolean);
+const fieldList = (v) => (Array.isArray(v) ? v : []).map((f) => (f && typeof f === 'object'
+  ? { name: String(f.name ?? f.key ?? '').trim(), description: String(f.description ?? f.value ?? '').trim() }
+  : { name: String(f ?? '').trim(), description: '' })).filter((f) => f.name);
+
+/**
+ * One of the organization's AI Agents calls one person, from one of its phone
+ * numbers, and the run waits for the call to end: it goes on by "answered"
+ * (a person talked) or "no_answer" (nobody did, after every attempt, or the
+ * time allowed ran out), with what came of it. The call is placed as a call
+ * campaign's is (api/_campaigns.js), so it is recorded, kept with the
+ * conversations, and retried the same way; its Variables fill the agent's
+ * {{variables}} and are what it knows of the person.
+ */
+async function phoneCall(config, ctx) {
+  const now = ctx.now ? ctx.now() : Date.now();
+  const calls = await import('./_campaigns.js');
+  if (ctx.parked) {
+    const got = await calls.automationCallResult(ctx.parked.targetId);
+    if (got) return { output: got, port: got.answered ? 'answered' : 'no_answer' };
+    if (now >= ctx.parked.until) {
+      await calls.dropAutomationCall(ctx.parked.targetId);
+      return { output: { answered: false, status: 'timeout', phone: ctx.parked.phone, outcome: '', note: '', summary: '', fields: {}, transcript: '', attempts: null, duration: null }, port: 'no_answer' };
+    }
+    return { park: { ...ctx.parked, checkAt: Math.min(ctx.parked.until, now + CALL_CHECK_MS) } };
+  }
+  const variables = givenVariables(config.variables);
+  /* Tested on its own, nobody is called: it answers with an example so the steps after it have something to be wired to. */
+  if (ctx.single) {
+    return {
+      output: {
+        answered: true, status: 'talked', phone: String(config.to || ''), outcome: 'Goal reached', note: '',
+        summary: 'An example — run the automation to place a real call.', fields: Object.fromEntries(fieldList(config.fields).map((f) => [f.name, ''])),
+        transcript: 'Agent: …\nPerson: …', attempts: 1, duration: 0, variables,
+      },
+      port: 'answered',
+    };
+  }
+  const attempts = Math.max(1, Math.min(5, Math.round(Number(config.attempts) || 1)));
+  const retryMinutes = Math.max(30, Math.min(24 * 60, Math.round(Number(config.retryMinutes) || 30)));
+  const created = await calls.createAutomationCall({
+    orgId: ctx.orgId, userId: ctx.actorId ?? ctx.ownerId ?? null,
+    automationId: ctx.automationId, runId: ctx.runId, stepId: ctx.stepId,
+    agentId: config.agentId, from: config.from, to: config.to, name: config.name, variables,
+    goal: config.goal, opening: config.opening, outcomes: outcomeList(config.outcomes), fields: fieldList(config.fields),
+    language: config.language === 'en' ? 'en' : 'he', attempts, retryMinutes, onlyInHours: config.onlyInHours === true,
+  });
+  if (created.optedOut) {
+    return { output: { answered: false, status: 'opted_out', phone: created.phone, outcome: '', note: 'This number asked not to be called again.', summary: '', fields: {}, transcript: '', attempts: 0, duration: null }, port: 'no_answer' };
+  }
+  const dialed = await calls.dialAutomationCall(created, ctx.baseUrl);
+  if (dialed.result) return { output: dialed.result, port: dialed.result.answered ? 'answered' : 'no_answer' };
+  /* Long enough for every attempt; at most a week. */
+  const hours = Math.max(Number(config.waitHours) || 24, ((attempts - 1) * retryMinutes) / 60 + 1);
+  const until = now + Math.min(hours, 24 * 7) * 3600 * 1000;
+  return {
+    park: { kind: 'call', targetId: created.target.id, campaignId: created.campaign.id, phone: created.phone, until, checkAt: Math.min(until, now + CALL_CHECK_MS) },
+    waitingOutput: { calling: created.phone, placed: !!dialed.placed, ...(dialed.nextAt && !dialed.placed ? { callsAt: dialed.nextAt } : {}), waitsUntil: new Date(until).toISOString() },
+  };
 }
 
 function parseJsonReply(text) {
@@ -268,4 +337,4 @@ async function ocr(config, ctx) {
   return { output, port: 'out' };
 }
 
-export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr };
+export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall };

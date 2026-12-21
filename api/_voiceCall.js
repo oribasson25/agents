@@ -58,7 +58,7 @@ import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.
  * beside the greeting, and a turn that comes first waits for them once the
  * person has been heard, before the chatbot is asked.
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [], caller = null, details = null }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [], caller = null, details = null, variables = null }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -195,7 +195,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     let out;
     try {
       out = await runTurn({
-        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools, details,
+        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools, details, variables,
         start: Array.isArray(begun) ? begun : [],
         extraPrompt: [`${callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad })}\n${callerLine(known)}`, context].filter(Boolean).join('\n\n'),
         onText: (d) => { buffer += d; sayText(d); cut(false); },

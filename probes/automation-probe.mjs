@@ -717,6 +717,88 @@ await check('a conversation: ask, wait, look at the answer, ask again', async ()
   assert.deepEqual(silent.result.output, { gave_up: true });
 });
 
+await check('a phone call: two ways out, never in a loop, and it says what it needs', () => {
+  const c = step('call', 'phone_call', { agentId: 'a1', to: '{{trigger.row.phone}}', variables: [{ key: 'car type', value: '{{trigger.row.car}}' }] });
+  assert.deepEqual(portsOf(c), ['answered', 'no_answer']);
+  assert.deepEqual(checkAutomation(auto([c], [edge('trigger', 'call')])).errors, []);
+  const empty = checkAutomation(auto([step('call', 'phone_call', { agentId: '', to: '' })], [edge('trigger', 'call')]));
+  assert.equal(empty.errors.length, 2, empty.errors.join('; '));
+  const looped = checkAutomation(auto([step('l', 'loop', { items: '{{trigger.x}}' }), c], [edge('trigger', 'l'), edge('l', 'call', 'each')]));
+  assert.ok(looped.errors.some(e => e.includes('cannot sit inside a loop')));
+});
+
+await check('a phone call parks the run, looks again by itself, and goes on with how the call went', async () => {
+  const def = auto(
+    [step('call', 'phone_call', { agentId: 'a1', to: '{{trigger.phone}}', variables: [{ key: 'car type', value: '{{trigger.car}}' }] }),
+     step('talked', 'output', { fields: [{ key: 'outcome', value: '{{call.outcome}}' }, { key: 'car', value: '{{call.fields.car}}' }] }),
+     step('missed', 'output', { fields: [{ key: 'missed', value: '{{call.status}}' }] })],
+    [edge('trigger', 'call'), edge('call', 'talked', 'answered'), edge('call', 'missed', 'no_answer')]);
+  const placed = [];
+  let result = null;
+  const connected = {
+    phone_call: (config, ctx) => {
+      const now = ctx.now();
+      if (ctx.parked) {
+        if (result) return { output: result, port: result.answered ? 'answered' : 'no_answer' };
+        if (now >= ctx.parked.until) return { output: { answered: false, status: 'timeout' }, port: 'no_answer' };
+        return { park: { ...ctx.parked, checkAt: Math.min(ctx.parked.until, now + 600e3) } };
+      }
+      placed.push({ to: config.to, variables: config.variables, stepId: ctx.stepId });
+      return { park: { kind: 'call', targetId: 't1', phone: config.to, until: now + 24 * 3600e3, checkAt: now + 600e3 } };
+    },
+  };
+  const input = { phone: '0501234567', car: 'Kia Picanto' };
+  const a = await run(def, input, { start: 1_000_000, ctx: { connected } });
+  assert.equal(a.result.status, 'waiting');
+  assert.equal(a.result.resumeAt, 1_000_000 + 600e3, 'it wakes to look again before the day is up');
+  assert.deepEqual(placed, [{ to: '0501234567', variables: [{ key: 'car type', value: 'Kia Picanto' }], stepId: 'call' }], 'the variables are filled from the run');
+  const b = await run(def, input, { state: JSON.parse(JSON.stringify(a.state)), start: 1_000_000 + 600e3, ctx: { connected } });
+  assert.equal(b.result.status, 'waiting', 'nothing yet: it goes on waiting');
+  assert.equal(b.result.resumeAt, 1_000_000 + 1200e3);
+  assert.equal(placed.length, 1, 'and does not call again');
+  result = { answered: true, status: 'talked', outcome: 'מעוניין', fields: { car: 'Kia' } };
+  const c = await run(def, input, { state: JSON.parse(JSON.stringify(b.state)), start: 1_000_000 + 900e3, ctx: { connected } });
+  assert.equal(c.result.status, 'done');
+  assert.deepEqual(c.result.output, { outcome: 'מעוניין', car: 'Kia' });
+  result = null;
+  const late = await run(def, input, { state: JSON.parse(JSON.stringify(a.state)), start: 1_000_000 + 25 * 3600e3, ctx: { connected } });
+  assert.deepEqual(late.result.output, { missed: 'timeout' });
+});
+
+await check('the real phone call step: an example when tested alone, the call\'s own result when woken', async () => {
+  const { CONNECTED_RUNNERS } = await import('../api/_automationConnected.js');
+  const single = await CONNECTED_RUNNERS.phone_call({ agentId: 'a1', to: '050', fields: [{ key: 'car', value: 'which car' }] }, { single: true });
+  assert.equal(single.port, 'answered');
+  assert.deepEqual(single.output.fields, { car: '' }, 'later steps can be wired to the fields it notes');
+  const prev = globalThis.__db;
+  const target = { id: 't1', status: 'pending', phone: '+972501234567' };
+  const dropped = [];
+  globalThis.__db = (text, p) => {
+    const t = String(text).replace(/\s+/g, ' ').trim();
+    if (t.startsWith('select * from call_campaign_targets where id')) return [target];
+    if (t.startsWith('select messages from chat_sessions')) return [{ messages: [{ role: 'assistant', content: 'שלום דנה' }, { role: 'user', content: 'כן' }] }];
+    if (t.startsWith('update call_campaign_targets set status = \'skipped\'')) { dropped.push(p[0]); return []; }
+    throw new Error('unrouted: ' + t.slice(0, 80));
+  };
+  try {
+    const parked = { kind: 'call', targetId: 't1', phone: '+972501234567', until: 2_000_000 };
+    const still = await CONNECTED_RUNNERS.phone_call({}, { parked, now: () => 1_500_000 });
+    assert.deepEqual(still, { park: { ...parked, checkAt: 2_000_000 } }, 'still to be called: it waits, and looks again no later than its end');
+    Object.assign(target, { status: 'done', outcome: 'מעוניין', summary: 'Wants a test drive', details: { car: 'Kia' }, attempts: 1, duration: 64, session_id: 's1' });
+    const done = await CONNECTED_RUNNERS.phone_call({}, { parked, now: () => 1_500_000 });
+    assert.equal(done.port, 'answered');
+    assert.equal(done.output.status, 'talked');
+    assert.equal(done.output.transcript, 'Agent: שלום דנה\nPerson: כן');
+    assert.deepEqual(done.output.fields, { car: 'Kia' });
+    Object.assign(target, { status: 'failed', outcome: '', session_id: null });
+    const failed = await CONNECTED_RUNNERS.phone_call({}, { parked, now: () => 1_500_000 });
+    assert.deepEqual([failed.port, failed.output.status], ['no_answer', 'not_reached']);
+    Object.assign(target, { status: 'pending' });
+    const timeout = await CONNECTED_RUNNERS.phone_call({}, { parked, now: () => 2_000_001 });
+    assert.deepEqual([timeout.port, timeout.output.status, dropped], ['no_answer', 'timeout', ['t1']], 'given up on, the call is not placed any more');
+  } finally { globalThis.__db = prev; }
+});
+
 await check('who a WhatsApp message goes to', () => {
   assert.equal(recipientOf('+972 54-555 0118'), '972545550118');
   assert.equal(recipientOf('054-555-0118'), '972545550118', 'a leading 0 is an Israeli number');

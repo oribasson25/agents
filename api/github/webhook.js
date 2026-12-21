@@ -161,7 +161,7 @@ async function applyAppPush({ res, link, owner, repo, sha, branch }) {
 
     const { app, errors } = filesToApp(files, existing.app);
     if (errors.length) return await fail(errors.slice(0, 3).join('; '));
-    const problems = await linkProblems(app, link.user_id);
+    const problems = await linkProblems(app, link.user_id, user, existing.app);
     if (problems.length) return await fail(problems.slice(0, 3).join('; '));
 
     const saved = await saveApp({ appId: link.app_id, user, data: app, source: 'git',

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from './_db.js';
 import { encryptSecret, decryptSecret } from './_connections.js';
+import { withConversationVars } from './_convVars.js';
 
 /*
  * The organization's global variables: values set once (by the
@@ -210,15 +211,20 @@ export function fillVars(text, plain) {
   return text.replace(REF, (whole, name) => (plain && Object.prototype.hasOwnProperty.call(plain, name) ? plain[name] : whole));
 }
 
-/** The agent as a model is given it: its base prompt and skills with variables filled in. */
-export function withPromptVars(agent, vars) {
+/**
+ * The agent as a model is given it: its base prompt and skills with the
+ * organization's variables ({{vars.NAME}}) filled in, then the
+ * conversation's own ({{name}}, api/_convVars.js): the chatbot's defaults,
+ * and what this conversation brings (`given`, { name: value }).
+ */
+export function withPromptVars(agent, vars, given = null) {
   const plain = vars && vars.plain;
-  if (!agent || !plain || !Object.keys(plain).length) return agent;
-  return {
+  const filled = !agent || !plain || !Object.keys(plain).length ? agent : {
     ...agent,
     basePrompt: fillVars(agent.basePrompt, plain),
     ...(Array.isArray(agent.skills) ? { skills: agent.skills.map((s) => (s && typeof s === 'object' ? { ...s, prompt: fillVars(s.prompt, plain) } : s)) } : {}),
   };
+  return withConversationVars(filled, given);
 }
 
 /**

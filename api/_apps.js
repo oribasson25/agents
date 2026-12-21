@@ -8,7 +8,7 @@
 import crypto from 'crypto';
 import { sql } from './_db.js';
 import { jwtSecret } from './_auth.js';
-import { appVersion, starterFiles, linkId } from './_appFiles.js';
+import { appVersion, starterFiles, linkId, apiOf } from './_appFiles.js';
 import { accessTo, allows, member, visible, ReadOnlyError } from './_access.js';
 
 const VIEW_TTL = 12 * 60 * 60;   /* a private link stays good for half a day */
@@ -189,6 +189,13 @@ export async function saveApp({ appId, user, data, source = 'ui', commitSha, mes
   if (!current) return null;
   const next = { ...data, id: current.app.id, slug: current.app.slug,
                  createdAt: current.app.createdAt, access: data.access || current.app.access || 'private' };
+  /* Who legs.api acts as in an app open to anyone with the link: whoever last
+     switched it on or changed its list (linkProblems lets only an admin).
+     Never taken from what was sent. */
+  const apiNow = JSON.stringify(apiOf(next.api));
+  if (apiNow !== JSON.stringify(apiOf(current.app.api))) next.apiBy = apiOf(next.api) ? (user && user.userId) || null : null;
+  else next.apiBy = current.app.apiBy || null;
+  if (!next.apiBy) delete next.apiBy;
   const changed = appVersion(next) !== current.version;
   /* A change is written together with its version; a settings-only save
      (access) is not a version and only updates the app. */
@@ -221,6 +228,13 @@ export async function activateVersion({ appId, user, versionId }) {
     where app_id = ${current.app.id} and (id = ${versionId} or number::text = ${String(versionId)})
   `;
   if (!row) throw Object.assign(new Error('No such version'), { code: 'NO_VERSION' });
+  /* Going back to a version that uses the 8Legs API is the admin's, as saving one is (linkProblems). */
+  if (apiOf(row.data && row.data.api)) {
+    const me = await member({ userId: user.userId });
+    if (!me || !(me.orgRole === 'admin' || me.isPlatformAdmin)) {
+      throw Object.assign(new Error('This app uses the 8Legs API (app.json "api"), so only the organization\'s admin can change its version.'), { code: 'API_ADMIN_ONLY' });
+    }
+  }
   const next = { ...row.data, id: current.app.id, slug: current.app.slug,
                  createdAt: current.app.createdAt, access: current.app.access || 'private' };
   await sql`
@@ -270,6 +284,24 @@ export async function linkProblems(app, ownerId, editor = null, previous = null)
           const key = kind === 'agent' ? 'agents' : kind === 'table' ? 'tables' : 'automations';
           problems.push(`app.json: ${key}.${alias} — you need ${wanted} access to that ${label} to link it`);
         }
+      }
+    }
+  }
+  /* The 8Legs API lets the page act as a person (the one who opens it, or,
+     open to anyone, the one who switched it on). So while an app has it, only
+     the organization's admin changes the app at all — its page, its links,
+     who may open it — or a member could write a page that acts as the admin
+     the next time the admin opens it. Taking "api" out is anyone's. A git
+     push counts as the person who linked the repository. */
+  if (editor && apiOf(app.api)) {
+    const was = previous && (previous.access || 'private');
+    const changed = !previous || appVersion(app) !== appVersion(previous) || (app.access || was) !== was;
+    if (changed) {
+      const me = await member({ userId: editor.userId });
+      if (!me || !(me.orgRole === 'admin' || me.isPlatformAdmin)) {
+        problems.push(apiOf(previous && previous.api)
+          ? 'This app uses the 8Legs API (app.json "api"), so only the organization\'s admin can change it. Take "api" out first, or ask the admin.'
+          : 'app.json: api — only the organization\'s admin can let an app use the 8Legs API');
       }
     }
   }
@@ -328,6 +360,15 @@ export function checkViewToken(token, appId) {
     const payload = JSON.parse(Buffer.from(body, 'base64url').toString());
     return payload.appId === appId && payload.exp > Math.floor(Date.now() / 1000);
   } catch { return false; }
+}
+
+/** Who a valid view token was made for (the person who opened the private app), or null. */
+export function viewerOf(token, appId) {
+  if (!checkViewToken(token, appId)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(String(token).split('.')[0], 'base64url').toString());
+    return typeof payload.userId === 'string' && payload.userId ? payload.userId : null;
+  } catch { return null; }
 }
 
 /** May this request open the app? Public ones always; private ones with a link. */

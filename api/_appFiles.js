@@ -20,8 +20,9 @@
  */
 import { agentVersion, extrasOf, compact, json, parseJson, safeExtras } from './_agentFiles.js';
 
-const SERVER_OWNED = ['slug', 'access', 'createdAt'];
-const MAPPED = new Set(['id', 'name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'files', ...SERVER_OWNED]);
+/* apiBy: who last switched legs.api on (or changed what it may use), set by saveApp, never by a file. */
+const SERVER_OWNED = ['slug', 'access', 'createdAt', 'apiBy'];
+const MAPPED = new Set(['id', 'name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'api', 'fetch', 'files', ...SERVER_OWNED]);
 
 /* Files the platform writes into the folder; an app cannot have its own. */
 const GENERATED = new Set(['app.json', 'AGENTS.md', 'CLAUDE.md', '.gitignore']);
@@ -83,6 +84,27 @@ export function aiOf(value) {
   return null;
 }
 
+/**
+ * What the app may do with the 8Legs API (legs.api), from app.json:
+ *   "api": true                  every tool (a private app only: it acts as
+ *                                the person who opened it)
+ *   "api": ["list_tables", …]    only these tools (a private app acts as the
+ *                                person who opened it; one open to anyone with
+ *                                the link acts as whoever switched it on)
+ * Absent or false: legs.api is refused. `{ all, tools }` or null.
+ */
+export function apiOf(value) {
+  if (value === true) return { all: true, tools: [] };
+  if (Array.isArray(value)) {
+    const tools = [...new Set(value.map((t) => String(t || '').trim()).filter((t) => /^[a-z][a-z0-9_]{1,63}$/.test(t)))].slice(0, 200);
+    return tools.length ? { all: false, tools } : null;
+  }
+  return null;
+}
+
+/** Whether the app may reach outside APIs through the platform (legs.fetch): "fetch": true. */
+export const fetchOf = (value) => value === true;
+
 /** The id behind a link, whichever of the two shapes it was written in. */
 export const linkId = (target) => (typeof target === 'string' ? target : (target && target.id) || '');
 
@@ -104,6 +126,8 @@ export function appToFiles(app) {
        reads exactly as it always has. */
     ...(Object.keys(app.automations || {}).length ? { automations: app.automations } : {}),
     ...(aiOf(app.ai) ? { ai: aiOf(app.ai).model ? { model: aiOf(app.ai).model } : true } : {}),
+    ...(apiOf(app.api) ? { api: apiOf(app.api).all ? true : apiOf(app.api).tools } : {}),
+    ...(fetchOf(app.fetch) ? { fetch: true } : {}),
     extras: extrasOf(app, MAPPED),
   }));
   files['.gitignore'] = ['.8legs/', 'node_modules/', '*.log', '.DS_Store', ''].join('\n');
@@ -149,6 +173,10 @@ export function filesToApp(files, existing = {}) {
   const agents = checkLinks(config.agents, 'agents', errors);
   const tables = checkLinks(config.tables, 'tables', errors);
   const automations = checkLinks(config.automations, 'automations', errors);
+  if (config.api !== undefined && config.api !== false && !apiOf(config.api)) {
+    errors.push('app.json: api is true (every 8Legs tool) or a list of tool names, e.g. ["list_tables", "start_call_campaign"]');
+  }
+  if (config.fetch !== undefined && typeof config.fetch !== 'boolean') errors.push('app.json: fetch is true or false');
 
   if (errors.length) return { app: null, errors };
 
@@ -164,6 +192,8 @@ export function filesToApp(files, existing = {}) {
     tables,
     ...(Object.keys(automations).length ? { automations } : {}),
     ...(aiOf(config.ai) ? { ai: aiOf(config.ai) } : {}),
+    ...(apiOf(config.api) ? { api: apiOf(config.api).all ? true : apiOf(config.api).tools } : {}),
+    ...(fetchOf(config.fetch) ? { fetch: true } : {}),
     files: own,
   });
   for (const key of SERVER_OWNED) if (existing[key] !== undefined) app[key] = existing[key];
@@ -263,6 +293,7 @@ once and kept as a version you can go back to.
 | Scripts, styles, data | any other file; reference them with relative paths |
 | Name and description | \`app.json\` |
 | Which AI Agents and Tables the app may reach | \`agents\` and \`tables\` in \`app.json\` |
+| The whole 8Legs API, outside APIs | \`api\` and \`fetch\` in \`app.json\` |
 
 ## The files are served as they are
 
@@ -294,6 +325,21 @@ const result = await legs.automation('new_lead').run({ name: 'Dana' });  // what
 const summary = await legs.ai('Summarise in one line: ' + text);
 const fields = await legs.ai({ system: 'You extract fields.', prompt: text, json: true });  // parsed JSON
 const answer = await legs.ai({ messages: [{ role: 'user', content: 'hi' }], maxTokens: 500 });
+
+// The whole 8Legs API, when app.json has "api" (see below): the same tools an
+// AI assistant gets through the 8Legs MCP server, by name, with the same arguments
+const bots = await legs.api('list_chatbots');                          // parsed JSON when the tool answers JSON, else its text
+await legs.api('update_call_campaign', { campaign: 'Reminders', variables: { car_type: 'סוג רכב' } });
+await legs.api('start_call_campaign', { campaign: 'Reminders', confirm: true });
+const tools = await legs.api.tools();                                 // [{ name, title, description, inputSchema, readOnly }]
+const raw = await legs.api.request('GET', 'tables');                  // the platform's REST endpoints ("api": true only): { status, data }
+
+// Any outside API, through the platform (no CORS trouble), when app.json has "fetch": true
+const r = await legs.fetch('https://api.example.com/v1/items?q=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { a: 1 } });
+// r = { status, ok, headers, body }  — body is parsed JSON when the answer is JSON. {{vars.NAME}} in the url, headers or body
+// is the organization's global variable (not a secret one).
+
+const me = await legs.me();   // who opened a private app: { id, username, role, organization }; null in a public one
 \`\`\`
 
 Link them in \`app.json\` by the name your code will use:
@@ -310,6 +356,35 @@ runs it on that model if the organization's list has it, and on the default
 otherwise. Without \`ai\`, \`legs.ai\` is refused. Anyone who can open the app
 can make it call the model, and every call is charged to the organization —
 switch it on only for an app that needs it.
+
+### The 8Legs API: \`"api"\`
+
+\`\`\`json
+"api": true
+"api": ["list_tables", "read_table", "start_call_campaign"]
+\`\`\`
+
+\`legs.api(tool, args)\` runs one of the 8Legs tools (chatbots, tables,
+automations, apps, call campaigns, phone calls, conversations, knowledge,
+Studio… everything the MCP server has, except the personal agents).
+- In a **private** app it acts as the person who opened it, with exactly their
+  access: it can do what they can do in 8Legs, nothing more.
+  \`"api": true\` gives it every tool, and \`legs.api.request(method, path,
+  { query, body })\` the platform's REST endpoints too.
+- In an app **open to anyone with the link** there is no signed-in person: it
+  acts as whoever switched \`api\` on, and only with a list of tools
+  (\`true\` is refused there). Anyone who opens it can call those tools with
+  any arguments, so list only what the page needs.
+- Only the organization's admin can switch \`api\` on or change its list.
+- A tool that refuses (no access, a missing argument) rejects with its reason.
+
+### Outside APIs: \`"fetch"\`
+
+\`"fetch": true\` lets the page call any public API through the platform with
+\`legs.fetch(url, { method, headers, body })\` — answers of up to 1 MB, 30
+seconds. Keys: put a non-secret one in a global variable and write
+\`{{vars.NAME}}\`; a secret key belongs in an automation (an HTTP step with
+\`{{vars.NAME}}\`), which the page runs with \`legs.automation(name).run()\`.
 
 ## Rules
 

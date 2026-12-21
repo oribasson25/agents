@@ -1,5 +1,6 @@
 import { sql } from '../_db.js';
 import { avatarSvg, markColor } from '../_mark.js';
+import { openingFor } from '../_convVars.js';
 
 function he(s) {
   return String(s)
@@ -54,7 +55,8 @@ export default async function handler(req, res) {
      drawing the app shows, so the widget in somebody's website matches.
      avatarSvg only ever draws a hex colour, so nothing of the agent's text is in it. */
   const avatarHtml = avatarSvg(markColor(agent.avatar), 30);
-  const openingStr = typeof agent.openingMessage === 'string' && agent.openingMessage ? agent.openingMessage : 'Hello!';
+  /* {{variables}} in it are filled with the chatbot's defaults (api/_convVars.js). */
+  const openingStr = typeof agent.openingMessage === 'string' && agent.openingMessage ? openingFor(agent) : 'Hello!';
   const dlp = agent.dlp && typeof agent.dlp === 'object' ? { creditCard: !!agent.dlp.creditCard, israeliId: !!agent.dlp.israeliId } : {};
 
   /* Whether opening the chat starts tools (api/_startTools.js): only then does the page say it opened. */

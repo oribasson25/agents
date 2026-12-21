@@ -233,9 +233,19 @@ step by it, so renaming one means updating every \`{{id.…}}\` that reads it.
 | \`email\` | \`connection\`, \`to\`, \`subject\`, \`body\`, \`cc\` | out | \`id\` |
 | \`email_search\` | \`connection\`, \`query\`, \`limit\` | out | \`messages\` (from, subject, text, id, attachments) |
 | \`table\` | \`table\` (id), \`action\`: \`find\` (\`q\`, \`limit\`), \`add\` (\`fields\`), \`update\` (\`rowId\`, \`fields\`) | out | \`rows\` / \`row\` |
-| \`agent\` | \`agentId\`, \`message\` — asks one of your AI Agents | out | \`text\` |
+| \`agent\` | \`agentId\`, \`message\`, \`variables: [{ key, value }]\` (optional: fills the agent's \`{{variables}}\`) — asks one of your AI Agents | out | \`text\` |
+| \`phone_call\` | \`agentId\` (the AI Agent that talks), \`to\` (the number to call, e.g. \`{{trigger.row.Phone}}\`), \`from\` (one of the organization's phone numbers, its id or the number; empty = its first), \`variables: [{ key, value }]\` (fill the agent's \`{{variables}}\` and tell it about the person), \`name\`, \`goal\` (what the call is for, added to the agent's own prompt; optional), \`opening\` (instead of the agent's opening message; optional), \`outcomes\` (the outcomes it picks from; default Goal reached / Interested / Not interested / Call back later / Wrong person, said in the call's language), \`fields: [{ name, description }]\` (what to find out), \`language\` (\`he\`/\`en\`), \`attempts\` (1–5), \`retryMinutes\` (≥30), \`onlyInHours\` (true: Sun–Thu 09–20, Fri 09–13, Israel time; false: any time), \`waitHours\` (give up after; default 24) — the agent calls the person and the run waits for the call to end | answered, no_answer | \`answered\`, \`status\` (talked / not_reached / opted_out / timeout), \`outcome\`, \`note\`, \`summary\`, \`fields\`, \`transcript\`, \`attempts\`, \`duration\` (seconds), \`phone\`, \`conversationId\` |
 | \`ai\` | \`prompt\`, \`json\` (true to get an object back), \`model\` (optional) | out | \`text\`, or the object |
 | \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` (not files it reads), \`failed\` (\`name\`, \`error\`) |
+
+A \`phone_call\` step places a real call (a recorded one, kept with the
+agent's conversations) the moment it runs, or at the next calling hour with
+\`onlyInHours\`. No answer, busy or a voicemail is tried again after
+\`retryMinutes\`, up to \`attempts\`. While the call is on the run waits;
+it goes on by \`answered\` when a person talked, by \`no_answer\` otherwise. A
+number that asked not to be called again is not called (\`no_answer\`,
+status \`opted_out\`). It cannot sit inside a loop: to call a list of people,
+use a call campaign, or one run per person (a table trigger).
 
 An \`ocr\` step (Read document) reads PDF, Word (.docx) and pictures (JPEG,
 PNG, WebP, GIF) up to 10 MB, and hands on the text as it is written: put an

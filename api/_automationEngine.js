@@ -78,7 +78,7 @@ export function changesTheWorld(step, def, owner = ownerOf(def)) {
   if (!step) return false;
   const c = step.config || {};
   switch (step.type) {
-    case 'email': case 'whatsapp': case 'approval': case 'code': case 'call': case 'agent':
+    case 'email': case 'whatsapp': case 'approval': case 'code': case 'call': case 'agent': case 'phone_call':
       return true;
     case 'http':
       return !READ_ONLY_METHODS.has(String(c.method || 'GET').toUpperCase());
@@ -315,17 +315,24 @@ export async function advance({ definition, input, state, ctx }) {
     try {
       if (!main) throw new Error('waits for a person, so it cannot sit inside a loop');
       filled = fillConfig(step, scope);
-      const result = await runStep(step, filled, { ...ctx, parked: resuming ? state.wait : null, now });
+      const result = await runStep(step, filled, { ...ctx, parked: resuming ? state.wait : null, now, stepId: step.id });
       if (!result.park) {
         if (resuming) state.wait = null;
         return { ...result, input: filled };
       }
-      if (resuming) return { status: 'waiting', resumeAt: state.wait.until };
+      /* A step may also look again by itself before its time is up (`checkAt`):
+         a Phone call watching its call, in case the word that it ended was missed. */
+      const wakeAt = (w) => Math.min(w.until, Number(w.checkAt) || Infinity);
+      if (resuming) {
+        const again = Number(result.park.checkAt) || null;
+        if (again && again !== state.wait.checkAt) { state.wait = { ...state.wait, checkAt: again }; await save(null); }
+        return { status: 'waiting', resumeAt: wakeAt(state.wait) };
+      }
       state.wait = { stepId: step.id, ...result.park };
       state.inflight = null;
       await record(step, { status: 'waiting', input: filled, output: result.waitingOutput || null, iteration });
       await save(null);
-      return { status: 'waiting', resumeAt: state.wait.until };
+      return { status: 'waiting', resumeAt: wakeAt(state.wait) };
     } catch (err) {
       if (err && err.stopped) throw err;
       return { failed: true, error: err.message || String(err), input: filled };

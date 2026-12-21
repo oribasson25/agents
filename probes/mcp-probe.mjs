@@ -1012,5 +1012,50 @@ db.users[0].must_change_password = false;
   check('and these new endpoints are routed', ['gmail/status', 'gmail/disconnect', 'assistant-sessions', 'agents/b1/crawl', 'automation-runs/r9', 'automations/a1/test-step', 'documents/d1'].every(p => !!route(p)));
 }
 
+/* ── conversation variables, the phone call step, apps that use the API ──── */
+{
+  const M = await import(`${ROOT}/api/_mcpTools.js`);
+  const bot = { id: 'v1', name: 'Garage', _branch: 'main', _access: 'edit', skills: [], tools: [],
+    openingMessage: 'שלום {{שם}}, לגבי ה-{{סוג רכב}}', basePrompt: 'The car is a {{car type}}.',
+    variables: [{ name: 'car type', value: 'car', description: 'what they drive' }] };
+  const calls = [];
+  const ok = (data, status = 200) => ({ status, data });
+  const api = async (method, path, opts = {}) => {
+    calls.push({ method, path, query: opts.query || {}, body: opts.body });
+    if (method === 'GET' && path === 'agents') return ok([{ ...bot }]);
+    if (method === 'GET' && path === 'agents/v1') return ok({ ...bot });
+    if (method === 'PUT' && path === 'agents/v1') return ok({ ...opts.body });
+    if (method === 'GET' && (path === 'tables' || path === 'org/tools' || path === 'automations')) return ok(path === 'tables' ? { tables: [] } : path === 'automations' ? [] : { tools: [] });
+    if (method === 'GET' && path === 'gmail/status') return ok({ connected: false });
+    return { status: 404, data: { error: `Not found: ${method} ${path}` } };
+  };
+  const ctx = M.toolContext({ api, user: { userId: 'u1' }, req: { headers: { host: HOST } } });
+  const run = async (name, args = {}) => {
+    try { return { text: await M.toolByName.get(name).run(ctx, args), isError: false }; }
+    catch (e) { return { text: e.message, isError: e instanceof M.ToolError ? true : `crash: ${e.stack}` }; }
+  };
+  let o = await run('get_chatbot', { chatbot: 'v1' });
+  check('get_chatbot shows the conversation variables its texts use, and their defaults',
+    o.isError === false && /"used_in_its_texts": \[\s*"שם",\s*"סוג רכב",\s*"car type"\s*\]/.test(o.text) && /"value": "car"/.test(o.text), o.text.slice(0, 600));
+  o = await run('update_chatbot', { chatbot: 'v1', variables: [{ name: 'car type', value: 'Mazda', description: '' }, { name: 'vars.KEY', value: 'x' }] });
+  const put = [...calls].reverse().find(c => c.method === 'PUT');
+  check('update_chatbot sets them, cleaned', o.isError === false && JSON.stringify(put.body.variables) === JSON.stringify([{ name: 'car type', value: 'Mazda', description: '' }]), JSON.stringify(put && put.body.variables));
+  for (const name of ['create_chatbot', 'update_chatbot']) {
+    check(`${name} takes variables`, !!M.toolByName.get(name).inputSchema.properties.variables);
+  }
+  check('test_chatbot takes the values a campaign or an automation would give', !!M.toolByName.get('test_chatbot').inputSchema.properties.variables);
+  check('a campaign maps its variables to columns', !!(M.toolByName.get('create_call_campaign').inputSchema.properties.variables && M.toolByName.get('update_call_campaign').inputSchema.properties.variables));
+
+  const G = (await import(`${ROOT}/api/_mcpGuide.js`)).GUIDES;
+  check('the chatbot guide explains conversation variables', /## Conversation variables/.test(G.chatbots.text) && /\{\{car type\}\}|\{\{car_type\}\}/i.test(G.chatbots.text));
+  check('the automations guide has the phone call step, with its two ways out', /phone_call/.test(G.automations.text) && /answered/.test(G.automations.text) && /no_answer/.test(G.automations.text));
+  check('it warns that a test run calls for real', /phone_call[\s\S]{0,400}(for real|real call)/i.test(G.automations.text));
+  check('the apps guide has legs.api, legs.fetch and legs.me, and who they act as',
+    /legs\.api\(/.test(G.apps.text) && /legs\.fetch\(/.test(G.apps.text) && /legs\.me\(\)/.test(G.apps.text) && /admin/.test(G.apps.text) && /"api": \[/.test(G.apps.text));
+  check('write_app_files says app.json takes api and fetch', /api/.test(M.toolByName.get('write_app_files').description) && /fetch/.test(M.toolByName.get('write_app_files').description));
+  check('an app calling the API is routed like any assistant, but never to the personal agents',
+    (await (await import(`${ROOT}/api/_mcpDispatch.js`)).platformApi({ userId: 'u1', req: { headers: {} }, via: 'app' })('GET', 'psa/agents')).status === 403);
+}
+
 console.log(failed ? `\n${failed} failed` : '\nall good');
 process.exit(failed ? 1 : 0);

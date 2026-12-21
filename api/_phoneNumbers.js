@@ -3,6 +3,7 @@ import { getUserSettings, resolveApiConfig } from './_settings.js';
 import { branchForSession, loadForConversation } from './_branches.js';
 import { VOICE_DEFAULTS } from './_voice.js';
 import { cleanSettings } from './voice.js';
+import { openingFor } from './_convVars.js';
 
 /*
  * Phone numbers (migrations/049-phone-numbers.sql): each one the platform's
@@ -51,8 +52,8 @@ export async function callSetup(row, call = null) {
     cfg,
     meta: { orgId: a.org_id || cfg.orgId || null, ownerId: a.user_id || null, source: 'phone', itemType: 'agent', itemId: row.agent_id, public: true },
     branchId: chosen.branchId || null,
-    /* With "the caller speaks first" the opening message is not said on calls. */
-    opening: !settings.skipOpening && typeof base.openingMessage === 'string' ? base.openingMessage : '',
+    /* With "the caller speaks first" the opening message is not said on calls. Its {{variables}} are the chatbot's defaults here (api/_convVars.js). */
+    opening: !settings.skipOpening && typeof base.openingMessage === 'string' ? openingFor(base) : '',
   };
 }
 

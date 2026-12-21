@@ -46,13 +46,14 @@ export const STEPS = {
   email_search: { label: 'Find emails',     ports: ['out'] },
   table:        { label: 'Table',           ports: ['out'] },
   agent:        { label: 'Ask AI Agent',  ports: ['out'] },
+  phone_call:   { label: 'Phone call',      ports: ['answered', 'no_answer'] },
   ai:           { label: 'AI',              ports: ['out'] },
   ocr:          { label: 'Read document',   ports: ['out'] },
 };
 
 /* Steps that stop the run until something outside it happens. Like a long
    Wait, they cannot sit inside a loop. */
-export const PARKING = new Set(['approval', 'wa_reply']);
+export const PARKING = new Set(['approval', 'wa_reply', 'phone_call']);
 
 export const LIMITS = {
   steps: 100,
@@ -117,7 +118,9 @@ export function defaultConfig(type, isTrigger = false) {
     case 'email': return { connection: '', to: '', cc: '', subject: '', body: '' };
     case 'email_search': return { connection: '', query: '', limit: 10 };
     case 'table': return { table: '', action: 'find', q: '', limit: 20, rowId: '', fields: [] };
-    case 'agent': return { agentId: '', message: '' };
+    case 'agent': return { agentId: '', message: '', variables: [] };
+    case 'phone_call': return { agentId: '', from: '', to: '', name: '', variables: [], goal: '', opening: '', outcomes: [], fields: [],
+                                language: 'he', attempts: 1, retryMinutes: 30, onlyInHours: false, waitHours: 24 };
     case 'ai': return { prompt: '', json: false, model: '' };
     case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
     default: return {};
@@ -527,6 +530,12 @@ function configProblems(step) {
       const out = [];
       if (!c.agentId) out.push('pick the AI Agent to ask');
       if (!String(c.message || '').trim()) out.push('needs what to ask');
+      return out;
+    }
+    case 'phone_call': {
+      const out = [];
+      if (!c.agentId) out.push('pick the AI Agent that talks');
+      if (!String(c.to || '').trim()) out.push('needs the phone number to call');
       return out;
     }
     case 'ai':
