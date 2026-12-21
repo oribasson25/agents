@@ -629,6 +629,64 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
   throw new Error('Too many tool call rounds (max 10)');
 }
 
+/* ─────────────── words the person should not hear ─────────────── */
+
+/* Languages written in a script of their own: on a call in one of them, English prose is not meant for the person. */
+const SCRIPTS = { he: /[֐-׿]/, ar: /[؀-ۿ]/, ru: /[Ѐ-ӿ]/ };
+const LANGUAGE_NAMES = { he: 'Hebrew', ar: 'Arabic', ru: 'Russian' };
+const SENTENCE_END = /[.!?\n]/;
+/* Words of English prose: all small letters ("the", "cheapest", "let"). A car's name ("MG ZS EV", "Model Y", "RAV4") has none. */
+const proseWords = (s) => (String(s).match(/[A-Za-z]+/g) || []).filter((w) => w.length > 1 && w === w.toLowerCase()).length;
+
+/**
+ * On a Hebrew call Claude Haiku sometimes thinks aloud in English, right
+ * after a tool ran ("The cheapest car on the list that starts at or near
+ * fifty thousand is about eighty-five thousand... I should", heard on
+ * 2026-12-21). Each sentence is held until it shows a letter of the call's
+ * script, which lets it through at once, or three words of English prose,
+ * which marks it foreign: it is never said. A sentence that opens with a
+ * name in Latin letters ("RAV4", "MG ZS EV") goes on through.
+ *
+ * `push(piece)` returns what may be said now, `end()` what is left once the
+ * answer is written; `foreign` is set once a sentence was held back. Null for
+ * a language without a script of its own (English and the like).
+ */
+export function speechGuard(language) {
+  const script = SCRIPTS[language];
+  if (!script) return null;
+  let pending = '';
+  /* 'start': not known yet; 'say': in the call's language, to its end; 'drop': foreign, to its end. */
+  let mode = 'start';
+  const g = {
+    foreign: false,
+    push(piece) {
+      let out = '';
+      for (const ch of String(piece)) {
+        const ends = SENTENCE_END.test(ch);
+        if (mode === 'say') { out += ch; if (ends) mode = 'start'; continue; }
+        if (mode === 'drop') { if (ends) mode = 'start'; continue; }
+        pending += ch;
+        if (script.test(ch)) { out += pending; pending = ''; mode = 'say'; }
+        else if (proseWords(pending) >= 3) { pending = ''; g.foreign = true; mode = ends ? 'start' : 'drop'; }
+        else if (ends) { out += pending; pending = ''; }
+      }
+      return out;
+    },
+    end() {
+      const rest = pending;
+      pending = '';
+      if (proseWords(rest) >= 3) { g.foreign = true; return ''; }
+      return rest;
+    },
+  };
+  return g;
+}
+
+/* Told when an answer began in English on a call in another language: that try was not said, and it writes the answer again. */
+export function foreignNote(language) {
+  return `- Your last try at this answer began in English and was not said: every word you write is read out to the person at once. Write only the words they should hear, in ${LANGUAGE_NAMES[language] || 'their language'}, never your reasoning or notes about tools or results.`;
+}
+
 /**
  * One turn of a voice call: runAgentTurn, streamed (api/voice.js).
  *
@@ -666,10 +724,14 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
  * then `{ target, reason, summary }`, for the call to go on with that
  * chatbot's voice. `brief` goes in its prompt (takeoverBlock).
  *
+ * `language` is the call's (settings.language): on a call in Hebrew (or another
+ * language with a script of its own) what it writes passes speechGuard, and an
+ * answer that begins in English is written again, once, with foreignNote.
+ *
  * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, transfer, handoff, knowledge, details }`,
  * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
-export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, handoff = null, brief = '', extraTools = [], details = null, variables = null, images = [], lookup = '', ready = null, onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
+export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, handoff = null, brief = '', extraTools = [], details = null, variables = null, images = [], lookup = '', ready = null, language = '', onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
   /* A recording analyzer (api/_analyzer.js) does not chat, on any channel. */
   if (own && own.kind === 'analyzer') throw Object.assign(new Error(ANALYZER_NO_CHAT), { code: 'ANALYZER_NO_CHAT', status: 400 });
   /* The organization's own tools, which every agent of it has unless switched
@@ -729,6 +791,10 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
   let passingTo = null;
   /* transfer_to_agent: `{ target, reason, summary }`. */
   let handingTo = null;
+  /* The person speaks English (or another language in Latin letters) on this call: so does the chatbot, and nothing is held back. */
+  const script = SCRIPTS[language];
+  const theirs = !!script && !script.test(lastUserMsg) && proseWords(lastUserMsg) >= 2;
+  let retried = false;
   for (let round = 0; round < 10; round++) {
     /* No thinking before it speaks: by default Claude Haiku thinks for ~170
        tokens first, a second of silence on a call (measured 2026-12-13). */
@@ -736,10 +802,31 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
     if (openAITools.length > 0) body.tools = openAITools;
 
     let said = '';
+    const say = (d) => { if (d) { said += d; text += d; onText(d); } };
+    const guard = theirs ? null : speechGuard(language);
+    /* An answer that begins in English, before a word of this round was said: the round is stopped and written again, once. */
+    const stop = guard ? new AbortController() : null;
+    const relay = () => stop.abort();
+    if (stop && signal) { if (signal.aborted) stop.abort(); else signal.addEventListener('abort', relay, { once: true }); }
+    let redo = false;
     const out = await llmStream({
-      cfg, body, meta, signal,
-      onDelta: (d) => { said += d; text += d; onText(d); },
+      cfg, body, meta, signal: stop ? stop.signal : signal,
+      onDelta: (d) => {
+        if (!guard) return say(d);
+        if (redo) return;
+        say(guard.push(d));
+        if (guard.foreign && !retried && !said.trim()) { redo = true; stop.abort(); }
+      },
     });
+    if (stop && signal) signal.removeEventListener('abort', relay);
+    if (signal && signal.aborted) return done({ text, safeMessages, tools, aborted: true });
+    if (redo) {
+      retried = true;
+      msgs = [{ ...msgs[0], content: `${msgs[0].content}\n\n${foreignNote(language)}` }, ...msgs.slice(1)];
+      round--;
+      continue;
+    }
+    if (guard) say(guard.end());
     if (out.aborted) return done({ text, safeMessages, tools, aborted: true });
     if (!out.ok) throw Object.assign(new Error((out.data && out.data.error && out.data.error.message) || `The model answered ${out.status}`), { status: out.status });
 
@@ -821,7 +908,8 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
     if (ending) hangingUp = true;
     if (target) passingTo = target;
     if (handing && !target) handingTo = handing;
-    msgs = [...msgs, { role: 'assistant', content: message.content || '', tool_calls: calls }, ...results];
+    /* What it wrote and was not said (English on a Hebrew call) is not handed back to it either. */
+    msgs = [...msgs, { role: 'assistant', content: guard ? said : (message.content || ''), tool_calls: calls }, ...results];
   }
   throw new Error('Too many tool call rounds (max 10)');
 }

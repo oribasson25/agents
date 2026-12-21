@@ -335,7 +335,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
       try {
         out = await runTurn({
           agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools: tools, details, variables,
-          handoff, brief, ready,
+          handoff, brief, ready, language: settings.language,
           images: shown.length ? framesForModel(shown) : [], lookup: seen,
           start: Array.isArray(begun) ? begun : [],
           extraPrompt: [`${callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad, handoff: Array.isArray(handoff) && handoff.length > 0 })}\n${callerLine(known)}`, video ? videoInstructions(video) : '', context].filter(Boolean).join('\n\n'),

@@ -390,6 +390,7 @@ function modelRounds(rounds, bodies) {
     const r = rounds[bodies.length - 1] || { text: '' };
     const events = [];
     if (r.text) events.push({ id: 'g', choices: [{ delta: { content: r.text } }] });
+    for (const piece of r.pieces || []) events.push({ id: 'g', choices: [{ delta: { content: piece } }] });
     (r.tools || []).forEach((t, i) => { const [name, args] = typeof t === 'string' ? [t, {}] : [t.name, t.args]; events.push({ id: 'g', choices: [{ delta: { tool_calls: [{ index: i, id: `t${i}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] }); });
     events.push({ id: 'g', choices: [{ delta: {}, finish_reason: r.tools ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.000001 } });
     return { ok: true, status: 200, headers: headers({}), body: chunks(sse(events)) };
@@ -468,6 +469,76 @@ await check('a goodbye said rounds before end_call is quoted back, and an empty 
     assert.match(told, /If that was a goodbye, write nothing more/);
     assert.equal(out.text.trim(), 'תודה רבה, ויום נעים!');
     assert.equal(out.ended, true);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('on a Hebrew call English prose is never said; Hebrew and car names in Latin letters go straight through', async () => {
+  const runner = await import('../api/_agentRunner.js');
+  const run = (pieces) => { const g = runner.speechGuard('he'); const out = pieces.map((p) => g.push(p)).join('') + g.end(); return { out, foreign: g.foreign }; };
+  assert.deepEqual(run(['היא מתחילה', ' בסביבות מאה אלף.']), { out: 'היא מתחילה בסביבות מאה אלף.', foreign: false });
+  assert.deepEqual(run(['MG ZS EV', ' מתאימה לעיר.']), { out: 'MG ZS EV מתאימה לעיר.', foreign: false });
+  assert.deepEqual(run(['RAV4 ', 'יוצאת מעל התקציב.', ' Model Y', ' מרווחת.']), { out: 'RAV4 יוצאת מעל התקציב. Model Y מרווחת.', foreign: false });
+  /* Heard on 2026-12-21, right after table_list and table_find. */
+  const leak = run(['The cheapest car', ' on the list that starts at or near fifty thousand is about eighty-five thousand. ', 'הכי זול בקטלוג זה קיה פיקנטו.']);
+  assert.equal(leak.out.trim(), 'הכי זול בקטלוג זה קיה פיקנטו.');
+  assert.equal(leak.foreign, true);
+  assert.equal(run(['בסדר. ', 'One moment, let me save the details.', ' תודה!']).out, 'בסדר. תודה!');
+  assert.equal(run(['so I should', ' check']).out, '', 'a foreign end with no full stop is not said either');
+  assert.equal(runner.speechGuard('en'), null, 'an English call is not guarded');
+});
+
+await check('an answer that begins in English on a Hebrew call is not said, and is written again once', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const heard = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelRounds([{ pieces: ['The cheapest car on the list', ' is about eighty-five thousand, so I should'] }, { text: 'הכי זול אצלנו זה קיה פיקנטו, בסביבות שמונים וחמש אלף.' }], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'כן' }],
+      baseUrl: 'http://x', meta: META, language: 'he', onText: (d) => heard.push(d),
+    });
+    assert.equal(bodies.length, 2);
+    assert.match(bodies[1].messages[0].content, /began in English and was not said/);
+    assert.match(bodies[1].messages[0].content, /in Hebrew/);
+    assert.equal(heard.join(''), 'הכי זול אצלנו זה קיה פיקנטו, בסביבות שמונים וחמש אלף.');
+    assert.equal(out.text, heard.join(''));
+    assert.equal(out.aborted, false);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('English after a tool is dropped mid-answer, the tool still runs, and the English is not handed back', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelRounds([{ pieces: ['רגע. ', 'Let me look at the table.'], tools: ['lookup'] }, { text: 'יש לנו שלושה כאלה.' }], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'יש לכם משהו זול?' }],
+      baseUrl: 'http://x', meta: META, language: 'he',
+    });
+    assert.equal(out.text, 'רגע.\nיש לנו שלושה כאלה.', 'the pause between before and after the tool stays');
+    assert.deepEqual(out.tools.map((t) => t.name), ['lookup']);
+    const mine = bodies[1].messages.find((m) => m.role === 'assistant');
+    assert.equal(mine.content, 'רגע.');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('a caller who speaks English is answered in English, even on a Hebrew call', async () => {
+  reset();
+  const runner = await import('../api/_agentRunner.js');
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = modelRounds([{ text: 'Sure, the cheapest one we have is the Kia Picanto.' }], bodies);
+  try {
+    const out = await runner.runVoiceTurn({
+      agent: { basePrompt: 'Base.', apiConfig: CFG, tools: [] }, agentId: 'a1', messages: [{ role: 'user', content: 'what is the cheapest car you have' }],
+      baseUrl: 'http://x', meta: META, language: 'he',
+    });
+    assert.equal(bodies.length, 1);
+    assert.equal(out.text, 'Sure, the cheapest one we have is the Kia Picanto.');
   } finally { globalThis.fetch = realFetch; }
 });
 

@@ -847,6 +847,8 @@ function campaignPrompt(campaign, target, s, opening = '') {
     opening ? `- When they answered, you said: "${opening}"` : '- Wait for them to answer, then greet them, say who you are calling for and why.',
     '- You are an AI agent. If the opening did not say so, say it in your first reply. If they ask whether you are a person, a recording or a machine, say truthfully that you are an AI agent calling on behalf of the organization. Never claim or imply that you are human.',
     s.recordingNotice ? '- The call is recorded. If the opening did not say so, say it briefly in your first reply.' : '',
+    /* Told to add both to its first reply, Claude Haiku greeted the person and said who it is all over again first (2026-12-21). */
+    opening ? '- Whatever your first reply must add, it goes on from your opening, in a few words: never greet them again or say your name again.' : '',
     '- If now is not a good time, ask when would be better, set the outcome to the call-back one with that time in the note, say goodbye and hang up.',
     '- If they ask not to be called again, or to be removed from the list, do not argue: apologize briefly, call opt_out, say goodbye, and hang up.',
     '- If this is not the person you meant to reach, apologize, set the matching outcome, say goodbye and hang up. Do not tell a stranger what the call was about.',
