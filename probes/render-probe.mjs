@@ -15,7 +15,7 @@ const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathn
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
 
 /* Hand the probe the components it wants to render. */
-const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore', 'PsaApproval', 'VariablesView', 'VariableDialog', 'withPromptVars', 'orgVarsStore'];
+const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore', 'PsaApproval', 'VariablesView', 'VariableDialog', 'withPromptVars', 'orgVarsStore', 'TranscriptThread', 'HandoffNote', 'handoffMarks', 'AgentLinkPanel', 'HandedTo'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -474,6 +474,44 @@ for (const [label, html] of Object.entries(psaScreens)) {
   if (emoji) { console.log(`✗ ${label} shows an emoji: ${emoji[0]}`); failed++; }
 }
 if (probe.psaWhen({ mode: 'interval', every: 2, unit: 'hours' }) !== 'Every 2 hours') { console.log('✗ psaWhen does not describe an interval'); failed++; }
+
+/* A conversation passed between AI Agents (api/_handoff.js): who said what, and a note where it changed hands. */
+{
+  const B = '22222222-2222-4222-8222-222222222222';
+  const msgs = [
+    { role: 'user', content: 'I want a refund' },
+    { role: 'assistant', content: 'Billing will take it from here.' },
+    { role: 'assistant', content: 'Hi, Billing here.', agent: B },
+    { role: 'user', content: 'thanks' },
+    { role: 'assistant', content: 'Done.', agent: B },
+  ];
+  const handoffs = [{ kind: 'handoff', from: 'a1', fromName: 'Front desk', to: B, toName: 'Billing', reason: 'A refund question', summary: 'Order 42, paid by card.', tools: [{ name: 'lookup', input: '{"id":42}', result: 'paid' }] }];
+  const marks = probe.handoffMarks(msgs, handoffs);
+  if (marks.size !== 1 || !marks.get(2) || marks.get(2).record !== handoffs[0]) { console.log('✗ handoffMarks does not mark the first message of the one it was passed to'); failed++; }
+  const thread = render('TranscriptThread (passed between AI Agents)', React.createElement(probe.TranscriptThread, {
+    messages: msgs, avatar: null, agents: { [B]: { name: 'Billing', avatar: null } }, handoffs, entryName: 'Front desk',
+  }));
+  for (const want of ['Passed from Front desk to Billing', 'A refund question', 'What was handed over', 'Order 42, paid by card.']) {
+    if (thread && !thread.includes(want)) { console.log(`✗ the transcript does not show "${want}"`); failed++; }
+  }
+  if ((thread.match(/cb-pass-head/g) || []).length !== 1) { console.log('✗ the transcript shows the handoff more than once'); failed++; }
+  const back = render('HandoffNote (back after a quiet stretch)', React.createElement(probe.HandoffNote, { to: 'Front desk', back: 'quiet' }));
+  if (back && !back.includes('Back with Front desk')) { console.log('✗ the note for a conversation that came back says nothing'); failed++; }
+  const plain = render('TranscriptThread (one AI Agent)', React.createElement(probe.TranscriptThread, { messages: msgs.slice(0, 2), avatar: null }));
+  if (plain.includes('cb-pass')) { console.log('✗ a conversation that was never passed on shows a handoff'); failed++; }
+  const handed = render('HandedTo', React.createElement(probe.HandedTo, { names: ['Billing'] }));
+  if (handed && !handed.includes('Billing')) { console.log('✗ the list row does not say whom it was passed to'); failed++; }
+  for (const which of ['transfer_to_agent', 'ask_agent']) {
+    const panel = render(`AgentLinkPanel (${which})`, React.createElement(probe.AgentLinkPanel, {
+      which, onUpdate() {},
+      agent: { id: 'a1', name: 'Front desk', [which === 'ask_agent' ? 'consult' : 'handoff']: { on: true, targets: [{ agentId: B, description: 'Refunds and charges' }] } },
+    }));
+    if (panel && !panel.includes('Refunds and charges')) { console.log(`✗ ${which}'s panel does not show what each AI Agent is for`); failed++; }
+    if (panel && !panel.includes(which)) { console.log(`✗ ${which}'s panel does not name the tool`); failed++; }
+    const emoji = panel && panel.match(/\p{Extended_Pictographic}/u);
+    if (emoji) { console.log(`✗ ${which}'s panel shows an emoji: ${emoji[0]}`); failed++; }
+  }
+}
 
 console.log(`\n${failed ? `${failed} FAILURE(S)` : 'all green'}`);
 process.exit(failed ? 1 : 0);

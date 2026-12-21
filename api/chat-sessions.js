@@ -6,6 +6,7 @@ import { tagsFor } from './_tags.js';
 import { listIssues } from './_issues.js';
 import { startOf } from './_startTools.js';
 import { changeMeta } from './_sessionMeta.js';
+import { cleanRecords } from './_handoff.js';
 
 /** The ids of the agents whose conversations this person may read. */
 async function readableAgentIds(user) {
@@ -89,6 +90,7 @@ export default async function handler(req, res) {
       jsonb_array_length(cs.messages)                                      as message_count,
       coalesce(cs.meta, '{}'::jsonb)                                        as meta,
       cs.holder_id,
+      case when ${full}::boolean then cs.handoffs end as handoffs,
       (select coalesce(array_agg(b.data->>'name'), '{}') from agents b where b.id = any(cs.agent_ids) and b.id <> cs.agent_id) as handed_to,
       a.data->>'name'   as agent_name,
       a.data->>'avatar' as agent_avatar,
@@ -119,6 +121,7 @@ export default async function handler(req, res) {
       jsonb_array_length(cs.messages)                                      as message_count,
       coalesce(cs.meta, '{}'::jsonb)                                        as meta,
       cs.holder_id,
+      case when ${full}::boolean then cs.handoffs end as handoffs,
       (select coalesce(array_agg(b.data->>'name'), '{}') from agents b where b.id = any(cs.agent_ids) and b.id <> cs.agent_id) as handed_to,
       a.data->>'name'   as agent_name,
       a.data->>'avatar' as agent_avatar,
@@ -228,7 +231,7 @@ async function oneSession(req, res, user) {
  * conversation its duration.
  */
 async function saveTestSession(req, res, user) {
-  const { id, agentId, messages } = req.body || {};
+  const { id, agentId, messages, handoffs } = req.body || {};
   if (!id || !agentId) return res.status(400).json({ error: 'id and agentId are required' });
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: 'messages must be a non-empty array' });
@@ -256,11 +259,18 @@ async function saveTestSession(req, res, user) {
      under it is only replaced when it is this agent's own test: never
      somebody's widget or WhatsApp conversation, never another agent's. */
   if (!validSessionId(id)) return res.status(400).json({ error: 'id must be up to 120 letters, digits or _ . : + -, and may not start with wa_ or wal_' });
+  /* Where the editor's test chat passed the conversation to another chatbot (it runs in the browser):
+     kept to be shown, and nothing else (no holder, and agent_ids stays empty, so a test never lists
+     under another chatbot). Sent without it (MCP's test_chatbot, which keeps its own with
+     keepHandoff), the log stays as it is. */
+  const sent = Array.isArray(handoffs);
+  const passed = cleanRecords(handoffs);
   const written = await sql`
-    insert into chat_sessions (id, agent_id, source, messages)
-    values (${id}, ${agentId}, 'test', ${JSON.stringify(clean)}::jsonb)
+    insert into chat_sessions (id, agent_id, source, messages, handoffs)
+    values (${id}, ${agentId}, 'test', ${JSON.stringify(clean)}::jsonb, ${JSON.stringify(passed)}::jsonb)
     on conflict (id) do update set
       messages   = excluded.messages,
+      handoffs   = case when ${sent}::boolean then excluded.handoffs else chat_sessions.handoffs end,
       updated_at = now()
     where chat_sessions.agent_id = excluded.agent_id and chat_sessions.source = 'test'
     returning id

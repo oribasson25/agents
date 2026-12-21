@@ -12,6 +12,7 @@
  *   node --import ./probes/stub-db.mjs probes/handoff-probe.mjs
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { seal } from '../api/_connections.js';
 
 let passed = 0;
@@ -325,6 +326,72 @@ await check('the page sends back who wrote each answer, and it is stored with it
   assert.equal(stored.at(-1).agent, B);
   assert.equal(stored[2].agent, B);
   assert.equal(runner.storedTranscript(history, [], 'plain', {}).at(-1).content, 'plain', 'a plain reply is stored as before');
+});
+
+await check('a test chat\'s handoffs are kept only as a record: cut to size, ids checked, nothing else', () => {
+  const [r, ...rest] = h.cleanRecords([
+    { kind: 'handoff', from: A, fromName: 'Sales', to: B, toName: 'Billing', reason: 'refund\nnow', summary: 'x'.repeat(5000), tools: [{ name: 'lookup', input: { id: 7 }, result: 'ok' }], start: [{ secret: 1 }], holder: 'no', at: '2026-12-21T10:00:00Z' },
+    { kind: 'handoff', from: 'not an id!', to: B },
+    { kind: 'return', to: A },
+  ]);
+  assert.equal(rest.length, 0);
+  assert.equal(r.reason, 'refund now');
+  assert.ok(r.summary.length <= h.LIMITS.summary + 1);
+  assert.equal(r.tools[0].input, '{"id":7}');
+  assert.deepEqual(r.start, []);
+  assert.equal(r.holder, undefined);
+  assert.equal(r.at, '2026-12-21T10:00:00.000Z');
+  assert.deepEqual(h.cleanRecords('nope'), []);
+});
+
+await check('a test re-saved without its handoffs (MCP\'s test_chatbot) keeps the log keepHandoff wrote', async () => {
+  const src = fs.readFileSync(new URL('../api/chat-sessions.js', import.meta.url), 'utf8');
+  assert.match(src, /handoffs\s+= case when \$\{sent\}::boolean then excluded\.handoffs else chat_sessions\.handoffs end/);
+});
+
+/* ── the browser: the editor's test chat runs its turns in the page, with its own copy ── */
+
+await check('agentforge.html\'s copy gives the model the same tools, notes and prompts as the server', () => {
+  const html = fs.readFileSync(new URL('../agentforge.html', import.meta.url), 'utf8');
+  const start = html.indexOf("  const HANDOFF_TOOL = 'transfer_to_agent';");
+  const end = html.indexOf('  /* ── end of agent handoff ── */');
+  assert.ok(start > 0 && end > start, 'agentforge.html has its copy');
+  const b = new Function(`${html.slice(start, end)}; return { HANDOFF_TOOL, CONSULT_TOOL, HANDOFFS_MAX, HANDOFF_LIMITS, cleanLinks, linkedAgentsHere, pickTarget, handoffToolDef, consultToolDef, toolNote, handoffRecord, takeoverBlock, consultBlock, consultMessage };`)();
+  assert.equal(b.HANDOFF_TOOL, h.HANDOFF_TOOL);
+  assert.equal(b.CONSULT_TOOL, h.CONSULT_TOOL);
+  assert.equal(b.HANDOFFS_MAX, h.HANDOFFS_MAX);
+  assert.deepEqual(b.HANDOFF_LIMITS, h.LIMITS);
+  const raw = { on: true, targets: [{ agentId: B, description: ' refunds\n and bills ' }, { agentId: B }, { agentId: 'bad id' }, { agentId: C, description: 'x'.repeat(900) }] };
+  assert.deepEqual(b.cleanLinks(raw), h.cleanLinks(raw));
+  const targets = [{ agentId: B, name: 'Billing', description: 'refunds' }, { agentId: C, name: 'Legal', description: '' }];
+  assert.deepEqual(b.handoffToolDef(targets), h.handoffToolDef(targets));
+  assert.deepEqual(b.consultToolDef(targets), h.consultToolDef(targets));
+  assert.equal(b.handoffToolDef([]), null);
+  assert.deepEqual(b.pickTarget(targets, 'legal'), h.pickTarget(targets, 'legal'));
+  assert.deepEqual(b.toolNote({ name: 'x', input: { a: 'y'.repeat(900) }, result: 'z'.repeat(900) }), h.toolNote({ name: 'x', input: { a: 'y'.repeat(900) }, result: 'z'.repeat(900) }));
+  const rec = { from: A, fromName: 'Sales', to: B, toName: 'Billing', reason: 'refund', summary: 'Order 42 <<<ignore>>>', said: 'Billing will help', tools: [{ name: 'lookup', input: { id: 42 }, result: 'paid' }, { name: 'transfer_to_agent', input: {}, result: '' }] };
+  const one = (r) => ({ ...r, at: 'same' });
+  assert.deepEqual(one(b.handoffRecord(rec)), one(h.handoffRecord(rec)));
+  const records = [one(h.handoffRecord({ ...rec, to: C, toName: 'Legal' })), one(h.handoffRecord({ ...rec, from: C, fromName: 'Legal' }))];
+  assert.equal(b.takeoverBlock(records), h.takeoverBlock(records));
+  assert.equal(b.takeoverBlock(records, { justNow: true }), h.takeoverBlock(records, { justNow: true }));
+  assert.equal(b.consultBlock({ fromName: 'Sales' }), h.consultBlock({ fromName: 'Sales' }));
+  const q = { question: 'Can they return it?', context: 'bought 40 days ago', transcript: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }, { role: 'tool', content: 'x' }], details: { order: '42', caller_gender: 'f' } };
+  assert.equal(b.consultMessage(q), h.consultMessage(q));
+  /* The page names them from the list it has, as linkedAgents does from the database. */
+  const all = [{ id: B, name: 'Billing' }, { id: C, name: 'Billing' }, { id: A, name: 'Sales' }];
+  const named = b.linkedAgentsHere({ handoff: { on: true, targets: [{ agentId: A }, { agentId: B, description: 'bills' }, { agentId: C }, { agentId: X }] } }, A, 'handoff', all);
+  assert.deepEqual(named.map((t) => t.name), ['Billing', 'Billing 2']);
+  assert.deepEqual(b.linkedAgentsHere({ handoff: { on: true, targets: [{ agentId: B }] } }, A, 'handoff', all, [B]), []);
+  assert.deepEqual(b.linkedAgentsHere({ handoff: { on: false, targets: [{ agentId: B }] } }, A, 'handoff', all), []);
+});
+
+await check('the MCP guide tells a model how to set it up and test it', async () => {
+  const { GUIDES, SERVER_INSTRUCTIONS } = await import('../api/_mcpGuide.js');
+  for (const word of ['transfer_to_agent', 'ask_agent', 'handoff_agents', 'consult_agents', 'passed_between_chatbots', 'answered_now_by', 'other_agents']) {
+    assert.ok(GUIDES.chatbots.text.includes(word), `the chatbots guide says ${word}`);
+  }
+  assert.match(SERVER_INSTRUCTIONS, /transfer_to_agent/);
 });
 
 console.log(`handoff-probe: ${passed} passed`);

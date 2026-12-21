@@ -174,6 +174,28 @@ export function handoffRecord({ from, fromName, to, toName, branchId = null, rea
   };
 }
 
+/**
+ * Handoffs a test chat ran in the browser, as it sends them to be stored with
+ * the test conversation (api/chat-sessions.js): only what a record holds, cut
+ * to size. They are shown, never acted on: a test conversation is not held.
+ */
+export function cleanRecords(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 20)
+    .filter((r) => r && r.kind === 'handoff' && ID.test(String(r.from || '')) && ID.test(String(r.to || '')))
+    .map((r) => ({
+      kind: 'handoff',
+      from: r.from, fromName: oneLine(r.fromName, 60), to: r.to, toName: oneLine(r.toName, 60), branchId: null,
+      reason: oneLine(r.reason, LIMITS.reason),
+      summary: clip(r.summary, LIMITS.summary),
+      said: clip(r.said, LIMITS.said),
+      tools: (Array.isArray(r.tools) ? r.tools : []).slice(-LIMITS.tools)
+        .filter((t) => t && typeof t === 'object')
+        .map((t) => ({ name: oneLine(t.name, 64), input: clip(typeof t.input === 'string' ? t.input : JSON.stringify(t.input ?? {}), LIMITS.toolInput), result: clip(t.result, LIMITS.toolResult) })),
+      start: [],
+      at: Number.isFinite(Date.parse(r.at)) ? new Date(Date.parse(r.at)).toISOString() : new Date().toISOString(),
+    }));
+}
+
 /* What a chatbot wrote for the next one is fenced: it was written from what a stranger said. */
 const fence = (text) => `<<<\n${String(text || '').replace(/<<<|>>>/g, '')}\n>>>`;
 

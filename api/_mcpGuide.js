@@ -15,7 +15,7 @@ export const SERVER_INSTRUCTIONS = [
   'You are connected to 8Legs.ai, a platform for building AI chatbots, tables, automations and small web apps. Every call acts as the person who connected you, with exactly their access in their organization.',
   '',
   'What is here:',
-  '- AI Chatbots (the product\'s word for agents): base prompt, skills, Python tools, knowledge, tables, automations, and channels (website widget, WhatsApp, voice and phone calls, where they can transfer a call).',
+  '- AI Chatbots (the product\'s word for agents): base prompt, skills, Python tools, knowledge, tables, automations, and channels (website widget, WhatsApp, voice and phone calls, where they can transfer a call). A chatbot can pass a conversation to another chatbot of the organization, with everything it knew (transfer_to_agent), or ask one in the background (ask_agent).',
   '- Shared tools: Python tools the organization keeps once and every chatbot of it has (live at once, no draft).',
   '- Global variables: values the organization\'s admin sets once (an API key, a phone number) that every chatbot and automation can use; a secret one is never shown again.',
   '- Tables: rows the organization keeps (leads, orders, prices), shared by its chatbots, apps and automations.',
@@ -205,6 +205,39 @@ prompt; search_knowledge shows what a question would retrieve.
 - duplicate_chatbot copies a chatbot (not its knowledge) as a new, live one.
 - \`time_zone\` (IANA, e.g. \`Asia/Jerusalem\`) sets the date and time the chatbot
   is told every turn. Set it to where its users are.
+
+## Several chatbots in one conversation
+
+One chatbot can hand a conversation to another chatbot of the same
+organization, or ask another one something, so each can stay small and
+focused (a front desk that passes billing questions to a billing chatbot).
+
+- Handoff: \`handoff_enabled\` and \`handoff_agents\` in create_chatbot /
+  update_chatbot (\`[{ chatbot, description }]\`: a name or an id, and when to
+  pass to it). The chatbot gets a transfer_to_agent tool. It writes notes for
+  the next one and tells the person who continues; the other chatbot then
+  answers in the same turn and from then on, on the same channel (the widget
+  shows its name and picture). It is given the whole conversation, its details
+  and variables, what the start tools returned, the tools the first one ran
+  just before, and the notes. A conversation is never passed back to a chatbot
+  that already had it, at most 5 times; after 12 quiet hours it goes back to
+  the chatbot it began with.
+- Consult: \`consult_enabled\` and \`consult_agents\` (the same shape: what to
+  ask it about). The chatbot gets an ask_agent tool: the other chatbot answers
+  its question from its own prompt, knowledge and tools, and the first one
+  answers the person itself. The person never talks with the other one.
+- Each list is the complete list; \`[]\` removes them all. Only chatbots of the
+  same organization count, by their name at the time the conversation runs.
+  get_chatbot shows them under \`other_agents\`.
+- Write each \`description\` the way a tool description is written: when to use
+  it, concretely ("the person asks about a refund or a charge on their bill").
+  The receiving chatbot needs no setting of its own to be passed to or asked.
+- test_chatbot runs the whole chain on the drafts: it says which chatbot
+  answered, and when it passed the conversation on, why and the notes it handed
+  over. Keep testing in the same conversation_id and the chatbot it was passed
+  to keeps answering. get_conversation shows \`passed_between_chatbots\` and
+  \`answered_now_by\`; list_conversations shows \`passed_to\`, and a chatbot's
+  conversations include the ones passed to it.
 
 ## Shared tools
 
