@@ -32,6 +32,7 @@ import { cleanTransfer, INTERRUPT } from './_voice.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
 import { avatarSvg, markColor } from './_mark.js';
 import { kvKeysOf, KV_KEY_LIMITS } from './_sessionMeta.js';
+import { readAnalysis, checkAnalysis, CHANNELS as ANALYSIS_CHANNELS, PASS_SCORE, SUMMARY_DEFAULT } from './_analysis.js';
 import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
 import { safeFetch } from './_netGuard.js';
 import { internalSecret } from './_auth.js';
@@ -200,6 +201,96 @@ const CALL_FIELDS = {
   call_speed: { type: 'number', description: 'How fast it speaks, 0.5 to 2 (1 is normal)' },
   call_model: S('The model it answers with on calls (a model id from get_account): calls run on a model of their own, quick to start answering; "" for the platform\'s default for calls'),
 };
+
+/* Conversation analysis (api/_analysis.js), shared by create_chatbot and update_chatbot. */
+const GOAL_ITEM = {
+  type: 'object',
+  properties: {
+    name: S('A short name, in the users\' language (e.g. "זיהוי לקוח")'),
+    description: S('The rule the model judges it by, in English: what has to happen in the conversation for it to be met (or, for a scale, what a 5 looks like)'),
+    kind: S('"check": met or not (the default); "scale": a rating from 1 to 5', { enum: ['check', 'scale'] }),
+    weight: I('How much it counts in the score, 1–10 (default 1)'),
+    critical: Bo('If it fails (a check not met, a rating of 2 or less), the conversation fails whatever its score'),
+    only_when_relevant: Bo('It may be skipped when what it is about did not come up in the conversation (e.g. "quotes the right price" when nobody asked about price); a skipped goal is left out of the score'),
+  },
+  required: ['name'],
+};
+const ANALYSIS_FIELD = {
+  type: 'object',
+  description: 'Conversation analysis: once each conversation ends (a call hangs up, the agent ends a WhatsApp conversation, or any conversation has been quiet for 30 minutes), a model writes a summary by summary_instructions and judges each goal; the platform scores it 0–100 from the goals and their weights, and it passes when the score reaches pass_score and no critical goal failed. Shown in Interactions and get_conversation; charged to the organization as "Conversation analysis". Only the fields you pass change; goals is the complete list.',
+  properties: {
+    enabled: Bo('Analyze every conversation once it ends. Switching it on starts from now: earlier conversations are not analyzed (analyze_conversation does one by hand)'),
+    channels: Arr(S('A channel', { enum: ANALYSIS_CHANNELS }), `Which channels' conversations: ${ANALYSIS_CHANNELS.join(', ')} (all of them by default). Test chats are analyzed only by hand`),
+    summary_instructions: S(`What the summary says and how, in English (e.g. "For the sales manager: what the customer needs, their objections, the next step. In Hebrew."). "" for the default: "${SUMMARY_DEFAULT}"`),
+    goals: Arr(GOAL_ITEM, 'The complete list of success goals (up to 30). [] for a summary only'),
+    pass_score: I(`The score a conversation needs to pass, 0–100 (default ${PASS_SCORE})`),
+    model: S('A model id from get_account for the analysis, or "" for the organization\'s default'),
+  },
+};
+
+/** analysis as a tool sent it → agent.analysis, checked against what the agent has (`prev`). */
+async function shapeAnalysisInput(ctx, a, prev) {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) throw new ToolError('analysis is an object: { enabled, channels, summary_instructions, goals, pass_score, model }.');
+  const input = {};
+  if (a.enabled !== undefined) input.enabled = !!a.enabled;
+  if (a.channels !== undefined) input.channels = a.channels;
+  if (a.summary_instructions !== undefined) input.summaryPrompt = a.summary_instructions == null ? '' : a.summary_instructions;
+  if (a.pass_score !== undefined) input.passScore = a.pass_score;
+  if (a.goals !== undefined) {
+    if (!Array.isArray(a.goals)) throw new ToolError('goals is a list of { name, description, kind, weight, critical, only_when_relevant }.');
+    input.goals = a.goals.map(g => (g && typeof g === 'object' ? drop({
+      name: g.name, description: g.description, kind: g.kind, weight: g.weight,
+      critical: g.critical === undefined ? undefined : !!g.critical,
+      optional: g.only_when_relevant === undefined ? undefined : !!g.only_when_relevant,
+    }) : g));
+  }
+  if (a.model !== undefined) input.model = a.model ? await checkModel(ctx, a.model) : '';
+  try {
+    return checkAnalysis(input, prev || {});
+  } catch (err) {
+    throw new ToolError(err.message);
+  }
+}
+
+/** agent.analysis as get_chatbot shows it. */
+function describeAnalysis(agent) {
+  const x = readAnalysis(agent);
+  return {
+    enabled: x.enabled,
+    since: x.enabled ? x.since || undefined : undefined,
+    channels: x.channels,
+    summary_instructions: x.summaryPrompt || `(the default) ${SUMMARY_DEFAULT}`,
+    goals: x.goals.map(g => drop({ name: g.name, description: g.description || undefined, kind: g.kind, weight: g.weight,
+      critical: g.critical || undefined, only_when_relevant: g.optional || undefined })),
+    pass_score: x.passScore,
+    model: x.model || '(the organization\'s default)',
+  };
+}
+
+/** A kept analysis as get_conversation and analyze_conversation show it. */
+function describeResult(x) {
+  if (!x) return undefined;
+  if (x.status === 'failed') return { status: 'failed', error: x.error || 'unknown' };
+  return drop({
+    score: x.score === null ? 'none (no goal applied)' : x.score,
+    passed: x.passed === null ? undefined : x.passed,
+    pass_score: x.passScore === null ? undefined : x.passScore,
+    summary: x.summary || undefined,
+    goals: (x.goals || []).map(g => drop({
+      goal: g.name,
+      result: g.na ? 'did not come up' : g.kind === 'scale' ? `rated ${g.rating}/5` : g.met ? 'met' : 'not met',
+      failed: g.failed || undefined,
+      critical: g.critical || undefined,
+      weight: g.weight,
+      why: g.reason || undefined,
+      quote: g.quote || undefined,
+      message_index: Number.isInteger(g.line) ? g.line : undefined,
+    })),
+    analyzed_at: x.at,
+    by: x.by === 'auto' ? 'automatically, when it ended' : 'by a person',
+    model: x.model || undefined,
+  });
+}
 
 /* ─────────────────── the context every tool gets ─────────────────── */
 
@@ -586,6 +677,7 @@ async function describeChatbot(ctx, data) {
       model: voice.model || '(the platform\'s default for calls)',
     },
     shared_tools: shared.map(t => ({ name: t.name, on: !off.has(t.id) })),
+    analysis: describeAnalysis(safe),
     global_variables: globals.length ? {
       note: 'The organization\'s, in every tool\'s os.environ; {{vars.NAME}} in a prompt gets the value of one that is not secret.',
       names: globals.map(v => `${v.name}${v.secret ? ' (secret)' : ''}`),
@@ -735,6 +827,7 @@ def('create_chatbot', 'Create an AI Chatbot', W,
     automations: Arr(S('Automation name or id'), 'Automations it may run'),
     email_enabled: Bo('Switch on its send_email tool (Gmail is connected on the chatbot in 8Legs)'),
     ...CALL_FIELDS,
+    analysis: ANALYSIS_FIELD,
   }, ['name', 'base_prompt']),
   async (ctx, a) => {
     const agent = {
@@ -758,13 +851,14 @@ def('create_chatbot', 'Create an AI Chatbot', W,
       }),
     };
     const notes = await applyCallFields(ctx, a, {}, agent, []);
+    if (a.analysis !== undefined) agent.analysis = await shapeAnalysisInput(ctx, a.analysis, {});
     await ctx.call('POST', 'agents', { body: agent });
     return `Created the AI Chatbot "${agent.name}" (id ${agent.id}) with ${agent.skills.length} skill(s) and ${agent.tools.length} tool(s). It is live. `
       + 'Try it with test_chatbot; it is in 8Legs under AI Chatbots.' + (notes.length ? ` ${notes.join(' ')}` : '');
   });
 
 def('update_chatbot', 'Change an AI Chatbot', W,
-  'Changes an AI Chatbot\'s draft; only the fields you pass are touched. skills and tools are the complete list in order — for one you keep as it is, pass just its name (its prompt or code stays). Also its time zone, how it behaves on voice and phone calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and where it transfers to) and which shared tools it does not get. Users keep the published version until publish_chatbot.',
+  'Changes an AI Chatbot\'s draft; only the fields you pass are touched. skills and tools are the complete list in order — for one you keep as it is, pass just its name (its prompt or code stays). Also its time zone, how it behaves on voice and phone calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and where it transfers to) which shared tools it does not get, and its conversation analysis (summary, success goals and score once each conversation ends). Users keep the published version until publish_chatbot.',
   input({
     chatbot: CHATBOT,
     name: S('New name'),
@@ -783,6 +877,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     dlp_credit_card: Bo('Mask credit card numbers'),
     dlp_israeli_id: Bo('Mask Israeli ID numbers'),
     ...CALL_FIELDS,
+    analysis: ANALYSIS_FIELD,
     branch: S('Change this branch of it (list_chatbot_branches) instead of its draft: its name'),
   }, ['chatbot']),
   async (ctx, a) => {
@@ -823,6 +918,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
       touched.push('DLP');
     }
     const notes = await applyCallFields(ctx, a, cur, next, touched);
+    if (a.analysis !== undefined) { next.analysis = await shapeAnalysisInput(ctx, a.analysis, cur.analysis); touched.push('conversation analysis'); }
     if (!touched.length) return 'Nothing to change: pass at least one field.';
     await ctx.call('PUT', `agents/${seg(bot.id)}`, { body: next, ...(a.branch ? { query: { branch: String(a.branch) } } : {}) });
     const dropped = (cur.skills || []).filter(s => !(next.skills || []).some(n => n.id === s.id)).map(s => s.name);
@@ -1626,7 +1722,7 @@ def('delete_app', 'Delete an app', D,
 /* ── conversations and errors ── */
 
 def('list_conversations', 'List conversations', R,
-  'Conversations real users had with the AI Chatbots you can see — widget, WhatsApp, apps — newest first, with the first thing each person said, their tags and how many issues are open about each. Filter by chatbot, channel, tag, text or dates.',
+  'Conversations real users had with the AI Chatbots you can see — widget, WhatsApp, phone, apps — newest first, with the first thing each person said, their tags, how many issues are open about each, and their analysis score and whether they passed (when the chatbot analyzes its conversations). Filter by chatbot, channel, tag, text, dates, or the analysis (passed or not, a score range, a goal that failed).',
   input({
     chatbot: S('Only this AI Chatbot (id or name)'),
     tag: S('Only conversations with this tag (id or name)'),
@@ -1637,7 +1733,11 @@ def('list_conversations', 'List conversations', R,
     min_seconds: I('Only conversations at least this long, in seconds'),
     max_seconds: I('Only conversations at most this long, in seconds'),
     min_messages: I('Only conversations with at least this many messages'),
-    sort: S('started (the default), duration, messages or updated', { enum: ['started', 'duration', 'messages', 'updated'] }),
+    analysis: S('By their conversation analysis: passed, failed (did not pass), analyzed, or none (not analyzed)', { enum: ['passed', 'failed', 'analyzed', 'none'] }),
+    min_score: I('Only analyzed conversations scoring at least this (0–100)'),
+    max_score: I('Only analyzed conversations scoring at most this (0–100)'),
+    goal_failed: S('Only conversations where this success goal failed: its name (with chatbot) or id'),
+    sort: S('started (the default), duration, messages, updated or score (the analysis score)', { enum: ['started', 'duration', 'messages', 'updated', 'score'] }),
     order: S('desc (the default: newest, longest, most first) or asc', { enum: ['desc', 'asc'] }),
     limit: I('How many (default 20, max 100)'),
     offset: I('Skip this many, to page'),
@@ -1645,15 +1745,30 @@ def('list_conversations', 'List conversations', R,
   async (ctx, a) => {
     const agentId = a.chatbot ? (await findChatbot(ctx, a.chatbot)).id : undefined;
     const tagId = a.tag ? (await findTag(ctx, a.tag)).id : undefined;
+    let goalFailed;
+    if (a.goal_failed) {
+      const ref = String(a.goal_failed).trim();
+      goalFailed = ref;
+      if (agentId) {
+        const bot = await ctx.call('GET', `agents/${seg(agentId)}`, { query: { branch: 'main' } });
+        const g = readAnalysis(bot).goals.find(x => x.id === ref || lower(x.name) === lower(ref));
+        if (!g) throw new ToolError(`The chatbot has no success goal "${ref}".`);
+        goalFailed = g.id;
+      }
+    }
     const d = await ctx.call('GET', 'chat-sessions', { query: {
       preview: '1', agentId, tagId, source: a.channel, q: a.search, from: a.since, to: a.until,
       minSeconds: a.min_seconds, maxSeconds: a.max_seconds, minMessages: a.min_messages, sort: a.sort, dir: a.order,
+      analysis: a.analysis, minScore: a.min_score, maxScore: a.max_score, goalFailed,
       limit: clamp(a.limit, 1, 100, 20), offset: Math.max(parseInt(a.offset, 10) || 0, 0),
     } });
     const rows = (d.sessions || []).map(s => drop({
       conversation_id: s.id, chatbot: s.agent_name, channel: s.source, started: s.started_at,
       duration_seconds: s.duration_seconds, messages: s.message_count, first_user_message: s.first_user_message || undefined,
       tags: s.tags && s.tags.length ? s.tags.map(t => t.name) : undefined, open_issues: s.open_issues || undefined,
+      score: s.analysis_status === 'done' && s.analysis_score !== null ? s.analysis_score : undefined,
+      passed: s.analysis_status === 'done' && s.analysis_passed !== null ? s.analysis_passed : undefined,
+      analysis: s.analysis_status === 'failed' ? 'failed' : undefined,
     }));
     const channels = (d.sources || []).map(x => `${x.source} (${x.count})`).join(', ');
     return `${d.total} conversation(s) match; showing ${rows.length}.${channels ? ` Channels: ${channels}.` : ''}\n`
@@ -1661,7 +1776,7 @@ def('list_conversations', 'List conversations', R,
   });
 
 def('get_conversation', 'Read a conversation', R,
-  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), its tags (and why the model put each on), its one-line summary, its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
+  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), its tags (and why the model put each on), its one-line summary, its analysis (score, passed, the summary by the chatbot\'s instructions, and each success goal with why and the message it rests on), its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
   input({ conversation_id: S('From list_conversations') }, ['conversation_id']),
   async (ctx, a) => {
     const { session: s } = await ctx.call('GET', 'chat-sessions', { query: { id: a.conversation_id } });
@@ -1673,6 +1788,7 @@ def('get_conversation', 'Read a conversation', R,
       details: s.meta && typeof s.meta === 'object' && Object.keys(s.meta).length ? s.meta : undefined,
       tags: (s.tags || []).length ? s.tags.map(t => drop({ tag: t.name, by: t.source === 'ai' ? 'model' : 'person', why: t.reason || undefined })) : undefined,
       issues: (s.issues || []).length ? s.issues.map(i => `${i.key} (${i.severity}, ${i.status.replace('_', ' ')}): ${i.title}`) : undefined,
+      analysis: describeResult(s.analysis),
     });
     return `${s.agent_name} · ${s.source} · started ${s.started_at} · ${s.message_count} messages\n`
       + untrusted('conversation', transcript(numbered, { perMessage: 4000 }))
@@ -1691,6 +1807,39 @@ def('set_conversation_details', 'Set details on a conversation', WI,
     const d = await ctx.call('PATCH', 'chat-sessions', { query: { id: a.conversation_id }, body: drop({ set: a.set, remove: a.remove }) });
     const keys = Object.keys(d.meta || {});
     return `Done. The conversation now has ${keys.length} detail(s)${keys.length ? `: ${keys.join(', ')}` : ''}.`;
+  });
+
+def('analyze_conversation', 'Analyze a conversation', { ...W, idempotentHint: true },
+  'Runs the chatbot\'s conversation analysis on one conversation now: a summary by its instructions, each success goal judged, and a score 0–100 (see the analysis field of update_chatbot). By default it uses the published settings and keeps the result as the conversation\'s analysis, replacing any it had. settings "draft" (or a branch\'s name) tries the draft\'s settings instead: on a real conversation that is only shown, not kept, so goals can be tuned on past conversations before publishing. A test conversation (list_test_conversations) uses the draft by default and is kept. Calls a model, charged to the organization. Needs edit access.',
+  input({
+    conversation_id: S('A conversation, from list_conversations or list_test_conversations'),
+    settings: S('"live" (the published settings), "draft", or a branch\'s name. Default: live, or the draft for a test conversation'),
+    keep: Bo('false: only show the result, never keep it'),
+  }, ['conversation_id']),
+  async (ctx, a) => {
+    const branch = !a.settings || lower(a.settings) === 'live' ? (a.settings ? 'main' : undefined) : String(a.settings);
+    const d = await ctx.call('POST', 'analysis', { body: drop({ conversationId: a.conversation_id, branch, keep: a.keep === false ? false : undefined }) });
+    return `${d.kept ? 'Analyzed and kept' : 'Analyzed (shown only, not kept)'} by the ${d.branch === 'main' ? 'published' : `"${d.branch}"`} settings.\n`
+      + untrusted('analysis of the conversation', describeResult(d.analysis));
+  });
+
+def('get_analysis_report', 'Conversation analysis report', R,
+  'How an AI Chatbot\'s conversations did by its conversation analysis over the last days: how many were analyzed (and failed to be), the average score, how many passed and did not, and for each success goal how often it was judged, failed, and its average (percent of its weight earned), with the latest analyzed conversations.',
+  input({ chatbot: CHATBOT, days: I('How many days back (default 30, max 365)') }, ['chatbot']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const { report: r } = await ctx.call('GET', 'analysis', { query: { agentId: bot.id, days: clamp(a.days, 1, 365, 30) } });
+    return json(drop({
+      chatbot: bot.name,
+      days: r.days,
+      analyzed: r.analyzed,
+      could_not_be_analyzed: r.failed || undefined,
+      average_score: r.averageScore,
+      passed: r.passed,
+      did_not_pass: r.notPassed,
+      goals: r.goals.map(g => drop({ goal: g.name, kind: g.kind, judged: g.judged, failed: g.failed, average_percent: g.average })),
+      latest: r.recent.map(x => drop({ conversation_id: x.conversationId, channel: x.source, started: x.startedAt, score: x.score, passed: x.passed, status: x.status === 'failed' ? 'failed' : undefined })),
+    }));
   });
 
 def('get_recent_errors', 'Recent errors', R,

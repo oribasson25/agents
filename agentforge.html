@@ -7205,13 +7205,15 @@ function markSvgString(color, size = 30) {
     );
   }
 
-  /** A conversation's tabs: the conversation itself, and its KV (only where the conversation carries KV). */
-  function ConversationTabs({ meta, value, onChange, style }) {
+  /** A conversation's tabs: the conversation itself, its analysis, and its KV (only where the conversation carries KV). */
+  function ConversationTabs({ meta, analysis, value, onChange, style }) {
     if (meta === undefined) return null;
     const n = kvEntries(meta).length;
+    const scored = analysis && analysis.status === 'done' && analysis.score !== null && analysis.score !== undefined;
     return (
       <PageTabs value={value} onChange={onChange} style={style} items={[
         { id: 'chat', label: L('Conversation', 'שיחה') },
+        { id: 'analysis', label: L('Analysis', 'ניתוח'), count: scored ? analysis.score : null },
         { id: 'kv', label: 'KV', count: n || null },
       ]} />
     );
@@ -7336,6 +7338,401 @@ function markSvgString(color, size = 30) {
     );
   }
 
+  /* ═══════════════════ CONVERSATION ANALYSIS ═══════════════════
+     An AI Agent's own analysis of each of its conversations once it ends: a
+     summary by its instructions, its success goals judged, and a score 0–100
+     the server works out from their weights. The rules live on the server
+     (api/_analysis.js); here are the agent's Analysis tab and a
+     conversation's Analysis tab. */
+
+  const ANALYSIS_CHANNELS = [
+    ['phone', () => L('Phone calls', 'שיחות טלפון')],
+    ['whatsapp', () => 'WhatsApp'],
+    ['widget', () => L('Website chat', 'צ׳אט באתר')],
+    ['app', () => L('Apps', 'אפליקציות')],
+  ];
+  const ANALYSIS_PASS = 70;
+  const newGoalId = () => `g_${Math.random().toString(36).slice(2, 10)}`;
+  const apiAnalysis = (id) => apiJson(`/api/analysis?conversationId=${encodeURIComponent(id)}`);
+  const apiAnalyze = (body) => apiJson('/api/analysis', { method: 'POST', body: JSON.stringify(body) });
+  const apiAnalysisReport = (agentId, days = 30) => apiJson(`/api/analysis?agentId=${encodeURIComponent(agentId)}&days=${days}`);
+
+  /** The agent's analysis settings with their defaults, as the server reads them. */
+  function analysisSettings(agent) {
+    const a = agent && agent.analysis && typeof agent.analysis === 'object' ? agent.analysis : {};
+    const pass = Number(a.passScore);
+    return {
+      enabled: a.enabled === true,
+      since: a.since || null,
+      channels: Array.isArray(a.channels) ? a.channels : ANALYSIS_CHANNELS.map(c => c[0]),
+      summaryPrompt: typeof a.summaryPrompt === 'string' ? a.summaryPrompt : '',
+      goals: Array.isArray(a.goals) ? a.goals : [],
+      passScore: a.passScore === undefined || a.passScore === null || a.passScore === '' || !Number.isFinite(pass) ? ANALYSIS_PASS : pass,
+      model: a.model || '',
+    };
+  }
+
+  /** A score in a list: green when it passed, red when it did not. */
+  function ScoreChip({ score, passed, status }) {
+    if (status === 'failed') return <Chip title={L('This conversation could not be analyzed', 'לא ניתן היה לנתח את השיחה הזאת')}>!</Chip>;
+    if (status !== 'done') return <span style={{ color: 'var(--text-muted)' }}>—</span>;
+    if (score === null || score === undefined) return passed === false ? <Chip tone="danger">{L('Failed', 'נכשלה')}</Chip> : <span style={{ color: 'var(--text-muted)' }}>—</span>;
+    return <Chip tone={passed === true ? 'live' : passed === false ? 'danger' : 'neutral'} style={{ fontVariantNumeric: 'tabular-nums' }}>{score}</Chip>;
+  }
+
+  /** One success goal as it was judged. */
+  function AnalysisGoalRow({ g }) {
+    const mark = g.na ? '–' : g.kind === 'scale' ? `${g.rating}/5` : g.met ? '✓' : '✕';
+    const color = g.na ? 'var(--text-muted)' : g.failed ? 'var(--danger)' : 'var(--success)';
+    return (
+      <div data-goal={g.id} style={{ display: 'flex', gap: 10, padding: '10px 0', borderTop: '1px solid var(--border)' }}>
+        <div style={{ width: 36, flexShrink: 0, textAlign: 'center', fontWeight: 800, fontSize: g.kind === 'scale' && !g.na ? 12.5 : 15, color, fontVariantNumeric: 'tabular-nums', paddingTop: 1 }}>{mark}</div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span dir="auto" style={{ fontWeight: 650, fontSize: 13.5 }}>{g.name}</span>
+            {g.critical && <Chip tone="danger" style={{ padding: '0 8px', fontSize: 11 }}>{L('Critical', 'קריטי')}</Chip>}
+            <span style={{ fontSize: 11.5, color: 'var(--text-muted)', marginInlineStart: 'auto', whiteSpace: 'nowrap' }}>
+              {g.na ? L('Did not come up', 'לא עלה בשיחה') : L(`Weight ${g.weight}`, `משקל ${g.weight}`)}
+            </span>
+          </div>
+          {g.reason && <div dir="auto" style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.5, marginTop: 3 }}>{g.reason}</div>}
+          {g.quote && (
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5, marginTop: 5, paddingInlineStart: 10, borderInlineStart: '2px solid var(--border)' }}>
+              <bdi dir="auto">{g.quote}</bdi>
+              {Number.isInteger(g.line) && <span style={{ fontSize: 11 }}> · {L(`message ${g.line + 1}`, `הודעה ${g.line + 1}`)}</span>}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /** What an analysis found: the score, whether it passed, the summary and each goal. */
+  function AnalysisResult({ a }) {
+    if (!a) return null;
+    if (a.status === 'failed') {
+      return <div style={{ color: 'var(--danger)', fontSize: 13, lineHeight: 1.5 }}>{L('This conversation could not be analyzed: ', 'לא ניתן היה לנתח את השיחה: ')}{a.error}</div>;
+    }
+    const goals = a.goals || [];
+    return (
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+          <div data-analysis-score style={{ fontSize: 34, fontWeight: 800, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums', lineHeight: 1,
+            color: a.passed === false ? 'var(--danger)' : a.passed === true ? 'var(--success)' : 'var(--text)' }}>
+            {a.score === null || a.score === undefined ? '—' : a.score}
+            <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-muted)', letterSpacing: 0 }}> / 100</span>
+          </div>
+          {a.passed === true && <Chip tone="live">{L('Passed', 'עברה')}</Chip>}
+          {a.passed === false && <Chip tone="danger">{L('Did not pass', 'לא עברה')}</Chip>}
+          {a.passScore !== null && a.passScore !== undefined && goals.length > 0 && (
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L(`Pass mark ${a.passScore}`, `ציון מעבר ${a.passScore}`)}</span>
+          )}
+        </div>
+        {a.summary && (
+          <div style={{ marginBottom: 18 }}>
+            <Eyebrow style={{ marginBottom: 6 }}>{L('Summary', 'סיכום')}</Eyebrow>
+            <div dir="auto" style={{ whiteSpace: 'pre-wrap', fontSize: 13.5, lineHeight: 1.6, color: 'var(--text)' }}>{a.summary}</div>
+          </div>
+        )}
+        {goals.length > 0 && (
+          <div>
+            <Eyebrow style={{ marginBottom: 4 }}>{L('Success goals', 'יעדי הצלחה')}</Eyebrow>
+            {goals.map(g => <AnalysisGoalRow key={g.id} g={g} />)}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /**
+   * A conversation's Analysis tab: what its analysis found, and a button to
+   * analyze it now (again). Reads the analysis itself when the conversation
+   * was not loaded with one (a test chat from the list).
+   */
+  function AnalysisPanel({ session, onChanged }) {
+    const given = session.analysis;
+    const [a, setA] = useState(given);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    useEffect(() => {
+      setError('');
+      if (given !== undefined) { setA(given); return undefined; }
+      let live = true;
+      setA(undefined);
+      apiAnalysis(session.id)
+        .then(d => { if (live) setA((d && d.analysis) || null); })
+        .catch(err => { if (live) { setA(null); setError(err.message); } });
+      return () => { live = false; };
+    }, [session.id, given]);
+    const run = async () => {
+      setBusy(true);
+      setError('');
+      try {
+        const d = await apiAnalyze({ conversationId: session.id });
+        setA(d.analysis);
+        if (onChanged) onChanged();
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const test = session.source === 'test';
+    return (
+      <div data-analysis-panel style={{ maxWidth: 760 }}>
+        {a === undefined ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>
+        ) : a ? (
+          <AnalysisResult a={a} />
+        ) : (
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+            {test
+              ? L('Test chats are analyzed only when you ask, by the settings on the AI Agent\'s Analysis tab (the draft, while there is one).',
+                  'שיחות בדיקה מנותחות רק כשמבקשים, לפי ההגדרות בלשונית Analysis של ה-AI Agent (של הטיוטה, כשיש טיוטה).')
+              : L('Not analyzed yet. When the AI Agent\'s Analysis tab is on, each conversation is analyzed once it ends: a call when it hangs up, any other conversation half an hour after it goes quiet.',
+                  'עוד לא נותחה. כשלשונית Analysis של ה-AI Agent פועלת, כל שיחה מנותחת כשהיא מסתיימת: שיחת טלפון כשמנתקים, וכל שיחה אחרת חצי שעה אחרי שהיא נרגעת.')}
+          </div>
+        )}
+        {a && a.at && (
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
+            {L('Analyzed', 'נותחה')} {new Date(a.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+            {' · '}{a.by === 'auto' ? L('automatically, when it ended', 'אוטומטית, כשהסתיימה') : L('by hand', 'ידנית')}
+            {a.model ? ` · ${a.model}` : ''}
+            {Number.isFinite(a.costUsd) && a.costUsd > 0 ? ` · $${a.costUsd.toFixed(4)}` : ''}
+          </div>
+        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+          <Btn size="sm" onClick={run} disabled={busy || a === undefined}>
+            {busy ? L('Analyzing…', 'מנתח…') : a ? L('Analyze again', 'לנתח שוב') : L('Analyze now', 'לנתח עכשיו')}
+          </Btn>
+          {error && <span style={{ color: 'var(--danger)', fontSize: 12.5 }}>{error}</span>}
+        </div>
+      </div>
+    );
+  }
+
+  /**
+   * The agent's Analysis tab: analysis on or off and on which channels, what
+   * the summary says, the success goals and the pass mark; trying the
+   * settings on its recent conversations; and how its conversations did.
+   */
+  function AnalysisTab({ agent, onUpdate }) {
+    const x = analysisSettings(agent);
+    const save = (patch) => onUpdate({ ...agent, analysis: { ...x, ...patch } });
+    const setGoals = (goals) => save({ goals });
+    const setGoal = (i, patch) => setGoals(x.goals.map((g, j) => (j === i ? { ...g, ...patch } : g)));
+    const setEnabled = (on) => save({ enabled: on, since: on ? (x.enabled && x.since ? x.since : new Date().toISOString()) : null });
+    const toggleChannel = (c) => {
+      const next = x.channels.includes(c) ? x.channels.filter(v => v !== c) : [...x.channels, c];
+      if (next.length) save({ channels: ANALYSIS_CHANNELS.map(v => v[0]).filter(v => next.includes(v)) });
+    };
+
+    const [recent, setRecent] = useState(null);
+    const [tried, setTried] = useState({});   // conversation id → { busy, result, error }
+    const [report, setReport] = useState(null);
+    useEffect(() => {
+      let live = true;
+      apiListInteractions({ agentId: agent.id, limit: 8 })
+        .then(d => { if (live) setRecent(d.sessions || []); })
+        .catch(() => { if (live) setRecent([]); });
+      apiAnalysisReport(agent.id)
+        .then(d => { if (live) setReport(d.report || null); })
+        .catch(() => { if (live) setReport(null); });
+      return () => { live = false; };
+    }, [agent.id]);
+    const tryOn = async (id) => {
+      setTried(t => ({ ...t, [id]: { busy: true } }));
+      try {
+        const d = await apiAnalyze({ conversationId: id, branch: agentBranch(agent), keep: false });
+        setTried(t => ({ ...t, [id]: { result: d.analysis } }));
+      } catch (err) {
+        setTried(t => ({ ...t, [id]: { error: err.message } }));
+      }
+    };
+
+    const box = { background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '14px 16px', marginBottom: 14 };
+    const title = { fontWeight: 700, fontSize: 14, marginBottom: 4 };
+    const note = { fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.6 };
+    const label = { fontSize: 12, color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', whiteSpace: 'nowrap' };
+    const names = x.goals.map(g => String(g.name || '').trim().toLowerCase());
+    const weights = x.goals.reduce((s, g) => s + (Number(g.weight) || 1), 0);
+
+    return (
+      <div style={{ maxWidth: 780 }} data-analysis-tab>
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Conversation analysis', 'ניתוח שיחות')}</div>
+          <div style={note}>
+            {L('When a conversation ends, a model reads it, writes a summary by your instructions and checks each of your success goals. The conversation gets a score from 0 to 100, worked out from the goals and their weights, and passes when it reaches the pass mark and no critical goal failed. You see it on the conversation in Interactions.',
+               'כששיחה מסתיימת, מודל קורא אותה, כותב סיכום לפי ההנחיות שלך ובודק כל אחד מיעדי ההצלחה. השיחה מקבלת ציון מ-0 עד 100, שמחושב מהיעדים ומהמשקלים שלהם, ועוברת כשהיא מגיעה לציון המעבר ואף יעד קריטי לא נכשל. רואים את זה על השיחה ב-Interactions.')}
+          </div>
+        </div>
+
+        <div style={{ ...box, display: 'flex', alignItems: 'center', gap: 14 }}>
+          <div style={{ flex: 1 }}>
+            <div style={title}>{L('Analyze every conversation when it ends', 'לנתח כל שיחה כשהיא מסתיימת')}</div>
+            <div style={note}>
+              {L('A phone call a minute after it hangs up; a WhatsApp conversation the agent ended likewise; any other conversation half an hour after it goes quiet. It starts from the moment you publish it on: earlier conversations are not analyzed.',
+                 'שיחת טלפון דקה אחרי הניתוק; שיחת וואטסאפ שהסוכן סיים, גם כן; כל שיחה אחרת חצי שעה אחרי שהיא נרגעת. מתחיל מהרגע שמפרסמים את זה: שיחות קודמות לא מנותחות.')}
+            </div>
+          </div>
+          <JvToggle on={x.enabled} onChange={setEnabled} label={L('Analyze conversations', 'ניתוח שיחות')} />
+        </div>
+
+        <div style={box}>
+          <div style={title}>{L('Channels', 'ערוצים')}</div>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 6 }}>
+            {ANALYSIS_CHANNELS.map(([id, name]) => (
+              <label key={id} style={label}>
+                <input type="checkbox" checked={x.channels.includes(id)} onChange={() => toggleChannel(id)} />
+                {name()}
+              </label>
+            ))}
+          </div>
+          <div style={{ ...note, marginTop: 8 }}>{L('Test chats are analyzed only when you ask, from the conversation.', 'שיחות בדיקה מנותחות רק כשמבקשים, מתוך השיחה.')}</div>
+        </div>
+
+        <div style={box}>
+          <div style={title}>{L('Summary', 'סיכום')}</div>
+          <div style={{ ...note, marginBottom: 8 }}>{L('What the summary should say, for whom, and in which language. Left empty, it says what the person wanted, what was done and how it ended.', 'מה הסיכום צריך לכלול, בשביל מי ובאיזו שפה. אם ריק: מה האדם רצה, מה נעשה ואיך זה נגמר.')}</div>
+          <textarea value={x.summaryPrompt} dir="auto" rows={4} maxLength={4000}
+            placeholder={L('For the sales manager: what the customer needs, their objections, and the next step. In Hebrew, up to five lines.', 'למנהל המכירות: מה הלקוח צריך, ההתנגדויות שלו והצעד הבא. בעברית, עד חמש שורות.')}
+            onChange={e => save({ summaryPrompt: e.target.value })}
+            style={{ width: '100%', fontSize: 13, lineHeight: 1.55, resize: 'vertical' }} />
+        </div>
+
+        <div style={box}>
+          <div style={title}>{L('Success goals', 'יעדי הצלחה')}</div>
+          <div style={{ ...note, marginBottom: 10 }}>
+            {L('Write each goal as a rule: what has to happen in the conversation for it to be met. "Met or not" earns its whole weight or nothing; a rating of 1–5 earns part of it. "Only when it comes up" leaves the goal out of the score when its situation did not happen.',
+               'כתוב כל יעד ככלל: מה צריך לקרות בשיחה כדי שיתקיים. "מתקיים או לא" מקבל את כל המשקל או כלום; דירוג 1–5 מקבל חלק ממנו. "רק כשזה עולה" מוציא את היעד מהציון כשהמצב שהוא מדבר עליו לא קרה.')}
+          </div>
+          {x.goals.map((g, i) => {
+            const dup = names.indexOf(String(g.name || '').trim().toLowerCase()) !== i && String(g.name || '').trim();
+            const share = weights ? Math.round((100 * (Number(g.weight) || 1)) / weights) : 0;
+            return (
+              <div key={g.id || i} data-goal-editor style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: '10px 12px', marginBottom: 10, background: 'var(--bg-card)' }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <input value={g.name || ''} dir="auto" maxLength={80} placeholder={L('Goal name, e.g. Asked for the order number', 'שם היעד, למשל ביקש מספר הזמנה')}
+                    onChange={e => setGoal(i, { name: e.target.value })}
+                    style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, borderColor: dup || !String(g.name || '').trim() ? 'var(--danger)' : undefined }} />
+                  <span title={L('Share of the score', 'החלק בציון')} style={{ fontSize: 11.5, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{share}%</span>
+                  <button onClick={() => setGoals(x.goals.filter((_, j) => j !== i))} title={L('Remove', 'הסרה')}
+                    style={{ background: 'none', border: 'none', color: 'var(--text-muted)', padding: '6px 4px' }}>{Icons.trash}</button>
+                </div>
+                {dup && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 3 }}>{L('Another goal has this name.', 'יש כבר יעד בשם הזה.')}</div>}
+                <textarea value={g.description || ''} dir="auto" rows={2} maxLength={1500}
+                  placeholder={g.kind === 'scale'
+                    ? L('What a 5 looks like, e.g. Polite and patient throughout; explains clearly; never talks over the customer.', 'איך נראה 5, למשל: אדיב וסבלני לאורך כל השיחה, מסביר ברור ולא מתפרץ ללקוח.')
+                    : L('The rule, e.g. The agent asked for the order number before looking the order up.', 'הכלל, למשל: הסוכן ביקש מספר הזמנה לפני שבדק את ההזמנה.')}
+                  onChange={e => setGoal(i, { description: e.target.value })}
+                  style={{ width: '100%', fontSize: 12.5, lineHeight: 1.5, marginTop: 8, resize: 'vertical' }} />
+                <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+                  <select value={g.kind === 'scale' ? 'scale' : 'check'} onChange={e => setGoal(i, { kind: e.target.value })} style={{ fontSize: 12.5, padding: '6px 10px', width: 'auto' }}>
+                    <option value="check">{L('Met or not', 'מתקיים או לא')}</option>
+                    <option value="scale">{L('Rating 1–5', 'דירוג 1–5')}</option>
+                  </select>
+                  <label style={label}>
+                    {L('Weight', 'משקל')}
+                    <select value={String(Math.min(10, Math.max(1, Number(g.weight) || 1)))} onChange={e => setGoal(i, { weight: Number(e.target.value) })} style={{ fontSize: 12.5, padding: '6px 10px', width: 'auto' }}>
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </label>
+                  <label style={label} title={L('If it fails, the conversation fails whatever its score', 'אם הוא נכשל, השיחה נכשלת בלי קשר לציון')}>
+                    <input type="checkbox" checked={g.critical === true} onChange={e => setGoal(i, { critical: e.target.checked })} />
+                    {L('Critical', 'קריטי')}
+                  </label>
+                  <label style={label} title={L('Skipped, and left out of the score, when its situation did not come up', 'מדולג, ולא נכנס לציון, כשהמצב שלו לא עלה בשיחה')}>
+                    <input type="checkbox" checked={g.optional === true} onChange={e => setGoal(i, { optional: e.target.checked })} />
+                    {L('Only when it comes up', 'רק כשזה עולה')}
+                  </label>
+                </div>
+              </div>
+            );
+          })}
+          {x.goals.length < 30 && (
+            <Btn icon={Icons.plusCircle} onClick={() => setGoals([...x.goals, { id: newGoalId(), name: '', description: '', kind: 'check', weight: 1, critical: false, optional: false }])}>
+              {L('Add a goal', 'הוספת יעד')}
+            </Btn>
+          )}
+          {!x.goals.length && <div style={{ ...note, marginTop: 10 }}>{L('With no goals, conversations get a summary and no score.', 'בלי יעדים, השיחות מקבלות סיכום בלי ציון.')}</div>}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 650, fontSize: 13 }}>{L('Pass mark', 'ציון מעבר')}</div>
+              <div style={note}>{L('The score a conversation needs to pass.', 'הציון שהשיחה צריכה כדי לעבור.')}</div>
+            </div>
+            <input type="number" min="0" max="100" value={x.passScore}
+              onChange={e => save({ passScore: Math.min(100, Math.max(0, Math.round(Number(e.target.value) || 0))) })}
+              style={{ width: 80, fontSize: 13, textAlign: 'center' }} />
+          </div>
+        </div>
+
+        <div style={box}>
+          <div style={title}>{L('Try it', 'לנסות')}</div>
+          <div style={{ ...note, marginBottom: 8 }}>
+            {L('Runs these settings (as saved, before publishing) on a recent conversation. The result is only shown here, not kept. Each try is one model call, charged to your organization.',
+               'מריץ את ההגדרות האלה (כפי שנשמרו, לפני פרסום) על שיחה אחרונה. התוצאה רק מוצגת כאן, לא נשמרת. כל ניסיון הוא קריאה אחת למודל, על חשבון הארגון.')}
+          </div>
+          {recent === null ? (
+            <div style={note}>{L('Loading…', 'טוען…')}</div>
+          ) : recent.length === 0 ? (
+            <div style={note}>{L('This AI Agent has no conversations yet. A test chat can be analyzed from Manual tests.', 'לסוכן הזה עוד אין שיחות. שיחת בדיקה אפשר לנתח מ-Manual tests.')}</div>
+          ) : recent.map(sx => {
+            const t = tried[sx.id] || {};
+            return (
+              <div key={sx.id} style={{ padding: '9px 0', borderTop: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {SOURCE_LABELS[sx.source] || sx.source} · {new Date(sx.started_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                    </div>
+                    <div dir="auto" style={{ fontSize: 13, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{firstUserText(sx) || '—'}</div>
+                  </div>
+                  <ScoreChip score={sx.analysis_score} passed={sx.analysis_passed} status={sx.analysis_status} />
+                  <Btn size="sm" disabled={t.busy} onClick={() => tryOn(sx.id)}>{t.busy ? L('Analyzing…', 'מנתח…') : L('Try', 'לנסות')}</Btn>
+                </div>
+                {t.error && <div style={{ color: 'var(--danger)', fontSize: 12.5, marginTop: 6 }}>{t.error}</div>}
+                {t.result && <div style={{ marginTop: 10, padding: '12px 14px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}><AnalysisResult a={t.result} /></div>}
+              </div>
+            );
+          })}
+        </div>
+
+        {report && (report.analyzed > 0 || report.failed > 0) && (
+          <div style={box}>
+            <div style={title}>{L(`The last ${report.days} days`, `${report.days} הימים האחרונים`)}</div>
+            <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', margin: '8px 0 12px' }}>
+              {[
+                [L('Analyzed', 'נותחו'), report.analyzed],
+                [L('Average score', 'ציון ממוצע'), report.averageScore === null ? '—' : report.averageScore],
+                [L('Passed', 'עברו'), report.passed + report.notPassed ? `${Math.round((100 * report.passed) / (report.passed + report.notPassed))}%` : '—'],
+                ...(report.failed ? [[L('Could not be analyzed', 'לא נותחו'), report.failed]] : []),
+              ].map(([k, v]) => (
+                <div key={k}>
+                  <div style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{v}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{k}</div>
+                </div>
+              ))}
+            </div>
+            {report.goals.map(g => (
+              <div key={g.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--border)', fontSize: 13 }}>
+                <span dir="auto" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</span>
+                <span style={{ color: 'var(--text-muted)', fontSize: 12, whiteSpace: 'nowrap' }}>{L(`judged ${g.judged}`, `נבדק ${g.judged}`)}</span>
+                <span style={{ color: g.failed ? 'var(--danger)' : 'var(--success)', fontSize: 12, fontWeight: 650, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                  {g.judged ? L(`${Math.round((100 * g.failed) / g.judged)}% failed`, `${Math.round((100 * g.failed) / g.judged)}% נכשל`) : '—'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div style={{ ...note, marginTop: 4 }}>
+          {L('Each analysis is one model call on your organization\'s default model, listed as "Conversation analysis" in Team › Usage & limits.',
+             'כל ניתוח הוא קריאה אחת למודל ברירת המחדל של הארגון, ומופיע כ-"Conversation analysis" ב-Team › Usage & limits.')}
+        </div>
+      </div>
+    );
+  }
+
   function ManualTestsTab({ agent, onTest }) {
     const [issueFor, setIssueFor] = useState(null);
     const [openIssues, setOpenIssues] = useState([]);
@@ -7388,8 +7785,8 @@ function markSvgString(color, size = 30) {
             <button onClick={() => remove(open.id)}
               style={{ marginLeft: 'auto', background: 'var(--bg-hover)', color: 'var(--text-muted)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13, border: '1px solid var(--border)' }}>🗑 Delete</button>
           </div>
-          <ConversationTabs meta={open.meta} value={openTab} onChange={setOpenTab} style={{ margin: '0 0 16px' }} />
-          {openTab === 'kv' && open.meta !== undefined ? <KvPanel meta={open.meta} /> : (
+          <ConversationTabs meta={open.meta} analysis={open.analysis} value={openTab} onChange={setOpenTab} style={{ margin: '0 0 16px' }} />
+          {openTab === 'analysis' && open.meta !== undefined ? <AnalysisPanel session={open} onChanged={() => setTick(t => t + 1)} /> : openTab === 'kv' && open.meta !== undefined ? <KvPanel meta={open.meta} /> : (
             <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
               <TranscriptThread messages={msgs} avatar={<AvatarDisplay value={agent.avatar} size={22} />} issues={openIssues}
                 onFlag={(i, text) => setIssueFor({ conversationId: open.id, messageIndex: i, quote: text })}
@@ -9015,6 +9412,7 @@ function markSvgString(color, size = 30) {
     { id: 'knowledge',     label: 'Knowledge',     icon: Icons.database },
     { id: 'tables',        label: 'Resources',     icon: Icons.rows },
     { id: 'kv',            label: 'KV',            icon: Icons.key },
+    { id: 'analysis',      label: 'Analysis',      icon: iconAt(Icons.target, 16) },
     { id: 'voice',         label: 'Voice call',    icon: Icons.mic },
     { id: 'whatsapp',      label: 'WhatsApp',      icon: Icons.whatsapp },
     { id: 'manual tests',  label: 'Manual tests',  icon: Icons.flask },
@@ -9206,6 +9604,7 @@ function markSvgString(color, size = 30) {
             {tab === 'knowledge' && <KnowledgeTab agent={agent} />}
             {tab === 'tables' && <AgentTablesTab agent={agent} onUpdate={update} />}
             {tab === 'kv' && <KvTab agent={agent} onUpdate={update} />}
+            {tab === 'analysis' && <AnalysisTab agent={agent} onUpdate={update} />}
             {tab === 'export' && <ExportTab agent={agent} />}
             {tab === 'voice' && <VoiceTab agent={agent} onUpdate={update} branch={branchNow} />}
             {tab === 'whatsapp' && <WhatsAppTab agent={agent} onReload={onReload} />}
@@ -9385,6 +9784,7 @@ function markSvgString(color, size = 30) {
       { id: 'whatsapp',     label: 'WhatsApp (Meta)' },
       { id: 'interactions', label: 'Interactions' },
       { id: 'tags',         label: 'Tags' },
+      { id: 'analysis',     label: 'Conversation analysis' },
       { id: 'issues',       label: 'Issues' },
       { id: 'dashboards',   label: 'Dashboards' },
       { id: 'admin',        label: 'Admin' },
@@ -10525,6 +10925,41 @@ await legs.calls.cancel(id);    // not placed if it is not on yet`}</Block>
           <H3>Scope, and opening issues</H3>
           <P>A tag applies to conversations, to automation runs, or both, of every agent (automation) or only of the ones you choose. Tick <strong>Open an issue whenever it is put on</strong> and it opens an issue, with the severity you pick, the first time it lands on a conversation or a run — a tag &ldquo;Wrong price quoted&rdquo; that opens a high issue is a fixing queue that fills itself.</P>
           <P>Changing what a tag covers, or turning it back on, starts its window again from now, so a change never quietly sends months of conversations to the model.</P>
+        </div>
+      ),
+
+      /* ─────────────── CONVERSATION ANALYSIS ─────────────── */
+      analysis: (
+        <div dir="ltr">
+          <H2>Conversation analysis</H2>
+          <P>An AI Agent can check each of its conversations once it ends: a model reads it, writes a summary by your instructions and judges each of your <strong>success goals</strong>. The conversation gets a <strong>score from 0 to 100</strong> and passes or not. It is set up on the agent&rsquo;s <strong>Analysis</strong> tab, and it is part of the agent like everything else: it changes the draft, and works once you publish.</P>
+          <H3>When a conversation is analyzed</H3>
+          <UL>
+            <li><strong>A phone call</strong>: a minute after it hangs up.</li>
+            <li><strong>WhatsApp</strong>: when the agent ends the conversation, or half an hour after it goes quiet.</li>
+            <li><strong>The website chat and apps</strong>: half an hour after it goes quiet.</li>
+            <li>A conversation that carries on afterwards is analyzed again once it is quiet again, and the new analysis replaces the old one.</li>
+            <li>Switching it on starts from that moment: earlier conversations are not analyzed by themselves. <strong>Analyze now</strong> on a conversation&rsquo;s Analysis tab does any one by hand, test chats included.</li>
+          </UL>
+          <H3>Success goals and the score</H3>
+          <P>Write each goal as a rule — what has to happen for it to be met: &ldquo;The agent asked for the order number before looking the order up.&rdquo; A goal is either <strong>met or not</strong>, or a <strong>rating from 1 to 5</strong> (describe what a 5 looks like). Each has a weight from 1 to 10.</P>
+          <UL>
+            <li>The score is worked out by the platform, not guessed by the model: a met goal earns its whole weight, a rating earns (rating − 1) / 4 of it, and the score is the share of all the weights earned.</li>
+            <li><strong>Only when it comes up</strong>: a goal about something that may not happen (&ldquo;quoted the right price&rdquo; when nobody asked) is left out of the score when it did not come up. Any other goal that did not happen is not met.</li>
+            <li>A goal <strong>fails</strong> when it is not met, or rated 2 or less. A <strong>critical</strong> goal that fails fails the conversation, whatever its score.</li>
+            <li>A conversation <strong>passes</strong> when its score reaches the <strong>pass mark</strong> (70 unless you change it) and no critical goal failed.</li>
+          </UL>
+          <P>For each goal the analysis says why, and quotes the words in the conversation it rests on.</P>
+          <H3>Trying it before publishing</H3>
+          <P><strong>Try it</strong> on the Analysis tab runs the settings you are editing on one of the agent&rsquo;s recent conversations and shows what comes out, without keeping it, so you can sharpen a goal until it judges the way you would.</P>
+          <H3>Where you see it</H3>
+          <UL>
+            <li>In <strong>Interactions</strong>, a Score column (green when the conversation passed, red when it did not), a filter for passed, did not pass, analyzed or not analyzed, and sorting by score.</li>
+            <li>On a conversation, the <strong>Analysis</strong> tab: the score, the summary and every goal.</li>
+            <li>On the agent&rsquo;s Analysis tab, the last 30 days: how many were analyzed, the average score, how many passed, and how often each goal failed.</li>
+            <li>Through MCP: the <Code>analysis</Code> field of update_chatbot, analyze_conversation and get_analysis_report.</li>
+          </UL>
+          <Tip>Each analysis is one call to your organization&rsquo;s default model, charged like any other and listed as &ldquo;Conversation analysis&rdquo; in Team › Usage &amp; limits.</Tip>
         </div>
       ),
 
@@ -18870,11 +19305,11 @@ npm run migrate            # run it`}</Block>
     return `${h}h ${m % 60}m`;
   }
 
-  const SOURCE_LABELS = { widget: 'Widget', whatsapp: 'WhatsApp', phone: 'Phone call', test: 'Test chat', demo: 'Website voice demo' };
+  const SOURCE_LABELS = { widget: 'Widget', whatsapp: 'WhatsApp', phone: 'Phone call', app: 'App', test: 'Test chat', demo: 'Website voice demo' };
 
   const EMPTY_FILTERS = {
     q: '', agentId: '', source: '', from: '', to: '',
-    minSeconds: '', maxSeconds: '', minMessages: '', tagId: '',
+    minSeconds: '', maxSeconds: '', minMessages: '', tagId: '', analysis: '',
   };
 
   /* ═══════════════════ TAGS, ISSUES, DASHBOARDS ═══════════════════
@@ -19646,6 +20081,7 @@ npm run migrate            # run it`}</Block>
     useEffect(() => { setTab('chat'); }, [session.id]);
     const hasKv = session.meta !== undefined;
     const kvOn = hasKv && tab === 'kv';
+    const analysisOn = hasKv && tab === 'analysis';
     const loading = session.messages === null;
     const msgs = session.messages || [];
     const issues = Array.isArray(session.issues) ? session.issues : [];
@@ -19681,7 +20117,7 @@ npm run migrate            # run it`}</Block>
     const phoneLoading = isPhone && !call && !missing && !callError;
     const side = stacked || (panel && panelWidth < 900);
 
-    const body = kvOn ? <KvPanel meta={session.meta} /> : (
+    const body = kvOn ? <KvPanel meta={session.meta} /> : analysisOn ? <AnalysisPanel session={session} onChanged={onReload} /> : (
       <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexDirection: side ? 'column' : 'row' }}>
         <div style={{ flex: 1, minWidth: 0, width: '100%' }}>
           <StartToolsNote start={session.start} />
@@ -19722,8 +20158,8 @@ npm run migrate            # run it`}</Block>
             {onOpenAgent && <Btn size="sm" onClick={() => onOpenAgent(session.agent_id)}>{L('Open AI Agent', 'פתיחת ה-AI Agent')}</Btn>}
             <IconBtn onClick={onClose} title={L('Close', 'סגירה')}>✕</IconBtn>
           </div>
-          <ConversationTabs meta={session.meta} value={tab} onChange={setTab} style={{ margin: 0, padding: '0 8px', background: 'var(--bg-card)', flexShrink: 0 }} />
-          {!kvOn && (session.tags || []).length > 0 && <div style={{ padding: '8px 18px 0' }}><TagChips tags={session.tags} max={4} /></div>}
+          <ConversationTabs meta={session.meta} analysis={session.analysis} value={tab} onChange={setTab} style={{ margin: 0, padding: '0 8px', background: 'var(--bg-card)', flexShrink: 0 }} />
+          {!kvOn && !analysisOn && (session.tags || []).length > 0 && <div style={{ padding: '8px 18px 0' }}><TagChips tags={session.tags} max={4} /></div>}
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 18px 24px' }}>{body}</div>
           {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => onReload && onReload()} />}
         </div>
@@ -19741,7 +20177,7 @@ npm run migrate            # run it`}</Block>
             {onOpenAgent && <Btn size="sm" onClick={() => onOpenAgent(session.agent_id)}>{L('Open AI Agent', 'פתיחת ה-AI Agent')}</Btn>}
           </div>
         </div>
-        <ConversationTabs meta={session.meta} value={tab} onChange={setTab} style={{ margin: '-4px 0 16px' }} />
+        <ConversationTabs meta={session.meta} analysis={session.analysis} value={tab} onChange={setTab} style={{ margin: '-4px 0 16px' }} />
         {body}
         {issueFor && <IssueDialog about={issueFor} onClose={() => setIssueFor(null)} onSaved={() => onReload && onReload()} />}
       </div>
@@ -24636,6 +25072,14 @@ npm run migrate            # run it`}</Block>
     });
 
     const sourceOptions = (data?.sources || []).map(sx => sx.source);
+    /* Conversation analysis: offered once any AI Agent analyzes its conversations, or a conversation listed has an analysis. */
+    const analysisInUse = (agents || []).some(a => a && a.analysis && a.analysis.enabled) || sessions.some(sx => sx.analysis_status) || !!filters.analysis;
+    const ANALYSIS_FILTERS = [
+      { value: 'passed', label: L('Passed', 'עברו') },
+      { value: 'failed', label: L('Did not pass', 'לא עברו') },
+      { value: 'analyzed', label: L('Analyzed', 'נותחו') },
+      { value: 'none', label: L('Not analyzed', 'לא נותחו') },
+    ];
 
     const inputStyle = {
       width: '100%', fontSize: 12, padding: '5px 7px', borderRadius: 'var(--r-sm)',
@@ -24701,6 +25145,9 @@ npm run migrate            # run it`}</Block>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>
                         {new Date(sx.started_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })} · {fmtSessionDuration(sx.duration_seconds)} · {sx.message_count} messages
                         {sx.open_issues > 0 && <span style={{ color: 'var(--danger)', fontWeight: 650 }}> · {sx.open_issues} {L('open issue(s)', 'בעיות פתוחות')}</span>}
+                        {sx.analysis_status === 'done' && sx.analysis_score !== null && (
+                          <span style={{ color: sx.analysis_passed === false ? 'var(--danger)' : sx.analysis_passed === true ? 'var(--success)' : 'var(--text-2)', fontWeight: 650 }}> · {L('score', 'ציון')} {sx.analysis_score}</span>
+                        )}
                       </div>
                       {(sx.tags || []).length > 0 && <div style={{ marginTop: 6 }}><TagChips tags={sx.tags} max={3} /></div>}
                     </div>
@@ -24735,6 +25182,11 @@ npm run migrate            # run it`}</Block>
                   <option value="">{L('Any tag', 'כל תגית')}</option>
                   {orgTags.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>)}
+              {analysisInUse && sheetField(L('Analysis', 'ניתוח'),
+                <select value={filters.analysis} onChange={e => set('analysis', e.target.value)} style={selStyle}>
+                  <option value="">{L('Any score', 'כל ציון')}</option>
+                  {ANALYSIS_FILTERS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>)}
               {sheetField('Channel',
                 <select value={filters.source} onChange={e => set('source', e.target.value)} style={selStyle}>
                   <option value="">All channels</option>
@@ -24755,6 +25207,8 @@ npm run migrate            # run it`}</Block>
                   <option value="started:asc">Oldest first</option>
                   <option value="duration:desc">Longest first</option>
                   <option value="messages:desc">Most messages first</option>
+                  {analysisInUse && <option value="score:asc">{L('Lowest score first', 'הציון הנמוך קודם')}</option>}
+                  {analysisInUse && <option value="score:desc">{L('Highest score first', 'הציון הגבוה קודם')}</option>}
                 </select>)}
               <button onClick={() => setFiltersOpen(false)} style={{ height: 48, borderRadius: 'var(--r-md)', background: 'var(--primary)', color: '#0a0a0a', fontWeight: 700, fontSize: 14, marginTop: 4 }}>
                 Show {total} conversation{total !== 1 ? 's' : ''}
@@ -24799,12 +25253,14 @@ npm run migrate            # run it`}</Block>
         if (typeof v === 'string' && /^[=+\-@\t\r]/.test(t)) t = `'${t}`;
         return `"${t.replace(/"/g, '""')}"`;
       };
-      const rows = [['Agent', 'Channel', 'Started', 'Duration', 'Messages', 'Opening message', 'Tags', 'Open issues']];
+      const rows = [['Agent', 'Channel', 'Started', 'Duration', 'Messages', 'Opening message', 'Tags', 'Open issues', 'Score', 'Passed']];
       sessions.forEach(sx => {
         rows.push([
           sx.agent_name || '', SOURCE_LABELS[sx.source] || sx.source,
           new Date(sx.started_at).toISOString(), fmtSessionDuration(sx.duration_seconds),
           sx.message_count, firstUserText(sx), (sx.tags || []).map(t => t.name).join('; '), sx.open_issues || 0,
+          sx.analysis_status === 'done' && sx.analysis_score !== null ? sx.analysis_score : '',
+          sx.analysis_passed === true ? 'yes' : sx.analysis_passed === false ? 'no' : '',
         ]);
       });
       const blob = new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
@@ -24861,6 +25317,10 @@ npm run migrate            # run it`}</Block>
             <SelectPill value={filters.tagId} onChange={v => set('tagId', v)} icon={iconAt(Icons.tag, 15)} placeholder={L('Any tag', 'כל תגית')} width={160}
               options={orgTags.map(t => ({ value: t.id, label: t.name }))} />
           )}
+          {analysisInUse && (
+            <SelectPill value={filters.analysis} onChange={v => set('analysis', v)} icon={iconAt(Icons.target, 15)} placeholder={L('Any score', 'כל ציון')} width={160}
+              options={ANALYSIS_FILTERS} />
+          )}
           <SelectPill value={datePreset} onChange={v => applyPreset(DATE_PRESETS, v)} icon={Icons.calendar} placeholder="Any date" width={160}
             options={Object.entries(DATE_PRESETS).map(([k, v]) => ({ value: k, label: v.label }))} />
           <SelectPill value={lengthPreset} onChange={v => applyPreset(LENGTH_PRESETS, v)} icon={Icons.clock} placeholder="Any length" width={165}
@@ -24902,6 +25362,7 @@ npm run migrate            # run it`}</Block>
                     {colHead('started', 'Started')}
                     {colHead('duration', 'Duration')}
                     {colHead('messages', 'Messages')}
+                    {analysisInUse && colHead('score', L('Score', 'ציון'))}
                     {!narrow && <th style={{ ...th, paddingTop: 15 }}><Eyebrow>Opening message</Eyebrow></th>}
                     {!narrow && <th style={{ ...th, paddingTop: 15 }}><Eyebrow>{L('Tags', 'תגיות')}</Eyebrow></th>}
                     <th style={{ ...th, paddingTop: 15, width: 34 }} />
@@ -24909,10 +25370,10 @@ npm run migrate            # run it`}</Block>
                 </thead>
                 <tbody>
                   {loading && (
-                    <tr><td colSpan={scopeAll ? 9 : 8} style={{ ...td, color: 'var(--text-muted)', padding: 28, textAlign: 'center' }}>Loading…</td></tr>
+                    <tr><td colSpan={(scopeAll ? 9 : 8) + (analysisInUse ? 1 : 0)} style={{ ...td, color: 'var(--text-muted)', padding: 28, textAlign: 'center' }}>Loading…</td></tr>
                   )}
                   {!loading && sessions.length === 0 && (
-                    <tr><td colSpan={scopeAll ? 9 : 8} style={{ ...td, color: 'var(--text-muted)', padding: 40, textAlign: 'center' }}>
+                    <tr><td colSpan={(scopeAll ? 9 : 8) + (analysisInUse ? 1 : 0)} style={{ ...td, color: 'var(--text-muted)', padding: 40, textAlign: 'center' }}>
                       {activeFilters ? 'No conversations match these filters.' : 'No conversations yet.'}
                     </td></tr>
                   )}
@@ -24942,6 +25403,7 @@ npm run migrate            # run it`}</Block>
                         </td>
                         <td style={{ ...td, color: 'var(--text-2)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtSessionDuration(sx.duration_seconds)}</td>
                         <td style={{ ...td, color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums' }}>{sx.message_count}</td>
+                        {analysisInUse && <td style={td}><ScoreChip score={sx.analysis_score} passed={sx.analysis_passed} status={sx.analysis_status} /></td>}
                         {!narrow && (
                           <td style={{ ...td, maxWidth: 320 }}>
                             <div dir="auto" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-2)' }}>{preview}</div>
@@ -33739,6 +34201,7 @@ npm run migrate            # run it`}</Block>
             {tab === 'knowledge' && <KnowledgeTab agent={agent} />}
             {tab === 'tables' && <AgentTablesTab agent={agent} onUpdate={onUpdate} />}
             {tab === 'kv' && <KvTab agent={agent} onUpdate={onUpdate} />}
+            {tab === 'analysis' && <AnalysisTab agent={agent} onUpdate={onUpdate} />}
             {tab === 'voice' && <VoiceTab agent={agent} onUpdate={onUpdate} branch={agentBranch(agent)} stacked />}
             {tab === 'whatsapp' && <WhatsAppTab agent={agent} onReload={onReload} stacked />}
             {tab === 'manual tests' && <ManualTestsTab agent={agent} onTest={onTest} />}
