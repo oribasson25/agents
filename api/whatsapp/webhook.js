@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import { sql } from '../_db.js';
-import { runAgentTurn, dlpMessages } from '../_agentRunner.js';
+import { dlpMessages } from '../_agentRunner.js';
+import { heldTurn } from '../_handoffTurn.js';
+import { keepHandoff, replyMessages } from '../_handoff.js';
 import { ensureStart } from '../_startTools.js';
 import { resolveAgentApiConfig } from '../_settings.js';
 import { logError } from '../_errorLog.js';
@@ -281,43 +283,44 @@ async function respond(agentId, agent, wa, msg, baseUrl) {
      what they returned is START_MAX_AGE_MS old. */
   const start = await ensureStart({ sessionId, agentId, source: 'whatsapp', agent, branchId, baseUrl, facts: { phone: from }, maxAgeMs: START_MAX_AGE_MS });
 
-  let reply;
+  /* Each chatbot's reply in this turn: two when the conversation was passed to another one (api/_handoffTurn.js). */
+  let replies;
   /* What the chatbot keeps of the conversation (api/_sessionMeta.js), written once the exchange is stored. */
   let details = null;
+  let held = null;
   try {
-    const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl, start, details: await getMeta(sessionId) });
-    details = result.details || null;
-    reply = typeof result.text === 'string' ? result.text.trim() : '';
+    held = await heldTurn({ entry: { agentId, agent }, start, sessionId, messages: context, baseUrl, details: await getMeta(sessionId), facts: { channel: 'whatsapp', phone: from } });
+    details = held.details || null;
+    replies = held.replies.map((r) => ({ ...r, text: typeof r.text === 'string' ? r.text.trim() : '' })).filter((r) => r.text);
     // Providers can legitimately return no text (OpenAI `content: null`, Claude
     // stopping on max_tokens). Never send or store an empty turn: the Graph API
     // rejects it, and it poisons the stored history for every later turn.
-    if (!reply) {
+    if (!replies.length) {
       console.error(`[whatsapp webhook] agentId=${agentId} empty reply from provider`);
       await logError({ agentId, source: 'whatsapp', message: 'The provider returned an empty reply', context: { from } });
-      reply = 'Sorry, I could not generate a reply. Please try again.';
+      replies = [{ agentId: held.holder.agentId, text: 'Sorry, I could not generate a reply. Please try again.' }];
     }
   } catch (err) {
-    console.error(`[whatsapp webhook] agentId=${agentId} runAgentTurn error:`, err.message);
+    console.error(`[whatsapp webhook] agentId=${agentId} turn error:`, err.message);
     await logError({ agentId, source: 'whatsapp', message: err.message, context: { code: err.code || null, from } });
-    reply = isStopped(err) ? await stopMessage(text)
+    replies = [{ agentId, text: isStopped(err) ? await stopMessage(text)
       : err.code === 'NO_API_KEY'
       ? "This agent isn't fully configured yet. Please contact the owner."
-      : 'Sorry, something went wrong. Please try again in a moment.';
+      : 'Sorry, something went wrong. Please try again in a moment.' }];
   }
 
   // Persist the DLP-masked user turn, like the widget path does, so masked PII
   // never reaches chat_sessions or the admin viewer.
-  const turn = [
-    ...dlpMessages([userMsg], agent.dlp || {}),
-    { role: 'assistant', content: reply },
-  ];
+  const said = replyMessages(replies, agentId);
+  const turn = [...dlpMessages([userMsg], held ? held.dlp : agent.dlp || {}), ...said];
   if (!(await appendExchange({ sessionId, agentId, branchId, exchange: turn }))) {
     await logError({ agentId, source: 'whatsapp', message: 'A conversation with this id belongs to something else; this exchange was not stored', context: { sessionId } });
   } else {
     await applyDetails(sessionId, details);
+    if (held && held.handoff) await keepHandoff(sessionId, held.handoff);
   }
 
-  await sendText(wa, from, reply, agentId);
+  for (const m of said) await sendText(wa, from, m.content, agentId);
 }
 
 async function sendText(wa, to, text, agentId = null) {

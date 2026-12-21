@@ -15,6 +15,7 @@ import { withOrgTools } from './_orgTools.js';
 import { orgVarsForAgent, withPromptVars, toolEnv, maskVarSecrets } from './_orgVars.js';
 import { variablesBlock } from './_convVars.js';
 import { DETAIL_TOOL, detailsOn, detailsBlock, detailCollector } from './_sessionMeta.js';
+import { HANDOFF_TOOL, CONSULT_TOOL, handoffToolDef, consultToolDef, pickTarget } from './_handoff.js';
 
 /* This runs server-side with no logged-in user, so it proves it is the
    platform to the scraper with the internal secret instead of a session
@@ -67,7 +68,9 @@ export function publicHistory(messages) {
     if (m.role === 'user' && m.content.length > PUBLIC_USER_CHARS) {
       return { error: `A message can be at most ${PUBLIC_USER_CHARS} characters long` };
     }
-    kept.push({ role: m.role, content: m.role === 'assistant' ? m.content.slice(0, PUBLIC_ASSISTANT_CHARS) : m.content });
+    /* Who wrote an answer, when another chatbot took the conversation over (api/_handoff.js): only a label for Interactions. */
+    const by = m.role === 'assistant' && typeof m.agent === 'string' && /^[\w-]{1,64}$/.test(m.agent) ? { agent: m.agent } : {};
+    kept.push({ role: m.role, content: m.role === 'assistant' ? m.content.slice(0, PUBLIC_ASSISTANT_CHARS) : m.content, ...by });
   }
   let recent = kept.slice(-PUBLIC_TURNS);
   const first = recent.findIndex((m) => m.role === 'user');
@@ -81,11 +84,14 @@ export function publicHistory(messages) {
 /**
  * What a public conversation stores: the whole transcript the visitor's page
  * holds, masked like the turn was, not only the window the model was shown —
- * otherwise Interactions would keep just the last twenty messages.
+ * otherwise Interactions would keep just the last twenty messages. `reply` is
+ * the answer, or the assistant messages of a turn in which the conversation
+ * was passed to another chatbot (api/_handoff.js replyMessages), each with
+ * who wrote it. The labels the page sent back with earlier answers are kept.
  */
 export function storedTranscript(history, safeMessages, reply, dlp) {
-  const older = history.all.slice(0, history.all.length - history.messages.length);
-  return [...dlpMessages(older, dlp || {}), ...safeMessages, { role: 'assistant', content: reply }].slice(-MAX_INCOMING);
+  const replies = Array.isArray(reply) ? reply : [{ role: 'assistant', content: reply }];
+  return [...dlpMessages(history.all, dlp || {}), ...replies].slice(-MAX_INCOMING);
 }
 
 /* What any channel hands a turn: text turns of a person and the chatbot, nothing else. */
@@ -94,6 +100,19 @@ function turnHistory(messages) {
     .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
     .map((m) => ({ role: m.role, content: m.content }))
     .slice(-60);
+}
+
+/* Two messages in a row from the same side as one, as the models want them:
+   after a handoff, the line of the chatbot that passed the conversation on
+   and the first answer of the one that took it are two assistant messages. */
+export function oneVoiceEach(messages) {
+  const out = [];
+  for (const m of messages) {
+    const last = out[out.length - 1];
+    if (last && last.role === m.role) out[out.length - 1] = { ...last, content: `${last.content}\n\n${m.content}` };
+    else out.push(m);
+  }
+  return out;
 }
 
 /* Conversation ids WhatsApp stores under (wa_<agent>_<phone>, wal_…). A
@@ -467,8 +486,20 @@ export async function runPythonTool(tool, inputs, { agentId, baseUrl, timeoutMs,
  * the chatbot sees them and is given save_conversation_detail (unless
  * agent.saveDetails is false), and the result's `details` is the change to
  * write once the conversation is stored (`{ set, remove }`, or null).
+ *
+ * `handoff` is the chatbots it may pass the conversation to
+ * (`[{ agentId, name, description }]`, api/_handoff.js linkedAgents): it is
+ * given transfer_to_agent, and once it calls it, the turn ends with what it
+ * says next, and the result's `handoff` is `{ target, reason, summary }`
+ * (api/_handoffTurn.js has the other chatbot answer). `consult` is
+ * `{ targets, ask(target, { question, context, transcript, details }) }`:
+ * it is given ask_agent, which `ask` answers. `brief` is told to it after the
+ * conversation's variables and start results: what a chatbot that took the
+ * conversation over is handed (api/_handoff.js takeoverBlock), or how to
+ * answer another chatbot that asks it something. The result's `tools` are
+ * the tools it ran this turn, `{ name, input, result }`.
  */
-export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, audience = 'public', start = [], details = null, variables = null }) {
+export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, audience = 'public', start = [], details = null, variables = null, handoff = null, consult = null, brief = '' }) {
   /* The organization's own tools, which every agent of it has unless switched
      off, and its global variables filled into the prompt (api/_orgVars.js),
      then the conversation's own variables (`variables`, api/_convVars.js). */
@@ -491,31 +522,56 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
   /* `store`: the details as this turn changes them (the tool's saves, and what Python tools write to kv); `kept`: it, when the chatbot is given save_conversation_detail. */
   const store = details ? detailCollector(details, agent) : null;
   const kept = store && detailsOn(agent) ? store : null;
-  const systemPrompt = buildSystemPrompt(agent, ragChunks, new Date(), [variablesBlock(variables), startBlock(start), kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n'));
+  const systemPrompt = buildSystemPrompt(agent, ragChunks, new Date(), [variablesBlock(variables), startBlock(start), brief, kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n'));
   /* `public`: a stranger set this off (widget, app, WhatsApp), so it counts
      against the organization's share of the platform's budget too. */
   const meta = { orgId: cfg.orgId || null, source: 'agents', itemType: 'agent', itemId: agentId, public: audience !== 'internal' };
 
+  /* Another chatbot to pass the conversation to, or to ask (api/_handoff.js). */
+  const passTool = handoffToolDef(handoff);
+  const askTool = consult && typeof consult.ask === 'function' ? consultToolDef(consult.targets) : null;
+  const platformTools = [kept ? DETAIL_TOOL.name : null, passTool ? HANDOFF_TOOL : null, askTool ? CONSULT_TOOL : null].filter(Boolean);
+  const openAITools = buildOpenAITools(agent).filter((t) => !platformTools.includes(t.function.name));
+  if (kept) openAITools.push({ type: 'function', function: DETAIL_TOOL });
+  if (passTool) openAITools.push(passTool);
+  if (askTool) openAITools.push(askTool);
+
   let ended = false;
+  /* The handoff asked for in this turn: `{ target, reason, summary }`. */
+  let passing = null;
+  /* What it ran, for the next chatbot to be told when it passes the conversation on. */
+  const tools = [];
   const runTool = async (name, inputs) => {
     if (name === END_CONVERSATION_TOOL.name && agent.canEndConversation) {
       ended = true;
       return 'Done. Now say a short goodbye.';
     }
     if (kept && name === DETAIL_TOOL.name) return kept.run(inputs);
+    if (passTool && name === HANDOFF_TOOL) {
+      const target = pickTarget(handoff, inputs.to);
+      if (!target) return `There is no agent called "${String(inputs.to || '')}". Choose one of: ${handoff.map((t) => `"${t.name}"`).join(', ')}.`;
+      if (passing && passing.target.agentId !== target.agentId) return `The conversation is already being passed to "${passing.target.name}".`;
+      passing = { target, reason: String(inputs.reason || ''), summary: String(inputs.summary || '') };
+      return `The conversation passes to "${target.name}" right after your next words: tell the person now, in one short sentence, that "${target.name}" continues with them, and say nothing else.`;
+    }
+    if (askTool && name === CONSULT_TOOL) {
+      const target = pickTarget(consult.targets, inputs.to);
+      if (!target) return `There is no agent called "${String(inputs.to || '')}". Choose one of: ${consult.targets.map((t) => `"${t.name}"`).join(', ')}.`;
+      const question = String(inputs.question || '').trim();
+      if (!question) return 'Say what you want to ask (question).';
+      return consult.ask(target, { question, context: String(inputs.context || ''), transcript: safeMessages, details: store ? store.snapshot() : details });
+    }
     return executeTool(name, inputs, agent, baseUrl, agentId, store);
   };
 
-  let msgs = [{ role: 'system', content: systemPrompt }, ...safeMessages];
+  let msgs = [{ role: 'system', content: systemPrompt }, ...oneVoiceEach(safeMessages)];
   /* What it wrote alongside its tool calls (it may answer while it saves a detail, and then add nothing): part of the answer. */
   const said = [];
   let nudged = false;
+  const result = (text) => ({ text, safeMessages, ended, details: store ? store.change() : null, tools, handoff: passing });
 
   for (let round = 0; round < 10; round++) {
     const body = { messages: msgs, max_tokens: 2048 };
-    /* The platform's save_conversation_detail stands in for any tool of the chatbot's own by that name. */
-    const openAITools = buildOpenAITools(agent).filter((t) => !kept || t.function.name !== DETAIL_TOOL.name);
-    if (kept) openAITools.push({ type: 'function', function: DETAIL_TOOL });
     if (openAITools.length > 0) body.tools = openAITools;
 
     const { ok, data: d } = await llmFetch({ cfg, body, meta });
@@ -523,6 +579,8 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
 
     const choice = d.choices[0];
     const calls = (choice.message && choice.message.tool_calls) || [];
+    /* Passing the conversation on: whatever it wrote after transfer_to_agent is its last word, and whatever else it asked for is not run. */
+    if (passing) return result([...said, replyText(d)].filter(Boolean).join('\n\n'));
     if (!calls.length) {
       const text = [...said, replyText(d)].filter(Boolean).join('\n\n');
       /* It ran tools (often only saving a detail) and then wrote nothing: asked once to answer. */
@@ -532,7 +590,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
         continue;
       }
       // A refusal or an empty answer: the callers turn '' into their own apology.
-      return { text, safeMessages, ended, details: store ? store.change() : null };
+      return result(text);
     }
     const alongside = replyText(d);
     if (alongside) said.push(alongside);
@@ -540,12 +598,19 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
     const toolResultMsgs = await Promise.all(calls.map(async tc => {
       let inputs = {};
       try { inputs = JSON.parse(tc.function.arguments || '{}'); } catch { /* a model that wrote broken JSON gets an empty call */ }
-      const result = await runTool(tc.function.name, inputs);
-      return { role: 'tool', tool_call_id: tc.id, content: String(result) };
+      const name = tc.function.name;
+      const out = String(await runTool(name, inputs));
+      if (name !== DETAIL_TOOL.name) tools.push({ name, input: inputs, result: out.slice(0, 2000) });
+      return { role: 'tool', tool_call_id: tc.id, content: out };
     }));
 
+    /* It said it is passing them on in the same reply as the call: nothing more to ask the model. */
+    if (passing && alongside && calls.every((tc) => [HANDOFF_TOOL, DETAIL_TOOL.name].includes(tc.function.name))) {
+      return result(said.join('\n\n'));
+    }
     msgs = [...msgs, choice.message, ...toolResultMsgs];
   }
+  if (passing) return result(said.join('\n\n'));
   throw new Error('Too many tool call rounds (max 10)');
 }
 

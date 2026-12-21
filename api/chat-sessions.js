@@ -88,14 +88,16 @@ export default async function handler(req, res) {
       greatest(extract(epoch from (cs.updated_at - cs.started_at)), 0)::int as duration_seconds,
       jsonb_array_length(cs.messages)                                      as message_count,
       coalesce(cs.meta, '{}'::jsonb)                                        as meta,
+      cs.holder_id,
+      (select coalesce(array_agg(b.data->>'name'), '{}') from agents b where b.id = any(cs.agent_ids) and b.id <> cs.agent_id) as handed_to,
       a.data->>'name'   as agent_name,
       a.data->>'avatar' as agent_avatar,
       u.username        as owner_username
     from chat_sessions cs
     join agents a on a.id = cs.agent_id
     left join users u on u.id = a.user_id
-    where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]))
-      and (${agentId}::text is null or cs.agent_id = ${agentId})
+    where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]) or cs.agent_ids && ${readable}::text[])
+      and (${agentId}::text is null or cs.agent_id = ${agentId} or cs.agent_ids @> array[${agentId}]::text[])
       and (case when ${source}::text is null then cs.source <> 'test' else cs.source = ${source} end)
       and (${q}::text is null or cs.messages::text ilike '%' || ${q} || '%')
       and (${from}::timestamptz is null or cs.started_at >= ${from}::timestamptz)
@@ -116,14 +118,16 @@ export default async function handler(req, res) {
       greatest(extract(epoch from (cs.updated_at - cs.started_at)), 0)::int as duration_seconds,
       jsonb_array_length(cs.messages)                                      as message_count,
       coalesce(cs.meta, '{}'::jsonb)                                        as meta,
+      cs.holder_id,
+      (select coalesce(array_agg(b.data->>'name'), '{}') from agents b where b.id = any(cs.agent_ids) and b.id <> cs.agent_id) as handed_to,
       a.data->>'name'   as agent_name,
       a.data->>'avatar' as agent_avatar,
       u.username        as owner_username
     from chat_sessions cs
     join agents a on a.id = cs.agent_id
     left join users u on u.id = a.user_id
-    where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]))
-      and (${agentId}::text is null or cs.agent_id = ${agentId})
+    where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]) or cs.agent_ids && ${readable}::text[])
+      and (${agentId}::text is null or cs.agent_id = ${agentId} or cs.agent_ids @> array[${agentId}]::text[])
       and (case when ${source}::text is null then cs.source <> 'test' else cs.source = ${source} end)
       and (${q}::text is null or cs.messages::text ilike '%' || ${q} || '%')
       and (${from}::timestamptz is null or cs.started_at >= ${from}::timestamptz)
@@ -147,8 +151,8 @@ export default async function handler(req, res) {
     select count(*)::int as total
     from chat_sessions cs
     join agents a on a.id = cs.agent_id
-    where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]))
-      and (${agentId}::text is null or cs.agent_id = ${agentId})
+    where (${allUsers}::boolean or cs.agent_id = any(${readable}::text[]) or cs.agent_ids && ${readable}::text[])
+      and (${agentId}::text is null or cs.agent_id = ${agentId} or cs.agent_ids @> array[${agentId}]::text[])
       and (case when ${source}::text is null then cs.source <> 'test' else cs.source = ${source} end)
       and (${q}::text is null or cs.messages::text ilike '%' || ${q} || '%')
       and (${from}::timestamptz is null or cs.started_at >= ${from}::timestamptz)
@@ -190,6 +194,9 @@ async function oneSession(req, res, user) {
   const [row] = await sql`
     select cs.id, cs.agent_id, cs.source, cs.messages, cs.started_at, cs.updated_at, cs.summary, cs.tagged_at,
            coalesce(to_jsonb(cs) -> 'meta', '{}'::jsonb) as meta,
+           to_jsonb(cs) -> 'holder_id' as holder_id,
+           coalesce(to_jsonb(cs) -> 'handoffs', '[]'::jsonb) as handoffs,
+           coalesce(to_jsonb(cs) -> 'agent_ids', '[]'::jsonb) as agent_ids,
            greatest(extract(epoch from (cs.updated_at - cs.started_at)), 0)::int as duration_seconds,
            jsonb_array_length(cs.messages) as message_count,
            a.data->>'name' as agent_name, a.data->>'avatar' as agent_avatar
@@ -197,16 +204,21 @@ async function oneSession(req, res, user) {
     where cs.id = ${id}
   `;
   if (!row) return res.status(404).json({ error: 'Not found' });
+  /* Every chatbot that held it (api/_handoff.js): whoever may see any of them may read it. */
+  const held = Array.isArray(row.agent_ids) ? row.agent_ids.filter((x) => typeof x === 'string') : [];
   if (!(user.isAdmin && req.query.scope === 'all')) {
-    const { level } = await accessTo(user, 'agent', row.agent_id);
-    if (!allows(level, 'view')) return res.status(404).json({ error: 'Not found' });
+    const levels = await Promise.all([row.agent_id, ...held.filter((x) => x !== row.agent_id)].map((id) => accessTo(user, 'agent', id).then((r) => r.level)));
+    if (!levels.some((level) => allows(level, 'view'))) return res.status(404).json({ error: 'Not found' });
   }
-  const [tags, issues, start] = await Promise.all([
+  const [tags, issues, start, names] = await Promise.all([
     tagsFor('conversation', [row.id]),
     listIssues(user, { conversationId: row.id, limit: 50 }),
     startOf(row.id),
+    held.length ? sql`select id, data->>'name' as name, data->>'avatar' as avatar from agents where id = any(${held}::text[])` : [],
   ]);
-  return res.json({ session: { ...row, tags: tags.get(row.id) || [], issues: issues.issues, start } });
+  /* Who each chatbot that held it is, for the labels on its messages. */
+  const agents = Object.fromEntries(names.map((r) => [r.id, { name: r.name || 'AI Agent', avatar: r.avatar || null }]));
+  return res.json({ session: { ...row, tags: tags.get(row.id) || [], issues: issues.issues, start, agents } });
 }
 
 /**
@@ -233,6 +245,8 @@ async function saveTestSession(req, res, user) {
       role: m.role === 'agent' ? 'assistant' : m.role,
       content: typeof m.content === 'string' ? m.content : String(m.content ?? ''),
       skill: m.skillName || undefined,
+      /* Which chatbot wrote it, once another took the conversation over (api/_handoff.js). */
+      agent: m.role !== 'user' && typeof m.agent === 'string' && /^[\w-]{1,64}$/.test(m.agent) ? m.agent : undefined,
       tools: Array.isArray(m.toolCalls) && m.toolCalls.length
         ? m.toolCalls.map(t => ({ name: t.name, input: t.input, result: t.result })) : undefined,
     }));

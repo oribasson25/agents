@@ -5,7 +5,9 @@ import { personRow } from './_access.js';
 import { safeFetch } from './_netGuard.js';
 import { orgVarsOf, fillVars } from './_orgVars.js';
 import { getTable, listRows, addRow, updateRow, deleteRow } from './_tables.js';
-import { runAgentTurn, saveSession, claimSession, publicHistory, storedTranscript, validSessionId, appBaseUrl } from './_agentRunner.js';
+import { saveSession, claimSession, publicHistory, storedTranscript, validSessionId, appBaseUrl } from './_agentRunner.js';
+import { heldTurn } from './_handoffTurn.js';
+import { keepHandoff, replyMessages } from './_handoff.js';
 import { ensureStart } from './_startTools.js';
 import { getUserSettings, resolveApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText, isStopped, stopMessage } from './_llm.js';
@@ -329,12 +331,18 @@ export default async function handler(req, res) {
         const start = await ensureStart({ sessionId, agentId, source: 'app', agent, branchId: chosen.branchId, baseUrl: appBaseUrl(req) });
         /* With a conversation id, the chatbot sees and keeps the conversation's details (api/_sessionMeta.js). */
         const known = sessionId ? await getMeta(sessionId) : null;
-        const { text, safeMessages, details } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl: appBaseUrl(req), start, details: known });
+        /* Answered by the chatbot that holds the conversation: this one, or one it was passed to (api/_handoffTurn.js). */
+        const turn = await heldTurn({ entry: { agentId, agent }, start, sessionId, messages: history.messages, baseUrl: appBaseUrl(req), details: known, facts: { channel: 'app' } });
         if (sessionId) {
-          const kept = await saveSession(sessionId, agentId, storedTranscript(history, safeMessages, text, agent.dlp), 'app', chosen.branchId);
-          if (kept) await applyDetails(sessionId, details);
+          const kept = await saveSession(sessionId, agentId, storedTranscript(history, turn.safeMessages, replyMessages(turn.replies, agentId), turn.dlp), 'app', chosen.branchId);
+          if (kept) {
+            await applyDetails(sessionId, turn.details);
+            if (turn.handoff) await keepHandoff(sessionId, turn.handoff);
+          }
         }
-        return res.json({ content: text });
+        /* `replies` and `agent` say which chatbot wrote what, once another one took the conversation over. */
+        const replies = turn.replies.filter((r) => r.text && r.text.trim()).map((r) => ({ content: r.text, name: r.name, ...(r.agentId !== agentId ? { agent: r.agentId } : {}) }));
+        return res.json({ content: turn.text, replies, agent: { name: turn.holder.agent.name || name } });
       } catch (err) {
         // Out of money or over its limit: the visitor reads the stop message, as on the widget.
         if (isStopped(err)) {

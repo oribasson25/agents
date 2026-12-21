@@ -14,7 +14,7 @@ import { useConnection } from './_connections.js';
 import { enqueue, recipientOf } from './_waOutbox.js';
 import { sendMail, searchMail, mailAttachment } from './_mail.js';
 import { getTable, listRows, addRow, updateRow } from './_tables.js';
-import { runAgentTurn } from './_agentRunner.js';
+import { heldTurn } from './_handoffTurn.js';
 import { getUserSettings, resolveApiConfig, resolveAgentApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText } from './_llm.js';
 import { fieldsToObject, waitSeconds } from './_automationSpec.js';
@@ -162,8 +162,10 @@ async function agent(config, ctx) {
   const bot = { ...row.data, apiConfig: await resolveAgentApiConfig(row) };
   /* Its Variables fill the chatbot's {{variables}} (api/_convVars.js). */
   const variables = givenVariables(config.variables);
-  const { text } = await runAgentTurn({ agent: bot, agentId: row.id, messages: [{ role: 'user', content: message }], baseUrl: ctx.baseUrl, audience: 'internal', variables });
-  return { output: { text, chatbot: row.data.name || '' }, port: 'out' };
+  /* It may ask another chatbot, or pass the question to one, which then answers it (api/_handoffTurn.js). */
+  const turn = await heldTurn({ entry: { agentId: row.id, agent: bot }, messages: [{ role: 'user', content: message }], baseUrl: ctx.baseUrl, audience: 'internal', variables, facts: { channel: 'automation' } });
+  const last = turn.replies.filter((r) => r.text && r.text.trim()).pop();
+  return { output: { text: turn.handoff && last ? last.text : turn.text, chatbot: turn.handoff ? turn.handoff.toName : row.data.name || '' }, port: 'out' };
 }
 
 /* ─────────────────── Phone call ─────────────────── */

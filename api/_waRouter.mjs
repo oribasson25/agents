@@ -1,5 +1,7 @@
 import { sql } from './_db.js';
-import { runAgentTurn, dlpMessages } from './_agentRunner.js';
+import { dlpMessages } from './_agentRunner.js';
+import { heldTurn } from './_handoffTurn.js';
+import { keepHandoff, replyMessages } from './_handoff.js';
 import { ensureStart } from './_startTools.js';
 import { resolveAgentApiConfig } from './_settings.js';
 import { branchForSession, loadForConversation } from './_branches.js';
@@ -249,8 +251,10 @@ export function createRouter(wa, numberId, { baseUrl, deadline = null }) {
     } else {
       reply = await agentTurn(route.agentId, msgs);
     }
-    if (reply) {
-      await wa.sendText(chatJid, reply);
+    /* The number's AI Chatbot may answer with two messages: its own, and the one it passed the conversation to. */
+    const toSend = (Array.isArray(reply) ? reply : [reply]).filter(Boolean);
+    if (toSend.length) {
+      for (const text of toSend) await wa.sendText(chatJid, text);
       await noteReply(chatJid);
     }
   }
@@ -322,40 +326,46 @@ export function createRouter(wa, numberId, { baseUrl, deadline = null }) {
       facts: { phone: msgs[0].senderPhone || '', name: msgs[0].senderName || '' },
     });
 
-    let reply;
+    /* Each chatbot's reply in this turn (two when the conversation was passed to another one: api/_handoffTurn.js). */
+    let replies;
     let ended = false;
     /* What the chatbot keeps of the conversation (api/_sessionMeta.js), written once the exchange is stored. */
     let details = null;
+    let turn = null;
     try {
-      const result = await runAgentTurn({ agent, agentId, messages: context, baseUrl, start, details: await getMeta(sessionId) });
-      ended = !!result.ended;
-      details = result.details || null;
-      reply = typeof result.text === 'string' ? result.text.trim() : '';
-      if (!reply) {
+      turn = await heldTurn({
+        entry: { agentId, agent }, start, sessionId, messages: context, baseUrl, details: await getMeta(sessionId),
+        facts: { channel: 'whatsapp', phone: msgs[0].senderPhone || '', name: msgs[0].senderName || '' },
+        extras: { canEndConversation: true },
+      });
+      ended = !!turn.ended;
+      details = turn.details || null;
+      replies = turn.replies.map((r) => ({ ...r, text: typeof r.text === 'string' ? r.text.trim() : '' })).filter((r) => r.text);
+      if (!replies.length) {
         await logError({ agentId, source: 'whatsapp-linked', message: 'The provider returned an empty reply', context: { numberId } });
-        reply = 'Sorry, I could not generate a reply. Please try again.';
+        replies = [{ agentId: turn.holder.agentId, text: 'Sorry, I could not generate a reply. Please try again.' }];
       }
     } catch (err) {
       // "fetch failed" alone says nothing: the reason is on err.cause.
       const cause = err.cause ? ` (${err.cause.code || err.cause.message || err.cause})` : '';
       await logError({ agentId, source: 'whatsapp-linked', message: `${err.message}${cause}`, context: { code: err.code || null, numberId, baseUrl } });
-      reply = isStopped(err) ? await stopMessage(userMsg.content)
+      replies = [{ agentId, text: isStopped(err) ? await stopMessage(userMsg.content)
         : err.code === 'NO_API_KEY'
         ? "This agent isn't fully configured yet. Please contact the owner."
-        : 'Sorry, something went wrong. Please try again in a moment.';
+        : 'Sorry, something went wrong. Please try again in a moment.' }];
     }
 
     // `ended` on the last message closes the session: the next message opens a new one.
-    const exchange = [
-      ...dlpMessages([userMsg], agent.dlp || {}),
-      { role: 'assistant', content: reply, ...(ended ? { ended: true } : {}) },
-    ];
+    const said = replyMessages(replies, agentId);
+    if (ended) said[said.length - 1] = { ...said[said.length - 1], ended: true };
+    const exchange = [...dlpMessages([userMsg], turn ? turn.dlp : agent.dlp || {}), ...said];
     if (!(await appendExchange({ sessionId, agentId, branchId, exchange }))) {
       await logError({ agentId, source: 'whatsapp-linked', message: 'A conversation with this id belongs to something else; this exchange was not stored', context: { numberId, sessionId } });
     } else {
       await applyDetails(sessionId, details);
+      if (turn && turn.handoff) await keepHandoff(sessionId, turn.handoff);
     }
-    return reply;
+    return said.map((m) => m.content);
   }
 
   /**

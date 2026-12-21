@@ -99,11 +99,14 @@ textarea:focus{border-color:${he(accent)}}
 button{background:${he(accent)};color:#fff;border:none;padding:0 14px;border-radius:12px;font-size:18px;cursor:pointer;font-weight:700}
 button:disabled{opacity:.4;cursor:not-allowed}
 .dlp-notice{font-size:11px;color:#f59e0b;display:flex;align-items:center;gap:4px;padding:2px 4px}
+.handoff{align-self:center;display:flex;align-items:center;gap:6px;font-size:12px;color:#9ca3af;padding:4px 10px;border:1px solid #2a2d3e;border-radius:999px}
+.handoff .av{display:inline-flex;width:18px;height:18px}
+.handoff .av svg{width:18px;height:18px}
 
 </style>
 </head>
 <body>
-<div id="header"><span class="av">${avatarHtml}</span><span class="nm">${he(titleStr)}</span></div>
+<div id="header"><span class="av" id="hav">${avatarHtml}</span><span class="nm" id="hnm">${he(titleStr)}</span></div>
 <div id="messages"></div>
 <div id="inputbar">
   <textarea id="inp" placeholder="${he(placeholder)}" rows="1" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMsg()}"></textarea>
@@ -114,6 +117,8 @@ var CHAT_URL=${jsChatUrl};
 var DLP=${jsDlp};
 var chatHistory=[];
 var pending=false;
+/* The chatbot that answers now: another one once the conversation was passed to it (its id, sent back with its answers). */
+var HOLDER=null;
 function applyDlp(t){
   if(!t)return t;
   if(DLP.creditCard)t=t.replace(/\b\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}\b/g,'[MASKED]');
@@ -153,6 +158,15 @@ function showTyping(){
   msgs.appendChild(d);msgs.scrollTop=msgs.scrollHeight;
 }
 function hideTyping(){var d=document.getElementById('typing');if(d)d.remove()}
+/* Another chatbot took the conversation over: a line where it came in, and the header becomes its own. avatarHtml is the platform's mark, drawn by the server in a hex colour. */
+function passedTo(a){
+  var row=document.createElement('div');row.className='handoff';
+  var av=document.createElement('span');av.className='av';av.innerHTML=a.avatarHtml||'';
+  var nm=document.createElement('span');nm.textContent=a.name||'';
+  row.appendChild(av);row.appendChild(nm);msgs.appendChild(row);
+  document.getElementById('hav').innerHTML=a.avatarHtml||'';
+  document.getElementById('hnm').textContent=a.name||'';
+}
 addMsg('agent',${jsOpening},new Date());
 /* The chatbot's start tools run as the chat is first seen (not on a page that never shows it), beside the opening message. */
 (function(){
@@ -182,8 +196,18 @@ async function sendMsg(){
     var content=data.content;
     if(!content)throw new Error('Empty response from server');
     var dt=((performance.now()-t0)/1000).toFixed(2)+'s';
-    chatHistory.push({role:'assistant',content:content});
-    hideTyping();addMsg('agent',content,new Date(),dt);
+    /* One reply, or two when the chatbot passed the conversation to another: each says who wrote it, and goes back with it. */
+    var replies=(Array.isArray(data.replies)&&data.replies.length)?data.replies:[{content:content}];
+    hideTyping();
+    for(var i=0;i<replies.length;i++){
+      var rp=replies[i];
+      if(!rp||!rp.content)continue;
+      if(rp.agentId&&rp.agentId!==HOLDER){HOLDER=rp.agentId;passedTo(rp)}
+      var said={role:'assistant',content:rp.content};
+      if(rp.agentId)said.agent=rp.agentId;
+      chatHistory.push(said);
+      addMsg('agent',rp.content,new Date(),i===replies.length-1?dt:null);
+    }
   }catch(e){
     var dt=((performance.now()-t0)/1000).toFixed(2)+'s';
     hideTyping();addMsg('error',e.message||String(e)||'Unknown error',new Date(),dt);

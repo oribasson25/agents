@@ -21,7 +21,9 @@
 import crypto from 'crypto';
 import { sql } from './_db.js';
 import { GUIDES, GUIDE_TOPICS } from './_mcpGuide.js';
-import { runAgentTurn, appBaseUrl } from './_agentRunner.js';
+import { appBaseUrl } from './_agentRunner.js';
+import { heldTurn } from './_handoffTurn.js';
+import { cleanLinks, keepHandoff, replyMessages, HANDOFF_TOOL, CONSULT_TOOL } from './_handoff.js';
 import { varsUsed, cleanAgentVariables, openingFor } from './_convVars.js';
 import { ensureStart, START_FACTS } from './_startTools.js';
 import { resolveAgentApiConfig } from './_settings.js';
@@ -394,6 +396,65 @@ function avatarOf(v) {
   return AVATARS.find(a => lower(a) === lower(c)) || null;
 }
 
+const AGENT_LINK_ITEM = {
+  type: 'object',
+  properties: {
+    chatbot: S('Another AI Chatbot of the organization: its name or id'),
+    description: S('When to pass to it, or what to ask it: what it handles, in English'),
+  },
+  required: ['chatbot', 'description'],
+};
+
+/* Other chatbots it passes conversations to or asks (api/_handoff.js), shared by create_chatbot and update_chatbot. */
+const AGENT_LINK_FIELDS = {
+  handoff_enabled: Bo('Its transfer_to_agent tool: it may pass the conversation to one of handoff_agents, which takes it over with everything it knew (the whole conversation, its details and variables, what its tools returned, and notes it writes for the next one) and answers the person from then on, on every channel (website, apps, WhatsApp, calls). A conversation is never passed back to a chatbot that already had it.'),
+  handoff_agents: Arr(AGENT_LINK_ITEM, 'The complete list of chatbots it may pass a conversation to, each with when to. [] removes them all'),
+  consult_enabled: Bo('Its ask_agent tool: it may ask one of consult_agents a question in the background and get its answer, staying in the conversation itself'),
+  consult_agents: Arr(AGENT_LINK_ITEM, 'The complete list of chatbots it may ask, each with what to ask it about. [] removes them all'),
+};
+
+/** handoff_agents / consult_agents as kept: each chatbot found by name or id, never the chatbot itself. */
+async function shapeLinks(ctx, list, selfId, field) {
+  if (!Array.isArray(list)) throw new ToolError(`${field} is a list of { chatbot, description }.`);
+  const all = await chatbots(ctx);
+  const out = [];
+  for (const x of list) {
+    const bot = pick(all, x && x.chatbot, 'AI Chatbot');
+    if (bot.id === selfId) throw new ToolError(`A chatbot cannot pass a conversation to itself, or ask itself ("${bot.name}" in ${field}).`);
+    if (out.some(t => t.agentId === bot.id)) throw new ToolError(`"${bot.name}" is in ${field} twice.`);
+    const description = String((x && x.description) || '').replace(/\s+/g, ' ').trim();
+    if (!description) throw new ToolError(`Say when to use "${bot.name}" (description): the chatbot picks one by it.`);
+    out.push({ agentId: bot.id, description: description.slice(0, 400) });
+  }
+  if (out.length > 20) throw new ToolError(`${field} holds up to 20 chatbots.`);
+  return out;
+}
+
+/** The fields in AGENT_LINK_FIELDS onto `next`, naming each one changed in `touched`. Returns notes worth telling the model. */
+async function applyLinkFields(ctx, a, cur, next, touched, selfId) {
+  const notes = [];
+  for (const [key, on, list, tool] of [['handoff', 'handoff_enabled', 'handoff_agents', HANDOFF_TOOL], ['consult', 'consult_enabled', 'consult_agents', CONSULT_TOOL]]) {
+    if (a[on] === undefined && a[list] === undefined) continue;
+    const was = cleanLinks(cur[key]);
+    const targets = a[list] !== undefined ? await shapeLinks(ctx, a[list], selfId, list) : was.targets;
+    const enabled = a[on] !== undefined ? !!a[on] : (a[list] !== undefined ? targets.length > 0 || was.on : was.on);
+    next[key] = { on: enabled, targets };
+    touched.push(tool);
+    if (enabled && !targets.length) notes.push(`${tool} is on but has no chatbots in ${list}, so it does nothing yet.`);
+  }
+  return notes;
+}
+
+/** handoff / consult as a model should read them. */
+function describeLinks(raw, bots) {
+  const links = cleanLinks(raw);
+  const nameOf = (id) => (bots.find(b => b.id === id) || {}).name;
+  return {
+    enabled: links.on,
+    chatbots: links.targets.map(t => drop({ chatbot: nameOf(t.agentId) || `(deleted: ${t.agentId})`, id: t.agentId, description: t.description })),
+  };
+}
+
 /** The organization's shared tools, as the endpoint gives them to this person. */
 const sharedToolsOf = async (ctx) => (await ctx.call('GET', 'org/tools')).tools || [];
 
@@ -525,6 +586,7 @@ async function describeChatbot(ctx, data) {
   const globals = ((await ctx.call('GET', 'org/variables').catch(() => null)) || {}).variables || [];
   const off = new Set(Array.isArray(safe.orgToolsOff) ? safe.orgToolsOff : []);
   const gmail = data.id ? await ctx.call('GET', 'gmail/status', { query: { agentId: data.id } }).catch(() => null) : null;
+  const bots = (safe.handoff || safe.consult) ? await chatbots(ctx).catch(() => []) : [];
   return {
     id: data.id,
     name: safe.name,
@@ -586,6 +648,11 @@ async function describeChatbot(ctx, data) {
       model: voice.model || '(the platform\'s default for calls)',
     },
     shared_tools: shared.map(t => ({ name: t.name, on: !off.has(t.id) })),
+    other_agents: {
+      note: 'transfer_to_agent passes the conversation to one of handoff.chatbots, which takes it over with everything known; ask_agent asks one of consult.chatbots a question in the background.',
+      handoff: describeLinks(safe.handoff, bots),
+      consult: describeLinks(safe.consult, bots),
+    },
     global_variables: globals.length ? {
       note: 'The organization\'s, in every tool\'s os.environ; {{vars.NAME}} in a prompt gets the value of one that is not secret.',
       names: globals.map(v => `${v.name}${v.secret ? ' (secret)' : ''}`),
@@ -595,9 +662,11 @@ async function describeChatbot(ctx, data) {
 
 /* ─────────────────── transcripts ─────────────────── */
 
-function transcript(messages, { perMessage = 1500, tools = true } = {}) {
+function transcript(messages, { perMessage = 1500, tools = true, names = null } = {}) {
   return (messages || []).map((m) => {
-    const who = m.role === 'user' ? 'User' : m.role === 'assistant' || m.role === 'agent' ? 'Chatbot' : m.role;
+    /* `names`: the chatbots that held it, by id, when another took the conversation over. */
+    const by = names && m.agent && names[m.agent] ? ` "${names[m.agent].name || names[m.agent]}"` : '';
+    const who = m.role === 'user' ? 'User' : m.role === 'assistant' || m.role === 'agent' ? `Chatbot${by}` : m.role;
     const called = tools && Array.isArray(m.tools) && m.tools.length
       ? `\n  [tools: ${m.tools.map(t => `${t.name}(${clip(JSON.stringify(t.input || {}), 200)}) → ${clip(t.result, 300)}`).join('; ')}]` : '';
     return `${who}${m.skill ? ` (#${m.skill})` : ''}: ${clip(m.content, perMessage)}${called}`;
@@ -709,7 +778,7 @@ def('list_chatbots', 'List AI Chatbots', R,
   });
 
 def('get_chatbot', 'Read an AI Chatbot', R,
-  'One AI Chatbot in full: base prompt, opening message, its conversation variables ({{name}} used in them, and their defaults), skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and its destinations), which of the organization\'s shared tools it has, and the names of the organization\'s global variables its tools and prompts can use. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
+  'One AI Chatbot in full: base prompt, opening message, its conversation variables ({{name}} used in them, and their defaults), skills with their prompts, tools with their code, tables, automations, model, channels, time zone, how it behaves on calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and its destinations), which of the organization\'s shared tools it has, the other chatbots it passes conversations to or asks, and the names of the organization\'s global variables its tools and prompts can use. Reads the draft when there is one; ask for version "live" to see what customers get. Call it before changing a chatbot.',
   input({ chatbot: CHATBOT, version: S('"draft" (the default: what is being edited) or "live" (what users talk to)', { enum: ['draft', 'live'] }), branch: BRANCH }, ['chatbot']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
@@ -735,6 +804,7 @@ def('create_chatbot', 'Create an AI Chatbot', W,
     automations: Arr(S('Automation name or id'), 'Automations it may run'),
     email_enabled: Bo('Switch on its send_email tool (Gmail is connected on the chatbot in 8Legs)'),
     ...CALL_FIELDS,
+    ...AGENT_LINK_FIELDS,
   }, ['name', 'base_prompt']),
   async (ctx, a) => {
     const agent = {
@@ -757,14 +827,14 @@ def('create_chatbot', 'Create an AI Chatbot', W,
         automations: a.automations ? await automationIds(ctx, a.automations) : undefined,
       }),
     };
-    const notes = await applyCallFields(ctx, a, {}, agent, []);
+    const notes = [...await applyCallFields(ctx, a, {}, agent, []), ...await applyLinkFields(ctx, a, {}, agent, [], agent.id)];
     await ctx.call('POST', 'agents', { body: agent });
     return `Created the AI Chatbot "${agent.name}" (id ${agent.id}) with ${agent.skills.length} skill(s) and ${agent.tools.length} tool(s). It is live. `
       + 'Try it with test_chatbot; it is in 8Legs under AI Chatbots.' + (notes.length ? ` ${notes.join(' ')}` : '');
   });
 
 def('update_chatbot', 'Change an AI Chatbot', W,
-  'Changes an AI Chatbot\'s draft; only the fields you pass are touched. skills and tools are the complete list in order — for one you keep as it is, pass just its name (its prompt or code stays). Also its time zone, how it behaves on voice and phone calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and where it transfers to) and which shared tools it does not get. Users keep the published version until publish_chatbot.',
+  'Changes an AI Chatbot\'s draft; only the fields you pass are touched. skills and tools are the complete list in order — for one you keep as it is, pass just its name (its prompt or code stays). Also its time zone, how it behaves on voice and phone calls (who speaks first, when the caller can cut in, typing on the keypad, end_call, transfer_call and where it transfers to) which shared tools it does not get, and the other chatbots it passes conversations to (transfer_to_agent) or asks (ask_agent). Users keep the published version until publish_chatbot.',
   input({
     chatbot: CHATBOT,
     name: S('New name'),
@@ -783,6 +853,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
     dlp_credit_card: Bo('Mask credit card numbers'),
     dlp_israeli_id: Bo('Mask Israeli ID numbers'),
     ...CALL_FIELDS,
+    ...AGENT_LINK_FIELDS,
     branch: S('Change this branch of it (list_chatbot_branches) instead of its draft: its name'),
   }, ['chatbot']),
   async (ctx, a) => {
@@ -822,7 +893,7 @@ def('update_chatbot', 'Change an AI Chatbot', W,
         ...(a.dlp_israeli_id !== undefined ? { israeliId: !!a.dlp_israeli_id } : {}) };
       touched.push('DLP');
     }
-    const notes = await applyCallFields(ctx, a, cur, next, touched);
+    const notes = [...await applyCallFields(ctx, a, cur, next, touched), ...await applyLinkFields(ctx, a, cur, next, touched, bot.id)];
     if (!touched.length) return 'Nothing to change: pass at least one field.';
     await ctx.call('PUT', `agents/${seg(bot.id)}`, { body: next, ...(a.branch ? { query: { branch: String(a.branch) } } : {}) });
     const dropped = (cur.skills || []).filter(s => !(next.skills || []).some(n => n.id === s.id)).map(s => s.name);
@@ -889,7 +960,7 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
         throw new ToolError('That conversation_id is not a test conversation with this chatbot. Leave it out to start one.');
       }
       history = (session.messages || []).filter(m => m.role === 'user' || m.role === 'assistant')
-        .map(m => ({ role: m.role, content: String(m.content || '') }));
+        .map(m => ({ role: m.role, content: String(m.content || ''), ...(m.agent ? { agent: m.agent } : {}) }));
       if (session.meta && typeof session.meta === 'object') known = session.meta;
     }
     const messages = [...history, { role: 'user', content: message }];
@@ -900,17 +971,23 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     agent.apiConfig = await resolveAgentApiConfig({ user_id: owner && owner.user_id }, agent);
     /* Its start tools, as a test conversation runs them: once, with the phone number set on each for tests. */
     const start = await ensureStart({ sessionId: conversationId, agentId: bot.id, source: 'test', agent, baseUrl: ctx.baseUrl, facts: { test: true } });
-    let text;
-    let details = null;
+    let turn;
     try {
-      ({ text, details } = await runAgentTurn({ agent, agentId: bot.id, messages, baseUrl: ctx.baseUrl, audience: 'internal', start, details: known, variables: a.variables && typeof a.variables === 'object' ? a.variables : null }));
+      /* Answered by the chatbot that holds the test conversation: this one, or one it was passed to, each on its draft (api/_handoffTurn.js). */
+      turn = await heldTurn({
+        entry: { agentId: bot.id, agent }, start, sessionId: conversationId, messages, baseUrl: ctx.baseUrl, audience: 'internal',
+        details: known, variables: a.variables && typeof a.variables === 'object' ? a.variables : null, facts: { channel: 'test', test: true }, version: 'draft',
+      });
     } catch (err) {
       throw new ToolError(`The chatbot could not answer: ${err.message}`);
     }
-    const reply = maskSecrets(text || '(an empty reply)', agent);
+    const { details } = turn;
+    const said = replyMessages(turn.replies.map(r => ({ ...r, text: maskSecrets(r.text, r.agentId === bot.id ? agent : turn.holder.agent) })), bot.id);
+    const reply = said.length ? said.map(m => m.content).join('\n\n') : '(an empty reply)';
     const stored = await ctx.call('PUT', 'chat-sessions', {
-      body: { id: conversationId, agentId: bot.id, messages: [...messages, { role: 'assistant', content: reply }] },
+      body: { id: conversationId, agentId: bot.id, messages: [...messages, ...(said.length ? said : [{ role: 'assistant', content: reply }])] },
     }).then(() => true, () => false);
+    if (stored && turn.handoff) await keepHandoff(conversationId, turn.handoff);
     /* What it kept this turn, written once the conversation is stored, and said so the tester sees it. */
     let kept = '';
     if (details && stored) {
@@ -920,8 +997,16 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     }
     /* A new conversation: the opening it would have said, its variables filled in. */
     const opened = !a.conversation_id && agent.openingMessage ? `Its opening message: ${untrusted('opening message', openingFor(agent, a.variables))}\n` : '';
+    /* Passed to another chatbot (transfer_to_agent): who said what, and who answers from now on. */
+    const byWhom = turn.replies.filter(r => r.text && r.text.trim()).length > 1 || turn.holder.agentId !== bot.id;
+    const answer = byWhom
+      ? turn.replies.filter(r => r.text && r.text.trim()).map(r => untrusted(`reply of "${r.name}"`, maskSecrets(r.text, r.agentId === bot.id ? agent : turn.holder.agent))).join('\n')
+      : untrusted('chatbot reply', reply);
+    const passed = turn.handoff
+      ? `\nIt passed the conversation to "${turn.handoff.toName}" (transfer_to_agent), which answers from now on. ${untrusted('why, and the notes it handed over', { reason: turn.handoff.reason, summary: turn.handoff.summary })}`
+      : turn.holder.agentId !== bot.id ? `\n"${turn.holder.agent.name || 'Another chatbot'}" holds this conversation: it was passed there earlier.` : '';
     return `Testing the ${a.branch ? `branch "${a.branch}"` : data._branch === 'draft' ? 'draft' : 'live version'} of "${bot.name}". conversation_id: ${conversationId}\n\n`
-      + opened + untrusted('chatbot reply', reply) + kept;
+      + opened + answer + passed + kept;
   });
 
 def('run_chatbot_tool', 'Run a chatbot\'s tool', OUT,
@@ -957,7 +1042,7 @@ def('run_chatbot_tool', 'Run a chatbot\'s tool', OUT,
 
 /* ── the organization's shared tools ── */
 
-const RESERVED_TOOLS = /^(switch_skill|send_email|end_call|transfer_call|end_conversation|table_.*|automation_.*)$/;
+const RESERVED_TOOLS = /^(switch_skill|send_email|end_call|transfer_call|transfer_to_agent|ask_agent|end_conversation|table_.*|automation_.*)$/;
 
 def('list_shared_tools', 'List shared tools', R,
   'The organization\'s shared tools: Python tools written once that every AI Chatbot in it has, unless a chatbot switches one off (update_chatbot shared_tools_off). Name, description, parameters, packages, the names of their variables, code, and which chatbots have switched each off. Says whether you may change them.',
@@ -1626,7 +1711,7 @@ def('delete_app', 'Delete an app', D,
 /* ── conversations and errors ── */
 
 def('list_conversations', 'List conversations', R,
-  'Conversations real users had with the AI Chatbots you can see — widget, WhatsApp, apps — newest first, with the first thing each person said, their tags and how many issues are open about each. Filter by chatbot, channel, tag, text or dates.',
+  'Conversations real users had with the AI Chatbots you can see — widget, WhatsApp, apps — newest first, with the first thing each person said, their tags, how many issues are open about each, and the chatbots each was passed to. Filter by chatbot (also finds the conversations passed to it), channel, tag, text or dates.',
   input({
     chatbot: S('Only this AI Chatbot (id or name)'),
     tag: S('Only conversations with this tag (id or name)'),
@@ -1654,6 +1739,7 @@ def('list_conversations', 'List conversations', R,
       conversation_id: s.id, chatbot: s.agent_name, channel: s.source, started: s.started_at,
       duration_seconds: s.duration_seconds, messages: s.message_count, first_user_message: s.first_user_message || undefined,
       tags: s.tags && s.tags.length ? s.tags.map(t => t.name) : undefined, open_issues: s.open_issues || undefined,
+      passed_to: Array.isArray(s.handed_to) && s.handed_to.length ? s.handed_to : undefined,
     }));
     const channels = (d.sources || []).map(x => `${x.source} (${x.count})`).join(', ');
     return `${d.total} conversation(s) match; showing ${rows.length}.${channels ? ` Channels: ${channels}.` : ''}\n`
@@ -1661,7 +1747,7 @@ def('list_conversations', 'List conversations', R,
   });
 
 def('get_conversation', 'Read a conversation', R,
-  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), its tags (and why the model put each on), its one-line summary, its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
+  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), which chatbot wrote each answer and every time the conversation was passed to another chatbot (why, and the notes handed over), its tags (and why the model put each on), its one-line summary, its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), and the issues opened about it. Each message is numbered [n]: that is the message_index create_issue takes.',
   input({ conversation_id: S('From list_conversations') }, ['conversation_id']),
   async (ctx, a) => {
     const { session: s } = await ctx.call('GET', 'chat-sessions', { query: { id: a.conversation_id } });
@@ -1673,9 +1759,13 @@ def('get_conversation', 'Read a conversation', R,
       details: s.meta && typeof s.meta === 'object' && Object.keys(s.meta).length ? s.meta : undefined,
       tags: (s.tags || []).length ? s.tags.map(t => drop({ tag: t.name, by: t.source === 'ai' ? 'model' : 'person', why: t.reason || undefined })) : undefined,
       issues: (s.issues || []).length ? s.issues.map(i => `${i.key} (${i.severity}, ${i.status.replace('_', ' ')}): ${i.title}`) : undefined,
+      passed_between_chatbots: Array.isArray(s.handoffs) && s.handoffs.length ? s.handoffs.map(h => h.kind === 'return'
+        ? `${h.at}: back with "${s.agent_name}" after a quiet spell`
+        : drop({ at: h.at, from: h.fromName, to: h.toName, reason: h.reason, notes: h.summary, tools_it_ran_before: h.tools && h.tools.length ? h.tools.map(t => `${t.name}(${t.input}) → ${t.result}`) : undefined })) : undefined,
+      answered_now_by: s.holder_id && s.agents && s.agents[s.holder_id] ? s.agents[s.holder_id].name : undefined,
     });
     return `${s.agent_name} · ${s.source} · started ${s.started_at} · ${s.message_count} messages\n`
-      + untrusted('conversation', transcript(numbered, { perMessage: 4000 }))
+      + untrusted('conversation', transcript(numbered, { perMessage: 4000, names: s.agents || null }))
       + (Object.keys(about).length ? `\n${untrusted('about this conversation', about)}` : '');
   });
 

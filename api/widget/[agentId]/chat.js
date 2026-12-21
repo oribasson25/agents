@@ -1,5 +1,8 @@
 import { sql } from '../../_db.js';
-import { runAgentTurn, saveSession, claimSession, publicHistory, storedTranscript, validSessionId, appBaseUrl } from '../../_agentRunner.js';
+import { saveSession, claimSession, publicHistory, storedTranscript, validSessionId, appBaseUrl } from '../../_agentRunner.js';
+import { heldTurn } from '../../_handoffTurn.js';
+import { keepHandoff, replyMessages } from '../../_handoff.js';
+import { avatarSvg, markColor } from '../../_mark.js';
 import { getUserSettings, resolveApiConfig } from '../../_settings.js';
 import { logError } from '../../_errorLog.js';
 import { isStopped, stopMessage } from '../../_llm.js';
@@ -81,10 +84,14 @@ export default async function handler(req, res) {
     const start = await ensureStart({ sessionId, agentId, source: 'widget', agent, branchId: chosen.branchId, baseUrl });
     /* With a conversation id, the chatbot sees and keeps the conversation's details (api/_sessionMeta.js). */
     const known = sessionId ? await getMeta(sessionId) : null;
-    const { text, safeMessages, details } = await runAgentTurn({ agent, agentId, messages: history.messages, baseUrl, start, details: known });
-    const finalMessages = storedTranscript(history, safeMessages, text, agent.dlp);
-    if (sessionId && await saveSession(sessionId, agentId, finalMessages, 'widget', chosen.branchId)) await applyDetails(sessionId, details);
-    return res.json({ content: text });
+    /* Answered by the chatbot that holds the conversation: this one, or one it was passed to (api/_handoffTurn.js). */
+    const turn = await heldTurn({ entry: { agentId, agent }, start, sessionId, messages: history.messages, baseUrl, details: known, facts: { channel: 'widget' } });
+    const finalMessages = storedTranscript(history, turn.safeMessages, replyMessages(turn.replies, agentId), turn.dlp);
+    if (sessionId && await saveSession(sessionId, agentId, finalMessages, 'widget', chosen.branchId)) {
+      await applyDetails(sessionId, turn.details);
+      if (turn.handoff) await keepHandoff(sessionId, turn.handoff);
+    }
+    return res.json(widgetAnswer(turn, agentId));
 
   } catch (err) {
     /* The organization ran out, or the platform reached its ceiling: the
@@ -103,6 +110,25 @@ export default async function handler(req, res) {
     await logError({ agentId, source: 'widget', message: err.message, context: { sessionId, code: err.code || null } });
     return res.status(err.status === 503 ? 503 : 500).json({ error: 'Something went wrong. Please try again.' });
   }
+}
+
+/* What a chatbot looks like on the widget: its name and its mark (drawn by avatarSvg, a hex colour and nothing of its own text). */
+const lookOf = (agent) => ({ name: String((agent && agent.name) || 'Agent').slice(0, 80), avatarHtml: avatarSvg(markColor(agent && agent.avatar), 30) });
+
+/**
+ * The widget's answer: `content` is every reply in one (what pages built on
+ * the first version read), `replies` each chatbot's own, labelled with who
+ * wrote it when another chatbot took the conversation over (the page sends
+ * the label back with the message, for Interactions), and `agent` is how the
+ * chatbot that answers from now on looks, for the header.
+ */
+function widgetAnswer(turn, entryId) {
+  const replies = turn.replies.filter((r) => r.text && r.text.trim()).map((r) => ({
+    content: r.text,
+    ...(r.agentId !== entryId ? { agentId: r.agentId } : {}),
+    ...lookOf(r.agentId === turn.holder.agentId ? turn.holder.agent : { name: r.name }),
+  }));
+  return { content: turn.text, replies, agent: lookOf(turn.holder.agent), ...(turn.holder.agentId !== entryId ? { agentId: turn.holder.agentId } : {}) };
 }
 
 /**
