@@ -8,7 +8,7 @@
 import crypto from 'crypto';
 import { sql } from './_db.js';
 import { jwtSecret } from './_auth.js';
-import { appVersion, starterFiles, linkId, apiOf } from './_appFiles.js';
+import { appVersion, starterFiles, linkId, apiOf, callsOf } from './_appFiles.js';
 import { accessTo, allows, member, visible, ReadOnlyError } from './_access.js';
 
 const VIEW_TTL = 12 * 60 * 60;   /* a private link stays good for half a day */
@@ -228,11 +228,12 @@ export async function activateVersion({ appId, user, versionId }) {
     where app_id = ${current.app.id} and (id = ${versionId} or number::text = ${String(versionId)})
   `;
   if (!row) throw Object.assign(new Error('No such version'), { code: 'NO_VERSION' });
-  /* Going back to a version that uses the 8Legs API is the admin's, as saving one is (linkProblems). */
-  if (apiOf(row.data && row.data.api)) {
+  /* Going back to a version that uses the 8Legs API, or places phone calls, is the admin's, as saving one is (linkProblems). */
+  const gated = adminGated(row.data);
+  if (gated) {
     const me = await member({ userId: user.userId });
     if (!me || !(me.orgRole === 'admin' || me.isPlatformAdmin)) {
-      throw Object.assign(new Error('This app uses the 8Legs API (app.json "api"), so only the organization\'s admin can change its version.'), { code: 'API_ADMIN_ONLY' });
+      throw Object.assign(new Error(`This app ${gated.uses}, so only the organization's admin can change its version.`), { code: 'API_ADMIN_ONLY' });
     }
   }
   const next = { ...row.data, id: current.app.id, slug: current.app.slug,
@@ -249,6 +250,22 @@ export async function deleteApp({ appId, user }) {
   if (!current) return null;
   await sql`delete from apps where id = ${current.app.id}`;
   return { ok: true };
+}
+
+/**
+ * What makes an app the organization's admin's alone to change: the 8Legs
+ * API ("api") and phone calls ("calls"). Null when it has neither; otherwise
+ * how to say it.
+ */
+export function adminGated(app) {
+  if (!app) return null;
+  const api = !!apiOf(app.api);
+  const calls = callsOf(app.calls);
+  if (!api && !calls) return null;
+  const uses = [api && 'uses the 8Legs API (app.json "api")', calls && 'places phone calls (app.json "calls")'].filter(Boolean).join(' and ');
+  const keys = [api && '"api"', calls && '"calls"'].filter(Boolean).join(' and ');
+  const does = [api && 'use the 8Legs API', calls && 'place phone calls'].filter(Boolean).join(' or ');
+  return { uses, keys, does };
 }
 
 /**
@@ -293,15 +310,19 @@ export async function linkProblems(app, ownerId, editor = null, previous = null)
      who may open it — or a member could write a page that acts as the admin
      the next time the admin opens it. Taking "api" out is anyone's. A git
      push counts as the person who linked the repository. */
-  if (editor && apiOf(app.api)) {
+  /* Phone calls ("calls") the same: the page decides whom the organization
+     calls, at its cost. */
+  const gated = editor ? adminGated(app) : null;
+  if (gated) {
     const was = previous && (previous.access || 'private');
     const changed = !previous || appVersion(app) !== appVersion(previous) || (app.access || was) !== was;
     if (changed) {
       const me = await member({ userId: editor.userId });
       if (!me || !(me.orgRole === 'admin' || me.isPlatformAdmin)) {
-        problems.push(apiOf(previous && previous.api)
-          ? 'This app uses the 8Legs API (app.json "api"), so only the organization\'s admin can change it. Take "api" out first, or ask the admin.'
-          : 'app.json: api — only the organization\'s admin can let an app use the 8Legs API');
+        const before = adminGated(previous);
+        problems.push(before
+          ? `This app ${before.uses}, so only the organization's admin can change it. Take ${before.keys} out first, or ask the admin.`
+          : `app.json: ${gated.keys} — only the organization's admin can let an app ${gated.does}.`);
       }
     }
   }

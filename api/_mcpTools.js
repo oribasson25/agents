@@ -1549,6 +1549,9 @@ def('get_app', 'Read an app', R,
             : `legs.api, acting as whoever opens it, with ${Array.isArray(loaded.app.api) ? loaded.app.api.join(', ') : 'every tool (and legs.api.request)'}`)
           : undefined,
         outside_apis: loaded.app.fetch === true ? 'legs.fetch (app.json "fetch")' : undefined,
+        phone_calls: loaded.app.calls === true
+          ? `legs.agent(name).call by ${Object.keys(loaded.app.agents || {}).join(', ') || 'no linked chatbot yet'} (app.json "calls")${(loaded.app.access || 'private') === 'link' ? ': anyone with the link can press, so same-country numbers only, 100 a day' : ''}`
+          : undefined,
       }),
       versions: versions.slice(0, 10).map(v => drop({ version: v.number, at: v.created_at, message: v.message || undefined, live: v.active || undefined })),
       all_files: all.map(p => `${p} (${files[p].length} chars)`),
@@ -1572,7 +1575,7 @@ async function pushFiles(ctx, ref, changes, message) {
 }
 
 def('create_app', 'Create an app', W,
-  'Makes an app with its own address. Without files it starts from a small chat page that shows how to use legs. Read get_platform_guide "apps" first. Pass files to write the app in the same call ({ "index.html": "…" }); link chatbots, tables and automations in app.json. An app can run any of these tools itself (legs.api, "api" in app.json) and call outside APIs (legs.fetch, "fetch").',
+  'Makes an app with its own address. Without files it starts from a small chat page that shows how to use legs. Read get_platform_guide "apps" first. Pass files to write the app in the same call ({ "index.html": "…" }); link chatbots, tables and automations in app.json. An app can run any of these tools itself (legs.api, "api" in app.json), call outside APIs (legs.fetch, "fetch") and have a linked chatbot phone someone from a button (legs.agent(name).call, "calls").',
   input({ name: S('App name'), description: S('What it is for'), files: Obj('path → content, written over the starter files') }, ['name']),
   async (ctx, a) => {
     const made = await ctx.call('POST', 'apps', { body: { name: a.name, description: a.description || '' } });
@@ -1585,7 +1588,7 @@ def('create_app', 'Create an app', W,
   });
 
 def('write_app_files', 'Write an app\'s files', W,
-  'Changes an app\'s files and makes the result live, kept as a new version. Send only the files you change: path → new content, or null to delete. To change name, description, links, ai, api (legs.api: the 8Legs tools the page may run — admin only) or fetch (legs.fetch: outside APIs), send the whole new app.json (never change its id). If the files do not validate, nothing changes and the reasons come back.',
+  'Changes an app\'s files and makes the result live, kept as a new version. Send only the files you change: path → new content, or null to delete. To change name, description, links, ai, api (legs.api: the 8Legs tools the page may run — admin only), fetch (legs.fetch: outside APIs) or calls (legs.agent(name).call: phone calls by a linked chatbot — admin only), send the whole new app.json (never change its id). If the files do not validate, nothing changes and the reasons come back.',
   input({ app: APP, files: Obj('path → content (or null to delete)'), message: S('A note for the version history') }, ['app', 'files']),
   async (ctx, a) => {
     if (!a.files || typeof a.files !== 'object' || !Object.keys(a.files).length) return 'Nothing to write: pass files.';
@@ -2317,6 +2320,73 @@ def('get_phone_call', 'Read a phone call', R,
       recording: c.recording && c.recording.url ? `${absolute(ctx, c.recording.url)} (both sides, MP3; the link works for 6 hours)` : c.recording && c.recording.error ? `none: ${c.recording.error}` : undefined,
     });
     return `${json(head)}\n\n` + untrusted('phone call transcript', lines || '(nothing said yet)') + (log ? `\n\n` + untrusted('call log', log) : '');
+  });
+
+/* One call to one person, no campaign: the same call an automation's Phone call step places (api/_campaigns.js placeDirectCall). */
+const placedCallText = (c) => {
+  if (!c) return 'No such call.';
+  const { transcript, ...rest } = c;
+  const head = json(drop({
+    call_id: rest.id || undefined, phone: rest.phone, name: rest.name || undefined, status: rest.status, over: rest.over,
+    calls_at: rest.callsAt, held: rest.held, attempts: rest.attempts, placed: rest.placedAt, by: rest.by,
+    answered: rest.answered, outcome: rest.outcome || undefined, duration_seconds: rest.duration ?? undefined,
+    note: rest.note || undefined, summary: rest.summary || undefined,
+    fields: rest.fields && Object.keys(rest.fields).length ? rest.fields : undefined,
+    conversation_id: rest.conversationId || undefined,
+  }));
+  return transcript ? `${head}\n\n${untrusted('phone call transcript', transcript)}` : head;
+};
+
+def('place_call', 'Have a chatbot call someone', OUT,
+  'One of the organization\'s AI Chatbots calls one person, from one of its phone numbers: a real, recorded call that costs money, with no campaign around it. The chatbot talks by its own prompt and opening message; variables fill its {{variables}} (get_chatbot lists them) and are what it knows of the person. Without confirm it only says what it would do: tell the person and ask, then call again with confirm: true. A number on the do-not-call list is not called. It returns a call_id: get_placed_call reads how it went (status, then outcome, summary, fields and transcript once it is over); cancel_placed_call calls it off before it is placed. Apps do the same from a button with legs.agent(name).call (app.json "calls": true). The organization\'s admin only.',
+  input({
+    chatbot: S('The AI Chatbot that talks on the call (id or name)'),
+    to: S('The number to call, e.g. "050-1234567" or "+972501234567"'),
+    from: S('The organization\'s phone number to call from (as dialled, its last digits, its label or its id); default its first'),
+    name: S('The person\'s name, if known'),
+    variables: Obj('{ name: value } for the chatbot\'s conversation variables, e.g. { "car_type": "Mazda 3" }: they go into its opening message and prompt'),
+    goal: S('Usually leave it out (the chatbot\'s prompt says what its calls are for). Only to add a purpose for this call, in English'),
+    opening: S('Usually leave it out. Only to say something other than its opening message first, word for word, in the person\'s language'),
+    outcomes: Arr(S('An outcome'), 'The outcomes the call can have, in the call\'s language (default: goal reached, interested, not interested, call back later, wrong person)'),
+    fields: Arr(Obj('{ name, description }'), 'Details to find out on the call, e.g. [{ "name": "Preferred date", "description": "the day they prefer" }]'),
+    language: S('"he" or "en" (default he)', { enum: ['he', 'en'] }),
+    attempts: I('Tries when nobody answers, 1–5 (default 1)'),
+    retry_minutes: I('Minutes between tries, at least 30 (default 30)'),
+    only_in_hours: Bo('true: only Sunday–Thursday 09:00–20:00 and Friday 09:00–13:00, Israel time (it waits for them); default any time'),
+    confirm: Bo('true to place the call; otherwise only what it would do'),
+  }, ['chatbot', 'to']),
+  async (ctx, a) => {
+    const bot = await findChatbot(ctx, a.chatbot);
+    const number = a.from !== undefined && a.from !== '' ? await findPhoneNumber(ctx, a.from) : null;
+    if (a.confirm !== true) {
+      const vars = a.variables && typeof a.variables === 'object' ? Object.keys(a.variables) : [];
+      return `"${bot.name}" would call ${a.to}${a.name ? ` (${a.name})` : ''} ${number ? `from ${number.number}` : 'from the organization\'s first number'}${vars.length ? `, knowing ${vars.join(', ')}` : ''}${a.only_in_hours === true ? ', within calling hours' : ', now'}. It is a real, recorded call that costs money (about $0.19 for a short one). Ask the person, then call again with confirm: true.`;
+    }
+    const { call } = await ctx.call('POST', 'campaigns', { body: { op: 'call', call: {
+      agentId: bot.id, to: String(a.to), ...(number ? { from: String(number.id) } : {}),
+      name: a.name, variables: a.variables, goal: a.goal, opening: a.opening, outcomes: a.outcomes, fields: a.fields,
+      language: a.language, attempts: a.attempts, retryMinutes: a.retry_minutes, onlyInHours: a.only_in_hours === true,
+    } } });
+    if (!call.id) return `${call.phone} is not called: ${call.note || 'it asked not to be called again.'}`;
+    const when = call.status === 'calling' ? 'It is ringing now.' : call.held ? `It is held: ${call.held}` : call.callsAt ? `It is placed at ${call.callsAt} (within its hours, when a line is free).` : 'It is placed within the minute.';
+    return `"${bot.name}" is calling ${call.phone}. ${when} call_id: ${call.id} — get_placed_call reads how it went.`;
+  });
+
+def('get_placed_call', 'Read a call placed with place_call', R,
+  'How one call placed by place_call, an app (legs.agent(name).call) or an automation\'s Phone call step is going: status waiting (with when it is placed), calling, then talked, not_reached, opted_out or cancelled. Once over: answered, outcome, summary, the fields it found out and the transcript. For the call\'s timing, tools and log, get_phone_call with its conversation_id.',
+  input({ call_id: S('The call_id place_call returned') }, ['call_id']),
+  async (ctx, a) => {
+    const { call } = await ctx.call('GET', 'campaigns', { query: { call: String(a.call_id) } });
+    return placedCallText(call);
+  });
+
+def('cancel_placed_call', 'Call off a placed call', WI,
+  'Calls off a call placed by place_call (or an app) that is not on yet: it is not placed, and no more tries are made. A call already ringing or talking is left to end. The organization\'s admin only.',
+  input({ call_id: S('The call_id place_call returned') }, ['call_id']),
+  async (ctx, a) => {
+    const { call } = await ctx.call('POST', 'campaigns', { body: { op: 'cancelCall', id: String(a.call_id) } });
+    if (call.status === 'cancelled') return `Called off: ${call.phone} is not called.`;
+    return call.over ? `That call is already over (${call.status}).` : `That call is on now (${call.status}); it is left to end.`;
   });
 
 /* ── outbound call campaigns ── */

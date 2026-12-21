@@ -60,7 +60,8 @@ connected you.
 - **App** — a small web interface the platform hosts at its own address, which
   talks to chatbots, tables, automations and models through \`legs\`, and,
   when its app.json allows, to the whole 8Legs API (\`legs.api\`, the same tools
-  as here) and any outside API (\`legs.fetch\`). See the \`apps\` guide.
+  as here), any outside API (\`legs.fetch\`) and phone calls by its chatbots
+  (\`legs.agent(name).call\`). See the \`apps\` guide.
 - **Global variables** — values the organization's admin keeps once (API keys,
   phone numbers, links) for every chatbot and automation: \`os.environ["NAME"]\`
   in Python tools, \`{{vars.NAME}}\` in prompts (visible ones only) and in
@@ -77,7 +78,9 @@ connected you.
   its own), and a chatbot talks to each as it is set up, its \`{{variables}}\`
   filled from each person's row (create_call_campaign, start_call_campaign…;
   see "Outbound call campaigns" in the \`chatbots\` guide). One call at a time
-  from an automation: its \`phone_call\` step (the \`automations\` guide).
+  from an automation: its \`phone_call\` step (the \`automations\` guide). One
+  call to one person, now: place_call (then get_placed_call), or from an app's
+  button with \`legs.agent(name).call\` (the \`apps\` guide).
 - **Conversations** — every conversation real users had, by channel
   (widget, whatsapp, app…), kept apart from the builder's own test
   conversations.
@@ -279,6 +282,22 @@ speak Hebrew; \`""\` puts one back to the default). And how it behaves:
   after a few seconds on a call (\`fixed\` text, or \`ai\` writes it), so the
   caller does not wait in silence. Give one to every slow tool.
 
+### One call to one person: place_call
+
+place_call has one of the chatbots call one person now, from one of the
+organization's numbers, with no campaign: the same call a campaign places
+(recorded, kept with the conversations, the chatbot's own opening and prompt,
+\`variables\` filling its \`{{variables}}\`). Without confirm it only says
+what it would do; ask the person first, every call costs money. It returns a
+\`call_id\`: get_placed_call says how it is going (waiting, calling, then
+talked / not_reached / opted_out / cancelled) and, once it is over, the
+outcome, summary, fields and transcript. cancel_placed_call calls it off
+before it is placed. A number on the do-not-call list is not called, and a
+number already being called this way is not called again until that call is
+over. The organization's admin only. An app does the same from a button
+(\`legs.agent(name).call\`, app.json \`"calls": true\`), an automation with
+its \`phone_call\` step.
+
 ### Outbound call campaigns
 
 A call campaign calls a list of people from one of the organization's
@@ -393,7 +412,7 @@ The guide below is the one the CLI writes into a pulled folder. Here:
 - **write_app_files** is \`8legs push\`: send only the files you change
   (\`{ "path": "content" }\`, or \`null\` to delete one). Changing \`app.json\`
   (name, description, the agents/tables/automations it links, \`ai\`, \`api\`,
-  \`fetch\`) is done the
+  \`fetch\`, \`calls\`) is done the
   same way — send the whole new app.json. A push that validates is live at once
   and kept as a version; one that does not changes nothing and lists why.
 - **rollback_app** is \`8legs rollback\`; **update_app** sets the name,
@@ -418,6 +437,22 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   secret key does not belong in a page: put the call in an automation (its HTTP
   step takes secrets) and run it with \`legs.automation(name).run(input)\`.
 - \`legs.me()\` says who opened a private app (null in one open to anyone).
+- **Phone calls from a button**: with \`"calls": true\` in app.json and a
+  chatbot linked in \`agents\`, \`legs.agent('sales').call(phone, { name,
+  variables: { car_type: 'Mazda 3' }, goal, opening, outcomes, fields,
+  language, attempts, retryMinutes, onlyInHours, from })\` has that chatbot call
+  the person — e.g. a "Call this lead" button beside each row of a table, or a
+  "Call me" form. It answers \`{ id, status, phone, … }\` at once (status
+  \`opted_out\` and no id when the number asked not to be called);
+  \`legs.calls.get(id)\` says how it goes and, once \`over\`, what came of it
+  (answered, outcome, summary, fields, transcript — in a private app);
+  \`legs.calls.wait(id, { onUpdate })\` resolves when it is over;
+  \`legs.calls.cancel(id)\` calls it off before it is placed. An app reads only
+  the calls it placed. Only the organization's admin switches \`calls\` on, and
+  while it is on only the admin changes the app. In an app open to anyone with
+  the link: only numbers in the calling number's country, a few calls a minute
+  and 100 a day, and what was said is not shown. Each call costs money: when
+  you build one, tell the person, and test with their own number.
 
 ---
 

@@ -10392,6 +10392,23 @@ const raw = await legs.api.request('GET', 'tables');     // the REST endpoints, 
 // → { status, ok, headers, body }  (body is parsed JSON when it is JSON)`}</Block>
           <P>A secret key does not belong in a page: put the call in an automation (its steps take secrets) and run it with <Code>legs.automation(name).run(input)</Code>.</P>
 
+          <H3>Phone calls from a button</H3>
+          <P>Switch on <strong>Phone calls</strong> in the app&rsquo;s Links (or put <Code>"calls": true</Code> in <Code>app.json</Code>) and a button on the page can have one of its linked AI Agents call a person, from one of the organization&rsquo;s numbers. The agent talks by its own prompt and opening message, and <Code>variables</Code> fill its <Code>{'{{variables}}'}</Code>, so it knows the person&rsquo;s details from the first word.</P>
+          <Block>{`button.onclick = async () => {
+  const call = await legs.agent('sales').call(lead.phone, {
+    name: lead.name,
+    variables: { car_type: lead.car },          // the agent's {{car_type}}
+    fields: [{ name: 'test_drive', description: 'the day they want a test drive' }],
+  });
+  // → { id, status: 'waiting' | 'calling', phone }  (status 'opted_out': the number asked not to be called)
+  const done = await legs.calls.wait(call.id, { onUpdate: c => status.textContent = c.status });
+  // → { status: 'talked' | 'not_reached' | …, answered, outcome, summary, fields, transcript, duration }
+};
+await legs.calls.get(id);       // how it goes, at any time
+await legs.calls.cancel(id);    // not placed if it is not on yet`}</Block>
+          <P>Other options: <Code>goal</Code>, <Code>opening</Code>, <Code>outcomes</Code>, <Code>language</Code> (<Code>he</Code>/<Code>en</Code>), <Code>attempts</Code> (1–5), <Code>retryMinutes</Code>, <Code>onlyInHours</Code> and <Code>from</Code> (one of the organization&rsquo;s numbers). The call is recorded and kept with the conversations. An app reads only the calls it placed.</P>
+          <Warn>Every call is real and costs money. Only the organization&rsquo;s admin can switch calls on, and while they are on only the admin can change the app. A number on the do-not-call list is not called, and one already being called is not called again until that call ends. In an app anyone with the link can open: only numbers in the calling number&rsquo;s country, a few calls a minute and 100 a day, and what was said is not shown on the page.</Warn>
+
           <H3>Versions</H3>
           <P>Every save and every push is kept as a version, and exactly one is live. The <strong>Versions</strong> tab makes an earlier one live again at once; nothing is deleted by going back.</P>
 
@@ -14438,9 +14455,9 @@ npm run migrate            # run it`}</Block>
     appsCall(`/api/apps/${seg(id)}/versions`, { method: 'POST', body: JSON.stringify({ versionId }) }, 'switch version');
 
   /* The parts of an app the screen edits, in one comparable shape. */
-  const APP_EDITABLE = ['name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'api', 'fetch', 'files'];
+  const APP_EDITABLE = ['name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'api', 'fetch', 'calls', 'files'];
   function appDraft(app) {
-    return Object.fromEntries(APP_EDITABLE.map(k => [k, app[k] === undefined ? (['files', 'agents', 'tables', 'automations'].includes(k) ? {} : ['ai', 'api', 'fetch'].includes(k) ? null : '') : app[k]]));
+    return Object.fromEntries(APP_EDITABLE.map(k => [k, app[k] === undefined ? (['files', 'agents', 'tables', 'automations'].includes(k) ? {} : ['ai', 'api', 'fetch', 'calls'].includes(k) ? null : '') : app[k]]));
   }
 
   function AccessChip({ access }) {
@@ -15063,6 +15080,23 @@ npm run migrate            # run it`}</Block>
               onChange={e => onChange({ ...draft, fetch: e.target.checked ? true : null })} />
             {L('This app may call outside APIs', 'האפליקציה יכולה לקרוא ל-API חיצוניים')}
           </label>
+        </div>
+        <div data-app-calls>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Phone calls', 'שיחות טלפון')}</div>
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.65, marginBottom: 10 }}>
+            {L('Lets a button on the page have one of the AI Agents linked above call a person, from one of the organization\'s numbers: a real, recorded call at the organization\'s cost. Its variables fill the agent\'s {{variables}}, and the page reads how the call went. Only the organization\'s admin switches it on, and while it is on only the admin can change the app. Open to anyone with the link: only numbers in the calling number\'s country, a few calls a minute, and what was said is not shown.',
+               'מאפשר לכפתור בדף לגרום לאחד מסוכני ה-AI שמקושרים למעלה להתקשר לאדם, מאחד המספרים של הארגון. זו שיחה אמיתית ומוקלטת, על חשבון הארגון. המשתנים שלה ממלאים את ה-{{משתנים}} של הסוכן, והדף קורא איך השיחה הלכה. רק אדמין הארגון מפעיל את זה, וכל עוד זה פועל רק האדמין יכול לשנות את האפליקציה. כשכל מי שיש לו קישור יכול לפתוח אותה: רק מספרים במדינה של המספר המתקשר, כמה שיחות בדקה, ומה שנאמר לא מוצג.')}
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', marginBottom: draft.calls ? 10 : 0 }}>
+            <input type="checkbox" style={{ width: 'auto' }} checked={!!draft.calls}
+              onChange={e => onChange({ ...draft, calls: e.target.checked ? true : null })} />
+            {L('This app may have its AI Agents call people', 'האפליקציה יכולה לגרום לסוכנים שלה להתקשר לאנשים')}
+          </label>
+          {draft.calls && (
+            <div dir="ltr" style={{ fontFamily: MONO, fontSize: 12, color: 'var(--teal)', background: 'var(--bg-hover)', borderRadius: 'var(--r-sm)', padding: '8px 10px', overflowX: 'auto', whiteSpace: 'pre' }}>
+              {`const call = await legs.agent('${Object.keys(draft.agents || {})[0] || 'sales'}').call(phone, { variables: { car_type: 'Mazda 3' } })\nconst done = await legs.calls.wait(call.id)`}
+            </div>
+          )}
         </div>
         {automations !== null && section('automations', 'Automations',
               L('The app can run the ones you link and gets back what their Output returns. Anyone who can open the app can run them — link only what that is safe for. An automation runs only while it is published and switched on.',
@@ -25231,6 +25265,7 @@ npm run migrate            # run it`}</Block>
         "  await legs.api('tool_name', { ...args }) → that 8Legs tool's answer (parsed JSON or text): any tool of the platform's MCP server (list_chatbots, update_chatbot, start_call_campaign, read_table, …); await legs.api.tools() lists them; only when api is on",
         "  await legs.fetch(url, { method, headers, body }) → { status, ok, headers, body }: any public API, no CORS; {{vars.NAME}} filled from the visible global variables; only when fetch is on",
         "  await legs.me() → { id, username, role, organization } of whoever opened a private app (null when anyone with the link can open it)",
+        "  const call = await legs.agent('sales').call(phone, { name, variables: { car_type: 'Mazda 3' }, goal, opening, outcomes, fields: [{ name, description }], language, attempts, onlyInHours }) → { id, status: 'waiting'|'calling', phone } (status 'opted_out', no id: the number asked not to be called); await legs.calls.get(id) → how it goes, and once over: answered, outcome, summary, fields, transcript; await legs.calls.wait(id, { onUpdate }) resolves when over; await legs.calls.cancel(id). A real call each time; only when calls is on",
         "  legs.thumbnail is true when the page is drawn as a thumbnail on the Apps list, where only info() and rows() work: render the first screen without writing anything.",
         'Every name used in legs.agent / legs.table / legs.automation must be linked: agents, tables and automations are { "alias": "<id>" } (ids from list_apps), and a table may be { "alias": { "id": "<id>", "readonly": true } }. Link a table read-only unless the app must write to it.',
         'ai: true lets legs.ai run on the organization\'s default model (every call is charged to the organization); leave it out unless the app needs a model directly.',
@@ -25250,6 +25285,7 @@ npm run migrate            # run it`}</Block>
           ai: { type: 'boolean', description: 'Whether legs.ai may call the organization\'s model' },
           api: { description: 'legs.api: true (every 8Legs tool, private apps), a list of tool names (needed when anyone with the link can open the app), or false. Only the organization\'s admin can switch it on.' },
           fetch: { type: 'boolean', description: 'Whether legs.fetch may call outside APIs' },
+          calls: { type: 'boolean', description: 'Whether a linked AI Agent may phone people from the page (legs.agent(alias).call). Real calls at the organization\'s cost; only the organization\'s admin can switch it on.' },
         },
         required: ['name'],
       },
@@ -25803,7 +25839,7 @@ npm run migrate            # run it`}</Block>
             return done(JSON.stringify({
               name: app.name, id: app.id, description: app.description || '', address: app.url || `/a/${app.slug}/`, entry: app.entry || 'index.html',
               open_to: app.access === 'link' ? 'anyone with the link' : 'signed-in people of the account',
-              agents: app.agents || {}, tables: app.tables || {}, automations: app.automations || {}, ai: app.ai || null, api: app.api || null, fetch: !!app.fetch,
+              agents: app.agents || {}, tables: app.tables || {}, automations: app.automations || {}, ai: app.ai || null, api: app.api || null, fetch: !!app.fetch, calls: !!app.calls,
               view_only: app._access === 'view' || undefined, files,
             }, null, 1));
           }
@@ -25817,7 +25853,8 @@ npm run migrate            # run it`}</Block>
                     `לשנות את האפליקציה "${hit.name}"? השינוי עולה לאוויר מיד, ונשמר כגרסה שאפשר לחזור אליה.`)
                 : L(`Create the app "${input.name}"? It starts private.`, `ליצור את האפליקציה "${input.name}"? היא מתחילה כפרטית.`),
             [sizes && `Files:\n${sizes}`, removed.length && `Removed: ${removed.join(', ')}`, links, input.ai !== undefined && `AI: ${input.ai ? 'on' : 'off'}`,
-             input.api !== undefined && `8Legs API: ${input.api ? (Array.isArray(input.api) ? input.api.join(', ') : 'every tool') : 'off'}`, input.fetch !== undefined && `Outside APIs: ${input.fetch ? 'on' : 'off'}`]
+             input.api !== undefined && `8Legs API: ${input.api ? (Array.isArray(input.api) ? input.api.join(', ') : 'every tool') : 'off'}`, input.fetch !== undefined && `Outside APIs: ${input.fetch ? 'on' : 'off'}`,
+             input.calls !== undefined && `Phone calls: ${input.calls ? 'on' : 'off'}`]
               .filter(Boolean).join('\n'))) return done(DECLINED);
 
           let base;
@@ -25833,6 +25870,7 @@ npm run migrate            # run it`}</Block>
           if (input.ai !== undefined) patch.ai = input.ai ? (base.ai || true) : null;
           if (input.api !== undefined) patch.api = input.api ? input.api : null;
           if (input.fetch !== undefined) patch.fetch = input.fetch ? true : null;
+          if (input.calls !== undefined) patch.calls = input.calls ? true : null;
           try {
             const saved = await apiSaveApp(base.id, patch);
             return done(`${hit ? 'Changed' : 'Created'} the app "${saved.name}"${saved.versionNumber ? ` (version ${saved.versionNumber}, live now)` : ''}. `

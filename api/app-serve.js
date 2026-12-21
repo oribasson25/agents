@@ -72,6 +72,7 @@ window.legs={
   }},
   agent:function(name){return{
     info:function(){return call('agent.info',{name:name})},
+    call:function(phone,o){return call('agent.call',{name:name,phone:String(phone==null?'':phone),options:o||{}}).then(function(d){return d.call})},
     send:function(messages,opts){
       if(typeof messages==='string')messages=[{role:'user',content:messages}];
       return call('agent.send',{name:name,messages:messages,sessionId:opts&&opts.sessionId}).then(function(d){return d.content});
@@ -97,6 +98,17 @@ window.legs={
 };
 window.legs.api=function(tool,args){
   return call('api',{tool:tool,args:args||{}}).then(function(d){return d.data!==null&&d.data!==undefined?d.data:d.text});
+};
+window.legs.calls={
+  get:function(id){return call('call.get',{id:String(id||'')}).then(function(d){return d.call})},
+  cancel:function(id){return call('call.cancel',{id:String(id||'')}).then(function(d){return d.call})},
+  wait:function(id,o){o=o||{};var every=Math.max(3000,Number(o.every)||5000),until=Date.now()+(Number(o.timeout)||30*60000);
+    return new Promise(function(ok,no){(function look(){window.legs.calls.get(id).then(function(c){
+      if(o.onUpdate){try{o.onUpdate(c)}catch(e){}}
+      if(c.over||Date.now()>until)return ok(c);
+      setTimeout(look,every);
+    },no)})()});
+  }
 };
 window.legs.api.tools=function(){return call('api.tools').then(function(d){return d.tools})};
 window.legs.api.request=function(method,path,o){o=o||{};

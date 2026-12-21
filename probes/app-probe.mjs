@@ -565,6 +565,81 @@ const page = (await get('/a/leads-desk/')).body;
 check('the page handle has legs.api, legs.fetch and legs.me',
       page.includes("window.legs.api=function") && page.includes("call('fetch'") && page.includes("call('me')") && page.includes("call('api.request'"));
 await call(appHandler, 'PUT', { id: APP }, { fetch: null }, session);
+
+/* ── phone calls from a button (legs.agent(name).call) ── */
+{
+  /* Calls already placed, as the database keeps them: one by this app, one by another, one by an automation. */
+  const ORG = orgOf('u1');
+  const target = (id, via, extra = {}) => ({ id, phone: '+972501234567', name: 'Dana', agent_id: 'agent-1', status: 'done', attempts: 1, duration: 64,
+    outcome: 'Booked', outcome_note: '', summary: 'Booked a test drive', details: { day: 'Sunday' }, session_id: 's1', next_at: null, last_status: 'completed',
+    campaign_settings: { automation: { automationId: null, runId: null, stepId: null, ...(via ? { via } : {}) } }, placed_at: 'now', campaign_status: 'running', campaign_note: '', ...extra });
+  const placed = [
+    target('call-mine', { by: 'app', appId: APP }),
+    target('call-other', { by: 'app', appId: 'another-app' }),
+    target('call-auto', null),
+    target('call-waiting', { by: 'app', appId: APP }, { status: 'pending', outcome: '', summary: '', details: {}, session_id: null, attempts: 0, next_at: '2026-12-22T07:00:00.000Z' }),
+  ];
+  const cancelled = [];
+  const realDbCalls = globalThis.__db;
+  globalThis.__db = (text, p) => {
+    const t = text.replace(/\s+/g, ' ').trim();
+    if (t.startsWith('select t.id from call_campaign_targets t join call_campaigns c')) return [];
+    if (t.startsWith('select number from phone_numbers where org_id')) return [{ number: '+972521111111' }];
+    if (t.startsWith('select t.*, c.agent_id')) return p[1] === ORG ? placed.filter(x => x.id === p[0]) : [];
+    if (t.startsWith('select * from call_campaign_targets where id')) return placed.filter(x => x.id === p[0]);
+    if (t.startsWith('select messages from chat_sessions')) return [{ messages: [{ role: 'assistant', content: 'שלום דנה' }, { role: 'user', content: 'כן' }] }];
+    if (t.startsWith("update call_campaign_targets set status = 'skipped', outcome = 'cancelled'")) {
+      const x = placed.find(y => y.id === p[0] && y.status === 'pending');
+      if (x) { Object.assign(x, { status: 'skipped', outcome: 'cancelled' }); cancelled.push(x.id); }
+      return [];
+    }
+    return realDbCalls(text, p);
+  };
+  try {
+    await call(appHandler, 'PUT', { id: APP }, { access: 'private', agents: { sales: 'agent-1' } }, session);
+    check('without "calls", a button cannot place one', (await ask({ op: 'agent.call', name: 'sales', phone: '0501234567', token: tok() })).statusCode === 403);
+    check('nor read one', (await ask({ op: 'call.get', id: 'call-mine', token: tok() })).statusCode === 403);
+    const byMemberCalls = await call(appHandler, 'PUT', { id: APP }, { calls: true }, member);
+    check('only the organization\'s admin switches calls on', byMemberCalls.statusCode === 422 && /only the organization's admin can let an app place phone calls/.test(byMemberCalls.payload.error) && !db.apps.get(APP).data.calls,
+          JSON.stringify(byMemberCalls.payload));
+    const byAdminCalls = await call(appHandler, 'PUT', { id: APP }, { calls: true }, session);
+    check('the admin can', byAdminCalls.statusCode === 200 && db.apps.get(APP).data.calls === true, JSON.stringify(byAdminCalls.payload).slice(0, 200));
+    check('calls survive a pull and a push', filesToApp(appToFiles(db.apps.get(APP).data), db.apps.get(APP).data).app.calls === true);
+    check('app.json takes calls as true or false only', /calls is true or false/.test(filesToApp({ ...appToFiles(db.apps.get(APP).data), 'app.json': JSON.stringify({ ...JSON.parse(appToFiles(db.apps.get(APP).data)['app.json']), calls: 'yes' }) }, {}).errors.join(';')));
+    const memberEditCalls = await call(appHandler, 'PUT', { id: APP }, { name: 'Taken over' }, member);
+    check('while calls are on, a member cannot change the app', memberEditCalls.statusCode === 422 && /places phone calls/.test(memberEditCalls.payload.error), JSON.stringify(memberEditCalls.payload));
+    check('an agent the app does not link cannot call', (await ask({ op: 'agent.call', name: 'nobody', phone: '0501234567', token: tok() })).statusCode === 404);
+    check('a number that is not one is said plainly', /not a phone number/.test((await ask({ op: 'agent.call', name: 'sales', phone: 'call me', token: tok() })).payload.error || ''));
+    const notSetUp = await ask({ op: 'agent.call', name: 'sales', phone: '050-1234567', options: { variables: { car_type: 'Mazda 3' } }, token: tok() });
+    check('with calls not set up on the platform, the page is told so', notSetUp.statusCode === 503 && /not set up/.test(notSetUp.payload.error), JSON.stringify(notSetUp.payload));
+    const mine = await ask({ op: 'call.get', id: 'call-mine', token: tok() });
+    check('a private app reads how its call went, what was said too', mine.statusCode === 200 && mine.payload.call.status === 'talked' && mine.payload.call.answered === true
+          && mine.payload.call.outcome === 'Booked' && mine.payload.call.fields.day === 'Sunday' && /שלום דנה/.test(mine.payload.call.transcript), JSON.stringify(mine.payload));
+    check('never another app\'s call', (await ask({ op: 'call.get', id: 'call-other', token: tok() })).statusCode === 404);
+    check('nor an automation\'s', (await ask({ op: 'call.get', id: 'call-auto', token: tok() })).statusCode === 404);
+    const waiting = await ask({ op: 'call.get', id: 'call-waiting', token: tok() });
+    check('a call not placed yet says when it will be', waiting.payload.call.status === 'waiting' && waiting.payload.call.over === false && waiting.payload.call.callsAt === '2026-12-22T07:00:00.000Z', JSON.stringify(waiting.payload));
+    const off = await ask({ op: 'call.cancel', id: 'call-waiting', token: tok() });
+    check('and can be called off', off.statusCode === 200 && off.payload.call.status === 'cancelled' && cancelled.includes('call-waiting'), JSON.stringify(off.payload));
+    const over = await ask({ op: 'call.cancel', id: 'call-mine', token: tok() });
+    check('one that is over is left as it was', over.payload.call.status === 'talked' && cancelled.length === 1);
+    await call(appHandler, 'PUT', { id: APP }, { access: 'link' }, session);
+    const abroad = await ask({ op: 'agent.call', name: 'sales', phone: '+12025550123' });
+    check('open to anyone with the link, only numbers in the calling number\'s country', abroad.statusCode === 403 && /same country/.test(abroad.payload.error), JSON.stringify(abroad.payload));
+    const shown = await ask({ op: 'call.get', id: 'call-mine' });
+    check('and what was said is not shown there', shown.statusCode === 200 && shown.payload.call.outcome === 'Booked' && shown.payload.call.transcript === undefined
+          && shown.payload.call.summary === undefined && shown.payload.call.fields === undefined, JSON.stringify(shown.payload));
+    const callPage = (await get('/a/leads-desk/')).body;
+    check('the page handle has legs.agent().call and legs.calls', callPage.includes("call('agent.call'") && callPage.includes('window.legs.calls=') && callPage.includes("call('call.get'"));
+    await call(appHandler, 'PUT', { id: APP }, { access: 'private' }, session);
+    check('a member may take calls out', (await call(appHandler, 'PUT', { id: APP }, { calls: null }, member)).statusCode === 200 && !db.apps.get(APP).data.calls);
+    const backCalls = db.versions.filter(v => v.app_id === APP && v.data.calls).at(-1);
+    const rolledCalls = await call(versionsHandler, 'POST', { id: APP }, { versionId: backCalls.id }, member);
+    check('but not put back a version that has them', rolledCalls.statusCode === 403 && !db.apps.get(APP).data.calls, JSON.stringify(rolledCalls.payload));
+  } finally {
+    globalThis.__db = realDbCalls;
+  }
+}
 delete world.users.u3;
 globalThis.__db = realDbApi;
 }

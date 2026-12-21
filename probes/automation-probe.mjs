@@ -799,6 +799,38 @@ await check('the real phone call step: an example when tested alone, the call\'s
   } finally { globalThis.__db = prev; }
 });
 
+await check('one call asked for directly (an app\'s button, place_call): only what a call may be given, and refused plainly', async () => {
+  const calls = await import('../api/_campaigns.js');
+  const given = calls.callInput({ agentId: 'a1', to: '050-1234567', runId: 'r1', automationId: 'x', stepId: 's', orgId: 'o2', attempts: 9, retryMinutes: 5,
+    variables: [{ key: 'car type', value: 'Mazda 3' }], fields: ['day', 7], outcomes: ['Booked', { no: 1 }], language: 'fr', onlyInHours: 'yes' });
+  assert.equal(given.runId, undefined, 'never which run waits for it');
+  assert.equal(given.orgId, undefined);
+  assert.deepEqual([given.attempts, given.retryMinutes, given.language, given.onlyInHours], [5, 30, 'he', false]);
+  assert.deepEqual(given.variables, { 'car type': 'Mazda 3' });
+  assert.deepEqual(given.fields, ['day']);
+  assert.deepEqual(given.outcomes, ['Booked']);
+  assert.deepEqual(calls.callInput({ variables: { car_type: 'Kia' } }).variables, { car_type: 'Kia' }, 'variables as { name: value } too');
+  assert.deepEqual(['+972501234567', '+12025550123', '+447700900123', '+35312345678', '+79161234567'].map(calls.countryCode), ['972', '1', '44', '353', '7']);
+  const prev = globalThis.__db;
+  let busy = [];
+  globalThis.__db = (text) => {
+    const t = String(text).replace(/\s+/g, ' ').trim();
+    if (t.startsWith('select t.id from call_campaign_targets t join call_campaigns c')) return busy;
+    if (t.startsWith('select number from phone_numbers where org_id')) return [{ number: '+972521111111' }];
+    throw new Error('unrouted: ' + t.slice(0, 80));
+  };
+  try {
+    const place = (call, more = {}) => calls.placeDirectCall({ orgId: 'o1', via: { by: 'api', userId: 'u1' }, baseUrl: 'https://x', call, ...more });
+    await assert.rejects(place({ agentId: 'a1', to: 'tomorrow' }), (e) => e.status === 400 && /not a phone number/.test(e.message));
+    await assert.rejects(place({ agentId: 'a1', to: '' }), (e) => e.status === 400 && /which number/.test(e.message));
+    await assert.rejects(place({ agentId: 'a1', to: '+12025550123' }, { sameCountryOnly: true }), (e) => e.status === 403 && /same country/.test(e.message), 'an app open to anyone: the calling number\'s country only');
+    busy = [{ id: 't9' }];
+    await assert.rejects(place({ agentId: 'a1', to: '0501234567' }), (e) => e.status === 409 && /t9/.test(e.message), 'a number being called is not called twice at once');
+    busy = [];
+    await assert.rejects(place({ agentId: 'a1', to: '0501234567' }), (e) => e.status === 503, 'calls not set up: said so, nothing kept');
+  } finally { globalThis.__db = prev; }
+});
+
 await check('who a WhatsApp message goes to', () => {
   assert.equal(recipientOf('+972 54-555 0118'), '972545550118');
   assert.equal(recipientOf('054-555-0118'), '972545550118', 'a leading 0 is an Israeli number');

@@ -1,6 +1,6 @@
 import { sql } from './_db.js';
 import { loadAppById, mayOpen, viewerOf } from './_apps.js';
-import { linkId, aiOf, apiOf, fetchOf } from './_appFiles.js';
+import { linkId, aiOf, apiOf, fetchOf, callsOf } from './_appFiles.js';
 import { personRow } from './_access.js';
 import { safeFetch } from './_netGuard.js';
 import { orgVarsOf, fillVars } from './_orgVars.js';
@@ -36,6 +36,14 @@ const RUN_PER_IP_PER_MINUTE = 10;
 /* legs.api and legs.fetch: per visitor of the app, a minute. */
 const API_PER_IP_PER_MINUTE = 60;
 const FETCH_PER_IP_PER_MINUTE = 60;
+/* Phone calls (legs.agent(name).call) cost the organization a call each. In
+   an app open to anyone with the link they are few, and refused when the
+   count can't be read; in a private one only members press the button. */
+const CALL_LIMITS = {
+  link: { perIpMinute: 3, perAppMinute: 10, perAppDay: 100 },
+  private: { perIpMinute: 20, perAppMinute: 20, perAppDay: 500 },
+};
+const CALL_READS_PER_IP_PER_MINUTE = 120;
 const FETCH_TIMEOUT_MS = 30 * 1000;
 const FETCH_MAX_BYTES = 1024 * 1024;
 
@@ -237,6 +245,48 @@ export default async function handler(req, res) {
       }
       const shownHeaders = Object.fromEntries([...response.headers.entries()].filter(([k]) => !/^set-cookie$/i.test(k)));
       return res.json({ status: response.status, ok: response.ok, headers: shownHeaders, body: parsed });
+    }
+
+    /* legs.agent(name).call — one of the app's AI Agents calls a person
+       (api/_campaigns.js placeDirectCall): a real call, at the organization's
+       cost, so only with "calls": true, which only its admin switches on. */
+    if (op === 'agent.call') {
+      if (!callsOf(app.calls)) return res.status(403).json({ error: 'This app may not place phone calls: add "calls": true to its app.json (the organization\'s admin switches it on).' });
+      const agentId = linkId((app.agents || {})[name]);
+      if (!agentId) return res.status(404).json({ error: `This app has no AI Agent linked as "${name}"` });
+      const open = app.access === 'link';
+      const lim = CALL_LIMITS[open ? 'link' : 'private'];
+      if (await overLimit(res, [
+        rateLimit(`app-call-ip:${app.id}:${clientIp(req)}`, lim.perIpMinute, 60, { failOpen: !open }),
+        rateLimit(`app-call:${app.id}`, lim.perAppMinute, 60, { failOpen: !open }),
+        rateLimit(`app-call-day:${app.id}`, lim.perAppDay, 24 * 3600, { failOpen: !open }),
+      ])) return;
+      const viewer = open ? null : viewerOf(body.token, app.id);
+      const options = body.options && typeof body.options === 'object' && !Array.isArray(body.options) ? body.options : {};
+      const { placeDirectCall } = await import('./_campaigns.js');
+      try {
+        const { call } = await placeDirectCall({
+          orgId, userId: viewer || null, via: { by: 'app', appId: app.id, ...(viewer ? { userId: viewer } : {}) },
+          baseUrl: appBaseUrl(req), sameCountryOnly: open, full: !open, call: { ...options, agentId, to: body.phone },
+        });
+        return res.json({ call });
+      } catch (err) {
+        if (err.status) return res.status(err.status).json({ error: err.message });
+        throw err;
+      }
+    }
+
+    /* legs.calls.get / legs.calls.cancel — only the calls this app placed. What was said is not shown in an app open to anyone with the link. */
+    if (op === 'call.get' || op === 'call.cancel') {
+      if (!callsOf(app.calls)) return res.status(403).json({ error: 'This app may not place phone calls: add "calls": true to its app.json.' });
+      const open = app.access === 'link';
+      if (await overLimit(res, [rateLimit(`app-call-read:${app.id}:${clientIp(req)}`, CALL_READS_PER_IP_PER_MINUTE, 60, { failOpen: !open })])) return;
+      const { directCallOf, cancelDirectCall } = await import('./_campaigns.js');
+      const id = String(body.id || '');
+      const call = op === 'call.get'
+        ? await directCallOf(orgId, id, { appId: app.id, full: !open })
+        : await cancelDirectCall(orgId, id, { appId: app.id, full: !open });
+      return call ? res.json({ call }) : res.status(404).json({ error: 'This app placed no such call.' });
     }
 
     if (op === 'agent.info') {

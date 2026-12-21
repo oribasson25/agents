@@ -1020,7 +1020,7 @@ const ALL_DAY = { tz: DEFAULT_HOURS.tz, days: Array(7).fill('00:00-24:00') };
  * what it knows of the person. `{ optedOut: true }` when the number asked not
  * to be called.
  */
-export async function createAutomationCall({ orgId, userId = null, automationId, runId, stepId, agentId, from, to, name = '', variables = {}, opening = '', goal = '', outcomes = [], fields = [], language = 'he', attempts = 1, retryMinutes = 30, onlyInHours = false, tz = '' }) {
+export async function createAutomationCall({ orgId, userId = null, automationId, runId, stepId, via = null, agentId, from, to, name = '', variables = {}, opening = '', goal = '', outcomes = [], fields = [], language = 'he', attempts = 1, retryMinutes = 30, onlyInHours = false, tz = '' }) {
   const phone = phoneOf(to);
   if (!phone) throw fail(String(to || '').trim() ? `"${clip(to, 40)}" is not a phone number that can be called` : 'has no phone number to call');
   if (!twilioAccount()) throw fail('Phone calls are not set up on this platform.', 503);
@@ -1045,13 +1045,13 @@ export async function createAutomationCall({ orgId, userId = null, automationId,
     source: 'list', goal, opening, outcomes, fields, language, hours,
     maxAttempts: attempts, retryMinutes, maxConcurrent: 1, recordingNotice: true,
   });
-  settings.automation = { automationId: automationId || null, runId: runId || null, stepId: stepId || null };
+  settings.automation = { automationId: automationId || null, runId: runId || null, stepId: stepId || null, ...(via ? { via } : {}) };
   const id = crypto.randomUUID();
   const targetId = crypto.randomUUID();
   const who = clip(name, 80) || clip(Object.entries(given).find(([k]) => /^(name|full_name|שם|שם_מלא)$/.test(varKey(k)))?.[1], 80);
   const [c] = await sql`
     insert into call_campaigns (id, org_id, name, status, kind, number_id, agent_id, table_id, settings, created_by, started_at)
-    values (${id}, ${orgId}, ${clip(`Automation call · ${who || phone}`, 80)}, 'running', 'automation', ${number.id}, ${agent.id}, null,
+    values (${id}, ${orgId}, ${clip(`${via ? (via.by === 'app' ? 'App call' : 'Call') : 'Automation call'} · ${who || phone}`, 80)}, 'running', 'automation', ${number.id}, ${agent.id}, null,
             ${JSON.stringify(settings)}::jsonb, ${userId}, now())
     returning *`;
   const [t] = await sql`
@@ -1152,4 +1152,126 @@ export async function dropAutomationCall(targetId) {
   await sql`
     update call_campaign_targets set status = 'skipped', outcome = 'run_stopped', locked_until = null, updated_at = now()
     where id = ${String(targetId || '')} and status = 'pending'`;
+}
+
+/* ─────────────────── one call asked for directly (an app's button, the 8Legs API) ─────────────────── */
+
+/*
+ * The same one-person call as an automation's Phone call step, asked for
+ * directly: by an app (legs.agent(name).call) or through the 8Legs API
+ * (place_call). Nothing waits for it; whoever placed it reads what came of it
+ * by its id (directCallOf). settings.automation.via says who asked:
+ * { by: 'app', appId, userId? } or { by: 'api', userId }.
+ */
+
+/* A country's calling code: 1 and 7 alone, the ITU's two-digit ones, three digits otherwise. */
+const TWO_DIGIT_CC = new Set('20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98'.split(' '));
+export function countryCode(number) {
+  const d = String(number || '').replace(/^\+/, '');
+  if (!/^\d+$/.test(d)) return '';
+  if (d[0] === '1' || d[0] === '7') return d[0];
+  return TWO_DIGIT_CC.has(d.slice(0, 2)) ? d.slice(0, 2) : d.slice(0, 3);
+}
+
+const OVER = (status) => status !== 'pending' && status !== 'calling';
+
+/**
+ * What a direct call may be given, and nothing else (never which run waits
+ * for it): agentId, from, to, name, variables ({ name: value } or
+ * [{ key, value }]), goal, opening, outcomes, fields, language, attempts
+ * (1–5), retryMinutes (≥30), onlyInHours.
+ */
+export function callInput(o = {}) {
+  const i = o && typeof o === 'object' && !Array.isArray(o) ? o : {};
+  const words = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+  return {
+    agentId: words(i.agentId), from: words(i.from), to: words(i.to), name: clip(words(i.name), 80),
+    variables: givenVariables(i.variables),
+    goal: clip(words(i.goal), 1500), opening: clip(words(i.opening), 400),
+    outcomes: Array.isArray(i.outcomes) ? i.outcomes.map(words).filter(Boolean) : [],
+    fields: Array.isArray(i.fields) ? i.fields.filter((f) => typeof f === 'string' || (f && typeof f === 'object')) : [],
+    language: i.language === 'en' ? 'en' : 'he',
+    attempts: Math.max(1, Math.min(5, Math.round(Number(i.attempts) || 1))),
+    retryMinutes: Math.max(30, Math.min(24 * 60, Math.round(Number(i.retryMinutes) || 30))),
+    onlyInHours: i.onlyInHours === true,
+  };
+}
+
+/**
+ * Places one call now (or as soon as it may be): `{ call }` as directCallOf
+ * shows it, or `{ call: { id: null, status: 'opted_out', … } }` when the
+ * number asked not to be called. `sameCountryOnly`: the number must be in the
+ * calling number's country (an app open to anyone with the link). A number
+ * already being called on a direct request is not called again until that
+ * call is over.
+ */
+export async function placeDirectCall({ orgId, userId = null, via, baseUrl, sameCountryOnly = false, full = true, call: given = {} }) {
+  const call = callInput(given);
+  const phone = phoneOf(call.to);
+  if (!phone) throw fail(String(call.to || '').trim() ? `"${clip(call.to, 40)}" is not a phone number that can be called` : 'Say which number to call.');
+  const [busy] = await sql`
+    select t.id from call_campaign_targets t join call_campaigns c on c.id = t.campaign_id
+    where c.org_id = ${orgId} and c.kind = 'automation' and t.phone = ${phone} and t.status in ('pending', 'calling')
+      and c.settings->'automation'->'via' is not null
+    limit 1`;
+  if (busy) throw fail(`${phone} is being called already (call ${busy.id}): wait for that call to end.`, 409);
+  if (sameCountryOnly) {
+    const ref = clip(call.from, 80);
+    const [number] = ref
+      ? await sql`select number from phone_numbers where org_id = ${orgId} and (id = ${ref} or number = ${e164(ref) || ref}) limit 1`
+      : await sql`select number from phone_numbers where org_id = ${orgId} order by created_at limit 1`;
+    if (number && countryCode(phone) !== countryCode(number.number)) throw fail(`This app calls only numbers in the same country as ${number.number}.`, 403);
+  }
+  const created = await createAutomationCall({ ...call, orgId, userId, via, to: phone });
+  if (created.optedOut) {
+    return { call: { id: null, phone: created.phone, status: 'opted_out', over: true, answered: false, note: 'This number asked not to be called again.' } };
+  }
+  await dialAutomationCall(created, baseUrl);
+  return { call: await directCallOf(orgId, created.target.id, { full }) };
+}
+
+/**
+ * One call asked for directly, as its asker reads it: null when it is not
+ * this organization's (or, with appId, not that app's). `status` is waiting
+ * (to be placed: `callsAt`), calling, then talked, not_reached, opted_out or
+ * cancelled; once it is over (`over`) it carries what came of it, as an
+ * automation's call step does. `full: false` leaves out what was said (an app
+ * open to anyone with the link).
+ */
+export async function directCallOf(orgId, id, { appId = null, full = true } = {}) {
+  const [t] = await sql`
+    select t.*, c.agent_id, c.settings as campaign_settings, c.created_at as placed_at, c.status as campaign_status, c.note as campaign_note
+    from call_campaign_targets t join call_campaigns c on c.id = t.campaign_id
+    where t.id = ${String(id || '')} and c.org_id = ${orgId} and c.kind = 'automation'`;
+  if (!t) return null;
+  const via = (t.campaign_settings && t.campaign_settings.automation && t.campaign_settings.automation.via) || null;
+  if (appId && !(via && via.by === 'app' && via.appId === appId)) return null;
+  const over = OVER(t.status);
+  const got = over ? await automationCallResult(t.id) : null;
+  const status = !over ? (t.status === 'pending' ? 'waiting' : 'calling')
+    : t.status === 'skipped' && (t.outcome === 'cancelled' || t.outcome === 'run_stopped') ? 'cancelled' : got.status;
+  const base = {
+    id: t.id, phone: t.phone, name: t.name || '', agentId: t.agent_id, status, over,
+    placedAt: t.placed_at, by: via ? via.by : 'automation', attempts: t.attempts,
+    ...(t.status === 'pending' && t.next_at ? { callsAt: t.next_at } : {}),
+    ...(t.status === 'calling' ? { lastStatus: t.last_status || '' } : {}),
+    /* Held: calls could not be made when its turn came (no tokens, the number or the agent changed), so it is not placed; cancel it and place it again. */
+    ...(!over && t.campaign_status === 'paused' ? { held: t.campaign_note || 'Calls cannot be made right now.' } : {}),
+  };
+  if (!got) return base;
+  const said = { answered: got.answered, outcome: got.outcome, duration: got.duration };
+  if (!full) return { ...base, ...said };
+  return { ...base, ...said, note: got.note, summary: got.summary, fields: got.fields, transcript: got.transcript, conversationId: got.conversationId };
+}
+
+/** Calls off a call asked for directly that is not on yet (one already on is left to end). */
+export async function cancelDirectCall(orgId, id, { appId = null, full = true } = {}) {
+  const before = await directCallOf(orgId, id, { appId, full });
+  if (!before) return null;
+  if (before.status === 'waiting') {
+    await sql`
+      update call_campaign_targets set status = 'skipped', outcome = 'cancelled', locked_until = null, updated_at = now()
+      where id = ${before.id} and status = 'pending'`;
+  }
+  return directCallOf(orgId, id, { appId, full });
 }

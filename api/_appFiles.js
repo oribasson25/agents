@@ -22,7 +22,7 @@ import { agentVersion, extrasOf, compact, json, parseJson, safeExtras } from './
 
 /* apiBy: who last switched legs.api on (or changed what it may use), set by saveApp, never by a file. */
 const SERVER_OWNED = ['slug', 'access', 'createdAt', 'apiBy'];
-const MAPPED = new Set(['id', 'name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'api', 'fetch', 'files', ...SERVER_OWNED]);
+const MAPPED = new Set(['id', 'name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'api', 'fetch', 'calls', 'files', ...SERVER_OWNED]);
 
 /* Files the platform writes into the folder; an app cannot have its own. */
 const GENERATED = new Set(['app.json', 'AGENTS.md', 'CLAUDE.md', '.gitignore']);
@@ -105,6 +105,9 @@ export function apiOf(value) {
 /** Whether the app may reach outside APIs through the platform (legs.fetch): "fetch": true. */
 export const fetchOf = (value) => value === true;
 
+/** Whether the app may have its linked AI Agents call people (legs.agent(name).call): "calls": true. */
+export const callsOf = (value) => value === true;
+
 /** The id behind a link, whichever of the two shapes it was written in. */
 export const linkId = (target) => (typeof target === 'string' ? target : (target && target.id) || '');
 
@@ -128,6 +131,7 @@ export function appToFiles(app) {
     ...(aiOf(app.ai) ? { ai: aiOf(app.ai).model ? { model: aiOf(app.ai).model } : true } : {}),
     ...(apiOf(app.api) ? { api: apiOf(app.api).all ? true : apiOf(app.api).tools } : {}),
     ...(fetchOf(app.fetch) ? { fetch: true } : {}),
+    ...(callsOf(app.calls) ? { calls: true } : {}),
     extras: extrasOf(app, MAPPED),
   }));
   files['.gitignore'] = ['.8legs/', 'node_modules/', '*.log', '.DS_Store', ''].join('\n');
@@ -177,6 +181,7 @@ export function filesToApp(files, existing = {}) {
     errors.push('app.json: api is true (every 8Legs tool) or a list of tool names, e.g. ["list_tables", "start_call_campaign"]');
   }
   if (config.fetch !== undefined && typeof config.fetch !== 'boolean') errors.push('app.json: fetch is true or false');
+  if (config.calls !== undefined && typeof config.calls !== 'boolean') errors.push('app.json: calls is true or false');
 
   if (errors.length) return { app: null, errors };
 
@@ -194,6 +199,7 @@ export function filesToApp(files, existing = {}) {
     ...(aiOf(config.ai) ? { ai: aiOf(config.ai) } : {}),
     ...(apiOf(config.api) ? { api: apiOf(config.api).all ? true : apiOf(config.api).tools } : {}),
     ...(fetchOf(config.fetch) ? { fetch: true } : {}),
+    ...(callsOf(config.calls) ? { calls: true } : {}),
     files: own,
   });
   for (const key of SERVER_OWNED) if (existing[key] !== undefined) app[key] = existing[key];
@@ -294,6 +300,7 @@ once and kept as a version you can go back to.
 | Name and description | \`app.json\` |
 | Which AI Agents and Tables the app may reach | \`agents\` and \`tables\` in \`app.json\` |
 | The whole 8Legs API, outside APIs | \`api\` and \`fetch\` in \`app.json\` |
+| Phone calls by a linked AI Agent | \`calls\` in \`app.json\` |
 
 ## The files are served as they are
 
@@ -340,6 +347,13 @@ const r = await legs.fetch('https://api.example.com/v1/items?q=1', { method: 'PO
 // is the organization's global variable (not a secret one).
 
 const me = await legs.me();   // who opened a private app: { id, username, role, organization }; null in a public one
+
+// A phone call by a linked AI Agent, when app.json has "calls": true (see below)
+const call = await legs.agent('sales').call('050-1234567', { name: 'Dana', variables: { car_type: 'Mazda 3' } });
+// call = { id, status: 'waiting' | 'calling', phone, … }  (status 'opted_out' and id null: the number asked not to be called)
+const now = await legs.calls.get(call.id);                // how it goes; once over: answered, outcome, summary, fields, transcript…
+const done = await legs.calls.wait(call.id, { onUpdate: (c) => show(c.status) });   // resolves when the call is over
+await legs.calls.cancel(call.id);                          // not placed if it is not on yet
 \`\`\`
 
 Link them in \`app.json\` by the name your code will use:
@@ -385,6 +399,39 @@ Studio… everything the MCP server has, except the personal agents).
 seconds. Keys: put a non-secret one in a global variable and write
 \`{{vars.NAME}}\`; a secret key belongs in an automation (an HTTP step with
 \`{{vars.NAME}}\`), which the page runs with \`legs.automation(name).run()\`.
+
+### Phone calls: \`"calls"\`
+
+\`"calls": true\` lets the page have one of its linked AI Agents call a person:
+\`legs.agent(name).call(phone, options)\`, e.g. from a "Call me" or "Call this
+lead" button. The call is real, recorded and charged to the organization; the
+agent talks by its own prompt and opening message, on one of the
+organization's phone numbers.
+
+| Option | |
+|---|---|
+| \`name\` | the person's name |
+| \`variables\` | \`{ name: value }\` for the agent's \`{{variables}}\` (its opening message and prompt) — what it knows of the person |
+| \`goal\` | what this call is for, added to the agent's prompt (English) |
+| \`opening\` | what it says first, instead of its opening message |
+| \`outcomes\` | the outcomes it picks from, e.g. \`["Booked", "Not interested"]\` |
+| \`fields\` | \`[{ name, description }]\`: what to find out; read back as \`fields\` |
+| \`language\` | \`he\` (default) or \`en\` |
+| \`attempts\` | 1–5 tries when nobody answers (default 1), \`retryMinutes\` apart (≥30) |
+| \`onlyInHours\` | true: Sun–Thu 09–20, Fri 09–13 Israel time; otherwise any time |
+| \`from\` | one of the organization's numbers (default its first) |
+
+\`legs.calls.get(id)\` says how it goes: \`status\` is \`waiting\` (\`callsAt\`),
+\`calling\`, then \`talked\`, \`not_reached\`, \`opted_out\` or \`cancelled\`; once
+\`over\` it has \`answered\`, \`outcome\`, \`duration\` and, in a private app,
+\`summary\`, \`fields\`, \`note\` and \`transcript\`. An app reads only the calls it
+placed.
+- Only the organization's admin can switch \`calls\` on; while it is on, only
+  the admin changes the app.
+- A number on the organization's do-not-call list is not called, and a number
+  already being called is not called again until that call is over.
+- In an app open to anyone with the link: only numbers in the calling number's
+  country, a few calls a minute, and what was said is not shown.
 
 ## Rules
 

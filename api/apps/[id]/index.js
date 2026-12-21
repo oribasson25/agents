@@ -4,7 +4,7 @@ import { appToFiles, filesToApp } from '../../_appFiles.js';
 import { mirrorLinked } from '../../_github.js';
 
 // `ai`: whether legs.ai may call a model, and on which (null switches it off).
-const EDITABLE = ['name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'api', 'fetch', 'files'];
+const EDITABLE = ['name', 'description', 'entry', 'agents', 'tables', 'automations', 'ai', 'api', 'fetch', 'calls', 'files'];
 
 /**
  * One app, as the Apps screen reads and edits it.
