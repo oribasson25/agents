@@ -1020,15 +1020,19 @@ await check('over SIP, end to end: the webhook\'s headers reach the model\'s pro
   const sseBody = (events) => (async function* () { for (const e of events) yield enc.encode(`data: ${JSON.stringify(e)}\n\n`); })();
   const head = (h) => ({ get: (k) => h[k.toLowerCase()] ?? null });
   const prompts = [];
+  const hearings = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
     if (u.startsWith('https://api.twilio.com/')) return new Response(JSON.stringify({ sid: `RE${'5'.repeat(32)}`, status: 'in-progress' }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     if (/audio\/transcriptions/.test(u)) return { ok: true, status: 200, json: async () => ({ text: 'מה מספר הלקוח שלי?', usage: { cost: 0.0001 } }) };
     if (/chat\/completions/.test(u)) {
-      prompts.push(JSON.parse(opts.body));
+      const req = JSON.parse(opts.body);
+      /* The turn heard a second time, with the conversation (api/_hearing.js): it heard the same words. */
+      const hearing = JSON.stringify(req.messages).includes('input_audio');
+      (hearing ? hearings : prompts).push(req);
       return { ok: true, status: 200, headers: head({}), body: sseBody([
-        { id: 'g', choices: [{ delta: { content: 'מספר הלקוח שלך הוא 12345.' } }] },
+        { id: 'g', choices: [{ delta: { content: hearing ? 'מה מספר הלקוח שלי' : 'מספר הלקוח שלך הוא 12345.' } }] },
         { id: 'g', choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 50, completion_tokens: 9, cost: 0.000002 } },
       ]) };
     }
@@ -1063,6 +1067,9 @@ await check('over SIP, end to end: the webhook\'s headers reach the model\'s pro
       ws.on('error', reject);
     });
     assert.equal(prompts.length, 1, 'the caller\'s words went to the model');
+    assert.equal(hearings.length, 1, 'the short turn was heard a second time');
+    assert.equal(hearings[0].model, 'google/gemini-3.7-flash');
+    assert.match(hearings[0].messages[0].content[0].text, /You are the ears of an AI agent on a phone call/);
     const system = prompts[0].messages[0].content;
     assert.match(system, /## This call\n/);
     assert.match(system, /- X-Customer-Id: 12345\n/);

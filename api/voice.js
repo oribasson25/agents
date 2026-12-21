@@ -69,6 +69,8 @@ export function cleanSettings(s, saved = {}) {
   const speed = Number(v.speed);
   return {
     stt: model(v.stt, VOICE_DEFAULTS.stt),
+    /* A short turn is also heard by a model that knows the conversation, and the answer waits for it (api/_hearing.js). */
+    checkHearing: v.checkHearing !== false,
     tts: model(v.tts, VOICE_DEFAULTS.tts),
     voice: typeof v.voice === 'string' && VOICE_ID.test(v.voice) ? v.voice : '',
     gender,

@@ -537,6 +537,10 @@ export class PhoneCall {
     if (this.turn !== t && this.reply !== t) return;
     switch (ev.t) {
       case 'caller': t.caller = ev.caller; break;
+      /* The turn was heard twice (api/_hearing.js): what each heard, and which was answered. */
+      case 'check':
+        this.note('check', { turn: t.id, fast: ev.fast, heard: ev.heard, used: ev.used, ms: Math.round(Number(ev.ms) || 0) });
+        break;
       case 'heard': {
         t.heard = ev.text;
         t.heardAt = this.now();

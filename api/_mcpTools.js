@@ -192,6 +192,7 @@ const CALL_FIELDS = {
   caller_speaks_first: Bo('On voice and phone calls: true = the caller speaks first and the opening message is not said; false = it opens with its opening message'),
   caller_can_interrupt: S('On calls, when the caller can cut it off by speaking: "always"; "not-opening" (the opening message is always heard to the end); "never" (what the caller says over it is ignored)', { enum: INTERRUPT }),
   end_call_enabled: Bo('Its end_call tool: on calls it may hang up once the goodbye is said'),
+  check_hearing: Bo('On calls, a short answer (up to six words) is also heard by a model that knows what was just asked, and the chatbot answers once it agrees (about a second later); when it heard something else, the chatbot answers that. On by default: short answers on phone lines are often misheard as words that sound alike.'),
   keypad_enabled: Bo('On phone calls the caller can type on the keypad (an ID number, an order number): what they type reaches it as "[typed on the keypad: …]" once they press keypad_end_key, and it knows it can ask for numbers this way. Say in the prompt or a skill when to ask.'),
   keypad_end_key: S('The key the caller presses after typing: "*" (the default) or "#"', { enum: ['*', '#'] }),
   transfer_enabled: Bo('Its transfer_call tool: on phone calls it may pass the call to one of transfer_destinations'),
@@ -601,6 +602,7 @@ async function applyCallFields(ctx, a, cur, next, touched) {
     voice.interrupt = a.caller_can_interrupt; voiceTouched = true; touched.push('when the caller can cut in');
   }
   if (a.end_call_enabled !== undefined) { voice.hangUp = !!a.end_call_enabled; voiceTouched = true; touched.push('end_call'); }
+  if (a.check_hearing !== undefined) { voice.checkHearing = !!a.check_hearing; voiceTouched = true; touched.push('checking short answers'); }
   if (a.keypad_enabled !== undefined) { voice.keypad = !!a.keypad_enabled; voiceTouched = true; touched.push('typing on the keypad'); }
   if (a.keypad_end_key !== undefined) {
     if (a.keypad_end_key !== '*' && a.keypad_end_key !== '#') throw new ToolError('keypad_end_key is "*" or "#".');
@@ -771,6 +773,7 @@ async function describeChatbot(ctx, data) {
       who_speaks_first: voice.skipOpening === true ? 'the caller (the opening message is not said)' : 'the chatbot, with its opening message',
       caller_can_interrupt: INTERRUPT.includes(voice.interrupt) ? voice.interrupt : 'always',
       end_call_enabled: voice.hangUp !== false,
+      check_hearing: voice.checkHearing !== false,
       keypad_enabled: voice.keypad === true,
       keypad_end_key: voice.keypadEnd === '#' ? '#' : '*',
       transfer_enabled: transfer.on,

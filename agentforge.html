@@ -10277,6 +10277,8 @@ function markSvgString(color, size = 30) {
       transfer: saved.transfer && typeof saved.transfer === 'object' ? saved.transfer : { on: false, targets: [] },
       keypad: saved.keypad === true,
       keypadEnd: saved.keypadEnd === '#' ? '#' : '*',
+      /* Short turns are also heard by a model that knows the conversation (api/_hearing.js). */
+      checkHearing: saved.checkHearing !== false,
     };
   }
 
@@ -10392,6 +10394,17 @@ function markSvgString(color, size = 30) {
           </select>
           <VoiceModelFacts model={sttModel} price={sttModel && sttModel.perMin !== null && sttModel.perMin !== undefined ? L(`$${sttModel.perMin} a minute`, `$${sttModel.perMin} לדקה`) : ''}
             first={L('to the words', 'עד התמלול')} />
+
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginTop: 18 }} data-voice-check-hearing>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{L('Check short answers against the conversation', 'לבדוק תשובות קצרות מול השיחה')}</div>
+              <div style={hint}>
+                {L('A short answer (up to six words) is also heard by a model that knows what the agent just asked, so "in town" is not taken for "bye". The agent answers once it agrees, about a second later than without it; when it heard something else, the agent answers what it heard. Worth it on phone lines, where short answers are misheard most.',
+                  'תשובה קצרה (עד שש מילים) נשמעת גם במודל שיודע מה הסוכן שאל הרגע, כדי ש"בעיר" לא ייחשב ל"ביי". הסוכן עונה כשהמודל מאשר, בערך שנייה מאוחר יותר מבלי הבדיקה. אם המודל שמע משהו אחר, הסוכן עונה על מה שהוא שמע. משתלם בעיקר בקו טלפון, שבו תשובות קצרות נשמעות לא נכון הכי הרבה.')}
+              </div>
+            </div>
+            <JvToggle on={settings.checkHearing} onChange={(v) => set({ checkHearing: v })} label={L('Check short answers against the conversation', 'לבדוק תשובות קצרות מול השיחה')} />
+          </div>
         </div>
 
         <div style={sec(false)}>
@@ -20978,6 +20991,12 @@ npm run migrate            # run it`}</Block>
         if (e.takeover) return [L(`Turn${turn}: the AI Agent that took the call over speaks first`, `תור${turn}: ה-AI Agent שקיבל את השיחה מדבר ראשון`), ''];
         if (!e.audio && e.typed) return [L(`Turn${turn} sent: what was typed`, `תור${turn} נשלח: מה שהוקש`), e.typed];
         return [L(`Turn${turn} sent to transcription`, `תור${turn} נשלח לתמלול`), `${fmtSecs(e.audio)} ${L('of audio', 'של שמע')}${e.prior ? ` · ${L('with what was heard before', 'יחד עם מה שנשמע קודם')}` : ''}${e.typed ? ` · ${L('and what was typed', 'ומה שהוקש')}` : ''}`];
+      case 'check': return {
+        fast: [L(`Turn${turn} heard twice: the same words`, `תור${turn} נשמע פעמיים: אותן מילים`), `“${e.fast}” · ${fmtSecs(e.ms)}`],
+        checked: [L(`Turn${turn} heard again, with the conversation: answered what the check heard`, `תור${turn} נשמע שוב, עם הקשר השיחה: נענה מה שהבדיקה שמעה`), `“${e.fast}” → “${e.heard}” · ${fmtSecs(e.ms)}`],
+        late: [L(`The check of turn${turn} took too long: answered the first hearing`, `הבדיקה של תור${turn} התארכה: נענה מה שנשמע ראשון`), `“${e.fast}” · ${fmtSecs(e.ms)}`],
+        failed: [L(`The check of turn${turn} failed: answered the first hearing`, `הבדיקה של תור${turn} נכשלה: נענה מה שנשמע ראשון`), `“${e.fast}”`],
+      }[e.used] || [L('Turn heard twice', 'התור נשמע פעמיים'), ''];
       case 'heard': return [L(`Transcribed in ${fmtSecs(e.ms)}`, `תומלל תוך ${fmtSecs(e.ms)}`), `“${e.text}”`];
       case 'empty': return [L(`No words in turn${turn}`, `לא היו מילים בתור${turn}`), fmtSecs(e.ms)];
       case 'dropped': return [e.by === 'keys' ? L(`Turn${turn} dropped: the caller started typing`, `תור${turn} בוטל: המתקשר התחיל להקיש`) : L(`Turn${turn} dropped: the caller went on talking`, `תור${turn} בוטל: המתקשר המשיך לדבר`), e.heard ? `“${e.heard}”` : ''];

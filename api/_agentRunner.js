@@ -669,7 +669,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
  * Returns `{ text, safeMessages, tools: [{ name, input, result }], aborted, ended, transfer, handoff, knowledge, details }`,
  * `knowledge` being the titles of what was read from its knowledge for this answer.
  */
-export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, handoff = null, brief = '', extraTools = [], details = null, variables = null, images = [], lookup = '', onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
+export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, meta, extraPrompt = '', start = [], signal, hangUp = false, transfer = null, handoff = null, brief = '', extraTools = [], details = null, variables = null, images = [], lookup = '', ready = null, onText = () => {}, onTool = () => {}, onToolDone = () => {}, onDetails = () => {} }) {
   /* A recording analyzer (api/_analyzer.js) does not chat, on any channel. */
   if (own && own.kind === 'analyzer') throw Object.assign(new Error(ANALYZER_NO_CHAT), { code: 'ANALYZER_NO_CHAT', status: 400 });
   /* The organization's own tools, which every agent of it has unless switched
@@ -769,6 +769,11 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
 
     /* Between what it said before the tool and what it says after, a pause in the voice. */
     if (said && !/\s$/.test(said)) { text += '\n'; onText('\n'); }
+    /* A turn answered while its words are still being checked (api/_voiceCall.js): no tool runs on words that may be wrong. */
+    if (ready) {
+      await ready();
+      if (signal && signal.aborted) return done({ text, safeMessages, tools, aborted: true });
+    }
     /* Everything it has said in this answer so far, every round. */
     const earlier = text.trim();
     const results = await Promise.all(calls.map(async (tc) => {

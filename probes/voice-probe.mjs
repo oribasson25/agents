@@ -796,7 +796,7 @@ await check('keys typed on a phone reach the chatbot after what was said, and it
     const events = [];
     await voiceTurn({
       agent: { basePrompt: 'Base.' }, agentId: 'a1',
-      settings: { stt: 'assemblyai/universal-3-6-pro', tts: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', gender: 'female', language: 'he', speed: 1, hangUp: true },
+      settings: { stt: 'assemblyai/universal-3-6-pro', tts: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', gender: 'female', language: 'he', speed: 1, hangUp: true, checkHearing: false },
       history: [], cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal, emit: (ev) => events.push(ev),
       runTurn: async ({ messages, extraPrompt }) => { seen.push({ messages, extraPrompt }); return { text: 'תודה.', tools: [], aborted: false, ended: false }; },
       ...extra,
@@ -831,6 +831,201 @@ await check('a turn cut off still hands on what it saved, and nothing else', asy
     assert.deepEqual(events.filter((e) => e.t === 'details'), [{ t: 'details', details: { set: { budget: '5000' }, remove: [] } }]);
     assert.ok(!events.some((e) => e.t === 'done'));
   } finally { globalThis.fetch = realFetch; }
+});
+
+/* ── a turn heard twice (api/_hearing.js) ── */
+
+await check('two hearings are the same words when only punctuation, spelling, fillers or how a number is written differ', async () => {
+  const { sameWords } = await import('../api/_hearing.js');
+  for (const [a, b] of [
+    ['כן', 'כן.'], ['50 אלף', '50,000'], ['חמישים אלף', '50,000'], ['ארבעה, חמישה', '4 5'],
+    ['ביום רביעי בעשר בבוקר כזה.', 'יום רביעי ב-10:00 בבוקר כזה'], ['אני נסע איתו לעבודה', 'אה, אני נוסע איתו לעבודה'],
+    ['Yes.', 'yes'], ['fifty thousand', '50,000'],
+  ]) assert.ok(sameWords(a, b), `${a} = ${b}`);
+  for (const [a, b] of [
+    ['ביי יאללה', 'בעיר'], ['עבודל', 'הגודל'], ['זה סכום מדייק', 'חיסכון בדלק'], ['כן', 'לא'], ['1080', '80'], ['', 'כן'], ['תתחיל', 'תציעי'],
+  ]) assert.ok(!sameWords(a, b), `${a} ≠ ${b}`);
+});
+
+await check('the hearing check is told the conversation, what the agent just asked, and what was heard before', async () => {
+  const { hearingPrompt, hearInContext } = await import('../api/_hearing.js');
+  const history = [
+    { role: 'assistant', content: 'מה הכי משך אותך ביאריס?' }, { role: 'user', content: 'החיסכון' },
+    { role: 'assistant', content: 'איפה הרכב ייסע בעיקר, בעיר או בכבישים בין-עירוניים?' },
+  ];
+  const p = hearingPrompt({ history, prior: 'אה', language: 'he' });
+  assert.match(p, /in Hebrew/);
+  assert.match(p, /Caller: "החיסכון"/);
+  assert.match(p, /Agent \(just now\): "איפה הרכב ייסע בעיקר, בעיר או בכבישים בין-עירוניים\?"/);
+  assert.match(p, /Caller \(just before this audio\): "אה"/);
+  assert.match(p, /Never write a word you did not hear/);
+  let asked = null;
+  const out = await hearInContext({
+    cfg: CFG, meta: META, wav: wav(1), history, language: 'he', signal: new AbortController().signal,
+    stream: async (args) => { asked = args; return { ok: true, data: { choices: [{ message: { content: '"בעיר."' } }] } }; },
+  });
+  assert.equal(out.text, 'בעיר.');
+  assert.equal(asked.cfg.model, 'google/gemini-3.7-flash');
+  assert.equal(asked.cfg.provider, 'openrouter');
+  assert.equal(asked.body.messages[0].content[1].type, 'input_audio');
+  assert.equal(asked.body.reasoning.effort, 'minimal');
+});
+
+/* A turn's chatbot that says something, waits as the runner does before a tool, then runs one. */
+const heardTwice = async ({ fast, checked, checkMs = 20, settings = {}, abortAt = null, hearFails = false, checkWait, wavSeconds = 1 } = {}) => {
+  const { voiceTurn } = await import('../api/_voiceCall.js');
+  const events = [];
+  const asked = [];
+  const ranTools = [];
+  const checks = [];
+  const order = [];
+  const controller = new AbortController();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = audioFetch([]);
+  try {
+    await voiceTurn({
+      agent: { basePrompt: 'Base.' }, agentId: 'a1',
+      settings: { stt: 'assemblyai/universal-3-6-pro', tts: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', gender: 'female', language: 'he', speed: 1, hangUp: true, ...settings },
+      history: [{ role: 'assistant', content: 'איפה הרכב ייסע בעיקר, בעיר או בכבישים בין-עירוניים?' }],
+      cfg: CFG, meta: META, baseUrl: 'http://x', signal: controller.signal, emit: (ev) => { events.push(ev); order.push(ev.t); }, wav: wav(wavSeconds),
+      ...(checkWait !== undefined ? { checkWait } : {}),
+      hear: async () => { if (hearFails) throw Object.assign(new Error('down'), { code: 'STT' }); return { text: fast }; },
+      check: async (args) => {
+        checks.push(args);
+        if (abortAt === 'check') controller.abort();
+        await new Promise((r) => setTimeout(r, checkMs));
+        if (checked instanceof Error) throw checked;
+        order.push('checked');
+        return { text: checked, ms: checkMs };
+      },
+      runTurn: async ({ messages, ready, signal, onText, onTool, onToolDone }) => {
+        const said = messages.at(-1).content;
+        asked.push(said);
+        onText(said === 'ביי יאללה' ? 'להתראות!' : 'הבנתי.');
+        if (ready) await ready();
+        if (signal.aborted) return { text: '', tools: [], aborted: true };
+        onTool('save', `t${asked.length}`);
+        ranTools.push(said);
+        order.push('tool');
+        onToolDone('save', `t${asked.length}`);
+        return { text: 'הבנתי.', tools: [{ name: 'save', input: {}, result: 'ok' }], aborted: false, ended: said === 'ביי יאללה' };
+      },
+    });
+  } finally { globalThis.fetch = realFetch; }
+  return { events, asked, ranTools, checks, order };
+};
+
+await check('heard twice and the same: the answer to the first hearing is held until the check, then goes on', async () => {
+  const r = await heardTwice({ fast: 'בעיר', checked: 'בעיר.' });
+  assert.deepEqual(r.asked, ['בעיר'], 'answered once');
+  assert.deepEqual(r.ranTools, ['בעיר']);
+  const c = r.events.find((e) => e.t === 'check');
+  assert.deepEqual([c.fast, c.heard, c.same, c.used], ['בעיר', 'בעיר.', true, 'fast']);
+  assert.ok(r.order.indexOf('checked') < r.order.indexOf('heard'), 'nothing of the answer before the check');
+  assert.ok(r.order.indexOf('checked') < r.order.indexOf('tool'), 'no tool before the check');
+  assert.equal(r.events.find((e) => e.t === 'heard').text, 'בעיר');
+  assert.ok(r.events.some((e) => e.t === 'done'));
+  assert.equal(r.checks[0].history.at(-1).content, 'איפה הרכב ייסע בעיקר, בעיר או בכבישים בין-עירוניים?');
+});
+
+await check('heard twice and different: the first answer is never heard and its tools never run; the chatbot answers what the check heard', async () => {
+  const r = await heardTwice({ fast: 'ביי יאללה', checked: 'בעיר' });
+  assert.deepEqual(r.asked, ['ביי יאללה', 'בעיר']);
+  assert.deepEqual(r.ranTools, ['בעיר'], 'no tool ran on the misheard words');
+  assert.deepEqual(r.events.filter((e) => e.t === 'heard').map((e) => e.text), ['בעיר']);
+  assert.ok(!r.events.some((e) => e.t === 'text' && /להתראות/.test(e.d)), 'the goodbye to "bye" was never said');
+  assert.equal(r.events.find((e) => e.t === 'check').used, 'checked');
+  const done = r.events.filter((e) => e.t === 'done');
+  assert.equal(done.length, 1);
+  assert.equal(done[0].ended, false, 'it did not hang up');
+});
+
+await check('a check that is late or fails leaves the first hearing answered', async () => {
+  const late = await heardTwice({ fast: 'כן', checked: 'לא', checkMs: 200, checkWait: 30 });
+  assert.equal(late.events.find((e) => e.t === 'check').used, 'late');
+  assert.deepEqual(late.asked, ['כן']);
+  assert.deepEqual(late.ranTools, ['כן']);
+  const failed = await heardTwice({ fast: 'כן', checked: new Error('no model') });
+  assert.equal(failed.events.find((e) => e.t === 'check').used, 'failed');
+  assert.deepEqual(failed.ranTools, ['כן']);
+  const empty = await heardTwice({ fast: 'כן', checked: '' });
+  assert.equal(empty.events.find((e) => e.t === 'check').used, 'failed');
+  assert.deepEqual(empty.asked, ['כן']);
+});
+
+await check('a long turn, a call with the check off, or a fast model that failed is answered without waiting', async () => {
+  const long = await heardTwice({ fast: 'אני נוסע איתו לעבודה כל יום בבוקר', checked: 'x' });
+  assert.ok(long.checks[0].signal.aborted, 'the check, started beside the fast model, is called off');
+  assert.ok(!long.events.some((e) => e.t === 'check'));
+  assert.ok(long.order.indexOf('checked') === -1 || long.order.indexOf('tool') < long.order.indexOf('checked'), 'the answer did not wait for it');
+  assert.deepEqual(long.ranTools, ['אני נוסע איתו לעבודה כל יום בבוקר']);
+  const off = await heardTwice({ fast: 'כן', checked: 'לא', settings: { checkHearing: false } });
+  assert.equal(off.checks.length, 0);
+  assert.deepEqual(off.asked, ['כן']);
+  const longAudio = await heardTwice({ fast: 'כן', checked: 'לא', wavSeconds: 8 });
+  assert.equal(longAudio.checks.length, 0, 'eight seconds of speech is not sent to be checked');
+  assert.deepEqual(longAudio.asked, ['כן']);
+  const down = await heardTwice({ fast: 'x', checked: 'בעיר', hearFails: true });
+  assert.deepEqual(down.asked, ['בעיר'], 'the check\'s words, when the fast model failed');
+});
+
+await check('a turn dropped while its words are checked says nothing and runs nothing', async () => {
+  const r = await heardTwice({ fast: 'כן', checked: 'כן', abortAt: 'check' });
+  assert.deepEqual(r.events, []);
+  assert.deepEqual(r.ranTools, []);
+});
+
+await check('the runner waits for the words to be checked before a tool runs, and runs none on a turn dropped meanwhile', async () => {
+  const runner = await import('../api/_agentRunner.js');
+  const realFetch = globalThis.fetch;
+  const toolCall = [
+    { choices: [{ delta: { content: 'רגע.' } }] },
+    { choices: [{ delta: { tool_calls: [{ index: 0, id: 's1', type: 'function', function: { name: 'note_it', arguments: '{"x":"1"}' } }] } }] },
+    { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+  ];
+  const stop = [{ choices: [{ delta: { content: 'סגור.' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }];
+  const respond = (cs) => new Response(cs.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  try {
+    for (const drop of [false, true]) {
+      let asked = 0;
+      globalThis.fetch = async () => respond(asked++ === 0 ? toolCall : stop);
+      const order = [];
+      const controller = new AbortController();
+      let agree;
+      const verdict = new Promise((r) => { agree = r; });
+      const run = runner.runVoiceTurn({
+        agent: { name: 'Noa', basePrompt: 'You are Noa.', apiConfig: CFG }, agentId: 'a1',
+        messages: [{ role: 'user', content: 'כן' }], baseUrl: 'https://x', meta: {}, signal: controller.signal,
+        ready: () => verdict,
+        extraTools: [{ definition: { name: 'note_it', description: 'n', parameters: { type: 'object', properties: {} } }, run: async () => { order.push('tool'); return 'noted'; } }],
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      order.push('checked');
+      if (drop) controller.abort();
+      agree();
+      const out = await run;
+      if (drop) {
+        assert.deepEqual(order, ['checked'], 'no tool on a dropped turn');
+        assert.equal(out.aborted, true);
+      } else {
+        assert.deepEqual(order, ['checked', 'tool']);
+        assert.equal(out.aborted, false);
+      }
+    }
+  } finally { globalThis.fetch = realFetch; }
+});
+
+await check('calls check short answers unless the tab turns it off', async () => {
+  assert.equal(cleanSettings({}).checkHearing, true);
+  assert.equal(cleanSettings({ checkHearing: false }).checkHearing, false);
+  assert.equal(cleanSettings({}, { checkHearing: false }).checkHearing, false, 'as saved on the agent');
+});
+
+await check('a call is told its words may be misheard, and to stay in Hebrew after a tool', async () => {
+  const text = voice.callInstructions('he', { hangUp: true });
+  assert.match(text, /heard as other words that sound alike/);
+  assert.match(text, /Never hang up, transfer or save anything because of a reply that may have been misheard/);
+  assert.match(text, /Speak Hebrew unless the person speaks another language, also right after using a tool/);
 });
 
 console.log(`voice-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

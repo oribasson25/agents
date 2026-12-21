@@ -312,6 +312,11 @@ speak Hebrew; \`""\` puts one back to the default). And how it behaves:
 - \`caller_can_interrupt\`: \`always\`, \`not-opening\` (the opening is heard to
   the end) or \`never\` (what the caller says over it is ignored).
 - \`end_call_enabled\`: it may hang up after saying goodbye (on by default).
+- \`check_hearing\` (on by default): a short answer is heard a second time by
+  a model that knows what the chatbot just asked, and the chatbot answers once
+  it agrees, about a second later. On a phone line, short answers are often
+  misheard as words that sound alike ("בעיר" as "ביי"). Turn it off only when
+  speed matters more than that.
 - \`keypad_enabled\` (+ \`keypad_end_key\`, \`*\` or \`#\`): on phone calls the
   caller can type numbers on the keypad, such as an ID number, and press the end
   key; the chatbot gets exactly what was typed and knows it can ask for it. Say

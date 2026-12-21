@@ -440,11 +440,14 @@ export function callInstructions(language, { hangUp = false, transfer = false, k
     `- Before using a tool other than ${quiet}, say in a few words that you are checking (for example ${he ? '"רגע אחד"' : '"one moment, let me check"'}), in the person\'s language. The table tools (table_list, table_find and the rest) answer at once: use them without a word first, not even ${he ? '"רגע אחד"' : '"one moment"'}.`,
     '- After a tool has run, go on from where you stopped: never say again what you already said in this answer, and never mention the tool or its result (no "done", no "saved").',
     '- If a message of yours ends with "[the person interrupted here]", they cut in: do not repeat what was cut off unless they ask.',
+    /* On a phone line short answers come back as words that sound alike: "בעיר" as "ביי יאללה", and the agent hung up (2026-12-21). */
+    '- What the person says reaches you through speech recognition, often over a phone line, and short words are sometimes heard as other words that sound alike. When what you got makes no sense as an answer to what you just asked, it was probably misheard: do not act on it, ask again briefly in other words. Never hang up, transfer or save anything because of a reply that may have been misheard.',
     hangUp ? '- When the conversation is over, say a short goodbye and, in the same reply, call end_call to hang up. Do not hang up while the person still needs something. Never say that you are hanging up or ending the call: the goodbye is the last thing they hear.' : '',
     transfer ? '- When the person should speak with someone else, or asks for a person or a department, pick the destination by the descriptions on transfer_call, tell them in a few words that you are transferring them, and call transfer_call. Never say a phone number or an extension out loud.' : '',
     handoff ? '- When another AI agent should take this call over, by the descriptions on transfer_to_agent, tell the person in one short sentence who continues with them, and call transfer_to_agent. It answers them right after you, in its own voice.' : '',
     keypad ? keypadInstruction(keypad, he) : '',
-    he ? '- Speak Hebrew unless the person speaks another language.' : '',
+    /* After the table tools, whose results are in English, Claude Haiku once answered a Hebrew caller in English (2026-12-21). */
+    he ? '- Speak Hebrew unless the person speaks another language, also right after using a tool: its results may be in English, your words are not.' : '',
   ].filter(Boolean).join('\n');
 }
 
