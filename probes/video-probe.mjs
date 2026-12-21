@@ -66,11 +66,11 @@ await check('a site is a scheme, a host and a port, and nothing that could add t
 });
 
 await check('frame-ancestors: any site, or only the sites listed and the platform itself', () => {
-  assert.equal(video.frameAncestors(video.cleanVideo({})), '*', 'not restricted');
-  assert.equal(video.frameAncestors(video.cleanVideo({ restrict: false, sites: ['a.com'] })), '*', 'switched off, the list kept');
+  assert.equal(video.frameAncestors(video.cleanVideo({})), '', 'not restricted: none at all, so a page opened from a file may frame it too');
+  assert.equal(video.frameAncestors(video.cleanVideo({ restrict: false, sites: ['a.com'] })), '', 'switched off, the list kept');
   assert.equal(video.frameAncestors({ restrict: true, sites: ['https://a.com', 'x; y'] }), "'self' https://a.com");
   assert.equal(video.frameAncestors(video.cleanVideo({ restrict: true, sites: [] })), "'self'", 'restricted with none listed: no other site');
-  assert.equal(video.frameAncestors(null), '*');
+  assert.equal(video.frameAncestors(null), '');
   /* Saved before there was a switch: a list meant only those sites. */
   assert.equal(video.cleanVideo({ sites: ['a.com'] }).restrict, true);
   assert.equal(video.cleanVideo({ sites: [] }).restrict, false);
@@ -321,6 +321,13 @@ await check('GET: the page with the sites set as frame-ancestors and a strict CS
   assert.ok(!/sandbox/.test(csp), 'the camera needs an origin of its own');
   assert.ok(res.body.includes(`nonce="${/'nonce-([^']+)'/.exec(csp)[1]}"`));
   assert.ok(!res.headers['x-frame-options']);
+
+  agentRow = { id: 'a1', data: agentData({ enabled: true, restrict: false, sites: ['shop.example.com'] }), user_id: 'u1', org_id: 'org-1' };
+  const open = fakeRes();
+  await endpoint.default({ method: 'GET', query: { agentId: 'a1' }, headers: {} }, open);
+  assert.equal(open.statusCode, 200);
+  assert.ok(!/frame-ancestors/.test(open.headers['content-security-policy']), 'any website: no frame-ancestors');
+  assert.match(open.headers['content-security-policy'], /form-action 'none'$/);
 
   agentRow = { id: 'a1', data: agentData({ enabled: false }), user_id: 'u1', org_id: 'org-1' };
   const off = fakeRes();

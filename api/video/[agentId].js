@@ -283,10 +283,11 @@ async function page(req, res, agentId) {
     "worker-src 'self' blob:",
     "base-uri 'none'",
     "form-action 'none'",
-    `frame-ancestors ${ancestors}`,
+    /* None: any page may frame it. */
+    ...(ancestors ? [`frame-ancestors ${ancestors}`] : []),
   ].join('; ');
   if (!setup) {
-    res.setHeader('Content-Security-Policy', csp('*'));
+    res.setHeader('Content-Security-Policy', csp(''));
     return res.status(404).send(offPage());
   }
   res.setHeader('Content-Security-Policy', csp(frameAncestors(setup.video)));

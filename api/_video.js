@@ -82,13 +82,15 @@ export function cleanVideo(v) {
 }
 
 /**
- * The frame-ancestors of the call page, from cleanVideo's settings: any site
- * when not restricted; else the sites listed and the platform itself (the
- * editor), so with none listed it opens only as a page of its own.
+ * The frame-ancestors of the call page, from cleanVideo's settings: '' (no
+ * frame-ancestors at all) when not restricted, since '*' leaves out pages that
+ * are not on http(s), such as a file opened on one's own computer; else the
+ * sites listed and the platform itself (the editor), so with none listed it
+ * opens only as a page of its own.
  */
 export function frameAncestors(video) {
   const v = video && typeof video === 'object' ? video : {};
-  if (v.restrict !== true) return '*';
+  if (v.restrict !== true) return '';
   const list = (Array.isArray(v.sites) ? v.sites : []).map(cleanSite).filter(Boolean);
   return ["'self'", ...list].join(' ');
 }
