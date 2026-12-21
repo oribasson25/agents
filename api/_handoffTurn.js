@@ -49,6 +49,25 @@ export async function askAgent({ target, from, question, context = '', transcrip
   }
 }
 
+/**
+ * For a call (api/_phoneCall.js `links`): before each turn, whom the chatbot
+ * answering may pass the call to and ask, and what it is told of the ones
+ * that had it before (`{ handoff, consult, brief }`). As in heldTurn: never
+ * one that had the call, at most HANDOFFS_MAX, and none on the turn it takes
+ * the call over (`takeover`).
+ */
+export function callLinks({ entryId, baseUrl, audience = 'public', version = 'live' }) {
+  return async ({ agent, agentId, records = [], takeover = false }) => {
+    const taken = [entryId, ...records.flatMap((r) => [r.from, r.to])];
+    const handoff = !takeover && records.length < HANDOFFS_MAX ? await linkedAgents(agent, agentId, 'handoff', { exclude: taken }) : [];
+    return {
+      handoff,
+      consult: await consultFor({ agentId, agent }, { baseUrl, audience, version }),
+      brief: records.length ? takeoverBlock(records, { justNow: takeover }) : '',
+    };
+  };
+}
+
 /** The chatbots `speaker` may ask, as runAgentTurn takes them, or null. */
 async function consultFor(speaker, { baseUrl, audience, version }) {
   const targets = await linkedAgents(speaker.agent, speaker.agentId, 'consult');

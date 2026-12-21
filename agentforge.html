@@ -12648,6 +12648,9 @@ npm run migrate            # run it`}</Block>
     listening: 'var(--success)', hearing: 'var(--success)', typing: 'var(--success)', thinking: 'var(--warning)', speaking: 'var(--primary)', starting: 'var(--text-muted)',
   }[s] || 'var(--text-muted)');
   const callEndText = (l) => {
+    /* Passed to another AI Agent of the organization (api/_handoff.js): it carries on in its own voice. */
+    if (l.note === 'handoff') return l.from ? L(`Passed from ${l.from} to ${l.text}`, `עברה מ-${l.from} אל ${l.text}`) : L(`Passed to ${l.text}`, `עברה אל ${l.text}`);
+    if (l.note === 'handoff-failed') return L(`${l.text} could not take the call over, so it stayed with the agent`, `${l.text} לא יכול היה לקבל את השיחה, אז היא נשארה אצל הסוכן`);
     if (l.note === 'transfer-failed') {
       const why = { busy: L('the line was busy', 'הקו היה תפוס'), 'no-answer': L('nobody answered', 'אף אחד לא ענה') }[l.why] || L('it could not be dialled', 'לא ניתן היה לחייג');
       return L(`The transfer${l.text ? ` to ${l.text}` : ''} did not go through (${why}): the call came back to the agent`,
@@ -12661,7 +12664,7 @@ npm run migrate            # run it`}</Block>
       error: L('The call stopped on an error', 'השיחה נעצרה בגלל שגיאה'),
     }[l.note] || L('The call ended', 'השיחה הסתיימה')) + (l.text ? `: ${l.text}` : '');
   };
-  const callNoteIcon = (l) => (l.note === 'transfer' || l.note === 'transfer-failed' ? Icons.phoneForward : Icons.phoneOff);
+  const callNoteIcon = (l) => (l.note === 'handoff' || l.note === 'handoff-failed' ? Icons.users : l.note === 'transfer' || l.note === 'transfer-failed' ? Icons.phoneForward : Icons.phoneOff);
 
   /** A dot that beats while a call is on. */
   function LiveDot({ color = 'var(--danger)', size = 8 }) {
@@ -19749,6 +19752,7 @@ npm run migrate            # run it`}</Block>
           ? [L('A sound while the agent spoke, too short to cut in', 'קול בזמן שהסוכן דיבר, קצר מכדי לקטוע'), fmtSecs(e.voiced)]
           : [L('A short sound, not taken as words', 'רעש קצר, לא נחשב לדיבור'), fmtSecs(e.voiced)];
       case 'sent':
+        if (e.takeover) return [L(`Turn${turn}: the AI Agent that took the call over speaks first`, `תור${turn}: ה-AI Agent שקיבל את השיחה מדבר ראשון`), ''];
         if (!e.audio && e.typed) return [L(`Turn${turn} sent: what was typed`, `תור${turn} נשלח: מה שהוקש`), e.typed];
         return [L(`Turn${turn} sent to transcription`, `תור${turn} נשלח לתמלול`), `${fmtSecs(e.audio)} ${L('of audio', 'של שמע')}${e.prior ? ` · ${L('with what was heard before', 'יחד עם מה שנשמע קודם')}` : ''}${e.typed ? ` · ${L('and what was typed', 'ומה שהוקש')}` : ''}`];
       case 'heard': return [L(`Transcribed in ${fmtSecs(e.ms)}`, `תומלל תוך ${fmtSecs(e.ms)}`), `“${e.text}”`];
@@ -19761,6 +19765,8 @@ npm run migrate            # run it`}</Block>
       case 'error': return [L('Error', 'שגיאה'), e.message || ''];
       case 'key': return [L('The caller pressed a key', 'המתקשר לחץ על מקש'), e.digit];
       case 'transfer': return [L(`The agent transferred the call to ${e.to}`, `הסוכן העביר את השיחה ל${e.to}`), ''];
+      case 'handoff': return [L(`The agent passed the call to ${e.to}`, `הסוכן העביר את השיחה ל-${e.to}`), ''];
+      case 'handed': return [L(`${e.to} took the call over`, `${e.to} קיבל את השיחה`), [e.model, e.tts, e.voice].filter(Boolean).join(' · ')];
       case 'transfer-back': return [L('The transfer did not go through: back with the agent', 'ההעברה לא הצליחה: השיחה חזרה לסוכן'), [e.to, { busy: L('busy', 'תפוס'), 'no-answer': L('no answer', 'אין מענה'), failed: L('could not be dialled', 'לא ניתן היה לחייג') }[e.why] || e.why].filter(Boolean).join(' · ')];
       case 'typed': return [{
         end: L('The caller finished typing', 'המתקשר סיים להקיש'),
@@ -19820,7 +19826,9 @@ npm run migrate            # run it`}</Block>
    * answer took (and where that time went), the tools it ran and what it read,
    * and the call's log. A click on a time plays the recording from there.
    */
-  function PhoneCallBody({ call, messages, avatar, issues = [], onFlag, onOpenIssue }) {
+  function PhoneCallBody({ call, messages, avatar, issues = [], onFlag, onOpenIssue, agents = null }) {
+    /* Answers by an AI Agent the call was passed to wear its mark (api/_handoff.js). */
+    const avatarOf = (l) => (l.agent && agents && agents[l.agent] ? <AvatarDisplay value={agents[l.agent].avatar} size={22} /> : avatar);
     const [tab, setTab] = useState('talk');
     const audioRef = useRef(null);
     const [playMs, setPlayMs] = useState(null);
@@ -19905,8 +19913,9 @@ npm run migrate            # run it`}</Block>
           <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '18px 16px' }}>
             <div className="cb-thread" data-call-thread>
               {lines.map((l, i) => {
+                if (l.role === 'note' && l.note === 'handoff') return <HandoffNote key={l.id} from={l.from} to={l.text} record={l.why ? { reason: l.why } : null} />;
                 if (l.role === 'note') return <div key={l.id} className="cb-sys">{iconAt(callNoteIcon(l), 12)}<span dir="auto">{callEndText(l)}</span></div>;
-                const lead = i === 0 || lines[i - 1].role !== l.role;
+                const lead = i === 0 || lines[i - 1].role !== l.role || (lines[i - 1].agent || null) !== (l.agent || null);
                 if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={avatar}>{l.text}</ChatLine>;
                 const startMs = Number.isFinite(l.start) ? l.start : l.at;
                 const time = Number.isFinite(startMs)
@@ -19944,7 +19953,7 @@ npm run migrate            # run it`}</Block>
                   <React.Fragment key={l.id}>
                     {runs.map((t, j) => (t.input !== undefined ? <CallToolRun key={`t${j}`} run={t} /> : <ChatNote key={`t${j}`} icon={Icons.tool}><code>{t.name}</code></ChatNote>))}
                     {(l.knowledge || []).length > 0 && <ChatNote icon={Icons.docs}>{L('Read from knowledge:', 'קרא מהידע:')} {l.knowledge.join(', ')}</ChatNote>}
-                    <ChatLine lead={lead || runs.length > 0} avatar={avatar} time={time} actions={actions} flagged={open.length > 0} note={issueNote} style={rowStyle}
+                    <ChatLine lead={lead || runs.length > 0} avatar={avatarOf(l)} time={time} actions={actions} flagged={open.length > 0} note={issueNote} style={rowStyle}
                       under={under.length ? under : undefined}>
                       {l.text || (l.cut ? '…' : <span className="cb-typing"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></span>)}
                     </ChatLine>
@@ -20232,7 +20241,7 @@ npm run migrate            # run it`}</Block>
         <div style={{ flex: 1, minWidth: 0, width: '100%' }}>
           <StartToolsNote start={session.start} />
           {isPhone && call ? (
-            <PhoneCallBody call={call} messages={msgs} avatar={avatar} issues={issues} onFlag={onFlag} onOpenIssue={(x) => goToIssue(x.id)} />
+            <PhoneCallBody call={call} messages={msgs} avatar={avatar} issues={issues} onFlag={onFlag} onOpenIssue={(x) => goToIssue(x.id)} agents={session.agents} />
           ) : (
             <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
               {(loading || phoneLoading) && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading the conversation…', 'טוען את השיחה…')}</div>}

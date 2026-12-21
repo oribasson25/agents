@@ -3,6 +3,7 @@ import { isStopped, openRouterModels } from './_llm.js';
 import { logError } from './_errorLog.js';
 import { transcribe, speak, speechModels, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine, transferTool } from './_voice.js';
 import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.js';
+import { CONSULT_TOOL, consultToolDef, pickTarget } from './_handoff.js';
 
 /**
  * One turn of a voice call, whatever carries it: the editor's Voice call tab
@@ -20,9 +21,11 @@ import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.
  *   { t: 'say', seq, text }         a clause that will be spoken
  *   { t: 'audio', seq, rate, data } its audio: a Buffer of 16-bit mono PCM, in order
  *   { t: 'said', seq }              its audio is complete
- *   { t: 'done', text, tools, ended, knowledge, transfer, details }  the turn is over; `ended`: the chatbot
+ *   { t: 'done', text, tools, ended, knowledge, transfer, handoff, details }  the turn is over; `ended`: the chatbot
  *                                   hung up, after this; `transfer`: and the call goes on to this
- *                                   destination ({ id, name, number, ext }) instead; `tools`:
+ *                                   destination ({ id, name, number, ext }) instead; `handoff`: it
+ *                                   passed the call to another chatbot ({ target, reason, summary },
+ *                                   api/_handoff.js), which carries on with its own voice; `tools`:
  *                                   [{ name, input, result }]; `knowledge`: the titles of what was
  *                                   read from its knowledge for this answer; `details`: what the
  *                                   chatbot kept of the conversation this turn ({ set, remove }, or
@@ -57,8 +60,15 @@ import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.
  * (api/_startTools.js), or a promise of it while they still run: they run
  * beside the greeting, and a turn that comes first waits for them once the
  * person has been heard, before the chatbot is asked.
+ *
+ * Several chatbots on one call (api/_handoff.js): `handoff` are the chatbots
+ * it may pass the call to (transfer_to_agent), `consult` (`{ targets, ask }`)
+ * the ones it may ask (ask_agent), and `brief` what it is told of the ones
+ * that had the call before it (takeoverBlock). `takeover`: the chatbot the
+ * call was just passed to speaks first, with nothing new heard: it answers
+ * the person's last words.
  */
-export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [], caller = null, details = null, variables = null }) {
+export async function voiceTurn({ agent, agentId, settings, history, prior = '', wav = null, typed = '', keypad = '', cfg, meta, baseUrl, signal, emit, runTurn = runVoiceTurn, sayAs = (t) => t, firstClause = 12, extraTools = [], context = '', start = [], caller = null, details = null, variables = null, handoff = null, consult = null, brief = '', takeover = false }) {
   const send = (ev) => { if (!signal.aborted) emit(ev); };
   const news = bell();
   signal.addEventListener('abort', () => news.ring());
@@ -72,22 +82,46 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     let heard = String(prior || '').trim();
     /* The voice's pitch is worked out while the words are being transcribed. */
     const before = cleanCaller(caller);
-    const voice = wav && !before.done ? new Promise((r) => setImmediate(() => { try { r(voiceOf(wav)); } catch { r([]); } })) : null;
-    if (wav) {
+    const voice = wav && !takeover && !before.done ? new Promise((r) => setImmediate(() => { try { r(voiceOf(wav)); } catch { r([]); } })) : null;
+    if (wav && !takeover) {
       const { text } = await transcribe({ cfg, meta, model: settings.stt, wav, language: settings.language, signal });
       heard = [heard, text].filter(Boolean).join(' ').trim();
     }
     heard = [heard, String(typed || '').trim()].filter(Boolean).join(' ');
     if (signal.aborted) return;
-    if (!heard) { send({ t: 'empty' }); return; }
-    send({ t: 'heard', text: heard });
-    const turnNo = (Array.isArray(history) ? history : []).filter((m) => m && m.role === 'user').length + 1;
-    const known = updateCaller(before, { voice: voice ? await voice : null, heard, turn: turnNo });
-    send({ t: 'caller', caller: known });
+    const past = Array.isArray(history) ? history : [];
+    let messages;
+    let known;
+    if (takeover) {
+      /* Taking the call over: it answers the person's last words. What the one before said after them is in its brief. */
+      const last = past.map((m) => m && m.role).lastIndexOf('user');
+      if (last < 0) { send({ t: 'empty' }); return; }
+      messages = past.slice(0, last + 1);
+      heard = String(past[last].content || '');
+      known = before;
+    } else {
+      if (!heard) { send({ t: 'empty' }); return; }
+      send({ t: 'heard', text: heard });
+      const turnNo = past.filter((m) => m && m.role === 'user').length + 1;
+      known = updateCaller(before, { voice: voice ? await voice : null, heard, turn: turnNo });
+      send({ t: 'caller', caller: known });
+      messages = [...past, { role: 'user', content: heard }];
+    }
     const begun = await Promise.resolve(start).catch(() => []);
     if (signal.aborted) return;
 
-    const messages = [...history, { role: 'user', content: heard }];
+    /* ask_agent: asking another chatbot is a tool of this turn's, and a slow one, so the call says something while it waits. */
+    const askTool = consult && typeof consult.ask === 'function' ? consultToolDef(consult.targets) : null;
+    const tools = askTool ? [...extraTools.filter((t) => t.definition.name !== CONSULT_TOOL), {
+      definition: askTool.function,
+      run: async (inputs) => {
+        const target = pickTarget(consult.targets, inputs.to);
+        if (!target) return `There is no agent called "${String(inputs.to || '')}". Choose one of: ${consult.targets.map((t) => `"${t.name}"`).join(', ')}.`;
+        const question = String(inputs.question || '').trim();
+        if (!question) return 'Say what you want to ask (question).';
+        return consult.ask(target, { question, context: String(inputs.context || ''), transcript: messages, details });
+      },
+    }] : extraTools;
 
     /* The answer is spoken a clause at a time: each clause's speech starts as
        soon as it is cut (up to three at once), and its audio goes out in order. */
@@ -153,7 +187,8 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     const toolStarts = (name, id) => {
       send({ t: 'tool', name, id });
       cut(true);   // what it said before the tool is spoken now, not after it
-      const tool = (agent.tools || []).find((x) => x && x.name === name);
+      const tool = (agent.tools || []).find((x) => x && x.name === name)
+        || (name === CONSULT_TOOL ? { name, description: 'Asks another AI agent of the organization a question.', announce: { mode: 'ai', text: 'You are checking with a colleague; the answer takes a moment.', after: 4 } } : null);
       const a = announceOf(tool);
       if (!a) return;
       const w = { running: true, timers: [], line: a.mode === 'fixed' ? Promise.resolve(a.text) : null };
@@ -195,9 +230,10 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     let out;
     try {
       out = await runTurn({
-        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools, details, variables,
+        agent, agentId, messages, baseUrl, meta, signal, hangUp: settings.hangUp, transfer: settings.transfer, extraTools: tools, details, variables,
+        handoff, brief,
         start: Array.isArray(begun) ? begun : [],
-        extraPrompt: [`${callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad })}\n${callerLine(known)}`, context].filter(Boolean).join('\n\n'),
+        extraPrompt: [`${callInstructions(settings.language, { hangUp: settings.hangUp, transfer: !!transferTool(settings.transfer), keypad, handoff: Array.isArray(handoff) && handoff.length > 0 })}\n${callerLine(known)}`, context].filter(Boolean).join('\n\n'),
         onText: (d) => { buffer += d; sayText(d); cut(false); },
         onTool: toolStarts,
         onToolDone: toolEnds,
@@ -213,7 +249,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
     await outbox;
     /* Cut off (they talked over it): what it saved still came from what they said, so it is handed on anyway. */
     if (out.aborted || signal.aborted) { if (out && out.details) tellDetails(out.details); return; }
-    send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [], transfer: out.transfer || null, details: out.details || null });
+    send({ t: 'done', text: spoken.replace(/\n{2,}/g, '\n').trim() || out.text, tools: out.tools, ended: !!out.ended, knowledge: out.knowledge || [], transfer: out.transfer || null, handoff: out.handoff || null, details: out.details || null });
   } catch (err) {
     writing = false;
     news.ring();

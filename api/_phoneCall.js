@@ -5,6 +5,7 @@ import { fromUlaw, toUlaw, samplesOf, LineResampler, wavOf, LINE_RATE } from './
 import { VoiceGate } from './_rnnoise.js';
 import { callerDetails } from './_callerGender.js';
 import { applyDetails, getMeta, mergeChanges, withChange } from './_sessionMeta.js';
+import { handoffRecord } from './_handoff.js';
 
 /*
  * One phone call with a chatbot, on the server: the Voice call tab's engine
@@ -113,12 +114,29 @@ export class PhoneCall {
    * `settings.interrupt` says when the caller may cut the agent off: 'always',
    * 'not-opening' (not while the opening is said) or 'never'. While they may
    * not, what they say over it is not heard at all.
+   *
+   * Several chatbots on one call (api/_handoff.js): `links({ agent, agentId,
+   * records, takeover })` says, before each turn, whom the chatbot answering
+   * may pass the call to and ask, and what it is told of the ones before it
+   * (`{ handoff, consult, brief }`). When it passes the call on
+   * (transfer_to_agent), `takeOver(target)` loads the next one as a call
+   * runs it (`{ agent, agentId, settings, cfg, meta, branchId, start }`), the
+   * call goes on in its voice, and it speaks first; `keep(sessionId, record)`
+   * writes the handoff down with the conversation. The conversation stays the
+   * one it began with (`agentId` as given), and the answers of the others are
+   * labelled with who said them.
    */
   constructor({ agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId = null, opening = '', send, hangUp, transfer = null, info = {}, start = null,
-    history = [], restore = null,
+    history = [], restore = null, links = null, takeOver = null, keep = null,
     turnExtras = {}, sayAs = (t) => t, turn = voiceTurn, say = speak, save = saveSession, details = applyDetails, readDetails = getMeta, gate = VoiceGate.create, caller = null,
     now = Date.now, maxMs = 780_000, log = () => {}, onChange = () => {} }) {
     Object.assign(this, { agent, agentId, settings, cfg, meta, baseUrl, sessionId, branchId, opening, turnExtras, sayAs, sendMsg: send, hangUpFn: hangUp, transferFn: transfer, turnFn: turn, sayFn: say, saveFn: save, detailsFn: details, now, maxMs, log, onChange });
+    /* The chatbot the call began with, whose conversation it is; `agentId` is whoever answers now. */
+    this.entryId = agentId;
+    this.entryBranchId = branchId;
+    Object.assign(this, { linksFn: links, takeOverFn: takeOver, keepFn: keep });
+    /* The handoffs of this call, oldest first (api/_handoff.js handoffRecord). */
+    this.handoffs = [];
     /* What is known of the caller (api/_callerGender.js), and whether the conversation's details have it yet. */
     this.caller = caller;
     this.callerSaved = '';
@@ -471,13 +489,29 @@ export class PhoneCall {
     this.turn = t;
     this.note('sent', { turn: t.id, audio: frames.length * 20, ...(prior ? { prior } : {}), ...(typed ? { typed } : {}) });
     this.setState('thinking');
+    this.runTurn(t, { prior, typed, wav: frames.length ? wavOf(frames) : null });
+  }
+
+  /* Whom the chatbot answering now may pass the call to and ask, and what it is told of the ones before it. */
+  linksNow(takeover = false) {
+    if (!this.linksFn) return Promise.resolve({});
+    return Promise.resolve()
+      .then(() => this.linksFn({ agent: this.agent, agentId: this.agentId, records: this.handoffs, takeover }))
+      .then((x) => x || {}, (e) => { this.log(`the other chatbots could not be read: ${e.message}`); return {}; });
+  }
+
+  /* A turn of the chatbot answering now: what it hears (`own`: prior, typed, wav, or takeover) and what it says, as events. */
+  runTurn(t, own) {
     const signal = t.controller.signal;
     const run = Promise.resolve()
-      .then(() => this.turnFn({
-        agent: this.agent, agentId: this.agentId, settings: this.settings, history: this.history.slice(-40), prior, typed, keypad: this.keypad,
-        wav: frames.length ? wavOf(frames) : null, cfg: this.cfg, meta: this.meta, baseUrl: this.baseUrl, signal,
+      .then(() => this.linksNow(!!own.takeover))
+      .then((links) => this.turnFn({
+        agent: this.agent, agentId: this.agentId, settings: this.settings, history: this.history.slice(-40), keypad: this.keypad,
+        cfg: this.cfg, meta: this.meta, baseUrl: this.baseUrl, signal,
         start: this.startDone || [], caller: this.caller, details: this.known,
         emit: (ev) => this.event(t, ev),
+        ...own,
+        ...links,
         ...this.turnExtras,
       }))
       .catch((e) => { if (!signal.aborted) this.event(t, { t: 'error', message: e.message, code: e.code || '' }); })
@@ -566,6 +600,7 @@ export class PhoneCall {
         t.knowledge = Array.isArray(ev.knowledge) ? ev.knowledge.slice(0, 12) : [];
         t.ended = !!ev.ended;
         t.transfer = ev.transfer && typeof ev.transfer === 'object' ? ev.transfer : null;
+        t.handoff = ev.handoff && typeof ev.handoff === 'object' && ev.handoff.target ? ev.handoff : null;
         if (ev.details !== undefined) t.details = ev.details || null;
         if (t.playing) this.keepDetails(t);
         if (t.line) this.edit(t.line, { calls: t.calls, knowledge: t.knowledge });
@@ -613,12 +648,15 @@ export class PhoneCall {
   begin(t) {
     t.playing = true;
     this.reply = t;
-    if (this.userLine) { this.edit(this.userLine, { pending: false, mi: this.history.length }); this.userLine = null; }
-    this.history.push({ role: 'user', content: t.heard || '' });
-    /* What this turn learned of the caller counts once what they said is part of the conversation. */
-    if (t.caller) this.caller = t.caller;
+    /* The first words of a chatbot the call was just passed to answer what was already heard. */
+    if (!t.opener) {
+      if (this.userLine) { this.edit(this.userLine, { pending: false, mi: this.history.length }); this.userLine = null; }
+      this.history.push({ role: 'user', content: t.heard || '' });
+      /* What this turn learned of the caller counts once what they said is part of the conversation. */
+      if (t.caller) this.caller = t.caller;
+    }
     this.keepDetails(t);
-    this.pending = { prior: '', segments: [], start: null };
+    if (!t.opener) this.pending = { prior: '', segments: [], start: null };
     const ms = t.firstAudio && t.endedAt ? Math.max(0, Math.round(t.firstAudio - t.endedAt)) : null;
     if (ms !== null) this.log(`answered ${ms} ms after they stopped talking`);
     /* Where the time went, from the end of what they said to the first sound of the answer:
@@ -630,9 +668,12 @@ export class PhoneCall {
       tts: gap(t.textAt, t.audioAt), hold: gap(t.audioAt, t.firstAudio),
     };
     this.note('answer', { turn: t.id, ms, ...(lat ? { lat } : {}) });
-    t.line = this.line({ role: 'assistant', text: t.text, ms, lat, tools: t.tools.slice(), calls: t.calls, knowledge: t.knowledge, start: this.rel(t.firstAudio) });
+    t.line = this.line({ role: 'assistant', text: t.text, ms, lat, tools: t.tools.slice(), calls: t.calls, knowledge: t.knowledge, start: this.rel(t.firstAudio), ...this.byWhom() });
     this.setState('speaking');
   }
+
+  /* Who said an answer, when it is not the chatbot the call began with. */
+  byWhom() { return this.agentId !== this.entryId ? { agent: this.agentId } : {}; }
 
   /* The answer was heard to the end. */
   finish(r) {
@@ -640,8 +681,9 @@ export class PhoneCall {
     if (this.turn === r) this.turn = null;
     const text = r.greeting ? r.text : (r.final || r.text);
     this.edit(r.line, { text, tools: r.tools.slice(), calls: r.calls, knowledge: r.knowledge, end: this.rel(Math.min(this.now(), this.playEnd || this.now())), mi: this.history.length });
-    this.history.push({ role: 'assistant', content: text });
+    this.history.push({ role: 'assistant', content: text, ...this.byWhom() });
     if (r.transfer && this.transferFn) { this.passOn(r.transfer); return; }
+    if (r.handoff && this.takeOverFn) { this.handOver(r); return; }
     if (r.ended) { this.log('the chatbot hung up'); this.end('hangup'); return; }
     this.save();
     /* Keys typed over an answer that could not be cut off go now that it is over. */
@@ -672,6 +714,54 @@ export class PhoneCall {
     }
   }
 
+  /*
+   * It said who continues with them, and that has been heard: the next
+   * chatbot takes the call over, in its own voice, having been handed
+   * everything, and speaks first. If it cannot be loaded, the one that had the
+   * call keeps it.
+   */
+  async handOver(r) {
+    const { target, reason, summary } = r.handoff;
+    this.passing = target;
+    this.log(`passing the call to ${target.name}`);
+    this.note('handoff', { to: target.name });
+    this.setState('thinking');
+    let next = null;
+    try { next = await this.takeOverFn(target); } catch (e) { this.note('error', { message: `The call could not be passed to ${target.name}: ${e.message}` }); }
+    if (this.status === 'ended') return;
+    if (!next || !next.agent) {
+      this.passing = null;
+      this.line({ role: 'note', note: 'handoff-failed', text: target.name });
+      this.save();
+      this.setState(this.inSpeech ? 'hearing' : 'listening');
+      return;
+    }
+    const begun = await Promise.resolve(next.start).catch(() => []);
+    const record = handoffRecord({
+      from: this.agentId, fromName: (this.agent && this.agent.name) || 'AI Agent', to: next.agentId, toName: next.agent.name || target.name,
+      branchId: next.branchId || null, reason, summary, said: r.final || r.text,
+      tools: (r.calls || []).map((c) => ({ name: c.name, input: c.input, result: c.result })),
+      start: Array.isArray(begun) ? begun : [],
+    });
+    this.handoffs.push(record);
+    Object.assign(this, { agent: next.agent, agentId: next.agentId, settings: next.settings || this.settings, cfg: next.cfg || this.cfg, meta: next.meta || this.meta });
+    const st = this.settings || {};
+    this.note('handed', { to: record.toName, model: (this.cfg && this.cfg.model) || st.model || '', tts: st.tts || '', voice: st.voice || '' });
+    /* What its own start tools returned joins what the call's did. */
+    this.startDone = Promise.resolve(this.started || []).then((list) => [...list, ...record.start]);
+    this.line({ role: 'note', note: 'handoff', text: record.toName, from: record.fromName, why: record.reason });
+    this.passing = null;
+    /* Stored, then written down with the conversation (who holds it, the log, everyone who had it). */
+    const kept = this.save().then(() => (this.keepFn ? this.keepFn(this.sessionId, record) : false)).catch(() => false);
+    this.running.add(kept);
+    kept.finally(() => this.running.delete(kept)).catch(() => {});
+    if (this.turn) this.dropTurn();
+    const t = this.newReply({ opener: true, sentAt: this.now(), endedAt: this.now(), committed: true });
+    this.turn = t;
+    this.note('sent', { turn: t.id, takeover: true });
+    this.runTurn(t, { takeover: true });
+  }
+
   /* They talked over the answer (or started typing): it stops where they cut in. */
   bargeIn(byKeys = false) {
     const r = this.reply;
@@ -682,7 +772,7 @@ export class PhoneCall {
     const part = heardPart(r.says, spans, now);
     this.note('cut', { turn: r.id, heard: part, from: this.rel(byKeys ? now : this.speechAt), ...(byKeys ? { by: 'keys' } : {}) });
     this.edit(r.line, { text: part ? `${part}…` : '', cut: true, end: this.rel(now), mi: this.history.length });
-    this.history.push({ role: 'assistant', content: part ? `${part}… ${CUT_MARK}` : CUT_MARK });
+    this.history.push({ role: 'assistant', content: part ? `${part}… ${CUT_MARK}` : CUT_MARK, ...this.byWhom() });
     this.save();
     this.setState(byKeys ? 'typing' : 'hearing');
   }
@@ -775,7 +865,7 @@ export class PhoneCall {
     if (!this.history.some((m) => m.role === 'user' && m.content)) return Promise.resolve(false);
     const msgs = [];
     if (this.opening && this.opening.trim() && !(this.history[0] && this.history[0].role === 'assistant')) msgs.push({ role: 'assistant', content: this.opening.trim() });
-    return Promise.resolve(this.saveFn(this.sessionId, this.agentId, [...msgs, ...this.history], 'phone', this.branchId))
+    return Promise.resolve(this.saveFn(this.sessionId, this.entryId, [...msgs, ...this.history], 'phone', this.entryBranchId))
       .then((ok) => (ok ? this.saveDetails().then(() => ok) : ok))
       .catch(() => false);
   }

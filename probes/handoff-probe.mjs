@@ -349,6 +349,127 @@ await check('a test re-saved without its handoffs (MCP\'s test_chatbot) keeps th
   assert.match(src, /handoffs\s+= case when \$\{sent\}::boolean then excluded\.handoffs else chat_sessions\.handoffs end/);
 });
 
+/* ── a phone call: the next chatbot takes it over in its own voice, and speaks first ── */
+
+await check('on a call, Sales passes the caller to Billing: Billing loads with its voice, is briefed, and speaks first', async () => {
+  const { PhoneCall } = await import('../api/_phoneCall.js');
+  const tw = await import('../api/_twilio.js');
+  const tone = (n, amp) => Int16Array.from({ length: n }, (_, i) => Math.round(amp * Math.sin((2 * Math.PI * 300 * i) / 8000)));
+  const LOUD = tw.toUlaw(tone(160, 6000)).toString('base64');
+  const QUIET = tw.toUlaw(new Int16Array(160)).toString('base64');
+  const pcm24 = (seconds) => { const b = Buffer.alloc(Math.round(24000 * seconds) * 2); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 7)), i * 2); return b; };
+  const tick = () => new Promise((r) => setImmediate(r));
+  const clock = { t: 1_000_000 };
+  const out = [];
+  const turns = [];
+  const saves = [];
+  const kept = [];
+  const asked = [];
+  const linked = [];
+  const BILLING = { agentId: B, name: 'Billing', description: 'bills' };
+  const call = new PhoneCall({
+    agent: { name: 'Sales' }, agentId: A, branchId: 'br-1', settings: { tts: 'x/y', voice: 'sales-voice', stt: 'a/b', language: 'he', interrupt: 'always' }, cfg: { model: 'm/sales' }, meta: { itemId: A },
+    baseUrl: 'https://8legs.example', sessionId: 'call:+1:CA9', opening: '',
+    gate: null, details: null, readDetails: null,
+    send: (m) => out.push(m), hangUp: () => {}, now: () => clock.t,
+    say: async ({ onAudio, signal }) => { await tick(); if (!signal.aborted) onAudio(pcm24(0.5), 24000); },
+    save: async (...a) => { saves.push(a); return true; },
+    links: async (x) => { linked.push(x); return { handoff: x.takeover ? [] : [BILLING], consult: null, brief: x.records.length ? `BRIEF ${x.records.length}${x.takeover ? ' just now' : ''}` : '' }; },
+    takeOver: async (to) => { asked.push(to); return { agent: { name: 'Billing' }, agentId: B, settings: { tts: 'x/y', voice: 'billing-voice', stt: 'a/b', language: 'he' }, cfg: { model: 'm/billing' }, meta: { itemId: B }, branchId: null, start: Promise.resolve([{ name: 'account', input: {}, result: 'open' }]) }; },
+    keep: async (id, record) => { kept.push([id, record]); return true; },
+    turn: async (x) => {
+      turns.push(x);
+      await tick();
+      if (x.signal.aborted) return;
+      const reply = x.takeover ? 'שלום, כאן מחלקת החיובים.' : 'אני מעבירה אותך לחיובים.';
+      if (!x.takeover) x.emit({ t: 'heard', text: 'אני רוצה החזר' });
+      x.emit({ t: 'say', seq: 0, text: reply });
+      x.emit({ t: 'text', d: reply });
+      x.emit({ t: 'audio', seq: 0, rate: 24000, data: pcm24(1) });
+      x.emit({ t: 'said', seq: 0 });
+      x.emit({ t: 'done', text: reply, tools: [{ name: 'lookup', input: { id: 42 }, result: 'paid' }], ended: false, knowledge: [],
+        transfer: null, handoff: x.takeover ? null : { target: BILLING, reason: 'A refund', summary: 'Order 42, paid by card.' } });
+    },
+  });
+  const feed = async (payload, frames) => { for (let i = 0; i < frames; i++) { clock.t += 20; call.media(payload); if (i % 5 === 4) await tick(); } await tick(); };
+  const markBack = () => { for (const m of out.filter((x) => x.event === 'mark')) call.marked(m.mark.name); };
+
+  call.start();
+  await feed(LOUD, 30);
+  await feed(QUIET, 50);
+  assert.equal(turns.length, 1);
+  assert.deepEqual(turns[0].handoff, [BILLING], 'Sales is offered Billing');
+  assert.equal(linked[0].agentId, A);
+  markBack();
+  for (let i = 0; i < 10 && turns.length < 2; i++) await feed(QUIET, 20);
+  assert.deepEqual(asked, [BILLING], 'Billing is loaded');
+  assert.equal(call.agentId, B);
+  assert.equal(call.settings.voice, 'billing-voice', 'the caller hears Billing\'s voice from now on');
+  assert.equal(turns.length, 2);
+  const t2 = turns[1];
+  assert.equal(t2.takeover, true, 'Billing speaks first');
+  assert.equal(t2.agentId, B);
+  assert.equal(t2.settings.voice, 'billing-voice');
+  assert.equal(t2.brief, 'BRIEF 1 just now');
+  assert.deepEqual(t2.handoff, [], 'and cannot pass it on in the same breath');
+  assert.deepEqual((await t2.start).map((x) => x.name), ['account'], 'its start tools ran as it took over');
+  const [id, record] = kept[0];
+  assert.equal(id, 'call:+1:CA9');
+  assert.equal(record.from, A);
+  assert.equal(record.to, B);
+  assert.equal(record.toName, 'Billing');
+  assert.equal(record.said, 'אני מעבירה אותך לחיובים.');
+  assert.equal(record.tools[0].name, 'lookup');
+  markBack();
+  for (let i = 0; i < 6; i++) await feed(QUIET, 20);
+  assert.deepEqual(call.history.map((m) => [m.role, m.agent || null]), [['user', null], ['assistant', null], ['assistant', B]], 'each answer is labelled with who said it');
+  assert.equal(saves.at(-1)[1], A, 'the conversation stays the one it began with');
+  assert.equal(saves.at(-1)[4], 'br-1');
+  assert.ok(call.lines.some((l) => l.role === 'note' && l.note === 'handoff' && l.text === 'Billing'));
+  assert.ok(call.lines.some((l) => l.role === 'assistant' && l.agent === B));
+  assert.ok(call.events.some((e) => e.kind === 'handed' && e.voice === 'billing-voice'));
+  /* The next time the caller speaks, Billing answers, briefed, and Sales is not offered back. */
+  await feed(LOUD, 30);
+  await feed(QUIET, 50);
+  assert.equal(turns.length, 3);
+  assert.equal(turns[2].agentId, B);
+  assert.equal(turns[2].takeover, undefined);
+  assert.equal(linked.at(-1).records.length, 1);
+});
+
+await check('the voice turn ends after the line that says who continues, and hands the call on', async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const { runVoiceTurn } = runner;
+    const BILLING = { agentId: B, name: 'Billing', description: 'bills' };
+    const stream = (content, tool_calls) => {
+      const chunks = [];
+      if (content) chunks.push({ choices: [{ delta: { content } }] });
+      if (tool_calls) chunks.push({ choices: [{ delta: { tool_calls: tool_calls.map((tc, index) => ({ index, id: tc.id, type: 'function', function: { name: tc.name, arguments: JSON.stringify(tc.args) } })) } }] });
+      chunks.push({ choices: [{ delta: {}, finish_reason: tool_calls ? 'tool_calls' : 'stop' }] });
+      const text = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
+      return new Response(text, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    };
+    const sent = [];
+    globalThis.fetch = async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      sent.push(body);
+      return stream('Passing you to Billing.', [{ id: 'h1', name: 'transfer_to_agent', args: { to: 'Billing', reason: 'refund', summary: 'Order 42' } }]);
+    };
+    const out = await runVoiceTurn({
+      agent: { name: 'Sales', basePrompt: 'You are Sales.', apiConfig: CFG }, agentId: A,
+      messages: [{ role: 'user', content: 'refund please' }], baseUrl: 'https://x', meta: {}, handoff: [BILLING], brief: 'BRIEF',
+    });
+    assert.equal(sent.length, 1, 'nothing more is asked of the model');
+    assert.ok(sent[0].tools.some((t) => t.function.name === 'transfer_to_agent'));
+    assert.match(sent[0].messages[0].content, /BRIEF/);
+    assert.equal(out.ended, false);
+    assert.equal(out.transfer, null);
+    assert.equal(out.handoff.target.agentId, B);
+    assert.equal(out.handoff.summary, 'Order 42');
+  } finally { globalThis.fetch = realFetch; }
+});
+
 /* ── the browser: the editor's test chat runs its turns in the page, with its own copy ── */
 
 await check('agentforge.html\'s copy gives the model the same tools, notes and prompts as the server', () => {

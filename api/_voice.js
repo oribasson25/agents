@@ -424,10 +424,10 @@ export function nextClause(buffer, { first = false, final = false, firstMin = 12
 /* ─────────────────── what the chatbot is told on a call ─────────────────── */
 
 /** Added to the chatbot's prompt for a voice call. */
-export function callInstructions(language, { hangUp = false, transfer = false, keypad = '' } = {}) {
+export function callInstructions(language, { hangUp = false, transfer = false, keypad = '', handoff = false } = {}) {
   const he = language === 'he';
   /* Tools that run without a word: saving a detail is quiet, and hanging up or transferring says its own thing. */
-  const silent = [hangUp ? 'end_call' : '', transfer ? 'transfer_call' : '', 'save_conversation_detail'].filter(Boolean);
+  const silent = [hangUp ? 'end_call' : '', transfer ? 'transfer_call' : '', handoff ? 'transfer_to_agent' : '', 'save_conversation_detail'].filter(Boolean);
   const quiet = silent.length > 1 ? `${silent.slice(0, -1).join(', ')} and ${silent.at(-1)}` : silent[0];
   return [
     '## Voice call',
@@ -440,6 +440,7 @@ export function callInstructions(language, { hangUp = false, transfer = false, k
     '- If a message of yours ends with "[the person interrupted here]", they cut in: do not repeat what was cut off unless they ask.',
     hangUp ? '- When the conversation is over, say a short goodbye and call end_call to hang up. Do not hang up while the person still needs something. Never say that you are hanging up or ending the call: the goodbye is the last thing they hear.' : '',
     transfer ? '- When the person should speak with someone else, or asks for a person or a department, pick the destination by the descriptions on transfer_call, tell them in a few words that you are transferring them, and call transfer_call. Never say a phone number or an extension out loud.' : '',
+    handoff ? '- When another AI agent should take this call over, by the descriptions on transfer_to_agent, tell the person in one short sentence who continues with them, and call transfer_to_agent. It answers them right after you, in its own voice.' : '',
     keypad ? keypadInstruction(keypad, he) : '',
     he ? '- Speak Hebrew unless the person speaks another language.' : '',
   ].filter(Boolean).join('\n');

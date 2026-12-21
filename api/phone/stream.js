@@ -4,7 +4,9 @@ import { waitUntil } from '@vercel/functions';
 import { PhoneCall, sipPrompt } from '../_phoneCall.js';
 import { liveCall, callSoFar } from '../_phoneLive.js';
 import { twilioAccount, checkPass, redirectCall, transferTwiml, transferActionUrl, startRecording, cleanSipHeaders } from '../_twilio.js';
-import { numberById, callSetup, callSessionId } from '../_phoneNumbers.js';
+import { numberById, callSetup, callSessionId, takeOverSetup } from '../_phoneNumbers.js';
+import { callLinks } from '../_handoffTurn.js';
+import { keepHandoff } from '../_handoff.js';
 import { appBaseUrl } from '../_agentRunner.js';
 import { outboundSetup, finish as finishCampaignCall } from '../_campaigns.js';
 import { ensureStart, startTools } from '../_startTools.js';
@@ -131,6 +133,10 @@ wss.on('connection', (ws, req) => {
           number: to.number, ext: to.ext,
           action: transferActionUrl(base, { to: to.name, number: to.number, ext: to.ext, n: 1 }),
         })),
+        /* Another chatbot of the organization may take the call over (transfer_to_agent), in its own voice, or be asked (ask_agent). */
+        links: callLinks({ entryId: setup.agentId, baseUrl: base }),
+        takeOver: (to) => takeOverSetup(to.agentId, { orgId: number.org_id, baseUrl: base, sessionId, facts: { phone: from } }),
+        keep: keepHandoff,
         log,
         onChange: () => { if (call) { if (call.status === 'ended') live.end(call); else live.changed(call); } },
       });
