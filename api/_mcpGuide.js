@@ -539,7 +539,20 @@ const MONITORING = `# Tags, conversation analysis, issues and dashboards
 ## Tags
 
 A tag is a label with a name and a description, defined once for the
-organization (create_tag; its admin, or someone who may edit everything).
+organization (create_tag). A name is unique in the organization; it has at
+most 200 tags.
+
+- **General tag** (no \`chatbots\`): every chatbot's conversations are judged
+  by it. Only the organization's admin, or someone who may edit everything,
+  makes one, and only they make tags on automation runs.
+- **A chatbot's own tag** (\`chatbots: ["<that chatbot>"]\`, conversations
+  only): only its conversations are judged by it — "Test drive booked" for a
+  car advisor, "Refund promised" for support. Whoever may edit that chatbot
+  makes and changes it (in the app: the chatbot's Tags tab). Prefer it for
+  anything that only makes sense for one chatbot; keep general tags for what
+  every chatbot shares ("Unhappy customer", "Asked for a person").
+- list_tags with \`chatbot\` shows the tags its conversations are judged by:
+  the general ones and its own.
 
 - **AI tag** (\`kind: "ai"\`, the default): the model reads each conversation
   about 30 minutes after it goes quiet (again if the customer comes back), and
@@ -552,7 +565,7 @@ organization (create_tag; its admin, or someone who may edit everything).
   does not: "The customer asked for a price or a quote. A question about
   opening hours does not count." Vague descriptions tag everything.
 - **Scope**: \`applies_to\` conversations, runs or both; \`chatbots\` /
-  \`automations\` narrow it (left out = every one).
+  \`automations\` narrow it (left out = every one: a general tag).
 - **From now on**: a new tag judges conversations active from the moment it
   was made. apply_tag_to_past goes back up to 90 days — call it once without
   \`confirm\` to get the count and an estimate, tell the person, and only then

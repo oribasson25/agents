@@ -10840,6 +10840,7 @@ function markSvgString(color, size = 30) {
     { id: 'tables',        label: 'Resources',     icon: Icons.rows },
     { id: 'kv',            label: 'KV',            icon: Icons.key },
     { id: 'analysis',      label: 'Analysis',      icon: iconAt(Icons.target, 16) },
+    { id: 'tags',          label: 'Tags',          icon: iconAt(Icons.tag, 16) },
     { id: 'voice',         label: 'Voice call',    icon: Icons.mic },
     { id: 'video',         label: 'Video call',    icon: Icons.video },
     { id: 'whatsapp',      label: 'WhatsApp',      icon: Icons.whatsapp },
@@ -11044,6 +11045,7 @@ function markSvgString(color, size = 30) {
             {shownTab === 'tables' && <AgentTablesTab agent={agent} onUpdate={update} />}
             {shownTab === 'kv' && <KvTab agent={agent} onUpdate={update} />}
             {shownTab === 'analysis' && <AnalysisTab agent={agent} onUpdate={update} />}
+            {shownTab === 'tags' && <AgentTagsTab agent={agent} />}
             {shownTab === 'api' && <AnalyzerApiTab agent={agent} branch={branchNow} readOnly={readOnly} />}
             {shownTab === 'export' && <ExportTab agent={agent} />}
             {shownTab === 'voice' && <VoiceTab agent={agent} onUpdate={update} branch={branchNow} />}
@@ -12375,7 +12377,13 @@ await legs.calls.cancel(id);    // not placed if it is not on yet`}</Block>
       tags: (
         <div dir="ltr">
           <H2>Tags</H2>
-          <P>Labels for conversations and automation runs — &ldquo;Lead&rdquo;, &ldquo;Unhappy customer&rdquo;, &ldquo;Wrong answer&rdquo; — defined once for the organization, by its admin or someone who may edit everything. They filter Interactions and the runs of an automation, and they are what Dashboards count.</P>
+          <P>Labels for conversations and automation runs — &ldquo;Lead&rdquo;, &ldquo;Unhappy customer&rdquo;, &ldquo;Wrong answer&rdquo;. They filter Interactions and the runs of an automation, and they are what Dashboards count.</P>
+          <H3>General tags and an agent&rsquo;s own</H3>
+          <UL>
+            <li><strong>General tags</strong> cover every AI Agent&rsquo;s conversations (and, if you choose, automation runs). The organization&rsquo;s admin, or someone who may edit everything, makes them on the <strong>Tags</strong> page.</li>
+            <li><strong>An AI Agent&rsquo;s own tags</strong> cover only its conversations (or those of the few agents a tag lists): &ldquo;Test drive booked&rdquo; for a car advisor, &ldquo;Refund promised&rdquo; for a support agent. They are made on the agent&rsquo;s <strong>Tags</strong> tab, by anyone who may edit that agent, and they show on the Tags page too, under the agents&rsquo; own tags.</li>
+          </UL>
+          <P>A conversation is judged by the general tags and by its agent&rsquo;s own. A tag works at once: it is not part of the agent&rsquo;s draft. A tag&rsquo;s name is unique in the organization, and an organization has at most 200 tags.</P>
           <H3>Two kinds</H3>
           <UL>
             <li><strong>Put on by the model</strong> (an AI tag). Its description is the rule: the model reads each conversation and puts the tag on when the description matches. Write it as a rule and say what does not count: &ldquo;The customer asked for a price or a quote. A question about opening hours does not count.&rdquo;</li>
@@ -20812,7 +20820,7 @@ npm run migrate            # run it`}</Block>
      (dashboards). The rules live on the server: api/_tags.js,
      api/_issues.js, api/_dashboards.js. */
 
-  const apiTags = (days) => apiJson(`/api/tags${days ? `?days=${days}` : ''}`);
+  const apiTags = (days, agent) => apiJson(`/api/tags?${new URLSearchParams(Object.entries({ days, agent }).filter(([, v]) => v))}`);
   const apiCreateTag = (body) => apiJson('/api/tags', { method: 'POST', body: JSON.stringify(body) });
   const apiUpdateTag = (id, body) => apiJson(`/api/tags/${seg(id)}`, { method: 'PUT', body: JSON.stringify(body) });
   const apiDeleteTag = (id) => apiJson(`/api/tags/${seg(id)}`, { method: 'DELETE' });
@@ -20858,11 +20866,11 @@ npm run migrate            # run it`}</Block>
   function goToIssue(id) { monitorPending.issue = id; window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: 'issues' } })); }
 
   /* The organization's tags, read once a minute at most and shared by every screen that shows them. */
-  let tagStore = { tags: null, canManage: false, at: 0 };
+  let tagStore = { tags: null, canManage: false, canMakeAgentTags: false, editableAgents: null, at: 0 };
   const tagListeners = new Set();
   function refreshOrgTags() {
     return apiTags().then((d) => {
-      tagStore = { tags: d.tags || [], canManage: !!d.canManage, at: Date.now() };
+      tagStore = { tags: d.tags || [], canManage: !!d.canManage, canMakeAgentTags: !!d.canMakeAgentTags, editableAgents: Array.isArray(d.editableAgents) ? d.editableAgents : null, at: Date.now() };
       tagListeners.forEach((f) => f(tagStore));
       return tagStore;
     }).catch(() => tagStore);
@@ -20874,7 +20882,7 @@ npm run migrate            # run it`}</Block>
       if (!tagStore.tags || Date.now() - tagStore.at > 60000) refreshOrgTags();
       return () => { tagListeners.delete(setStore); };
     }, []);
-    return { tags: store.tags || [], canManage: store.canManage, loaded: !!store.tags };
+    return { tags: store.tags || [], canManage: store.canManage, canMakeAgentTags: store.canMakeAgentTags, editableAgents: store.editableAgents, loaded: !!store.tags };
   }
 
   /** A tag, as a hairline label. */
@@ -21484,13 +21492,15 @@ npm run migrate            # run it`}</Block>
    * why — the issues about it, the model's one-line summary, and the plain
    * facts. `itemType` is 'conversation' or 'run'.
    */
-  function MonitorPanel({ itemType = 'conversation', itemId, tags = [], issues = [], summary, facts = [], onChanged, onNewIssue, stacked }) {
+  function MonitorPanel({ itemType = 'conversation', itemId, agentIds = null, tags = [], issues = [], summary, facts = [], onChanged, onNewIssue, stacked }) {
     const { tags: all, canManage, loaded } = useOrgTags();
+    /* A conversation is offered the general tags and those of the AI Agents that had it, not every agent's own. */
+    const ofItsAgents = (t) => !agentIds || !t.agentIds || t.agentIds.some((id) => agentIds.includes(id));
     const [picking, setPicking] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const free = all.filter((t) => !tags.some((x) => x.id === t.id)
-      && (itemType === 'run' ? t.appliesTo !== 'conversations' : t.appliesTo !== 'runs'));
+      && (itemType === 'run' ? t.appliesTo !== 'conversations' : t.appliesTo !== 'runs' && ofItsAgents(t)));
     async function setTag(tagId, on) {
       setBusy(true); setError('');
       try { await apiTagItem(tagId, itemType, itemId, on); setPicking(false); onChanged && onChanged(); }
@@ -21850,7 +21860,7 @@ npm run migrate            # run it`}</Block>
             </div>
           )}
         </div>
-        <MonitorPanel itemType="conversation" itemId={session.id} tags={session.tags || []} issues={issues}
+        <MonitorPanel itemType="conversation" itemId={session.id} agentIds={[session.agent_id, session.holder_id].filter(Boolean)} tags={session.tags || []} issues={issues}
           summary={session.summary} facts={facts} onChanged={onReload} stacked={side}
           onNewIssue={() => setIssueFor({ conversationId: session.id })} />
       </div>
@@ -22295,14 +22305,16 @@ npm run migrate            # run it`}</Block>
   ];
 
   /** Making or changing a tag. */
-  function TagDialog({ tag, agents, onClose, onSaved }) {
+  function TagDialog({ tag, agents, forAgent = null, canGeneral = true, editableAgents = null, onClose, onSaved }) {
     const editing = !!tag;
+    /* Not the admin: an AI Agent's own tag, of the agents this person may edit, on conversations only. */
+    const pickable = canGeneral || !editableAgents ? (agents || []) : (agents || []).filter((a) => editableAgents.includes(a.id));
     const [name, setName] = useState(tag ? tag.name : '');
     const [kind, setKind] = useState(tag ? tag.kind : 'ai');
     const [description, setDescription] = useState(tag ? tag.description : '');
     const [conv, setConv] = useState(tag ? tag.appliesTo !== 'runs' : true);
     const [runs, setRuns] = useState(tag ? tag.appliesTo !== 'conversations' : false);
-    const [agentIds, setAgentIds] = useState(tag && tag.agentIds ? tag.agentIds : null);
+    const [agentIds, setAgentIds] = useState(tag ? (tag.agentIds || null) : forAgent ? [forAgent.id] : canGeneral ? null : []);
     const [automationIds, setAutomationIds] = useState(tag && tag.automationIds ? tag.automationIds : null);
     const [opensIssue, setOpensIssue] = useState(tag ? tag.opensIssue : false);
     const [issueSeverity, setIssueSeverity] = useState(tag ? tag.issueSeverity : 'medium');
@@ -22313,6 +22325,7 @@ npm run migrate            # run it`}</Block>
     useEffect(() => { apiListAutomations().then((d) => setAutomations(Array.isArray(d) ? d : (d && d.automations) || [])).catch(() => {}); }, []);
 
     async function save() {
+      if (!canGeneral && (runs || !agentIds)) { setError(L('You may make tags for the AI Agents you may edit. A general tag, or one on automation runs, is your organization\'s admin\'s.', 'אפשר ליצור תגיות ל-AI Agents שיש לך הרשאת עריכה עליהם. תגית כללית, או תגית על ריצות של אוטומציות, נוצרת על ידי האדמין של הארגון.')); return; }
       if (!conv && !runs) { setError(L('Choose what it applies to: conversations, automation runs or both.', 'צריך לבחור על מה התגית חלה: שיחות, ריצות של אוטומציות או שתיהן.')); return; }
       if ((conv && agentIds && !agentIds.length) || (runs && automationIds && !automationIds.length)) {
         setError(L('Tick at least one in the list, or choose the first option (every one).', 'צריך לסמן לפחות אחד ברשימה, או לבחור באפשרות הראשונה (כולם).'));
@@ -22332,11 +22345,11 @@ npm run migrate            # run it`}</Block>
       } catch (e) { setError(e.message); setBusy(false); }
     }
 
-    const scopePicker = (list, chosen, setChosen, allLabel, someLabel) => (
+    const scopePicker = (list, chosen, setChosen, allLabel, someLabel, everyOk = true) => (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingInlineStart: 24 }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+        {everyOk && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
           <input type="radio" style={{ width: "auto", margin: 0, flex: "none" }} checked={chosen === null} onChange={() => setChosen(null)} />{allLabel}
-        </label>
+        </label>}
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
           <input type="radio" style={{ width: "auto", margin: 0, flex: "none" }} checked={chosen !== null} onChange={() => setChosen(chosen || [])} />{someLabel}
         </label>
@@ -22398,10 +22411,10 @@ npm run migrate            # run it`}</Block>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
               <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={conv} onChange={(e) => setConv(e.target.checked)} />{L('Conversations', 'שיחות')}
             </label>
-            {conv && scopePicker((agents || []).map((a) => ({ id: a.id, name: a.name })), agentIds, setAgentIds, L('Of every AI Agent', 'של כל ה-AI Agents'), L('Of these AI Agents', 'של ה-AI Agents האלה'))}
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+            {conv && scopePicker(pickable.map((a) => ({ id: a.id, name: a.name })), agentIds, setAgentIds, L('Of every AI Agent (a general tag)', 'של כל ה-AI Agents (תגית כללית)'), L('Of these AI Agents only (their own tag)', 'רק של ה-AI Agents האלה (תגית שלהם)'), canGeneral)}
+            {canGeneral && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
               <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={runs} onChange={(e) => setRuns(e.target.checked)} />{L('Automation runs', 'ריצות של אוטומציות')}
-            </label>
+            </label>}
             {runs && scopePicker(automations.map((a) => ({ id: a.id, name: a.name })), automationIds, setAutomationIds, L('Of every automation', 'של כל האוטומציות'), L('Of these automations', 'של האוטומציות האלה'))}
           </div>
         </MonField>
@@ -22474,6 +22487,52 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /** A general tag covers every AI Agent's conversations; an AI Agent's own tag lists the agents it covers. */
+  const isGeneralTag = (t) => !t.agentIds || t.appliesTo === 'runs';
+
+  /** One tag: what it means, what it covers, how often it was put on lately, and what this person may do with it. */
+  function TagCard({ t, covers, onEdit, onBackfill, onToggle, onRemove }) {
+    return (
+      <div style={{ background: 'var(--bg-card)', border: `1px ${t.enabled ? 'solid' : 'dashed'} var(--border)`, borderRadius: 'var(--r-lg)', padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={tileStyle(30, 9)}>{iconAt(Icons.tag, 15)}</span>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div dir="auto" style={{ fontWeight: 700, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              {t.kind === 'ai' ? L('Put on by the model', 'מוצמדת על ידי המודל') : L('Put on by people', 'מוצמדת על ידי אנשים')}
+              {!t.enabled && ` · ${L('off', 'כבויה')}`}
+            </div>
+          </div>
+          {t.opensIssue && <span title={L('Opens an issue', 'פותחת בעיה')} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{iconAt(Icons.flag, 13)}<SeverityLabel value={t.issueSeverity} size={11.5} /></span>}
+        </div>
+        {t.description && <div dir="auto" style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.55, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{t.description}</div>}
+        {covers && <div style={{ fontSize: 12, color: 'var(--text-muted)' }} dir="auto">{covers}</div>}
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, marginTop: 'auto' }}>
+          {t.appliesTo !== 'runs' && <span><span style={{ fontSize: 20, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{t.conversations}</span> <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('conversations, 30 days', 'שיחות, 30 יום')}</span></span>}
+          {t.appliesTo !== 'conversations' && <span><span style={{ fontSize: 20, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{t.runs}</span> <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('runs', 'ריצות')}</span></span>}
+        </div>
+        {onEdit && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+            <Btn size="sm" icon={Icons.edit} onClick={onEdit}>{L('Edit', 'עריכה')}</Btn>
+            {t.kind === 'ai' && <Btn size="sm" icon={Icons.clock} onClick={onBackfill}>{L('Apply to past', 'הפעלה על העבר')}</Btn>}
+            <Btn size="sm" onClick={onToggle}>{t.enabled ? L('Turn off', 'כיבוי') : L('Turn on', 'הפעלה')}</Btn>
+            <Btn size="sm" danger icon={Icons.trash} onClick={onRemove} style={{ marginInlineStart: 'auto' }} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /** A heading over a group of tags, with a line on what the group is. */
+  function TagGroupHead({ title, note, count }) {
+    return (
+      <div style={{ margin: '18px 0 10px' }}>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>{title}{count != null && <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}> · {count}</span>}</div>
+        {note && <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.6, marginTop: 2 }}>{note}</div>}
+      </div>
+    );
+  }
+
   /** Tags: the organization's labels, how often each was put on lately, and making them. */
   function TagsView({ agents, stacked }) {
     const [data, setData] = useState(null);
@@ -22491,6 +22550,8 @@ npm run migrate            # run it`}</Block>
     const reload = () => { setTick((t) => t + 1); refreshOrgTags(); };
     const tags = (data && data.tags) || [];
     const canManage = !!(data && data.canManage);
+    const canMake = canManage || !!(data && data.canMakeAgentTags);
+    const mayEdit = (t) => (t.canEdit === undefined ? canManage : !!t.canEdit);
     const nameOf = (list, id) => ((list || []).find((x) => x.id === id) || {}).name || L('(deleted)', '(נמחק)');
     const covers = (t) => [
       t.appliesTo !== 'runs' && (t.agentIds ? t.agentIds.map((id) => nameOf(agents, id)).join(', ') : L('Every AI Agent', 'כל ה-AI Agents')),
@@ -22511,52 +22572,138 @@ npm run migrate            # run it`}</Block>
         <PageHeader title="Tags"
           subtitle={L('Labels for conversations and automation runs. The model puts an AI tag on by its description, half an hour after a conversation goes quiet; people can add and take off any tag, and the model never overrides them. Tags filter Interactions and fill Dashboards.',
             'תוויות לשיחות ולריצות של אוטומציות. המודל מצמיד תגית AI לפי התיאור שלה, חצי שעה אחרי ששיחה נרגעת; אנשים יכולים להוסיף ולהסיר כל תגית, והמודל לא דורס אותם. התגיות מסננות את Interactions וממלאות את הדשבורדים.')}
-          actions={canManage && <Btn variant="primary" icon={iconAt(Icons.tag, 14)} onClick={() => setEditing('new')}>{L('New tag', 'תגית חדשה')}</Btn>} />
+          actions={canMake && <Btn variant="primary" icon={iconAt(Icons.tag, 14)} onClick={() => setEditing('new')}>{L('New tag', 'תגית חדשה')}</Btn>} />
         <MonError>{error}</MonError>
         {data && tags.length === 0 ? (
           <div style={{ background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)' }}>
             <EmptyState icon={Icons.tag} title={L('No tags yet', 'עוד אין תגיות')}
-              subtitle={canManage ? L('Make one — "Lead", "Unhappy customer", "Wrong answer" — and every new conversation is judged against it.', 'צרו אחת — "ליד", "לקוח לא מרוצה", "תשובה שגויה" — וכל שיחה חדשה תיבדק מולה.')
+              subtitle={canMake ? L('Make one — "Lead", "Unhappy customer", "Wrong answer" — and every new conversation is judged against it.', 'צרו אחת — "ליד", "לקוח לא מרוצה", "תשובה שגויה" — וכל שיחה חדשה תיבדק מולה.')
                 : L('Your organization\'s admin makes them.', 'האדמין של הארגון יוצר אותן.')} />
           </div>
-        ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
-            {tags.map((t) => (
-              <div key={t.id} style={{ background: 'var(--bg-card)', border: `1px ${t.enabled ? 'solid' : 'dashed'} var(--border)`, borderRadius: 'var(--r-lg)', padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={tileStyle(30, 9)}>{iconAt(Icons.tag, 15)}</span>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div dir="auto" style={{ fontWeight: 700, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      {t.kind === 'ai' ? L('Put on by the model', 'מוצמדת על ידי המודל') : L('Put on by people', 'מוצמדת על ידי אנשים')}
-                      {!t.enabled && ` · ${L('off', 'כבויה')}`}
-                    </div>
-                  </div>
-                  {t.opensIssue && <span title={L('Opens an issue', 'פותחת בעיה')} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{iconAt(Icons.flag, 13)}<SeverityLabel value={t.issueSeverity} size={11.5} /></span>}
-                </div>
-                {t.description && <div dir="auto" style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.55, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{t.description}</div>}
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }} dir="auto">{covers(t)}</div>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, marginTop: 'auto' }}>
-                  {t.appliesTo !== 'runs' && <span><span style={{ fontSize: 20, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{t.conversations}</span> <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('conversations, 30 days', 'שיחות, 30 יום')}</span></span>}
-                  {t.appliesTo !== 'conversations' && <span><span style={{ fontSize: 20, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{t.runs}</span> <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('runs', 'ריצות')}</span></span>}
-                </div>
-                {canManage && (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-                    <Btn size="sm" icon={Icons.edit} onClick={() => setEditing(t)}>{L('Edit', 'עריכה')}</Btn>
-                    {t.kind === 'ai' && <Btn size="sm" icon={Icons.clock} onClick={() => setBackfill(t)}>{L('Apply to past', 'הפעלה על העבר')}</Btn>}
-                    <Btn size="sm" onClick={() => toggle(t)}>{t.enabled ? L('Turn off', 'כיבוי') : L('Turn on', 'הפעלה')}</Btn>
-                    <Btn size="sm" danger icon={Icons.trash} onClick={() => setRemoving(t)} style={{ marginInlineStart: 'auto' }} />
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-        {editing && <TagDialog tag={editing === 'new' ? null : editing} agents={agents} onClose={() => setEditing(null)} onSaved={reload} />}
+        ) : (() => {
+          const general = tags.filter(isGeneralTag);
+          const own = tags.filter((t) => !isGeneralTag(t));
+          const grid = (list) => (
+            <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
+              {list.map((t) => (
+                <TagCard key={t.id} t={t} covers={covers(t)}
+                  onEdit={mayEdit(t) ? () => setEditing(t) : null} onBackfill={() => setBackfill(t)} onToggle={() => toggle(t)} onRemove={() => setRemoving(t)} />
+              ))}
+            </div>
+          );
+          return (
+            <>
+              {general.length > 0 && <>
+                <TagGroupHead title={L('General tags', 'תגיות כלליות')} count={general.length}
+                  note={L('Every AI Agent\'s conversations are judged by these.', 'כל השיחות של כל ה-AI Agents נבדקות מולן.')} />
+                {grid(general)}
+              </>}
+              {own.length > 0 && <>
+                <TagGroupHead title={L('AI Agents\' own tags', 'תגיות של AI Agents')} count={own.length}
+                  note={L('Only the conversations of the AI Agents each lists are judged by it. They are also in each agent\'s Tags tab.', 'רק השיחות של ה-AI Agents שכל תגית מפרטת נבדקות מולה. הן מופיעות גם בלשונית Tags של כל סוכן.')} />
+                {grid(own)}
+              </>}
+            </>
+          );
+        })()}
+        {editing && <TagDialog tag={editing === 'new' ? null : editing} agents={agents} canGeneral={canManage} editableAgents={(data && data.editableAgents) || null} onClose={() => setEditing(null)} onSaved={reload} />}
         {backfill && <BackfillDialog tag={backfill} onClose={() => setBackfill(null)} />}
         {removing && (
           <ConfirmDialog title={L(`Delete "${removing.name}"?`, `למחוק את "${removing.name}"?`)}
             body={L('It comes off every conversation and run. Issues it opened stay.', 'היא תוסר מכל השיחות והריצות. בעיות שהיא פתחה יישארו.')}
+            busy={busy} onConfirm={remove} onCancel={() => setRemoving(null)} />
+        )}
+      </div>
+    );
+  }
+
+  /**
+   * An AI Agent's Tags tab: the tags its conversations are judged by — its
+   * own, made here, and the organization's general ones, made in Tags. Tags
+   * are live at once: they are not part of the agent's draft.
+   */
+  function AgentTagsTab({ agent }) {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState(null);
+    const [tick, setTick] = useState(0);
+    const [editing, setEditing] = useState(null);     // a tag, or 'new'
+    const [backfill, setBackfill] = useState(null);
+    const [removing, setRemoving] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [agents, setAgents] = useState([{ id: agent.id, name: agent.name }]);
+    useEffect(() => {
+      let live = true;
+      apiTags(30, agent.id).then((d) => { if (live) { setData(d); setError(null); } }).catch((e) => { if (live) setError(e.message); });
+      return () => { live = false; };
+    }, [tick, agent.id]);
+    useEffect(() => {
+      let live = true;
+      apiList().then((list) => { if (live && list.length) setAgents(list.map((a) => ({ id: a.id, name: a.name }))); }).catch(() => {});
+      return () => { live = false; };
+    }, []);
+    const reload = () => { setTick((t) => t + 1); refreshOrgTags(); };
+    const tags = (data && data.tags) || [];
+    const own = tags.filter((t) => !isGeneralTag(t));
+    const general = tags.filter(isGeneralTag);
+    const canManage = !!(data && data.canManage);
+    const editable = (data && data.editableAgents) || null;
+    const canMakeHere = canManage || !!(editable && editable.includes(agent.id));
+    const nameOf = (id) => (agents.find((a) => a.id === id) || {}).name || L('(deleted)', '(נמחק)');
+    const others = (t) => (t.agentIds || []).filter((id) => id !== agent.id);
+    const coversOwn = (t) => (others(t).length ? L(`Also of ${others(t).map(nameOf).join(', ')}`, `גם של ${others(t).map(nameOf).join(', ')}`) : L('Only this AI Agent', 'רק ה-AI Agent הזה'));
+    async function remove() {
+      setBusy(true);
+      try { await apiDeleteTag(removing.id); setRemoving(null); reload(); }
+      catch (e) { setError(e.message); setRemoving(null); }
+      setBusy(false);
+    }
+    async function toggle(t) {
+      try { await apiUpdateTag(t.id, { enabled: !t.enabled }); reload(); } catch (e) { setError(e.message); }
+    }
+    const grid = (list, editableHere) => (
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
+        {list.map((t) => (
+          <TagCard key={t.id} t={t} covers={editableHere ? coversOwn(t) : null}
+            onEdit={editableHere && t.canEdit ? () => setEditing(t) : null} onBackfill={() => setBackfill(t)} onToggle={() => toggle(t)} onRemove={() => setRemoving(t)} />
+        ))}
+      </div>
+    );
+
+    return (
+      <div style={{ maxWidth: 980 }} data-agent-tags-tab>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 4, flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 320px' }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Tags', 'תגיות')}</div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              {L('Labels the model puts on this AI Agent\'s conversations, by each tag\'s description, half an hour after a conversation goes quiet: its own tags, and the organization\'s general ones. They filter Interactions and fill Dashboards. A tag works at once: it is not part of the draft.',
+                 'תוויות שהמודל מצמיד לשיחות של ה-AI Agent הזה, לפי התיאור של כל תגית, חצי שעה אחרי ששיחה נרגעת: התגיות שלו, והתגיות הכלליות של הארגון. הן מסננות את Interactions וממלאות את הדשבורדים. תגית פועלת מיד: היא לא חלק מהטיוטה.')}
+            </div>
+          </div>
+          {canMakeHere && <Btn variant="primary" icon={iconAt(Icons.tag, 14)} onClick={() => setEditing('new')}>{L('New tag for this agent', 'תגית חדשה לסוכן')}</Btn>}
+        </div>
+        <MonError>{error}</MonError>
+        {!data ? <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '18px 0' }}>{L('Loading…', 'טוען…')}</div> : <>
+          <TagGroupHead title={L('This AI Agent\'s tags', 'התגיות של הסוכן')} count={own.length}
+            note={L('Only this AI Agent\'s conversations are judged by them (and of any other agent a tag also lists).', 'רק השיחות של ה-AI Agent הזה נבדקות מולן (ושל סוכן אחר שהתגית מפרטת גם אותו).')} />
+          {own.length ? grid(own, true) : (
+            <div style={{ background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)', padding: '16px 18px', fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 }}>
+              {canMakeHere ? L('None yet. Make a tag for what matters in this agent\'s conversations: "Test drive booked", "Over budget", "Asked for a person".', 'עוד אין. צרו תגית למה שחשוב בשיחות של הסוכן הזה: "נקבעה נסיעת מבחן", "מעל התקציב", "ביקש נציג".')
+                : L('None yet. Whoever may edit this AI Agent makes them.', 'עוד אין. מי שיש לו הרשאת עריכה על הסוכן יוצר אותן.')}
+            </div>
+          )}
+          <TagGroupHead title={L('General tags', 'תגיות כלליות')} count={general.length}
+            note={L('The organization\'s tags for every AI Agent. They are made and changed in Tags.', 'התגיות של הארגון לכל ה-AI Agents. יוצרים ומשנים אותן ב-Tags.')} />
+          {general.length ? grid(general, false) : <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('None.', 'אין.')}</div>}
+          <div style={{ marginTop: 10 }}>
+            <Btn size="sm" icon={iconAt(Icons.tag, 13)} onClick={() => window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: 'tags' } }))}>{L('Open Tags', 'פתיחת Tags')}</Btn>
+          </div>
+        </>}
+        {editing && <TagDialog tag={editing === 'new' ? null : editing} agents={agents} forAgent={{ id: agent.id, name: agent.name }}
+          canGeneral={canManage} editableAgents={editable} onClose={() => setEditing(null)} onSaved={reload} />}
+        {backfill && <BackfillDialog tag={backfill} onClose={() => setBackfill(null)} />}
+        {removing && (
+          <ConfirmDialog title={L(`Delete "${removing.name}"?`, `למחוק את "${removing.name}"?`)}
+            body={L('It comes off every conversation. Issues it opened stay.', 'היא תוסר מכל השיחות. בעיות שהיא פתחה יישארו.')}
             busy={busy} onConfirm={remove} onCancel={() => setRemoving(null)} />
         )}
       </div>
@@ -36003,6 +36150,7 @@ npm run migrate            # run it`}</Block>
             {tab === 'tables' && <AgentTablesTab agent={agent} onUpdate={onUpdate} />}
             {tab === 'kv' && <KvTab agent={agent} onUpdate={onUpdate} />}
             {tab === 'analysis' && <AnalysisTab agent={agent} onUpdate={onUpdate} />}
+            {tab === 'tags' && <AgentTagsTab agent={agent} />}
             {tab === 'api' && <AnalyzerApiTab agent={agent} branch={agentBranch(agent)} readOnly={viewOnly(agent)} />}
             {tab === 'voice' && <VoiceTab agent={agent} onUpdate={onUpdate} branch={agentBranch(agent)} stacked />}
             {tab === 'video' && <VideoTab agent={agent} onUpdate={onUpdate} stacked />}

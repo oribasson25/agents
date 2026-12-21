@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { seal } from '../api/_connections.js';
 import {
   cleanTagInput, transcriptText, runText, tagPrompt, parseTagAnswer, dueTags, runTaggingTick, TAG_LIMITS, TAGS_PER_CALL, MAX_ATTEMPTS,
+  isAgentTag, mayChangeTag,
 } from '../api/_tags.js';
 import { parseIssueRef, cleanIssueInput, issueKey } from '../api/_issues.js';
 import {
@@ -50,6 +51,22 @@ await check('an update carries only what was sent; "none of them" is refused, no
   assert.deepEqual(cleanTagInput({ agentIds: null }, { partial: true }), { agent_ids: null });
   throwsCode(() => cleanTagInput({ agentIds: [] }, { partial: true }), 'BAD_TAG');
   throwsCode(() => cleanTagInput({ name: 'x', description: 'd', automationIds: [''] }), 'BAD_TAG');
+});
+
+await check('a general tag is the admin\'s; an AI Agent\'s own tag is also whoever may edit each agent it lists', () => {
+  const own = { applies_to: 'conversations', agent_ids: ['a1'] };
+  const two = { applies_to: 'conversations', agent_ids: ['a1', 'a2'] };
+  const general = { applies_to: 'conversations', agent_ids: null };
+  const runs = { applies_to: 'both', agent_ids: ['a1'] };
+  assert.deepEqual([own, two, general, runs].map(isAgentTag), [true, true, false, false]);
+  for (const t of [own, two, general, runs]) assert.equal(mayChangeTag(t, null), true, 'the admin changes any tag');
+  const mine = new Set(['a1']);
+  assert.equal(mayChangeTag(own, mine), true);
+  assert.equal(mayChangeTag(two, mine), false, 'not while it also covers an agent they may not edit');
+  assert.equal(mayChangeTag(general, mine), false);
+  assert.equal(mayChangeTag(runs, mine), false, 'a tag on automation runs is the admin\'s');
+  assert.equal(mayChangeTag({ applies_to: 'conversations', agent_ids: [] }, mine), false);
+  assert.equal(TAG_LIMITS.perOrg, 200);
 });
 
 /* ── what the model reads ── */

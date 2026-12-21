@@ -2,6 +2,12 @@
  * Tags: labels an organization defines once and puts on conversations and on
  * automation runs, so they can be filtered, counted and drawn on dashboards.
  *
+ * A general tag covers every AI Agent (`agent_ids` null), and only the
+ * organization's admin, or whoever may edit everything in it, makes one. An
+ * AI Agent's own tag covers the conversations of the agents it lists, and
+ * whoever may edit each of them makes and changes it too, from that agent's
+ * Tags tab. A tag on automation runs is the admin's, like a general one.
+ *
  * A tag has a name and a description. An 'ai' tag is put on by a model that
  * reads the conversation (or the run) against the description; a 'manual' tag
  * only ever by a person. Either kind can be added or taken off by hand, and a
@@ -34,7 +40,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { sql } from './_db.js';
-import { member, accessTo, allows, canCreate, readableIds } from './_access.js';
+import { member, accessTo, allows, canCreate, readableIds, grantsOf, levelFor } from './_access.js';
 import { llmFetch, replyText, isStopped } from './_llm.js';
 import { getUserSettings, resolveApiConfig } from './_settings.js';
 import { logError } from './_errorLog.js';
@@ -42,7 +48,7 @@ import { maskSecrets } from './_automationEngine.js';
 import { openIssueFromTag } from './_issues.js';
 
 export const TAG_LIMITS = {
-  perOrg: 60,
+  perOrg: 200,
   name: 60,
   description: 2000,
   reason: 300,
@@ -164,9 +170,38 @@ async function ownScope(orgId, fields) {
   return fields;
 }
 
-const mustManage = (me) => {
+/** An AI Agent's own tag: one on conversations only, of the agents it lists. */
+export const isAgentTag = (t) => !!t && t.applies_to === 'conversations' && Array.isArray(t.agent_ids) && t.agent_ids.length > 0;
+
+/**
+ * The agents of the organization this person may edit, as a Set, or null
+ * when they may change every tag (the admin, or whoever may edit everything).
+ */
+async function editableAgents(me) {
+  if (canCreate(me)) return null;
+  const [rows, grants] = await Promise.all([
+    sql`select id, org_id from agents where org_id = ${me.orgId}`,
+    grantsOf(me, 'agent'),
+  ]);
+  return new Set(rows.filter((r) => allows(levelFor(me, r.org_id, grants.get(r.id)), 'edit')).map((r) => r.id));
+}
+
+/** May someone who may edit `editable` (null: everything) change this tag, as stored or as it is about to be? */
+export function mayChangeTag(t, editable) {
+  if (editable === null) return true;
+  return isAgentTag(t) && t.agent_ids.every((id) => editable.has(id));
+}
+
+const mustManage = async (me, ...tags) => {
   if (!me || !me.orgId) throw fail('Not found', 'NOT_FOUND', 404);
-  if (!canCreate(me)) throw fail('Only your organization\'s admin, or someone who may edit everything in it, defines tags.', 'READ_ONLY', 403);
+  if (canCreate(me)) return;
+  const editable = await editableAgents(me);
+  if (!editable.size) throw fail('Only your organization\'s admin, or someone who may edit an AI Agent, defines tags.', 'READ_ONLY', 403);
+  for (const t of tags) {
+    if (!mayChangeTag(t, editable)) {
+      throw fail('You may make and change the tags of the AI Agents you may edit, on their conversations. A general tag, or one on automation runs, is your organization\'s admin\'s.', 'READ_ONLY', 403);
+    }
+  }
 };
 
 async function tagRow(me, idOrName) {
@@ -183,9 +218,9 @@ async function tagRow(me, idOrName) {
  * Every tag of the person's organization, with how many conversations and runs
  * (of the ones they may see) carry it, over the last `days` days.
  */
-export async function listTags(user, { days = 30 } = {}) {
+export async function listTags(user, { days = 30, agent = null } = {}) {
   const me = await member(user);
-  if (!me || !me.orgId) return { tags: [], canManage: false };
+  if (!me || !me.orgId) return { tags: [], canManage: false, canMakeAgentTags: false };
   const since = new Date(Date.now() - Math.max(1, Math.min(365, days)) * 86400000).toISOString();
   const seen = await readableIds(me);
   const agents = [...seen.agents];
@@ -209,9 +244,14 @@ export async function listTags(user, { days = 30 } = {}) {
   ]);
   const c = new Map(conv.map((r) => [r.tag_id, r.n]));
   const r2 = new Map(runs.map((r) => [r.tag_id, r.n]));
+  const editable = await editableAgents(me);
+  /* `agent`: only the tags its conversations are judged by, the general ones and its own. */
+  const covers = (r) => !agent || (r.applies_to !== 'runs' && (!r.agent_ids || r.agent_ids.includes(agent)));
   return {
-    tags: rows.map((r) => shapeTag(r, { conversations: c.get(r.id), runs: r2.get(r.id) })),
-    canManage: canCreate(me),
+    tags: rows.filter(covers).map((r) => ({ ...shapeTag(r, { conversations: c.get(r.id), runs: r2.get(r.id) }), canEdit: mayChangeTag(r, editable) })),
+    canManage: editable === null,
+    canMakeAgentTags: editable === null || editable.size > 0,
+    ...(editable === null ? {} : { editableAgents: [...editable] }),
   };
 }
 
@@ -223,8 +263,9 @@ export async function getTag(user, idOrName) {
 
 export async function createTag(user, input) {
   const me = await member(user);
-  mustManage(me);
+  if (!me || !me.orgId) throw fail('Not found', 'NOT_FOUND', 404);
   const fields = await ownScope(me.orgId, cleanTagInput(input));
+  await mustManage(me, fields);
   const [{ n }] = await sql`select count(*)::int as n from tags where org_id = ${me.orgId}`;
   if (n >= TAG_LIMITS.perOrg) throw fail(`An organization has at most ${TAG_LIMITS.perOrg} tags. Delete one you no longer use.`, 'TOO_MANY', 409);
   const id = randomUUID();
@@ -246,11 +287,12 @@ export async function createTag(user, input) {
 
 export async function updateTag(user, idOrName, patch) {
   const me = await member(user);
-  mustManage(me);
+  if (!me || !me.orgId) throw fail('Not found', 'NOT_FOUND', 404);
   const row = await tagRow(me, idOrName);
   if (!row) throw fail('Tag not found', 'NOT_FOUND', 404);
   const f = await ownScope(me.orgId, cleanTagInput(patch, { partial: true }));
   const next = { ...row, ...f };
+  await mustManage(me, row, next);
   if (next.kind === 'ai' && !String(next.description || '').trim()) {
     throw fail('An AI tag needs a description: it is the rule the model applies it by.', 'BAD_TAG');
   }
@@ -283,9 +325,10 @@ export async function updateTag(user, idOrName, patch) {
 
 export async function deleteTag(user, idOrName) {
   const me = await member(user);
-  mustManage(me);
+  if (!me || !me.orgId) throw fail('Not found', 'NOT_FOUND', 404);
   const row = await tagRow(me, idOrName);
   if (!row) throw fail('Tag not found', 'NOT_FOUND', 404);
+  await mustManage(me, row);
   await sql`delete from tags where id = ${row.id}`;
   return { ok: true, id: row.id, name: row.name };
 }
@@ -297,9 +340,10 @@ export async function deleteTag(user, idOrName) {
  */
 export async function backfillTag(user, idOrName, { days = 30, dryRun = true } = {}) {
   const me = await member(user);
-  mustManage(me);
+  if (!me || !me.orgId) throw fail('Not found', 'NOT_FOUND', 404);
   const row = await tagRow(me, idOrName);
   if (!row) throw fail('Tag not found', 'NOT_FOUND', 404);
+  await mustManage(me, row);
   if (row.kind !== 'ai') throw fail('Only an AI tag is applied by the model; a manual tag is put on by people.', 'BAD_TAG');
   const d = Math.max(1, Math.min(TAG_LIMITS.backfillDays, parseInt(days, 10) || 30));
   const since = new Date(Date.now() - d * 86400000).toISOString();

@@ -2317,10 +2317,13 @@ function tagLine(t, bots, autos) {
     t.appliesTo !== 'conversations' ? `runs of ${t.automationIds ? t.automationIds.map(id => (autos.find(b => b.id === id) || {}).name || id).join(', ') : 'every automation'}` : null,
   ].filter(Boolean).join('; ');
   return drop({
-    id: t.id, name: t.name, kind: t.kind, enabled: t.enabled, applies_to: scope,
+    id: t.id, name: t.name, kind: t.kind, enabled: t.enabled,
+    scope: t.appliesTo === 'conversations' && t.agentIds ? 'chatbot\'s own' : 'general',
+    applies_to: scope,
     description: t.description || undefined,
     opens_issue: t.opensIssue ? t.issueSeverity : undefined,
     conversations_30d: t.conversations, runs_30d: t.runs,
+    you_may_change: t.canEdit === false ? false : undefined,
   });
 }
 
@@ -2341,7 +2344,7 @@ const TAG_FIELDS = {
   description: S('For an AI tag, the rule the model applies it by, e.g. "The customer asked for a price or a quote". Be specific; say what does not count.'),
   kind: S('"ai" (put on by the model from the description; the default) or "manual" (only by people)', { enum: ['ai', 'manual'] }),
   applies_to: S('"conversations" (default), "runs" (automation runs) or "both"', { enum: ['conversations', 'runs', 'both'] }),
-  chatbots: Arr(S('A chatbot id or name'), 'Only these chatbots\' conversations. Leave out (or []) for every chatbot.'),
+  chatbots: Arr(S('A chatbot id or name'), 'Only these chatbots\' conversations: their own tag (one chatbot is the usual). Leave out (or []) for a general tag, on every chatbot.'),
   automations: Arr(S('An automation id or name'), 'Only these automations\' runs. Leave out (or []) for every automation.'),
   opens_issue: Bo('Putting this tag on opens an issue about that conversation or run'),
   issue_severity: S('Severity of the issues it opens: high, medium or low', { enum: ['high', 'medium', 'low'] }),
@@ -2349,17 +2352,18 @@ const TAG_FIELDS = {
 };
 
 def('list_tags', 'List tags', R,
-  'The organization\'s tags: what each means, whether the model applies it (AI) or only people (manual), what it covers, whether it opens issues, and how many conversations and runs carry it over the last 30 days.',
-  input({ days: I('Count over this many days (default 30)') }),
+  'The organization\'s tags: what each means, whether it is general (every chatbot) or a chatbot\'s own, whether the model applies it (AI) or only people (manual), what it covers, whether it opens issues, and how many conversations and runs carry it over the last 30 days. With chatbot: only the tags that chatbot\'s conversations are judged by (the general ones and its own).',
+  input({ days: I('Count over this many days (default 30)'), chatbot: S('Only the tags this chatbot\'s conversations are judged by: its id or name') }),
   async (ctx, a) => {
-    const d = await ctx.call('GET', 'tags', { query: { days: a.days } });
-    if (!(d.tags || []).length) return `No tags yet.${d.canManage ? ' create_tag makes one.' : ' Only the organization\'s admin makes tags.'}`;
+    const bot = a.chatbot ? await findChatbot(ctx, a.chatbot) : null;
+    const d = await ctx.call('GET', 'tags', { query: { days: a.days, agent: bot ? bot.id : undefined } });
+    if (!(d.tags || []).length) return `No tags${bot ? ` for "${bot.name}"` : ''} yet.${d.canManage ? ' create_tag makes one.' : d.canMakeAgentTags ? ' create_tag makes a tag of a chatbot you may edit (chatbots: [it]).' : ' Only the organization\'s admin makes tags.'}`;
     const [bots, autos] = await Promise.all([chatbots(ctx), automationsOf(ctx)]);
     return json(d.tags.map(t => tagLine(t, bots, autos)));
   });
 
 def('create_tag', 'Create a tag', W,
-  'Defines a tag. An AI tag is applied by the model to every conversation (or automation run) it covers, judged by its description, about 30 minutes after a conversation goes quiet or once a run finishes, from now on (apply_tag_to_past goes back over earlier ones). Each judgement is one short model call charged to the organization. Read get_platform_guide "monitoring" first.',
+  'Defines a tag: a general one (no chatbots: every chatbot\'s conversations; the organization\'s admin makes it) or a chatbot\'s own (chatbots: [that chatbot]; whoever may edit it makes it). An AI tag is applied by the model to every conversation (or automation run) it covers, judged by its description, about 30 minutes after a conversation goes quiet or once a run finishes, from now on (apply_tag_to_past goes back over earlier ones). Each judgement is one short model call charged to the organization. Read get_platform_guide "monitoring" first.',
   input(TAG_FIELDS, ['name']),
   async (ctx, a) => {
     const t = await ctx.call('POST', 'tags', { body: await tagBody(ctx, a) });
