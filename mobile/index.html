@@ -20,16 +20,19 @@
   screen recordings of the real app, encoded for phones (1280 wide, H.264, no
   sound, the last half second crossfaded into the first so the loop doesn't
   jump), each with its first frame as the poster. alt and aria-label text in
-  both languages lives in data-label-en / data-label-he.
+  both languages lives in data-label-en / data-label-he. The newer features
+  (a live call, a call campaign, a video call, an analysis, a Studio deck)
+  are pictures drawn in HTML instead, with the same block of styles as the
+  computer's page (landing/index.html).
 -->
 <html lang="en" dir="ltr" data-lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>8Legs.ai</title>
-  <meta name="description" content="Bring AI into your organization, simply and fast: AI agents that answer phone calls, WhatsApp and your website, automations, apps, dashboards and personal assistants. No code." />
+  <meta name="description" content="Bring AI into your organization, simply and fast: AI agents that answer and make phone calls, take video calls and talk on WhatsApp and your website, with a summary and a score for every conversation. Automations, apps, Studio and personal assistants. No code." />
   <meta property="og:title" content="8Legs.ai" />
-  <meta property="og:description" content="Bring AI into your organization, simply and fast: AI agents that answer phone calls, WhatsApp and your website, automations, apps, dashboards and personal assistants. No code." />
+  <meta property="og:description" content="Bring AI into your organization, simply and fast: AI agents that answer and make phone calls, take video calls and talk on WhatsApp and your website, with a summary and a score for every conversation. Automations, apps, Studio and personal assistants. No code." />
   <meta name="theme-color" content="#f2f4f8" />
   <meta name="color-scheme" content="only light" />
   <script>
@@ -355,6 +358,228 @@
     .vdemo-caption:empty { display: none; }
     @keyframes vd-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
     @media (prefers-reduced-motion: reduce) { .vdemo-call .rec { animation: none; } }
+
+    /* ── more of the app, drawn in HTML like the call view ──
+       A call campaign's list, a video call, a conversation's analysis and a
+       Studio deck. Each sits in a frame like the recordings and reads in
+       both languages. They borrow the call view's head and foot
+       (.call-head, .call-who, .call-state, .call-foot), and statuses are
+       words with a coloured dot, as in the app. The same block is in
+       landing/index.html and mobile/index.html. */
+    .shot {
+      --ok: #16a34a; --teal: #0d9488; --bad: #dc2626;
+      display: flex; flex-direction: column; border-radius: 19px; overflow: hidden;
+      background: var(--bg-card); text-align: start;
+    }
+    .shot .call-head .av.ink { background: var(--bg-panel); border: 1px solid var(--border); color: var(--text); }
+    .shot .call-head .av.ink svg { width: 20px; height: 20px; }
+    .st { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+    .st i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+    .st.live { color: var(--ok); }
+    .st.live i { animation: call-dot 1.2s ease-in-out infinite; }
+    .st.done { color: var(--teal); }
+    .st.pass { color: var(--ok); }
+    .st.wait { color: var(--text-2); }
+    .st.wait i { background: var(--text-muted); }
+    .st.off { color: var(--text-muted); }
+
+    /* A call campaign: who, how it went, and what came back. */
+    .camp-body { background: var(--bg-panel); }
+    .camp-row {
+      display: grid; grid-template-columns: minmax(0, 0.9fr) 116px minmax(0, 2fr);
+      gap: 14px; align-items: start; padding: 11px 18px; font-size: 13px; line-height: 1.5;
+    }
+    .camp-row + .camp-row { border-top: 1px solid var(--border); }
+    .camp-row .who strong { display: block; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .camp-row .who small { display: block; font-size: 12px; color: var(--text-muted); }
+    .camp-row .what { color: var(--text-2); min-width: 0; }
+    .camp-row .what b { color: var(--text); font-weight: 700; }
+    .camp-row .what small { display: block; margin-top: 2px; font-size: 12px; color: var(--text-muted); }
+
+    /* A video call, as the agent's page shows it: what the person shares,
+       the agent in the corner, its words along the bottom. Dark, like the
+       real page. */
+    .vcall { background: #0b0d12; color: #f4f5f8; }
+    .vc-stage { position: relative; aspect-ratio: 16 / 9.6; background: #000; overflow: hidden; display: grid; place-items: center; }
+    .vc-screen {
+      width: 70%; margin-bottom: 9%; background: #fff; color: var(--text); border-radius: 8px; overflow: hidden;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.55); font-size: 12px; line-height: 1.4;
+    }
+    .vc-screen header { display: flex; align-items: center; gap: 5px; padding: 7px 10px; background: #eef1f6; border-bottom: 1px solid var(--border); }
+    .vc-screen header i { width: 7px; height: 7px; border-radius: 50%; background: #c9cfdb; }
+    .vc-screen header > span { margin-inline-start: 6px; font-size: 11px; font-weight: 700; color: var(--text-2); }
+    .vc-form { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 12px; padding: 12px 14px 14px; }
+    .vc-field label { display: block; font-size: 10.5px; font-weight: 600; color: var(--text-muted); }
+    .vc-field .v { display: block; margin-top: 2px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px; font-size: 12px; color: var(--text); }
+    .vc-field.bad .v { border-color: var(--bad); }
+    .vc-field.bad em { display: block; margin-top: 2px; font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--bad); }
+    .vc-field.wide { grid-column: 1 / -1; }
+    .vc-sees { position: absolute; top: 12px; inset-inline-start: 14px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; text-shadow: 0 1px 3px #000; }
+    .vc-sees i { width: 8px; height: 8px; border-radius: 50%; background: #e5484d; }
+    .vc-pip { position: absolute; top: 12px; inset-inline-end: 14px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; }
+    .vc-pip .face { width: 54px; height: 54px; border-radius: 50%; background: #151821; display: grid; place-items: center; animation: vc-talk 1.4s ease-in-out infinite; }
+    .vc-pip svg { width: 40px; height: 40px; }
+    p.vc-caption { margin: 0; color: #f4f5f8; position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; justify-content: center; }
+    .vc-caption > span { max-width: 560px; padding: 7px 12px; border-radius: 10px; background: rgba(0,0,0,0.7); font-size: 14px; line-height: 1.45; text-align: center; }
+    .vc-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; background: #151821; border-top: 1px solid #262a36; font-size: 12.5px; color: #9aa1b2; }
+    .vc-bar b { color: #f4f5f8; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .vc-ctl { display: flex; gap: 8px; }
+    .vc-ctl i { width: 34px; height: 34px; border-radius: 50%; background: #232735; color: #f4f5f8; display: grid; place-items: center; }
+    .vc-ctl i.on { background: #f4f5f8; color: #0b0d12; }
+    .vc-ctl i.hang { background: #e5484d; color: #fff; }
+    .vc-ctl svg { width: 17px; height: 17px; }
+    @keyframes vc-talk { 0%, 100% { box-shadow: 0 0 0 2px rgba(239,159,39,0.55); } 50% { box-shadow: 0 0 0 7px rgba(239,159,39,0.35); } }
+
+    /* A conversation's analysis: the score, the summary, each goal. */
+    .an-body { padding: 16px 20px 6px; background: var(--bg-panel); }
+    .an-score { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; }
+    .an-score b { font-size: 34px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; color: var(--ok); font-variant-numeric: tabular-nums; }
+    .an-score b small { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--text-muted); }
+    .an-score .st { font-size: 13px; }
+    .an-score em { font-style: normal; font-size: 12px; color: var(--text-muted); }
+    .an-h { margin-top: 14px; font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); }
+    :root[data-lang="he"] .an-h { font-family: inherit; font-size: 12px; letter-spacing: 0; font-weight: 700; }
+    p.an-sum { margin-top: 4px; font-size: 13.5px; line-height: 1.6; color: var(--text); }
+    .goal { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); }
+    .an-h + .goal { margin-top: 6px; }
+    .goal .mk { width: 32px; flex-shrink: 0; text-align: center; font-size: 15px; font-weight: 800; color: var(--ok); font-variant-numeric: tabular-nums; }
+    .goal .mk.scale { font-size: 12.5px; padding-top: 2px; }
+    .goal > div { flex: 1; min-width: 0; }
+    .goal .gn { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; font-size: 13.5px; font-weight: 650; color: var(--text); }
+    .goal .gn em { font-style: normal; font-size: 11px; font-weight: 700; color: var(--bad); }
+    .goal .gn small { margin-inline-start: auto; font-size: 11.5px; font-weight: 500; color: var(--text-muted); white-space: nowrap; }
+    .goal p { margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+    .goal q { display: block; margin-top: 4px; padding-inline-start: 10px; border-inline-start: 2px solid var(--border); font-size: 12.5px; line-height: 1.5; color: var(--text-muted); quotes: none; }
+
+    /* A Studio deck: what was asked, the slide, the rest of the deck. The
+       slide is in the customer's own brand (a brand kit), not 8Legs amber. */
+    .sd-body { --brand: #0e7490; --brand-ink: #0b2f3a; padding: 14px 18px 16px; background: var(--bg-panel); }
+    .sd-ask { font-size: 13.5px; line-height: 1.5; color: var(--text); }
+    .sd-ask small { display: block; font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); }
+    :root[data-lang="he"] .sd-ask small { font-family: inherit; font-size: 12px; letter-spacing: 0; font-weight: 700; }
+    .slide {
+      margin-top: 12px; aspect-ratio: 16 / 9; display: grid; grid-template-columns: 1.15fr 0.85fr;
+      border-radius: 10px; overflow: hidden; background: #fff; border: 1px solid var(--border);
+      box-shadow: 0 6px 20px rgba(15,23,42,0.08);
+    }
+    .sl-text { display: flex; flex-direction: column; justify-content: center; padding: 6% 7%; min-width: 0; }
+    .sl-text .k { font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--brand); }
+    :root[data-lang="he"] .sl-text .k { letter-spacing: 0.02em; font-size: 11.5px; }
+    .sl-text strong { display: block; margin-top: 6px; font-size: clamp(18px, 2vw, 26px); font-weight: 800; line-height: 1.12; letter-spacing: -0.02em; color: var(--brand-ink); }
+    :root[data-lang="he"] .sl-text strong { letter-spacing: 0; }
+    .sl-text p { margin-top: 8px; font-size: 12px; line-height: 1.5; color: #4b5d66; }
+    .sl-art { position: relative; display: flex; flex-direction: column; justify-content: flex-end; padding: 9% 10% 10%; background: var(--brand); color: #fff; }
+    .sl-art b { font-size: clamp(22px, 2.6vw, 34px); font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
+    .sl-art small { display: block; margin-top: 4px; font-size: 11px; opacity: 0.85; }
+    .sl-bars { flex: 1; min-height: 0; display: flex; align-items: flex-end; gap: 9%; margin-bottom: 9%; }
+    .sl-bars i:nth-child(1) { height: 38%; } .sl-bars i:nth-child(2) { height: 52%; } .sl-bars i:nth-child(3) { height: 46%; }
+    .sl-bars i:nth-child(4) { height: 60%; } .sl-bars i:nth-child(5) { height: 100%; }
+    .sl-bars i { flex: 1; border-radius: 3px 3px 0 0; background: rgba(255,255,255,0.4); }
+    .sl-bars i:last-child { background: #fbbf24; }
+    .sd-thumbs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+    .sd-thumbs > span { position: relative; aspect-ratio: 16 / 9; border-radius: 5px; overflow: hidden; background: #fff; border: 1px solid var(--border); }
+    .sd-thumbs > span::before { content: ''; position: absolute; left: 12%; right: 40%; top: 28%; height: 12%; border-radius: 2px; background: var(--brand-ink); opacity: 0.75; }
+    .sd-thumbs > span::after { content: ''; position: absolute; left: 12%; right: 55%; top: 52%; height: 8%; border-radius: 2px; background: #c9d3d8; }
+    .sd-thumbs > span.on { outline: 2px solid var(--primary); outline-offset: 1px; }
+    .sd-thumbs > span.half { background: linear-gradient(90deg, #fff 57%, var(--brand) 57%); }
+    .sd-thumbs > span.full { background: var(--brand); }
+    .sd-thumbs > span.full::before { background: #fff; left: 20%; right: 20%; top: 38%; }
+    .sd-thumbs > span.full::after { background: rgba(255,255,255,0.5); left: 32%; right: 32%; }
+    :root[dir="rtl"] .sd-thumbs > span.half { background: linear-gradient(270deg, #fff 57%, var(--brand) 57%); }
+    :root[dir="rtl"] .sd-thumbs > span::before { left: 40%; right: 12%; }
+    :root[dir="rtl"] .sd-thumbs > span::after { left: 55%; right: 12%; }
+    :root[dir="rtl"] .sd-thumbs > span.full::before { left: 20%; right: 20%; }
+    :root[dir="rtl"] .sd-thumbs > span.full::after { left: 32%; right: 32%; }
+
+    /* Both ways to show it: the computer's call with a shared screen, and a
+       phone in front of it whose camera shows a washing machine's error code.
+       The phone overlaps only the call's end-call corner; the caption keeps
+       clear of it. */
+    .vc-duo .vc-desk { width: 80%; }
+    .vc-duo .vc-screen { margin-block: 30px 62px; margin-inline-end: 12%; }
+    .vc-duo .vc-field.wide { display: none; }
+    .vc-duo p.vc-caption { left: auto; right: auto; inset-inline-start: 12px; inset-inline-end: 17%; }
+    .vc-below { display: flex; align-items: flex-start; gap: 24px; }
+    .vc-ways { flex: 1; min-width: 0; padding-top: 26px; }
+    .vc-ways p { margin: 0; display: flex; align-items: flex-start; gap: 10px; font-size: 14.5px; line-height: 1.5; color: var(--text-2); }
+    .vc-ways p + p { margin-top: 12px; }
+    .vc-ways svg { width: 18px; height: 18px; flex-shrink: 0; margin-top: 2px; color: var(--text); }
+    .vc-ways strong { color: var(--text); font-weight: 700; }
+    .vc-phone {
+      position: relative; z-index: 1; flex-shrink: 0; width: 32%; margin-top: -38%;
+      aspect-ratio: 9 / 18.6; padding: 6px; border-radius: 30px;
+      background: #0b0d12; border: 1px solid #2c313d; color: #f4f5f8;
+      box-shadow: 0 2px 4px rgba(15,23,42,0.12), 0 24px 60px rgba(15,23,42,0.28);
+    }
+    .ph-screen { height: 100%; display: flex; flex-direction: column; border-radius: 24px; overflow: hidden; background: #000; }
+    .ph-cam {
+      position: relative; flex: 1; min-height: 0; overflow: hidden;
+      background: radial-gradient(120% 70% at 50% 40%, #d9d4cb, #a9a297 70%, #7f786d);
+    }
+    /* The washing machine, as the camera sees it: its control panel, a dial and a display with the error. */
+    .appl {
+      position: absolute; left: 9%; right: 9%; top: 24%; padding: 9% 8% 12%;
+      border-radius: 12px; background: linear-gradient(180deg, #fbfbfa, #e8e6e1);
+      box-shadow: 0 10px 24px rgba(0,0,0,0.25); transform: rotate(-3deg);
+      display: flex; align-items: center; gap: 10%;
+    }
+    .appl .dial { width: 34%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #ffffff, #c9ccd2 60%, #9aa0aa); box-shadow: inset 0 0 0 3px #d5d8de, 0 2px 4px rgba(0,0,0,0.2); position: relative; }
+    .appl .dial::after { content: ''; position: absolute; left: 47%; top: 10%; width: 6%; height: 30%; border-radius: 2px; background: #5b6170; }
+    .appl .lcd { flex: 1; padding: 8% 6%; border-radius: 6px; background: #1d2a24; text-align: center; }
+    .appl .lcd b { display: block; font-family: var(--mono); font-size: clamp(15px, 1.6vw, 22px); font-weight: 700; letter-spacing: 0.06em; color: #ff5a4f; text-shadow: 0 0 8px rgba(255,90,79,0.6); line-height: 1.1; }
+    .appl .lcd small { display: block; margin-top: 2px; font-size: 8px; color: #7fa190; letter-spacing: 0.08em; }
+    .appl .leds { position: absolute; left: 8%; right: 8%; bottom: 7%; display: flex; gap: 6%; }
+    .appl .leds i { flex: 1; height: 4px; border-radius: 2px; background: #cfd2d8; }
+    .ph-cam .vc-sees { top: 10px; inset-inline-start: 10px; font-size: 10px; }
+    .ph-cam .vc-sees i { width: 6px; height: 6px; }
+    .ph-pip { position: absolute; top: 8px; inset-inline-end: 8px; }
+    .ph-pip .face { width: 40px; height: 40px; border-radius: 50%; background: #151821; display: grid; place-items: center; animation: vc-talk 1.4s ease-in-out infinite; }
+    .ph-pip svg { width: 30px; height: 30px; }
+    p.ph-cap { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 6px 8px; border-radius: 8px; background: rgba(0,0,0,0.7); color: #f4f5f8; font-size: 11px; line-height: 1.4; text-align: center; }
+    .ph-bar { display: flex; justify-content: center; gap: 7px; padding: 9px 6px 12px; background: #151821; }
+    .ph-bar i { width: 26px; height: 26px; border-radius: 50%; background: #232735; color: #f4f5f8; display: grid; place-items: center; }
+    .ph-bar i.on { background: #f4f5f8; color: #0b0d12; }
+    .ph-bar i.hang { background: #e5484d; color: #fff; }
+    .ph-bar svg { width: 13px; height: 13px; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .st.live i, .vc-pip .face, .ph-pip .face { animation: none; }
+    }
+
+    /* A phone, or a narrow window: the campaign's rows stack, and the
+       pictures get a little smaller. */
+    @media (max-width: 600px) {
+      .camp-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 11px 14px; }
+      .camp-row .what { grid-column: 1 / -1; }
+      .an-body { padding: 14px 16px 4px; }
+      .sd-body { padding: 12px 14px 14px; }
+      .sl-text p { display: none; }
+      .sl-text strong { font-size: 17px; }
+      .sl-art b { font-size: 20px; }
+      .sd-thumbs { gap: 5px; }
+      .vc-stage { aspect-ratio: 4 / 3.2; }
+      .vc-screen { width: 84%; margin: 30px 0 46px; font-size: 10.5px; }
+      .vc-field.wide, .vc-pip > span { display: none; }
+      .vc-duo .vc-desk { width: 100%; }
+      .vc-duo .vc-screen { margin-inline-end: 0; }
+      .vc-duo p.vc-caption { inset-inline-end: 12px; }
+      .vc-below { gap: 16px; }
+      .vc-ways { padding-top: 18px; }
+      .vc-ways p { font-size: 14px; }
+      .vc-phone { width: 46%; margin-top: -62px; }
+      .appl .lcd b { font-size: 16px; }
+      .ph-cam .vc-sees > span { display: none; }
+      .sd-state small { display: none; }
+      .vc-form { gap: 6px 8px; padding: 9px 10px 10px; }
+      .vc-field .v { padding: 2px 6px; font-size: 10.5px; }
+      .vc-field label, .vc-field.bad em { font-size: 9.5px; }
+      .vc-pip .face { width: 40px; height: 40px; }
+      .vc-pip svg { width: 30px; height: 30px; }
+      .vc-caption > span { font-size: 12.5px; }
+      .vc-bar { padding: 8px 12px; }
+      .vc-ctl i { width: 30px; height: 30px; }
+      .vc-ctl svg { width: 15px; height: 15px; }
+    }
   </style>
 </head>
 <body>
@@ -386,6 +611,12 @@
       <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></g></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-mic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/><path d="M8 22h8"/></g></symbol>
+      <symbol id="i-vmic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g></symbol>
+      <symbol id="i-cam" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10l5-3v10l-5-3z"/><rect x="3" y="6" width="12" height="12" rx="2"/></g></symbol>
+      <symbol id="i-screen" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></g></symbol>
+      <symbol id="i-hang" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4.5 14.5c4.6-4 10.4-4 15 0l-2 2.5-3-1.2v-2.3a9 9 0 0 0-5 0v2.3l-3 1.2z"/></symbol>
+      <symbol id="i-flip" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 8h12l-3-3M20 16H8l3 3"/></symbol>
+      <symbol id="i-deck" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8M7 8h6M7 11h4"/></g></symbol>
     </defs>
   </svg>
 
@@ -403,8 +634,8 @@
     <main>
       <div class="hero">
         <a class="eyebrow new" href="#calls"><i></i>
-          <span class="en">New: AI agents answer phone calls</span>
-          <span class="he">חדש: סוכני AI עונים לשיחות טלפון</span>
+          <span class="en">New: agents that make calls, and video calls</span>
+          <span class="he">חדש: סוכנים שמתקשרים בעצמם, ושיחות וידאו</span>
         </a>
         <h1>
           <span class="en">Bring AI into your organization. <em>Simply, and fast.</em></span>
@@ -427,14 +658,14 @@
           <p class="vdemo-caption" aria-live="polite"></p>
         </div>
         <p class="lead">
-          <span class="en">8Legs is one platform for AI agents, automations, apps and personal assistants. Your agents answer phone calls, WhatsApp and your website, and dashboards show what happens in every conversation. Say what you need and it gets built. No code.</span>
-          <span class="he">8Legs היא פלטפורמה אחת לסוכני AI, אוטומציות, אפליקציות ועוזרים אישיים. הסוכנים עונים לשיחות טלפון, בוואטסאפ ובאתר, ודשבורדים מראים מה קורה בכל שיחה. אומרים מה צריך וזה נבנה. בלי קוד.</span>
+          <span class="en">8Legs is one platform for AI agents, automations, apps and personal assistants. Your agents answer and make phone calls, take video calls, and talk on WhatsApp and your website. Every conversation gets a summary and a score. Say what you need and it gets built. No code.</span>
+          <span class="he">8Legs היא פלטפורמה אחת לסוכני AI, אוטומציות, אפליקציות ועוזרים אישיים. הסוכנים עונים לשיחות טלפון ומתקשרים בעצמם, מנהלים שיחות וידאו, ומדברים בוואטסאפ ובאתר. כל שיחה מקבלת סיכום וציון. אומרים מה צריך וזה נבנה. בלי קוד.</span>
         </p>
 
         <!-- Everything that's in it, at a glance. -->
         <p class="inside">
-          <span class="en">AI agents · Phone calls · Automations · Apps · Dashboards · Personal assistants · WhatsApp · Email</span>
-          <span class="he">סוכני AI · שיחות טלפון · אוטומציות · אפליקציות · דשבורדים · עוזרים אישיים · וואטסאפ · מייל</span>
+          <span class="en">AI agents&nbsp;· Phone and video calls&nbsp;· Call campaigns&nbsp;· Automations&nbsp;· Apps&nbsp;· Studio&nbsp;· Personal assistants&nbsp;· WhatsApp&nbsp;· Email</span>
+          <span class="he">סוכני AI&nbsp;· שיחות טלפון ווידאו&nbsp;· קמפייני שיחות&nbsp;· אוטומציות&nbsp;· אפליקציות&nbsp;· Studio&nbsp;· עוזרים אישיים&nbsp;· וואטסאפ&nbsp;· מייל</span>
         </p>
 
         <!-- Home: where you say what you need. -->
@@ -469,8 +700,9 @@
         </div>
       </div>
 
-      <!-- New: the agents answer phone calls. First, because it is the newest
-           thing. The hero's "New" line leads here. -->
+      <!-- New: the agents answer phone calls, make them (call campaigns) and
+           take video calls. First, because it is the newest thing. The hero's
+           "New" line leads here. -->
       <section id="calls" class="calls">
         <div class="label reveal"><span class="en">New</span><span class="he">חדש</span></div>
         <article class="feature reveal">
@@ -526,26 +758,140 @@
           </figure>
         </article>
 
+        <!-- Call campaigns: the agent calls a list of people. -->
+        <article class="feature reveal">
+          <div class="tag"><span class="en">Call campaigns</span><span class="he">קמפייני שיחות</span></div>
+          <h2><span class="en">It makes the calls too</span><span class="he">הוא גם מתקשר בעצמו</span></h2>
+          <p><span class="en">Upload a list from Excel or CSV, pick one of your tables, or type the numbers in. Choose the agent and the number it calls from, and it calls each person: to confirm an appointment, follow up on a lead or collect details.</span><span class="he">מעלים רשימה מאקסל או CSV, בוחרים טבלה, או מקלידים את המספרים. בוחרים סוכן ומספר שממנו מתקשרים, והוא מתקשר לכל אחד: לאשר תור, לחזור לליד או לאסוף פרטים.</span></p>
+          <p><span class="en">Its opening can already say each person’s name and details from the list. It calls only within your calling hours, tries again when nobody answers, and keeps a do-not-call list.</span><span class="he">הפתיחה שלו כבר יכולה להגיד לכל אחד את השם והפרטים שלו מהרשימה. הוא מתקשר רק בשעות שקבעתם, מנסה שוב כשלא עונים, ושומר רשימת "לא להתקשר".</span></p>
+          <!-- Call campaigns › a campaign, as the app shows it. -->
+          <figure class="frame">
+            <div class="shot" role="img"
+              data-label-en="A call campaign in 8Legs: the agent calls each person on the list and writes back whether they confirmed, moved the appointment or asked not to be called"
+              data-label-he="קמפיין שיחות ב-8Legs: הסוכן מתקשר לכל אחד ברשימה ורושם אם אישר, הזיז את התור או ביקש שלא יתקשרו אליו"
+              aria-label="A call campaign in 8Legs: the agent calls each person on the list and writes back whether they confirmed, moved the appointment or asked not to be called">
+              <div class="call-head">
+                <span class="av"><svg aria-hidden="true"><use href="#spider"/></svg></span>
+                <div class="call-who">
+                  <strong><span class="en">Appointment reminders</span><span class="he">תזכורות לתורים</span></strong>
+                  <small><span class="en">Clinic front desk · 214 people · from</span><span class="he">הקבלה של המרפאה · 214 אנשים · ממספר</span> <bdi dir="ltr">+972 3-•••-5510</bdi></small>
+                </div>
+                <div class="call-state">
+                  <span><i></i><span class="en">Calling</span><span class="he">מחייג</span></span>
+                  <small><span class="en">162 done</span><span class="he">162 הסתיימו</span></small>
+                </div>
+              </div>
+              <div class="camp-body">
+                <div class="camp-row">
+                  <div class="who"><strong><span class="en">Dana Cohen</span><span class="he">דנה כהן</span></strong><small><bdi dir="ltr">+972 52-•••-4410</bdi></small></div>
+                  <span class="st live"><i></i><span class="en">On a call</span><span class="he">בשיחה</span></span>
+                  <div class="what"><span class="en">Talking now</span><span class="he">מדברים עכשיו</span><span class="wave" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></span></div>
+                </div>
+                <div class="camp-row">
+                  <div class="who"><strong><span class="en">Yossi Mizrahi</span><span class="he">יוסי מזרחי</span></strong><small><bdi dir="ltr">+972 54-•••-2093</bdi></small></div>
+                  <span class="st done"><i></i><span class="en">Talked</span><span class="he">דיבר</span></span>
+                  <div class="what"><span class="en"><b>Confirmed.</b> Will come on Thursday at 10:30.</span><span class="he"><b>אישר.</b> יגיע ביום חמישי ב-10:30.</span></div>
+                </div>
+                <div class="camp-row">
+                  <div class="who"><strong><span class="en">Moshe Katz</span><span class="he">משה כץ</span></strong><small><bdi dir="ltr">+972 50-•••-7781</bdi></small></div>
+                  <span class="st done"><i></i><span class="en">Talked</span><span class="he">דיבר</span></span>
+                  <div class="what"><span class="en"><b>Moved.</b> Can’t make Thursday, so the agent moved him to Sunday at 9:15.</span><span class="he"><b>הזיז.</b> לא יכול ביום חמישי, אז הסוכן העביר אותו ליום ראשון ב-9:15.</span><small><span class="en">New time: Sunday 9:15</span><span class="he">מועד חדש: ראשון 9:15</span></small></div>
+                </div>
+                <div class="camp-row">
+                  <div class="who"><strong><span class="en">Amir Haddad</span><span class="he">אמיר חדאד</span></strong><small><bdi dir="ltr">+972 58-•••-3316</bdi></small></div>
+                  <span class="st wait"><i></i><span class="en">Will try again</span><span class="he">ננסה שוב</span></span>
+                  <div class="what"><span class="en"><b>Voicemail.</b> Next try tomorrow at 10:00.</span><span class="he"><b>תא קולי.</b> ננסה שוב מחר ב-10:00.</span></div>
+                </div>
+                <div class="camp-row">
+                  <div class="who"><strong><span class="en">Ruth Ben-Ami</span><span class="he">רות בן עמי</span></strong><small><bdi dir="ltr">+972 53-•••-6620</bdi></small></div>
+                  <span class="st off"><i></i><span class="en">Do not call</span><span class="he">לא להתקשר</span></span>
+                  <div class="what"><span class="en">Asked not to be called again.</span><span class="he">ביקשה שלא יתקשרו אליה שוב.</span></div>
+                </div>
+              </div>
+              <div class="call-foot"><span class="en">Outcomes, summaries and details go back into your table, or download them as CSV.</span><span class="he">התוצאות, הסיכומים והפרטים חוזרים לטבלה שלכם, או יורדים כקובץ CSV.</span></div>
+            </div>
+          </figure>
+        </article>
+
+        <!-- Video calls: talk with the agent and show it things. -->
+        <article class="feature reveal">
+          <div class="tag"><span class="en">Video calls</span><span class="he">שיחות וידאו</span></div>
+          <h2><span class="en">Show it, and it sees</span><span class="he">מראים לו, והוא רואה</span></h2>
+          <p><span class="en">On a video call, people talk with your agent and show it things: they point their phone’s camera at a broken part or an error code, or share their screen with a form they are stuck on. It sees what they show and answers out loud.</span><span class="he">בשיחת וידאו מדברים עם הסוכן ומראים לו דברים: מכוונים את מצלמת הטלפון לחלק שבור או לקוד שגיאה, או משתפים מסך עם טופס שנתקעו בו. הוא רואה את מה שמראים לו ועונה בקול.</span></p>
+          <p><span class="en">Paste the call into any website, or allow it only on your own. The pictures are not saved, only a line about what was shown.</span><span class="he">מדביקים את השיחה בכל אתר, או מתירים אותה רק באתרים שלכם. התמונות לא נשמרות, רק שורה שמתארת מה הראו.</span></p>
+          <!-- Both ways to show the agent something: a shared screen on a computer, the camera on a phone. -->
+          <div class="vc-duo">
+            <!-- On a computer: the customer shares their screen. -->
+            <figure class="frame vc-desk">
+              <div class="shot vcall" role="img"
+              data-label-en="A video call with an 8Legs agent: the customer shares a checkout page, and the agent sees that the postal code is missing digits"
+              data-label-he="שיחת וידאו עם סוכן של 8Legs: הלקוח משתף דף תשלום, והסוכן רואה שחסרות ספרות במיקוד"
+              aria-label="A video call with an 8Legs agent: the customer shares a checkout page, and the agent sees that the postal code is missing digits">
+                <div class="vc-stage">
+                  <div class="vc-screen">
+                    <header><i></i><i></i><i></i><span class="en">Checkout · Shipping</span><span class="he">תשלום · משלוח</span></header>
+                    <div class="vc-form">
+                      <div class="vc-field"><label><span class="en">Full name</span><span class="he">שם מלא</span></label><span class="v"><span class="en">Noa Levi</span><span class="he">נועה לוי</span></span></div>
+                      <div class="vc-field"><label><span class="en">Phone</span><span class="he">טלפון</span></label><span class="v"><bdi dir="ltr">054-•••-1287</bdi></span></div>
+                      <div class="vc-field wide"><label><span class="en">Street</span><span class="he">רחוב</span></label><span class="v"><span class="en">12 Herzl St.</span><span class="he">הרצל 12</span></span></div>
+                      <div class="vc-field"><label><span class="en">City</span><span class="he">עיר</span></label><span class="v"><span class="en">Haifa</span><span class="he">חיפה</span></span></div>
+                      <div class="vc-field bad"><label><span class="en">Postal code</span><span class="he">מיקוד</span></label><span class="v"><bdi dir="ltr">31</bdi></span><em><span class="en">Must be 7 digits</span><span class="he">צריך 7 ספרות</span></em></div>
+                    </div>
+                  </div>
+                  <div class="vc-sees"><i></i><span class="en">Visible to the agent</span><span class="he">הסוכן רואה את זה</span></div>
+                  <div class="vc-pip"><b class="face"><svg aria-hidden="true"><use href="#spider"/></svg></b><span class="en">Support</span><span class="he">שירות</span></div>
+                  <p class="vc-caption"><span class="en">I can see it: the postal code has only two digits. Type all seven, then press Pay.</span><span class="he">אני רואה: במיקוד יש רק שתי ספרות. הקלידו את כל השבע ואז לחצו על תשלום.</span></p>
+                </div>
+                <div class="vc-bar">
+                  <span><span class="en">Speaking</span><span class="he">מדבר</span> <b dir="ltr">2:07</b></span>
+                  <span class="vc-ctl" aria-hidden="true"><i><svg><use href="#i-vmic"/></svg></i><i><svg><use href="#i-cam"/></svg></i><i class="on"><svg><use href="#i-screen"/></svg></i><i class="hang"><svg><use href="#i-hang"/></svg></i></span>
+                </div>
+              </div>
+            </figure>
+            <div class="vc-below">
+              <div class="vc-ways">
+                <p><svg aria-hidden="true"><use href="#i-screen"/></svg><span><span class="en"><strong>From a computer:</strong> share your screen, and it sees it.</span><span class="he"><strong>ממחשב:</strong> משתפים מסך, והוא רואה אותו.</span></span></p>
+                <p><svg aria-hidden="true"><use href="#i-cam"/></svg><span><span class="en"><strong>From a phone:</strong> point the camera, and it sees what you show it.</span><span class="he"><strong>מטלפון:</strong> מכוונים את המצלמה, והוא רואה מה שמראים לו.</span></span></p>
+              </div>
+              <!-- On a phone: the camera shows a washing machine's error code. -->
+              <figure class="vc-phone" role="img"
+              data-label-en="A video call from a phone: the camera shows a washing machine with error E21, and the agent says the drain filter is blocked"
+              data-label-he="שיחת וידאו מטלפון: המצלמה מראה מכונת כביסה עם שגיאה E21, והסוכן אומר שמסנן הניקוז סתום"
+              aria-label="A video call from a phone: the camera shows a washing machine with error E21, and the agent says the drain filter is blocked">
+                <div class="ph-screen">
+                  <div class="ph-cam">
+                    <div class="appl" aria-hidden="true"><span class="dial"></span><span class="lcd"><b dir="ltr">E21</b><small dir="ltr">0:42</small></span><span class="leds"><i></i><i></i><i></i><i></i></span></div>
+                    <div class="vc-sees"><i></i><span class="en">Visible to the agent</span><span class="he">הסוכן רואה את זה</span></div>
+                    <div class="ph-pip"><b class="face"><svg aria-hidden="true"><use href="#spider"/></svg></b></div>
+                    <p class="ph-cap"><span class="en">E21 means the drain filter is blocked. It is behind the small door at the bottom.</span><span class="he">קוד E21 אומר שמסנן הניקוז סתום. הוא מאחורי הדלת הקטנה למטה.</span></p>
+                  </div>
+                  <div class="ph-bar" aria-hidden="true"><i><svg><use href="#i-vmic"/></svg></i><i class="on"><svg><use href="#i-cam"/></svg></i><i><svg><use href="#i-flip"/></svg></i><i class="hang"><svg><use href="#i-hang"/></svg></i></div>
+                </div>
+              </figure>
+            </div>
+          </div>
+        </article>
+
         <div class="minis reveal">
           <article class="mini">
             <h3><span class="en">Talks like a person</span><span class="he">מדבר כמו בן אדם</span></h3>
             <p>
-              <span class="en">It waits for the caller to finish, stops when they talk over it, and says goodbye before it hangs up. You choose its voice, its language and how fast it speaks.</span>
-              <span class="he">מחכה שהמתקשר יסיים, עוצר כשנכנסים לו לדברים, ונפרד לפני שהוא מנתק. בוחרים לו קול, שפה וקצב דיבור.</span>
+              <span class="en">It waits for the caller to finish, stops when they talk over it, and says goodbye before it hangs up. It tells a voice from background noise, and checks short answers a second time so it hears them right. You choose its voice, its language and how fast it speaks.</span>
+              <span class="he">מחכה שהמתקשר יסיים, עוצר כשנכנסים לו לדברים, ונפרד לפני שהוא מנתק. מבחין בין קול לרעש רקע, ובודק תשובות קצרות פעם נוספת כדי לשמוע נכון. בוחרים לו קול, שפה וקצב דיבור.</span>
             </p>
           </article>
           <article class="mini">
             <h3><span class="en">Gets things done on the call</span><span class="he">מבצע פעולות תוך כדי שיחה</span></h3>
             <p>
-              <span class="en">It looks things up in your tables and runs your tools while the caller is on the line, and tells them it is checking.</span>
-              <span class="he">בודק בטבלאות ומפעיל את הכלים שלכם בזמן שהמתקשר על הקו, ואומר לו שהוא בודק.</span>
+              <span class="en">It looks things up in your tables and runs your tools while the caller is on the line, and tells them it is checking. Callers can type numbers on the keypad, and it can put the call through to the right person.</span>
+              <span class="he">בודק בטבלאות ומפעיל את הכלים שלכם בזמן שהמתקשר על הקו, ואומר לו שהוא בודק. המתקשרים יכולים להקיש מספרים במקשים, והוא יכול להעביר את השיחה לאדם הנכון.</span>
             </p>
           </article>
           <article class="mini">
-            <h3><span class="en">Watch calls live</span><span class="he">צופים בשיחות בשידור חי</span></h3>
+            <h3><span class="en">Every call on record</span><span class="he">כל שיחה מתועדת</span></h3>
             <p>
-              <span class="en">See each call as it happens: what the caller said, what the agent answered and which tools it used. Every call is saved with your other conversations.</span>
-              <span class="he">רואים כל שיחה בזמן אמת: מה המתקשר אמר, מה הסוכן ענה ובאילו כלים השתמש. כל שיחה נשמרת יחד עם שאר השיחות.</span>
+              <span class="en">Watch each call live. Afterwards, play its recording, see every line with its timing and the tools it used, and download the transcript. Every conversation has its own link to share.</span>
+              <span class="he">צופים בכל שיחה בשידור חי. אחר כך שומעים את ההקלטה, רואים כל משפט עם התזמון שלו ואת הכלים שהופעלו, ומורידים תמלול. לכל שיחה יש קישור משלה לשיתוף.</span>
             </p>
           </article>
         </div>
@@ -568,8 +914,8 @@
             <span class="he">"תבנה לי סוכן שירות למרפאה שלי."</span>
           </div>
           <p>
-            <span class="en">It sets up the agent, its tables and automations, and tests them. It can also tag conversations, open issues and build dashboards. It works as you, with exactly your access.</span>
-            <span class="he">הוא מקים את הסוכן, הטבלאות והאוטומציות, ובודק אותם. הוא גם מתייג שיחות, פותח בעיות ובונה דשבורדים. הוא עובד בשמכם, עם ההרשאות שלכם בדיוק.</span>
+            <span class="en">It sets up the agent, its tables and automations, and tests them. Nearly everything you can do on screen it can do too, from dashboards and issues to call campaigns and Studio. It works as you, with exactly your access.</span>
+            <span class="he">הוא מקים את הסוכן, הטבלאות והאוטומציות, ובודק אותם. כמעט כל מה שאפשר לעשות במסך הוא יכול לעשות גם, מדשבורדים ובעיות ועד קמפייני שיחות ו-Studio. הוא עובד בשמכם, עם ההרשאות שלכם בדיוק.</span>
           </p>
           <!-- Settings › Connect an AI (MCP). -->
           <figure class="frame">
@@ -588,8 +934,8 @@
           <div class="tag"><span class="en">AI Agents</span><span class="he">סוכני AI</span></div>
           <h2><span class="en">An agent that knows your business</span><span class="he">סוכן שמכיר את העסק שלכם</span></h2>
           <p>
-            <span class="en">Give it your website, files and price lists. It answers phone calls, WhatsApp and your website around the clock, and uses your tables and tools to look things up and get things done.</span>
-            <span class="he">נותנים לו את האתר, הקבצים והמחירונים. הוא עונה לטלפון, בוואטסאפ ובאתר מסביב לשעון, ומשתמש בטבלאות ובכלים שלכם כדי לבדוק נתונים ולבצע פעולות.</span>
+            <span class="en">Give it your website, files and price lists. It answers phone calls, WhatsApp and your website around the clock, uses your tables and tools to look things up and get things done, and keeps the details it hears, like a name or an order number, with the conversation.</span>
+            <span class="he">נותנים לו את האתר, הקבצים והמחירונים. הוא עונה לטלפון, בוואטסאפ ובאתר מסביב לשעון, משתמש בטבלאות ובכלים שלכם כדי לבדוק נתונים ולבצע פעולות, ושומר עם השיחה את הפרטים ששמע, כמו שם או מספר הזמנה.</span>
           </p>
           <!-- An agent's instructions, skills and Python tools. -->
           <figure class="frame">
@@ -604,8 +950,8 @@
           <div class="tag"><span class="en">Automations</span><span class="he">אוטומציות</span></div>
           <h2><span class="en">Work that runs by itself</span><span class="he">עבודה שקורית לבד</span></h2>
           <p>
-            <span class="en">A WhatsApp message, an email, a new row or a set time starts it. Its steps send messages, ask for approval, write to your tables and let the AI decide.</span>
-            <span class="he">הודעת וואטסאפ, מייל, שורה חדשה בטבלה או שעה קבועה מפעילים אותה. השלבים שולחים הודעות, מבקשים אישור, כותבים לטבלאות ונותנים <span class="nb">ל-AI</span> להחליט.</span>
+            <span class="en">A WhatsApp message, an email, a new row or a set time starts it. Its steps send messages, ask for approval, write to your tables, read documents and photos, have an agent phone someone, and let the AI decide.</span>
+            <span class="he">הודעת וואטסאפ, מייל, שורה חדשה בטבלה או שעה קבועה מפעילים אותה. השלבים שולחים הודעות, מבקשים אישור, כותבים לטבלאות, קוראים מסמכים ותמונות, מבקשים מסוכן להתקשר למישהו ונותנים <span class="nb">ל-AI</span> להחליט.</span>
           </p>
           <!-- An automation's canvas and its steps. -->
           <figure class="frame">
@@ -620,8 +966,8 @@
           <div class="tag"><span class="en">Apps</span><span class="he">אפליקציות</span></div>
           <h2><span class="en">An app for your team, in minutes</span><span class="he">אפליקציה לצוות, בתוך דקות</span></h2>
           <p>
-            <span class="en">Describe the screen you need, like a booking form, a dashboard or an order desk, and get a working web app with its own link.</span>
-            <span class="he">מתארים את המסך שצריך, טופס הזמנה, דשבורד או עמדת הזמנות, ומקבלים אפליקציית ווב עובדת עם קישור משלה.</span>
+            <span class="en">Describe the screen you need, like a booking form, a dashboard or an order desk, and get a working web app with its own link. It works with your agents, tables and automations, and a button in it can have an agent call a customer.</span>
+            <span class="he">מתארים את המסך שצריך, טופס הזמנה, דשבורד או עמדת הזמנות, ומקבלים אפליקציית ווב עובדת עם קישור משלה. היא עובדת עם הסוכנים, הטבלאות והאוטומציות שלכם, וכפתור בה יכול לבקש מסוכן להתקשר ללקוח.</span>
           </p>
           <!-- An app: a live service desk over a table. -->
           <figure class="frame">
@@ -648,6 +994,108 @@
           </figure>
         </article>
 
+        <!-- Conversation analysis, and recording analyzers for calls made elsewhere. -->
+        <article class="feature reveal">
+          <div class="tag"><span class="en">Conversation analysis</span><span class="he">ניתוח שיחות</span></div>
+          <h2><span class="en">A summary and a score for every conversation</span><span class="he">סיכום וציון לכל שיחה</span></h2>
+          <p><span class="en">Write down what a good conversation looks like as success goals, and give each one a weight. When a conversation ends it is summarized your way, each goal is checked with the reason and the words that show it, and a score from 0 to 100 is worked out.</span><span class="he">כותבים מה זו שיחה טובה בתור יעדי הצלחה, ונותנים לכל יעד משקל. כשהשיחה נגמרת היא מסוכמת כמו שביקשתם, כל יעד נבדק עם הסיבה והמשפט שמראה אותה, ומחושב ציון מ-0 עד 100.</span></p>
+          <p><span class="en">Have a call center of your own? Send its recordings to a recording analyzer over its API. Each one is transcribed with the speakers told apart, then summarized and scored the same way.</span><span class="he">יש לכם מוקד משלכם? שולחים את ההקלטות שלו למנתח הקלטות דרך ה-API שלו. כל הקלטה מתומללת עם הפרדה בין הדוברים, ואז מסוכמת ומקבלת ציון באותה דרך.</span></p>
+          <!-- A phone call's Analysis tab, as the app shows it. -->
+          <figure class="frame">
+            <div class="shot" role="img"
+              data-label-en="A phone call's analysis in 8Legs: a score of 92 out of 100, a summary, and each success goal with its weight and reason"
+              data-label-he="ניתוח של שיחת טלפון ב-8Legs: ציון 92 מתוך 100, סיכום, וכל יעד הצלחה עם המשקל והסיבה שלו"
+              aria-label="A phone call's analysis in 8Legs: a score of 92 out of 100, a summary, and each success goal with its weight and reason">
+              <div class="call-head">
+                <span class="av"><svg aria-hidden="true"><use href="#spider"/></svg></span>
+                <div class="call-who">
+                  <strong><span class="en">Clinic front desk</span><span class="he">הקבלה של המרפאה</span></strong>
+                  <small><span class="en">Phone call ·</span><span class="he">שיחת טלפון ·</span> <bdi dir="ltr">3:42</bdi></small>
+                </div>
+                <div class="call-state">
+                  <span><span class="en">Analysis</span><span class="he">ניתוח</span></span>
+                  <small><span class="en">when it ended</span><span class="he">כשהסתיימה</span></small>
+                </div>
+              </div>
+              <div class="an-body">
+                <div class="an-score">
+                  <b dir="ltr">92<small> / 100</small></b>
+                  <span class="st pass"><i></i><span class="en">Passed</span><span class="he">עברה</span></span>
+                  <em><span class="en">Pass mark 70</span><span class="he">ציון מעבר 70</span></em>
+                </div>
+                <div class="an-h"><span class="en">Summary</span><span class="he">סיכום</span></div>
+                <p class="an-sum"><span class="en">The caller couldn’t make Thursday’s appointment. The agent offered two other times, moved it to Sunday at 9:15 and read the new time back.</span><span class="he">המתקשר לא יכול להגיע לתור ביום חמישי. הסוכן הציע שני מועדים אחרים, העביר את התור ליום ראשון ב-9:15 ווידא איתו את המועד החדש.</span></p>
+                <div class="an-h"><span class="en">Success goals</span><span class="he">יעדי הצלחה</span></div>
+                <div class="goal">
+                  <span class="mk" dir="ltr">✓</span>
+                  <div>
+                    <div class="gn"><span class="en">Kept or moved the appointment</span><span class="he">שמר או הזיז את התור</span><em><span class="en">Critical</span><span class="he">קריטי</span></em><small><span class="en">Weight 3</span><span class="he">משקל 3</span></small></div>
+                    <p><span class="en">Moved to Sunday at 9:15, as the caller asked.</span><span class="he">הועבר ליום ראשון ב-9:15, כמו שהמתקשר ביקש.</span></p>
+                  </div>
+                </div>
+                <div class="goal">
+                  <span class="mk" dir="ltr">✓</span>
+                  <div>
+                    <div class="gn"><span class="en">Offered at least two times</span><span class="he">הציע לפחות שני מועדים</span><small><span class="en">Weight 2</span><span class="he">משקל 2</span></small></div>
+                    <q><span class="en">“Sunday at 9:15, or Monday at 12:00?”</span><span class="he">"ראשון ב-9:15, או שני ב-12:00?"</span></q>
+                  </div>
+                </div>
+                <div class="goal">
+                  <span class="mk scale" dir="ltr">3/5</span>
+                  <div>
+                    <div class="gn"><span class="en">Short, clear answers</span><span class="he">תשובות קצרות וברורות</span><small><span class="en">Weight 1</span><span class="he">משקל 1</span></small></div>
+                    <p><span class="en">One answer listed every opening hour.</span><span class="he">תשובה אחת מנתה את כל שעות הפתיחה.</span></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </figure>
+        </article>
+
+        <!-- 8Legs Studio: presentations, videos and pictures. -->
+        <article class="feature reveal">
+          <div class="tag"><span class="en">8Legs Studio</span><span class="he">Studio</span></div>
+          <h2><span class="en">Presentations, videos and pictures, from a few words</span><span class="he">מצגות, סרטונים ותמונות, מכמה מילים</span></h2>
+          <p><span class="en">Say what you need and Studio makes it, with the model that is best at the job. It can read your agents, automations, apps and tables, so a deck about them gets the facts right.</span><span class="he">אומרים מה צריך וה-Studio מכין את זה, עם המודל הכי טוב למשימה. הוא קורא את הסוכנים, האוטומציות, האפליקציות והטבלאות שלכם, אז מצגת עליהם יוצאת מדויקת.</span></p>
+          <p><span class="en">Start a brand kit from your website and it finds your colours, fonts and logo. Edit a presentation by hand and export it to PowerPoint.</span><span class="he">מתחילים שפה עיצובית מהאתר שלכם והוא מוצא את הצבעים, הפונטים והלוגו. מצגת אפשר לערוך ביד ולייצא ל-PowerPoint.</span></p>
+          <!-- 8Legs Studio: a presentation made from one sentence, in a brand kit. -->
+          <figure class="frame">
+            <div class="shot" role="img"
+              data-label-en="A presentation 8Legs Studio made from one sentence, in the clinic's own colours"
+              data-label-he="מצגת שה-Studio של 8Legs הכין ממשפט אחד, בצבעים של המרפאה"
+              aria-label="A presentation 8Legs Studio made from one sentence, in the clinic's own colours">
+              <div class="call-head">
+                <span class="av ink"><svg aria-hidden="true"><use href="#i-deck"/></svg></span>
+                <div class="call-who">
+                  <strong><span class="en">Evening hours, for the staff</span><span class="he">שעות ערב, לצוות</span></strong>
+                  <small><span class="en">Presentation · 6 slides · Brand kit:</span><span class="he">מצגת · 6 שקפים · שפה עיצובית:</span> <bdi><span class="en">Our clinic</span><span class="he">המרפאה</span></bdi></small>
+                </div>
+                <div class="call-state sd-state">
+                  <span><span class="en">Ready</span><span class="he">מוכנה</span></span>
+                  <small><span class="en">Export to PowerPoint</span><span class="he">ייצוא ל-PowerPoint</span></small>
+                </div>
+              </div>
+              <div class="sd-body">
+                <div class="sd-ask"><small><span class="en">Asked</span><span class="he">הבקשה</span></small><span class="en">“Six slides for the staff about our new evening hours, in our brand.”</span><span class="he">"שישה שקפים לצוות על שעות הערב החדשות, בשפה העיצובית שלנו."</span></div>
+                <div class="slide">
+                  <div class="sl-text">
+                    <span class="k"><span class="en">From January</span><span class="he">מינואר</span></span>
+                    <strong><span class="en">Open until 9 pm, Sunday to Thursday</span><span class="he">פתוחים עד 21:00, ראשון עד חמישי</span></strong>
+                    <p><span class="en">Two doctors on every evening shift. Bookings open on the 15th.</span><span class="he">שני רופאים בכל משמרת ערב. ההרשמה נפתחת ב-15 לחודש.</span></p>
+                  </div>
+                  <div class="sl-art">
+                    <div class="sl-bars"><i></i><i></i><i></i><i></i><i></i></div>
+                    <b dir="ltr">+12</b>
+                    <small><span class="en">hours a week</span><span class="he">שעות בשבוע</span></small>
+                  </div>
+                </div>
+                <div class="sd-thumbs" aria-hidden="true"><span class="full"></span><span class="half on"></span><span></span><span class="half"></span><span></span><span class="full"></span></div>
+              </div>
+              <div class="call-foot"><span class="en">Videos come with their own sound, and pictures with your words and logo in them.</span><span class="he">סרטונים מגיעים עם סאונד משלהם, ותמונות עם המילים והלוגו שלכם בתוכן.</span></div>
+            </div>
+          </figure>
+        </article>
+
         <!-- The rest, without a picture of their own. -->
         <div class="minis reveal">
           <article class="mini">
@@ -660,8 +1108,8 @@
           <article class="mini">
             <h3><span class="en">WhatsApp and email, connected</span><span class="he">וואטסאפ ומייל, מחוברים</span></h3>
             <p>
-              <span class="en">Link a WhatsApp number, Gmail or Microsoft 365 in a few clicks. Your agents answer there, and your automations send and read.</span>
-              <span class="he">מחברים מספר וואטסאפ, Gmail או Microsoft 365 בכמה קליקים. הסוכנים עונים שם, והאוטומציות שולחות וקוראות.</span>
+              <span class="en">Link a WhatsApp number through your Meta account, or Gmail or Microsoft 365, in a few clicks. Your agents answer there, and your automations send and read.</span>
+              <span class="he">מחברים מספר וואטסאפ דרך חשבון Meta, או Gmail או Microsoft 365, בכמה קליקים. הסוכנים עונים שם, והאוטומציות שולחות וקוראות.</span>
             </p>
           </article>
           <article class="mini">
@@ -669,6 +1117,27 @@
             <p>
               <span class="en">Leads, orders, price lists. One place that your agents, automations and apps all read and write.</span>
               <span class="he">לידים, הזמנות, מחירונים. מקום אחד שכל הסוכנים, האוטומציות והאפליקציות קוראים וכותבים אליו.</span>
+            </p>
+          </article>
+          <article class="mini">
+            <h3><span class="en">Agents that work as a team</span><span class="he">סוכנים שעובדים כצוות</span></h3>
+            <p>
+              <span class="en">An agent can pass a conversation to another one with everything it knew. On a call, the next agent carries on in its own voice. Or it quietly asks another agent and keeps the conversation.</span>
+              <span class="he">סוכן יכול להעביר שיחה לסוכן אחר עם כל מה שידע. בטלפון, הסוכן הבא ממשיך בקול שלו. או שהוא שואל סוכן אחר מאחורי הקלעים וממשיך את השיחה בעצמו.</span>
+            </p>
+          </article>
+          <article class="mini">
+            <h3><span class="en">Keys in one place</span><span class="he">מפתחות במקום אחד</span></h3>
+            <p>
+              <span class="en">Set an API key or a phone number once, as a global variable, and every agent and automation can use it. A secret one is never shown again.</span>
+              <span class="he">מגדירים מפתח API או מספר טלפון פעם אחת, כמשתנה גלובלי, וכל הסוכנים והאוטומציות יכולים להשתמש בו. משתנה סודי לא מוצג שוב לעולם.</span>
+            </p>
+          </article>
+          <article class="mini">
+            <h3><span class="en">Tools for every agent</span><span class="he">כלים לכל הסוכנים</span></h3>
+            <p>
+              <span class="en">Write a tool once and every agent in the organization has it. A tool can also run by itself as a conversation starts, like looking up who is calling.</span>
+              <span class="he">כותבים כלי פעם אחת וכל הסוכנים בארגון מקבלים אותו. כלי יכול גם לרוץ לבד כשהשיחה מתחילה, למשל לבדוק מי מתקשר.</span>
             </p>
           </article>
         </div>
@@ -687,17 +1156,17 @@
           </div></li>
           <li><span class="num">3</span><div>
             <strong><span class="en">Go live</span><span class="he">עולים לאוויר</span></strong>
-            <p><span class="en">Test it, then publish to a phone number, WhatsApp, your website or a link.</span><span class="he">בודקים, ומפרסמים במספר טלפון, בוואטסאפ, באתר או בקישור.</span></p>
+            <p><span class="en">Test it, then publish to a phone number, WhatsApp, your website, a video call or a link.</span><span class="he">בודקים, ומפרסמים במספר טלפון, בוואטסאפ, באתר, בשיחת וידאו או בקישור.</span></p>
           </div></li>
           <li><span class="num">4</span><div>
             <strong><span class="en">Watch and improve</span><span class="he">עוקבים ומשפרים</span></strong>
-            <p><span class="en">Tags, issues and dashboards show what works and what to fix.</span><span class="he">תגיות, בעיות ודשבורדים מראים מה עובד ומה צריך לתקן.</span></p>
+            <p><span class="en">Every conversation gets a summary and a score, and tags, issues and dashboards show what to fix.</span><span class="he">כל שיחה מקבלת סיכום וציון, ותגיות, בעיות ודשבורדים מראים מה צריך לתקן.</span></p>
           </div></li>
         </ol>
 
         <p class="with reveal">
-          <span class="en">Works with phone calls, WhatsApp, Gmail, Microsoft 365, a widget on your website, Claude, ChatGPT and Cursor.</span>
-          <span class="he">עובד עם שיחות טלפון, וואטסאפ, Gmail,&#8207; Microsoft 365, וידג'ט באתר שלכם, Claude,&#8207; ChatGPT ו-Cursor.</span>
+          <span class="en">Works with phone numbers and SIP, WhatsApp, Gmail, Microsoft 365, a widget or a video call on your website, Excel and CSV, PowerPoint, Claude, ChatGPT and Cursor.</span>
+          <span class="he">עובד עם מספרי טלפון ו-SIP, וואטסאפ, Gmail,&#8207; Microsoft 365, וידג'ט או שיחת וידאו באתר שלכם, אקסל ו-CSV,&#8207; PowerPoint,&#8207; Claude,&#8207; ChatGPT ו-Cursor.</span>
         </p>
       </section>
 
