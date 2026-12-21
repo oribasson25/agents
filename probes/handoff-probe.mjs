@@ -470,6 +470,38 @@ await check('the voice turn ends after the line that says who continues, and han
   } finally { globalThis.fetch = realFetch; }
 });
 
+await check('a handoff called with another tool in the same answer still hands the call on', async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const { runVoiceTurn } = runner;
+    const BILLING = { agentId: B, name: 'Billing', description: 'bills' };
+    const chunks = [
+      { choices: [{ delta: { content: 'Billing continues with you now.' } }] },
+      { choices: [{ delta: { tool_calls: [
+        { index: 0, id: 's1', type: 'function', function: { name: 'note_it', arguments: '{"x":"42"}' } },
+        { index: 1, id: 'h1', type: 'function', function: { name: 'transfer_to_agent', arguments: JSON.stringify({ to: 'Billing', reason: 'refund', summary: 'Order 42' }) } },
+      ] } }] },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ];
+    let asked = 0;
+    globalThis.fetch = async () => {
+      asked++;
+      return new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    };
+    const ran = [];
+    const out = await runVoiceTurn({
+      agent: { name: 'Sales', basePrompt: 'You are Sales.', apiConfig: CFG }, agentId: A,
+      messages: [{ role: 'user', content: 'refund please' }], baseUrl: 'https://x', meta: {}, handoff: [BILLING],
+      extraTools: [{ definition: { name: 'note_it', description: 'n', parameters: { type: 'object', properties: {} } }, run: async (i) => { ran.push(i); return 'noted'; } }],
+    });
+    assert.equal(asked, 1, 'nothing more is asked of the model');
+    assert.deepEqual(ran, [{ x: '42' }], 'the other tool ran');
+    assert.equal(out.ended, false, 'the call goes on, with the next one');
+    assert.equal(out.handoff && out.handoff.target.agentId, B);
+    assert.equal(out.handoff.summary, 'Order 42');
+  } finally { globalThis.fetch = realFetch; }
+});
+
 await check('the one taking a call over answers the last words, without hearing anything new', async () => {
   const { voiceTurn } = await import('../api/_voiceCall.js');
   const got = [];
