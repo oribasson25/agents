@@ -384,6 +384,10 @@ if (videoOn && !videoOn.includes('allow=&quot;camera; microphone; display-captur
 if (videoOn && !/any website can show the call/i.test(videoOn)) { console.log('✗ the video call tab does not warn that any website can show it'); failed++; }
 const videoSites = render('VideoTab (websites set)', React.createElement(probe.VideoTab, { agent: { id: 'a1', name: 'x', avatar: '#EF9F27', video: { enabled: true, sites: ['shop.example.com', 'bad site'] } }, onUpdate() {} }));
 if (videoSites && !videoSites.includes('Not a website address: bad site')) { console.log('✗ the video call tab does not point out a website that is not one'); failed++; }
+const videoOpen = render('VideoTab (any website, a list kept)', React.createElement(probe.VideoTab, { agent: { id: 'a1', name: 'x', avatar: '#EF9F27', video: { enabled: true, restrict: false, sites: ['shop.example.com'] } }, onUpdate() {} }));
+if (videoOpen && (videoOpen.includes('data-video-sites') || !/any website can show the call/i.test(videoOpen))) { console.log('✗ with "only on my websites" off, the tab still asks for websites or does not warn'); failed++; }
+const videoNone = render('VideoTab (only listed, none listed)', React.createElement(probe.VideoTab, { agent: { id: 'a1', name: 'x', avatar: '#EF9F27', video: { enabled: true, restrict: true, sites: [] } }, onUpdate() {} }));
+if (videoNone && (!videoNone.includes('data-video-sites') || !/opens only from its own link/.test(videoNone))) { console.log('✗ with "only on my websites" on and none listed, the tab does not say only the link works'); failed++; }
 const videoEmoji = videoOn && videoOn.match(/\p{Extended_Pictographic}/u);
 if (videoEmoji) { console.log(`✗ the video call tab shows an emoji: ${videoEmoji[0]}`); failed++; }
 if (probe.videoSite('localhost:3000') !== 'http://localhost:3000' || probe.videoSite('x.com; y') !== '' || probe.videoSite('*.a.co.il') !== 'https://*.a.co.il') { console.log('✗ the editor reads websites differently from the server'); failed++; }

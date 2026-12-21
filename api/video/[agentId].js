@@ -289,7 +289,7 @@ async function page(req, res, agentId) {
     res.setHeader('Content-Security-Policy', csp('*'));
     return res.status(404).send(offPage());
   }
-  res.setHeader('Content-Security-Policy', csp(frameAncestors(setup.video.sites)));
+  res.setHeader('Content-Security-Policy', csp(frameAncestors(setup.video)));
   return res.status(200).send(videoPage({ agentId, setup, query: req.query || {}, nonce }));
 }
 

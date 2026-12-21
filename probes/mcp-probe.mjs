@@ -583,15 +583,18 @@ db.users[0].must_change_password = false;
   check('update_chatbot switches video calls on: what can be shown, the hint, the websites and the longest call',
     o.isError === false && last().video.enabled === true && last().video.camera === true && last().video.screen === false && last().video.hint === 'נתבים'
     && JSON.stringify(last().video.sites) === '["https://shop.example.com","https://*.example.co.il"]' && last().video.minutes === 20 && last().voice.keypad === true, o.text);
+  check('a list of websites turns on "only listed websites"', last().video.restrict === true, JSON.stringify(last().video));
   o = await run('update_chatbot', { chatbot: 'b1', video_sites: [] });
-  check('with no websites, it says any website can show it', o.isError === false && last().video.sites.length === 0 && last().video.minutes === 20 && /Any website can show this video call/.test(o.text), o.text);
+  check('with only listed websites and none listed, it says only its own link works', o.isError === false && last().video.restrict === true && last().video.sites.length === 0 && last().video.minutes === 20 && /opens only from its own link/.test(o.text), o.text);
+  o = await run('update_chatbot', { chatbot: 'b1', video_only_listed_sites: false, video_sites: ['shop.example.com'] });
+  check('switching "only listed websites" off keeps the list and says any website can show it', o.isError === false && last().video.restrict === false && last().video.sites.length === 1 && /Any website can show this video call/.test(o.text), o.text);
 
   o = await run('get_chatbot', { chatbot: 'b1' });
   check('get_chatbot shows the time zone, the call settings and the destinations',
     /"time_zone": "Europe\/London"/.test(o.text) && /"caller_can_interrupt": "never"/.test(o.text) && /the caller \(the opening message is not said\)/.test(o.text)
     && /"name": "Sales"/.test(o.text) && /"extension": "12"/.test(o.text) && /"end_call_enabled": false/.test(o.text)
     && /"keypad_enabled": true/.test(o.text) && /"keypad_end_key": "#"/.test(o.text), o.text);
-  check('and the video call settings', /"video_calls"/.test(o.text) && /"can_show": "camera"/.test(o.text) && /"minutes": 20/.test(o.text) && /"sites": "any website"/.test(o.text), o.text);
+  check('and the video call settings', /"video_calls"/.test(o.text) && /"can_show": "camera"/.test(o.text) && /"minutes": 20/.test(o.text) && /"sites": "any website"/.test(o.text) && /"only_listed_sites": false/.test(o.text), o.text);
   check('and which shared tools it has', /"name": "crm_lookup",\s*"on": false/.test(o.text) && /"name": "weather",\s*"on": true/.test(o.text), o.text);
 
   const puts = fake.puts.length;

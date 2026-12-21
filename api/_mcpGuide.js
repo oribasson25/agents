@@ -342,8 +342,9 @@ about each picture, never the picture. It speaks with the call settings above,
 from the published version. update_chatbot sets \`video_enabled\`,
 \`video_can_show\` (\`camera_and_screen\`, \`camera\` or \`screen\`),
 \`video_hint\` (a line on what people will show: it steers what it looks for;
-how to handle what it sees goes in a skill), \`video_sites\` (the websites that
-may show it; set it, or any website can) and \`video_minutes\` (5, 10, 20 or
+how to handle what it sees goes in a skill), \`video_only_listed_sites\` (on:
+only the websites in \`video_sites\` can show it; off: any website can, and
+every call is charged to the organization) and \`video_minutes\` (5, 10, 20 or
 30). It may ask another chatbot (ask_agent) on a video call; it does not pass
 the call to one.
 

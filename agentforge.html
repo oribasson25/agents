@@ -10504,11 +10504,14 @@ function markSvgString(color, size = 30) {
   }
   function videoSettingsFor(agent) {
     const v = (agent && agent.video) || {};
+    const sites = Array.isArray(v.sites) ? v.sites.filter((s) => typeof s === 'string') : [];
     return {
       enabled: v.enabled === true,
       camera: v.camera !== false,
       screen: v.screen !== false,
-      sites: Array.isArray(v.sites) ? v.sites.filter((s) => typeof s === 'string') : [],
+      /* As api/_video.js: set before there was a switch, a list meant only those sites. */
+      restrict: typeof v.restrict === 'boolean' ? v.restrict : sites.length > 0,
+      sites,
       hint: typeof v.hint === 'string' ? v.hint : '',
       minutes: VIDEO_MINUTES.includes(Number(v.minutes)) ? Number(v.minutes) : 10,
     };
@@ -10586,17 +10589,31 @@ function markSvgString(color, size = 30) {
           <AutoSeg value={String(v.minutes)} onChange={(x) => set({ minutes: Number(x) })}
             options={VIDEO_MINUTES.map((m) => ({ id: String(m), label: L(`${m} min`, `${m} דק'`) }))} />
 
-          <label style={{ ...label, marginTop: 16 }}>{L('Websites that may show it', 'אתרים שמותר להם להציג אותו')}</label>
-          <textarea data-video-sites value={sitesText} rows={3} dir="ltr" spellCheck={false}
-            onChange={(e) => saveSites(e.target.value)}
-            placeholder={'shop.example.com\n*.example.co.il'}
-            style={{ width: '100%', resize: 'vertical', fontFamily: "'JetBrains Mono','Fira Code',monospace", fontSize: 12.5 }} />
-          {bad.length > 0 && <div style={{ ...hint, color: 'var(--danger)' }}>{L(`Not a website address: ${bad.join(', ')}`, `לא כתובת של אתר: ${bad.join(', ')}`)}</div>}
-          <div style={lines.length - bad.length ? hint : { ...hint, color: 'var(--warning)' }}>
-            {lines.length - bad.length
-              ? L('One per line. Only these sites can show the call; *.example.com takes every subdomain.', 'אחד בכל שורה. רק האתרים האלה יכולים להציג את השיחה. ‎*.example.com מכסה את כל תתי-הדומיינים.')
-              : L('None yet: any website can show the call, and every call is charged to your organization. List your sites to allow only them.', 'עדיין אין: כל אתר יכול להציג את השיחה, וכל שיחה מחויבת לארגון שלכם. רשמו את האתרים שלכם כדי לאפשר רק אותם.')}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 18 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>{L('Only on my websites', 'רק באתרים שלי')}</div>
+            </div>
+            <JvToggle on={v.restrict} onChange={(on) => set({ restrict: on })} label={L('Only on my websites', 'רק באתרים שלי')} />
           </div>
+          {!v.restrict && (
+            <div data-video-any style={{ ...hint, color: 'var(--warning)' }}>
+              {L('Off: any website can show the call, and every call is charged to your organization.', 'כבוי: כל אתר יכול להציג את השיחה, וכל שיחה מחויבת לארגון שלכם.')}
+            </div>
+          )}
+          {v.restrict && (
+            <>
+              <textarea data-video-sites value={sitesText} rows={3} dir="ltr" spellCheck={false}
+                onChange={(e) => saveSites(e.target.value)}
+                placeholder={'shop.example.com\n*.example.co.il'}
+                style={{ width: '100%', resize: 'vertical', marginTop: 10, fontFamily: "'JetBrains Mono','Fira Code',monospace", fontSize: 12.5 }} />
+              {bad.length > 0 && <div style={{ ...hint, color: 'var(--danger)' }}>{L(`Not a website address: ${bad.join(', ')}`, `לא כתובת של אתר: ${bad.join(', ')}`)}</div>}
+              <div style={lines.length - bad.length ? hint : { ...hint, color: 'var(--warning)' }}>
+                {lines.length - bad.length
+                  ? L('One per line. Only these sites can show the call; *.example.com takes every subdomain.', 'אחד בכל שורה. רק האתרים האלה יכולים להציג את השיחה. ‎*.example.com מכסה את כל תתי-הדומיינים.')
+                  : L('No websites yet: no site can show the call, and it opens only from its own link.', 'עדיין אין אתרים: אף אתר לא יכול להציג את השיחה, והיא נפתחת רק מהקישור שלה.')}
+              </div>
+            </>
+          )}
         </div>
       </div>
     );
@@ -10608,6 +10625,7 @@ function markSvgString(color, size = 30) {
         <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: 20 }}>
           <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>{L('Put it on a website', 'הצבה באתר')}</div>
           {!v.enabled && <div style={{ ...hint, marginTop: 0, marginBottom: 10, color: 'var(--warning)' }}>{L('Video calls are off: switch them on and publish, then the page works.', 'שיחות הווידאו כבויות: הפעילו ופרסמו, ואז הדף יעבוד.')}</div>}
+          {v.enabled && v.restrict && !(lines.length - bad.length) && <div style={{ ...hint, marginTop: 0, marginBottom: 10, color: 'var(--warning)' }}>{L('No website may show it yet: add yours under "Only on my websites", or switch that off. The link works either way.', 'עדיין אף אתר לא יכול להציג אותה: הוסיפו את האתרים שלכם תחת "רק באתרים שלי", או כבו את המתג. הקישור עובד בכל מקרה.')}</div>}
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
             <div>
               <label style={label}>{L('Button colour', 'צבע הכפתור')}</label>

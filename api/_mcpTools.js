@@ -208,7 +208,8 @@ const CALL_FIELDS = {
   video_enabled: Bo('Video calls: a page any website can show (get_video_call_code) where visitors talk with it out loud and show it things with their camera or by sharing their screen. It speaks with the call settings above. Reaches visitors once published.'),
   video_can_show: S('What visitors can show it on a video call', { enum: ['camera_and_screen', 'camera', 'screen'] }),
   video_hint: S('One or two lines on what people will show it on video calls (e.g. "routers: the lights and the model sticker"): it steers what it looks for and the line kept about each picture. How to handle what it sees belongs in a skill. "" for none.'),
-  video_sites: Arr(S('A website address: "shop.example.com", "*.example.com", or "localhost:3000" for a test'), 'The complete list of websites that may show its video call. [] lets any website show it (every call is charged to the organization).'),
+  video_only_listed_sites: Bo('true: only the websites in video_sites can show its video call (none listed: it opens only from its own link). false: any website can show it, and every call is charged to the organization.'),
+  video_sites: Arr(S('A website address: "shop.example.com", "*.example.com", or "localhost:3000" for a test'), 'The complete list of websites that may show its video call when video_only_listed_sites is on. Setting a list turns video_only_listed_sites on unless it is passed too.'),
   video_minutes: I('The longest a video call may last, in minutes: 5, 10, 20 or 30 (default 10)'),
 };
 
@@ -665,7 +666,7 @@ async function applyCallFields(ctx, a, cur, next, touched) {
     voiceTouched = true;
   }
   if (voiceTouched) next.voice = voice;
-  const VIDEO_KEYS = ['video_enabled', 'video_can_show', 'video_hint', 'video_sites', 'video_minutes'];
+  const VIDEO_KEYS = ['video_enabled', 'video_can_show', 'video_hint', 'video_only_listed_sites', 'video_sites', 'video_minutes'];
   if (VIDEO_KEYS.some(k => a[k] !== undefined)) {
     if (isAnalyzer(cur)) throw new ToolError('A recording analyzer does not talk, so it has no video calls.');
     const video = cleanVideo(cur.video);
@@ -683,14 +684,17 @@ async function applyCallFields(ctx, a, cur, next, touched) {
       if (bad.length) throw new ToolError(`Not a website address: ${bad.map(x => `"${String(x).slice(0, 80)}"`).join(', ')}. Use a host such as "shop.example.com" or "*.example.com".`);
       if (a.video_sites.length > 20) throw new ToolError('Up to 20 websites.');
       video.sites = a.video_sites.map(cleanSite);
+      if (video.sites.length && a.video_only_listed_sites === undefined) video.restrict = true;
       touched.push('the websites that may show it');
     }
+    if (a.video_only_listed_sites !== undefined) { video.restrict = !!a.video_only_listed_sites; touched.push('only listed websites'); }
     if (a.video_minutes !== undefined) {
       if (![5, 10, 20, 30].includes(Number(a.video_minutes))) throw new ToolError('video_minutes is 5, 10, 20 or 30.');
       video.minutes = Number(a.video_minutes); touched.push('the longest video call');
     }
     next.video = cleanVideo(video);
-    if (next.video.enabled && !next.video.sites.length) notes.push('Any website can show this video call: set video_sites to the organization\'s own sites to allow only them.');
+    if (next.video.enabled && !next.video.restrict) notes.push('Any website can show this video call: set video_only_listed_sites and video_sites to the organization\'s own sites to allow only them.');
+    else if (next.video.enabled && !next.video.sites.length) notes.push('Only listed websites may show this video call, and none are listed: it opens only from its own link. Add sites with video_sites.');
   }
   if (a.shared_tools_off !== undefined) {
     if (!Array.isArray(a.shared_tools_off)) throw new ToolError('shared_tools_off is a list of shared tool names or ids.');
@@ -792,7 +796,8 @@ async function describeChatbot(ctx, data) {
         enabled: v.enabled,
         can_show: v.camera && v.screen ? 'camera_and_screen' : v.screen ? 'screen' : 'camera',
         hint: v.hint || undefined,
-        sites: v.sites.length ? v.sites : 'any website',
+        only_listed_sites: v.restrict,
+        sites: !v.restrict ? 'any website' : v.sites.length ? v.sites : 'none: only its own link',
         minutes: v.minutes,
         note: 'get_video_call_code gives the page and the code to put it on a website; it speaks with the call settings above, from the published version.',
       };
@@ -2682,7 +2687,10 @@ def('get_video_call_code', 'Video call code', R,
     const state = !v.enabled
       ? 'Video calls are OFF for this chatbot: the page says they are not available. Switch them on with update_chatbot video_enabled: true, then publish_chatbot.'
       : `Video calls are on (${v.camera && v.screen ? 'camera and screen' : v.screen ? 'screen' : 'camera'}, up to ${v.minutes} minutes). Visitors get the published version.`;
-    const sites = v.sites.length ? `Only these websites may show it: ${v.sites.join(', ')}.` : 'Any website may show it, and every call is charged to the organization: set video_sites to allow only the organization\'s own.';
+    const sites = !v.restrict
+      ? 'Any website may show it, and every call is charged to the organization: set video_only_listed_sites and video_sites to allow only the organization\'s own.'
+      : v.sites.length ? `Only these websites may show it: ${v.sites.join(', ')}.`
+        : 'Only listed websites may show it, and none are listed: the code works on no website; the link opens on its own. Add sites with video_sites.';
     return `${state}\n${sites}\n\nPage (also works as a link on its own): ${url}\n\nCode, where the call should appear (keep allow="…": it lets the page use the camera and microphone inside the site):\n${iframe}`;
   });
 

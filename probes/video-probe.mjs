@@ -43,8 +43,8 @@ const META = { orgId: 'org-1', ownerId: 'u1', source: 'video', itemType: 'agent'
 
 /* ── settings ── */
 
-await check('video settings: off by default, both ways to show, ten minutes, and never neither camera nor screen', () => {
-  assert.deepEqual(video.cleanVideo(undefined), { enabled: false, camera: true, screen: true, sites: [], hint: '', minutes: 10 });
+await check('video settings: off by default, any website, both ways to show, ten minutes, and never neither camera nor screen', () => {
+  assert.deepEqual(video.cleanVideo(undefined), { enabled: false, camera: true, screen: true, restrict: false, sites: [], hint: '', minutes: 10 });
   const v = video.cleanVideo({ enabled: true, camera: false, screen: false, minutes: 99, hint: '  ראוטרים\u0007  ' });
   assert.equal(v.camera, true, 'with both off, the camera stays');
   assert.equal(v.minutes, 10, 'out of range falls back');
@@ -65,9 +65,16 @@ await check('a site is a scheme, a host and a port, and nothing that could add t
   assert.deepEqual(video.cleanVideo({ sites: ['a.com', 'A.com', 'bad site', 'b.com'] }).sites, ['https://a.com', 'https://b.com']);
 });
 
-await check('frame-ancestors: the sites set and the platform itself, or any site when none are set', () => {
-  assert.equal(video.frameAncestors([]), '*');
-  assert.equal(video.frameAncestors(['https://a.com', 'x; y']), "'self' https://a.com");
+await check('frame-ancestors: any site, or only the sites listed and the platform itself', () => {
+  assert.equal(video.frameAncestors(video.cleanVideo({})), '*', 'not restricted');
+  assert.equal(video.frameAncestors(video.cleanVideo({ restrict: false, sites: ['a.com'] })), '*', 'switched off, the list kept');
+  assert.equal(video.frameAncestors({ restrict: true, sites: ['https://a.com', 'x; y'] }), "'self' https://a.com");
+  assert.equal(video.frameAncestors(video.cleanVideo({ restrict: true, sites: [] })), "'self'", 'restricted with none listed: no other site');
+  assert.equal(video.frameAncestors(null), '*');
+  /* Saved before there was a switch: a list meant only those sites. */
+  assert.equal(video.cleanVideo({ sites: ['a.com'] }).restrict, true);
+  assert.equal(video.cleanVideo({ sites: [] }).restrict, false);
+  assert.equal(video.cleanVideo({ restrict: 'yes', sites: [] }).restrict, false);
 });
 
 /* ── pictures ── */

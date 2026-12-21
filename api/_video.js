@@ -29,7 +29,9 @@ export const VIDEO_DEFAULTS = {
   enabled: false,
   camera: true,
   screen: true,
-  /* Where the page may be framed; empty: any website. */
+  /* Whether only the websites in `sites` may frame the page; off: any website may. */
+  restrict: false,
+  /* The websites that may frame it when restricted; none: only its own link works. */
   sites: [],
   /* What people are expected to show, in a line or two: it steers the chatbot and the line about each picture. */
   hint: '',
@@ -68,6 +70,8 @@ export function cleanVideo(v) {
     enabled: x.enabled === true,
     camera: x.camera !== false,
     screen: x.screen !== false,
+    /* Set before there was a switch: a list meant only those sites. */
+    restrict: typeof x.restrict === 'boolean' ? x.restrict : sites.length > 0,
     sites,
     hint: typeof x.hint === 'string' ? x.hint.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').trim().slice(0, MAX_HINT) : '',
     minutes: Number.isFinite(minutes) && minutes >= 1 && minutes <= 30 ? minutes : VIDEO_DEFAULTS.minutes,
@@ -77,10 +81,16 @@ export function cleanVideo(v) {
   return out;
 }
 
-/** The frame-ancestors of the call page: the sites set, and the platform itself (the editor's preview); any site when none are set. */
-export function frameAncestors(sites) {
-  const list = (Array.isArray(sites) ? sites : []).map(cleanSite).filter(Boolean);
-  return list.length ? `'self' ${list.join(' ')}` : '*';
+/**
+ * The frame-ancestors of the call page, from cleanVideo's settings: any site
+ * when not restricted; else the sites listed and the platform itself (the
+ * editor), so with none listed it opens only as a page of its own.
+ */
+export function frameAncestors(video) {
+  const v = video && typeof video === 'object' ? video : {};
+  if (v.restrict !== true) return '*';
+  const list = (Array.isArray(v.sites) ? v.sites : []).map(cleanSite).filter(Boolean);
+  return ["'self'", ...list].join(' ');
 }
 
 /* ─────────────────── frames ─────────────────── */
