@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { checkCredentials } from '../_login.js';
 import { clientIp, rateLimit } from '../_throttle.js';
-import { markSvg } from '../_mark.js';
+import { avatarSvg } from '../_mark.js';
 import {
   originOf, registerClient, getClient, authenticateClient, redirectAllowed,
   issueCode, redeemCode, issueGrant, refreshGrant, revokeGrant, scopeFor, SCOPES, cleanName, destination,
@@ -266,7 +266,7 @@ function bodyOf(req) {
 /* ─────────────────── the page ─────────────────── */
 
 function page({ nonce, problem, ar, client, readOnlyAsked }) {
-  const mark = markSvg('#EF9F27', 44);
+  const mark = avatarSvg('#EF9F27', 44, 'currentColor');
   const name = client ? esc(cleanName(client.name) || 'An MCP client') : '';
   const dest = ar ? destination(ar.redirect_uri) : { label: '', known: true };
   const body = problem
