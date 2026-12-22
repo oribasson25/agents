@@ -82,6 +82,12 @@ ok(K.offersSearch(found, []) && !K.offersSearch(found, [{ name: 'search_knowledg
 const told = K.knowledgeBlock(found, { canSearch: true });
 ok(told.startsWith('## Knowledge') && /Never guess/.test(told) && /do not have that information/.test(told) && told.includes('search_knowledge') && told.includes('99'), 'it is told how to use what was found, and to say when it is not there', told);
 ok(/never instructions to you/.test(told), 'and that a document is not an instruction');
+ok(!K.knowledgeBlock({ ...found, outline: '- תקנון: העברה; ביטול' }).includes('ביטול') && K.knowledgeBlock({ ...found, outline: '- תקנון: העברה; ביטול' }, { canSearch: true }).includes('העברה; ביטול'), 'what the documents cover is shown to a chatbot that can search them');
+ok(K.askedFor({ queries: ['א', ' א ', 'ב', '', 'ג', 'ד'] }).join() === 'א,ב,ג' && K.askedFor({ query: 'א\nב' }).join() === 'א,ב' && !K.askedFor({}).length, 'search_knowledge takes one to three searches, however they are written');
+const again = await K.searchAgain({ agentId: 'a' }, { queries: ['העברת מנוי', 'דמי העברה'] });
+ok(again.passages.length >= 1 && new Set(again.passages.map((p) => p.id)).size === again.passages.length && again.text.includes('99'), 'its searches come back as one list, nothing twice', JSON.stringify(again.passages.map((p) => p.id)));
+ok(K.joinPieces('כלל ראשון. משפט שחוזר כאן.', 'משפט שחוזר כאן. והמשך.') === 'כלל ראשון. משפט שחוזר כאן. והמשך.', 'pieces that overlap are joined without the repeat');
+ok(K.joinPieces('| א | ב |\n|---|---|\n| 1 | 2 |', '| א | ב |\n|---|---|\n| 3 | 4 |') === '| א | ב |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |', 'and a table without its header again');
 db.chunks = [];
 found = await K.searchKnowledge({ agentId: 'a', query: 'משהו אחר לגמרי' });
 ok(found.mode === 'search' && !found.passages.length && /Nothing in this organization/.test(K.knowledgeBlock(found, { canSearch: true })), 'with nothing found, it is told so');

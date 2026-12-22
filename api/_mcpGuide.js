@@ -197,9 +197,10 @@ Every turn searches all of the chatbot's documents (a document may be filed
 under a skill, for your own order) with the person's message and the talk
 before it, and the best passages go into the prompt with rules for using them:
 facts only from there, say plainly when it is not there. When they do not
-answer, the chatbot can search again in its own words (a built-in
-search_knowledge tool, there whenever its documents hold more than it was
-handed). Documents of up to about 8,000 characters in all are given whole.
+answer, the chatbot can search again in its own words, a few ways at once (a
+built-in search_knowledge tool, there whenever its documents hold more than it
+was handed), and it is shown each document's title and headings to know what
+there is to look for: clear titles and headings help it too. Documents of up to about 8,000 characters in all are given whole.
 So the base prompt need not explain how to use knowledge; say in it only what
 to offer when the answer is not there (a phone number, someone to call back).
 The MCP tool search_knowledge shows what a question finds.

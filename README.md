@@ -100,14 +100,19 @@ A document is stored as it was written. Beside it, `knowledge_chunks` holds its 
 Saving a document indexes its words at once; the rest follows after the answer, and
 `cron/knowledge.js` finishes what was cut off and indexes documents from before `065`. The rankings
 are fused, the message is searched with the talk before it, and `knowledgeBlock` says how to use what
-was found, the same on every channel and in the test chat (`POST /api/agents/:id/retrieve`). The
-chatbot has `search_knowledge` to look again. Up to 8,000 characters in all, documents are handed over
-whole. Until `065` has run, everything falls back to the index before it.
+was found, the same on every channel and in the test chat (`POST /api/agents/:id/retrieve`). A
+passage that was found is handed over with the text around it, and the document the question is about
+whole when it is short, up to 12,000 characters in all (7,000 on a call). The chatbot also gets a
+short outline of what the documents cover, and `search_knowledge` to look again with up to three
+queries at once. Up to 8,000 characters in all, documents are handed over whole. Until `065` has
+run, everything falls back to the index before it.
 
 **Releasing it:** merge, then `npm run migrate`. The cron then indexes the existing documents, a few
-each minute. `node migrations/backfill-knowledge.mjs --dry` says how many are waiting, and without
-`--dry` does it now. No document's text is changed. `npm run probe:knowledge` covers the pieces, the
-words, what is searched and what the chatbot is told.
+each minute, by words and meaning. The questions each piece answers cost a model call, so for those
+documents the Knowledge tab offers it with a button. `node migrations/backfill-knowledge.mjs --dry`
+says how many are waiting, and without `--dry` does it now. No document's text is changed.
+`npm run probe:knowledge` covers the pieces, the words, what is searched and what the chatbot is
+told.
 
 ## Models
 

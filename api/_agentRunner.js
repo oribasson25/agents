@@ -1,6 +1,6 @@
 import { sql } from './_db.js';
 import { nowBlock, zoneOf } from './_now.js';
-import { searchKnowledge, knowledgeBlock, passagesText, offersSearch, KNOWLEDGE_TOOL } from './_knowledge.js';
+import { searchKnowledge, knowledgeBlock, searchAgain, offersSearch, KNOWLEDGE_TOOL } from './_knowledge.js';
 import { sendGmail } from './_gmail.js';
 import { logError } from './_errorLog.js';
 import { TABLE_TOOLS, runAgentTableTool } from './_tables.js';
@@ -273,6 +273,8 @@ const KNOWLEDGE_WAIT_MS = 2500;
 const KNOWLEDGE_WAIT_CALL_MS = 700;
 /* How many times in one answer the chatbot may search its documents itself. */
 const KNOWLEDGE_SEARCHES = 3;
+/* On a call a longer prompt is a longer silence. */
+const KNOWLEDGE_CHARS_CALL = 7000;
 
 /**
  * What the chatbot's knowledge says about this turn: `{ found, block, tool,
@@ -289,17 +291,13 @@ async function knowledgeFor({ agentId, agent, cfg, messages, lookup = '', call =
   const said = asked && typeof asked.content === 'string' ? asked.content : '';
   const query = [said, String(lookup || '')].map((x) => x.trim()).filter(Boolean).join('\n');
   if (!query) return { found: null, block: '', tool: null, run: null };
-  const base = { agentId, cfg, meta: { public: audience !== 'internal' }, waitMs: call ? KNOWLEDGE_WAIT_CALL_MS : KNOWLEDGE_WAIT_MS };
-  const found = await searchKnowledge({ ...base, query, history: messages, limit: call ? 5 : 7 });
+  const base = { agentId, cfg, meta: { public: audience !== 'internal' }, waitMs: call ? KNOWLEDGE_WAIT_CALL_MS : KNOWLEDGE_WAIT_MS, ...(call ? { wide: KNOWLEDGE_CHARS_CALL } : {}) };
+  const found = await searchKnowledge({ ...base, query, history: messages });
   const canSearch = offersSearch(found, [...(agent.tools || []), ...taken]);
   let searches = 0;
   const run = async (inputs) => {
-    const q = String((inputs && inputs.query) || '').trim();
-    if (!q) return 'Say what to look for (query).';
     if (++searches > KNOWLEDGE_SEARCHES) return 'You have searched enough for this answer. Answer with what you have, or say you do not have the information.';
-    const again = await searchKnowledge({ ...base, query: q });
-    if (!again.passages.length) return 'Nothing in the documents matched. Try once with other words, or say you do not have this information.';
-    return passagesText(again.passages);
+    return (await searchAgain(base, inputs)).text;
   };
   return { found, block: knowledgeBlock(found, { canSearch }), tool: canSearch ? KNOWLEDGE_TOOL : null, run: canSearch ? run : null };
 }

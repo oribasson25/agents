@@ -6010,10 +6010,11 @@ function markSvgString(color, size = 30) {
       if (toolName === 'switch_skill') return 'OK';
       if (keeper && toolName === DETAIL_TOOL.name) return keeper.run(inputs);
       if (knowledgeTool && toolName === knowledgeTool.name) {
-        const q = String(inputs.query || '').trim();
-        if (!q) return 'Say what to look for (query).';
         if (++searches > 3) return 'You have searched enough for this answer. Answer with what you have, or say you do not have the information.';
-        const again = await askKnowledge(q);
+        const given = inputs.queries !== undefined ? inputs.queries : inputs.query;
+        const queries = (Array.isArray(given) ? given : [given]).map((q) => applyDlp(String(q || ''), agent.dlp));
+        const r = await apiFetch(`/api/agents/${seg(agent.id)}/retrieve`, { method: 'POST', body: JSON.stringify({ search: { queries } }) });
+        const again = r.ok ? await r.json() : null;
         return (again && again.text) || 'Nothing in the documents matched. Try once with other words, or say you do not have this information.';
       }
       if (passTool && toolName === HANDOFF_TOOL) {
@@ -6334,7 +6335,7 @@ function markSvgString(color, size = 30) {
             </button>
           ) : (
             <React.Fragment>
-              <input value={title} onChange={e => setTitle(e.target.value)} dir="auto" autoFocus placeholder={L('Title, for example: Cancellation policy', 'כותרת, למשל: מדיניות ביטולים')} style={{ fontSize: 15, fontWeight: 600 }} />
+              <input value={title} onChange={e => setTitle(e.target.value)} dir={title ? 'auto' : uiDir()} autoFocus placeholder={L('Title, for example: Cancellation policy', 'כותרת, למשל: מדיניות ביטולים')} style={{ fontSize: 15, fontWeight: 600 }} />
               <KbEditorArea value={content} onChange={setContent} rows={12} onSave={save} />
               {error && <KbNotice onClose={() => setError('')}>{error}</KbNotice>}
               <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
@@ -6417,7 +6418,7 @@ function markSvgString(color, size = 30) {
              'ה-AI Agent לא קורא את כל המסמך בכל שאלה. הוא מוצא את הקטעים שעונים עליה. כך המסמך הזה חולק.')}
         </div>
         {pieces.map((p, i) => {
-          const on = focus && p.content === focus;
+          const on = focus && (Array.isArray(focus) ? p.idx >= focus[0] && p.idx <= focus[1] : p.content === focus);
           return (
             <div key={p.idx} ref={on ? at : null} style={{ background: 'var(--bg-card)', border: `1px solid ${on ? 'var(--primary)' : 'var(--border)'}`, borderRadius: 'var(--r-lg)', padding: '14px 18px', boxShadow: on ? '0 0 0 3px var(--primary-dim)' : 'none' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
@@ -6743,10 +6744,10 @@ function markSvgString(color, size = 30) {
         <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: stacked ? 14 : 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ fontWeight: 700, fontSize: 14 }}>{L('What would a customer ask?', 'מה לקוח היה שואל?')}</div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && ask()} dir="auto" placeholder={L('For example: can I pass my membership to my brother?', 'למשל: אפשר להעביר את המנוי לאח שלי?')} style={{ flex: '1 1 220px', width: 'auto', minWidth: 0, fontSize: 14 }} />
+            <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && ask()} dir={q ? 'auto' : uiDir()} placeholder={L('For example: can I pass my membership to my brother?', 'למשל: אפשר להעביר את המנוי לאח שלי?')} style={{ flex: '1 1 220px', width: 'auto', minWidth: 0, fontSize: 14 }} />
             <Btn variant="primary" icon={Icons.search} onClick={ask} disabled={busy || !q.trim()}>{busy ? L('Looking…', 'מחפש…') : L('Look', 'לחפש')}</Btn>
           </div>
-          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>{L('Shows the pieces of the documents the AI Agent answers from, best first. The answer itself is in the test chat.', 'מציג את הקטעים מהמסמכים שה-AI Agent עונה מהם, הטוב ביותר ראשון. את התשובה עצמה רואים בשיחת הבדיקה.')}</div>
+          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>{L('Shows the pieces the search finds, best first. The AI Agent also reads the text around them. The answer itself is in the test chat.', 'מציג את הקטעים שהחיפוש מוצא, הטוב ביותר ראשון. ה-AI Agent קורא גם את הטקסט שסביבם. את התשובה עצמה רואים בשיחת הבדיקה.')}</div>
         </div>
         {error && <KbNotice onClose={() => setError('')}>{error}</KbNotice>}
         {out && !out.chunks.length && (
@@ -6756,7 +6757,7 @@ function markSvgString(color, size = 30) {
         {out && out.chunks.map((c, i) => (
           <div key={`${c.id || i}`} data-kb-found style={{ background: 'var(--bg-card)', border: `1px solid ${i ? 'var(--border)' : 'rgba(239,159,39,0.5)'}`, borderRadius: 'var(--r-lg)', padding: '14px 18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-              <button type="button" dir="auto" onClick={() => onOpen(c.document_id, c.content)} style={{ background: 'transparent', padding: 0, fontSize: 13.5, fontWeight: 700, color: 'var(--text)', textAlign: 'start', textDecoration: 'underline', textDecorationColor: 'var(--border)', textUnderlineOffset: 4 }}>
+              <button type="button" dir="auto" onClick={() => onOpen(c.document_id, c.pieces || c.content)} style={{ background: 'transparent', padding: 0, fontSize: 13.5, fontWeight: 700, color: 'var(--text)', textAlign: 'start', textDecoration: 'underline', textDecorationColor: 'var(--border)', textUnderlineOffset: 4 }}>
                 {[c.title, c.heading].filter(Boolean).join(' › ')}
               </button>
               <span style={{ marginInlineStart: 'auto', fontSize: 12, color: 'var(--text-muted)' }}>{how(c.found)}</span>
@@ -6780,6 +6781,7 @@ function markSvgString(color, size = 30) {
     const [uploads, setUploads] = useState([]);      /* { id, name, state: 'waiting'|'reading'|'failed', error } */
     const [deleting, setDeleting] = useState(null);
     const [over, setOver] = useState(false);
+    const [learningAll, setLearningAll] = useState(false);
     const lastTry = useRef({});
     const skills = agent.skills || [];
 
@@ -6824,12 +6826,21 @@ function markSvgString(color, size = 30) {
       try {
         const d = await apiJson(`/api/documents/${seg(doc.id)}`, { method: 'POST', body: JSON.stringify({ action: 'reindex' }) });
         setDocs(list => list.map(x => (x.id === doc.id ? { ...x, index_state: 'working', chunks: d.chunks } : x)));
-      } catch (err) { setError(err.message); }
+        return true;
+      } catch (err) { setError(err.message); return false; }
+    }
+    /* A document from before the AI Agent learned documents this way is found by its words and its meaning. Learning it
+       again adds how people ask about it; its owner's models are charged for that, so it waits for their click. */
+    const unlearned = (docs || []).filter(d => !kbIsSite(d) && d.index_version && d.index_state !== 'working' && !Number(d.described) && Number(d.chars) > 200);
+    async function learnAll() {
+      setLearningAll(true);
+      for (const doc of unlearned) if (!(await learnAgain(doc))) break;
+      setLearningAll(false);
     }
 
     if (open) {
       return (
-        <div dir={uiDir()} style={{ maxWidth: 1240 }}>
+        <div dir={uiDir()} style={{ maxWidth: 1240, margin: '0 auto' }}>
           <KbDocument key={open.id} id={open.id} focus={open.focus} agent={agent} readOnly={readOnly} stacked={stacked}
             onBack={() => { setOpen(null); load(); }}
             onChanged={() => load()}
@@ -6849,7 +6860,7 @@ function markSvgString(color, size = 30) {
       onDrop: e => { e.preventDefault(); setOver(false); const files = Array.from(e.dataTransfer.files || []); if (files.length) upload(files, skill && skill !== '__none' ? skill : ''); },
     };
     return (
-      <div dir={uiDir()} data-knowledge {...drop} style={{ maxWidth: 1240, minHeight: 320, position: 'relative' }}>
+      <div dir={uiDir()} data-knowledge {...drop} style={{ maxWidth: 1240, margin: '0 auto', minHeight: 320, position: 'relative' }}>
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 260px', minWidth: 0 }}>
             <div style={{ fontSize: stacked ? 19 : 21, fontWeight: 800, letterSpacing: '-0.025em' }}>{L('Knowledge', 'ידע')}</div>
@@ -6901,6 +6912,16 @@ function markSvgString(color, size = 30) {
                   </div>
                 </div>
               ))}
+            {!readOnly && !q && unlearned.length > 0 && (
+              <div data-kb-unlearned style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', padding: stacked ? '13px 14px' : '13px 18px', borderRadius: 'var(--r-lg)', border: '1px solid rgba(239,159,39,0.45)', background: 'var(--primary-dim)' }}>
+                <span style={{ color: 'var(--primary)', display: 'flex', flexShrink: 0 }}>{Icons.target}</span>
+                <span style={{ flex: '1 1 260px', minWidth: 0, fontSize: 13, lineHeight: 1.6 }}>
+                  <strong style={{ display: 'block' }}>{countOf(unlearned.length, ['document can be learned better', 'documents can be learned better'], ['מסמך שאפשר ללמוד טוב יותר', 'מסמכים שאפשר ללמוד טוב יותר'])}</strong>
+                  <span style={{ color: 'var(--text-2)' }}>{L('The AI Agent goes over them and learns how customers ask about each part. It runs once, on your models.', 'ה-AI Agent עובר עליהם ולומד איך לקוחות שואלים על כל חלק. זה רץ פעם אחת, על המודלים שלך.')}</span>
+                </span>
+                <Btn size="sm" onClick={learnAll} disabled={learningAll}>{learningAll ? L('Learning…', 'לומד…') : L('Learn them', 'ללמוד אותם')}</Btn>
+              </div>
+            )}
             {docs && own.length > 0 && !shown.length && <EmptyState icon={Icons.search} title={L('No document matches', 'אין מסמך מתאים')} />}
             {shown.map(d => (
               <KbRow key={d.id} doc={d} stacked={stacked} skillName={skillName(d.skill_id)} onOpen={() => setOpen({ id: d.id })}
@@ -12331,7 +12352,7 @@ def run(**kwargs):
           </UL>
 
           <H3>How the agent uses it</H3>
-          <P>The search takes the message together with the talk before it, so &ldquo;and on weekends?&rdquo; still finds the opening hours. When what came back does not answer, the agent searches again in its own words with a built-in tool, <Code>search_knowledge</Code>. Documents of up to about 8,000 characters in all are given to it whole, with nothing to miss.</P>
+          <P>The search takes the message together with the talk before it, so &ldquo;and on weekends?&rdquo; still finds the opening hours. When what came back does not answer, the agent searches again in its own words, a few ways at once, with a built-in tool, <Code>search_knowledge</Code>; it sees the titles and headings of all the documents, so it knows what there is to look for. A passage arrives with the text around it, and a short document arrives whole, so the exception under a rule comes with the rule. Documents of up to about 8,000 characters in all are given to it whole, with nothing to miss.</P>
           <Tip>One subject to a section, under a heading that names it, with the conditions beside each rule. Keyword lines are no longer needed.</Tip>
           <P><strong>Tidy with AI</strong>, in a document&rsquo;s &#8943; menu, has the model rewrite a messy text into short sections. It runs only when you ask, the original is kept, and the same menu puts it back.</P>
 
