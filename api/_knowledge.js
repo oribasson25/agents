@@ -763,7 +763,8 @@ const wait = (promise, ms) => {
  * the search by meaning may hold up an answer: past it the words decide (a
  * caller on the phone hears the wait). `whole: false` searches even a small
  * knowledge base (the screen that tries a question). `wide` is how much the
- * passages may come to with the text around them. Never throws.
+ * passages may come to with the text around them (0: the pieces alone, as the
+ * screen shows them). Never throws.
  */
 export async function searchKnowledge({ agentId, query, history = [], skillIds = [], everything = true, limit = 7, maxChars = PASSAGE_CHARS, waitMs = 2500, whole = true, cfg = null, meta = {}, embed = embedTexts, outline = true, wide = WIDE_CHARS }) {
   const nothing = { mode: 'none', passages: [], documents: 0 };
@@ -828,7 +829,8 @@ async function searchIndex({ agentId, text, history, skills, everything, limit, 
     ...(close === late ? [] : close),
     { rows: old, weight: 1, how: 'words' },
   ];
-  const chosen = await widen(choose(fuse(lists), { limit, maxChars }), { agentId, maxChars: Math.max(maxChars, wide) });
+  const best = choose(fuse(lists), { limit, maxChars });
+  const chosen = wide ? await widen(best, { agentId, maxChars: Math.max(maxChars, wide) }) : best;
   return { mode: 'search', documents: size.docs, passages: chosen.map(shape), ...(topics ? { outline: topics } : {}), ...(close === late ? { late: true } : {}) };
 }
 
