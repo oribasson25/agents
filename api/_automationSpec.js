@@ -73,6 +73,7 @@ export const STEPS = {
   switch: { label: 'Switch',         ports: null /* its cases, then "default" */ },
   set:    { label: 'Set values',     ports: ['out'] },
   loop:   { label: 'Loop',           ports: ['each', 'done'] },
+  parallel: { label: 'Parallel',     ports: null /* its branches, then "done" */ },
   wait:   { label: 'Wait',           ports: ['out'] },
   call:   { label: 'Run automation', ports: ['out'] },
   output: { label: 'Output',         ports: [] },
@@ -89,8 +90,9 @@ export const STEPS = {
   ocr:          { label: 'Read document',   ports: ['out'] },
 };
 
-/* Steps that stop the run until something outside it happens. Like a long
-   Wait, they cannot sit inside a loop. */
+/* Steps that stop the run until something outside it happens. Inside a Loop
+   or a Parallel, each item or branch then runs as a pass of its own (see
+   api/_automationEngine.js). */
 export const PARKING = new Set(['approval', 'wa_reply', 'phone_call', 'campaign']);
 /* Where an Approval step asks: WhatsApp (yes/no by reply), an email with a
    link, or the app (whoever may edit the automation answers it there). */
@@ -106,6 +108,11 @@ export const LIMITS = {
   /* "Wait until" a table row holds: the shortest time between looks. */
   waitCheckMinutes: 1,
   callDepth: 4,
+  /* A Parallel's branches, and how many items of a Loop may run at once. */
+  branches: 10,
+  loopConcurrency: 20,
+  /* Loops and Parallels inside each other. */
+  nesting: 3,
   outputBytes: 1024 * 1024,      /* what one step may hand to the next */
   storedBytes: 200 * 1024,       /* what the run log keeps of it */
   sampleBytes: 40 * 1024,        /* what the editor's field picker keeps of it */
@@ -122,6 +129,7 @@ export function portsOf(step) {
     const cases = Array.isArray(step.config && step.config.cases) ? step.config.cases : [];
     return [...cases.map(c => String(c.id)), 'default'];
   }
+  if (step.type === 'parallel') return [...branchesOf(step).map(b => b.id), 'done'];
   if (step.type === 'wait' && step.config && step.config.mode === 'condition') return ['met', 'timeout'];
   return (STEPS[step.type] || {}).ports || ['out'];
 }
@@ -159,7 +167,8 @@ export function defaultConfig(type, isTrigger = false) {
     case 'if': return { match: 'all', conditions: [{ left: '', op: 'eq', right: '' }] };
     case 'switch': return { value: '', cases: [{ id: 'case_1', value: '' }] };
     case 'set': return { fields: [{ key: '', value: '' }] };
-    case 'loop': return { items: '' };
+    case 'loop': return { items: '', concurrency: 1 };
+    case 'parallel': return { branches: [{ id: 'branch_1', name: '' }, { id: 'branch_2', name: '' }], wait: 'all' };
     case 'wait': return { amount: 5, unit: 'minutes' };
     case 'call': return { automationId: '', fields: [] };
     case 'output': return { fields: [{ key: 'result', value: '' }] };
@@ -292,32 +301,74 @@ export function resolveJsonText(text, scope) {
 
 export const edgeKey = (e) => `${e.from}|${e.port || 'out'}|${e.to}`;
 
-/**
- * Which steps belong to each loop: everything reached from its "each" port.
- * Returns `{ loopId: Set(stepIds) }`. A loop inside a loop's body is in the
- * outer set, and its own body is too.
+/*
+ * Loops and Parallels hold steps of their own: a Loop the steps reached from
+ * its "each" port, a Parallel the steps reached from each of its branches.
+ * Those steps run once per item, or once in their branch, and nothing outside
+ * may lead into them; the steps after "done" are outside again.
  */
-export function loopBodies(def) {
+export const CONTAINERS = new Set(['loop', 'parallel']);
+
+/** A Parallel's branches: [{ id, name }], as many as it may have. */
+export function branchesOf(step) {
+  const list = Array.isArray(step && step.config && step.config.branches) ? step.config.branches : [];
+  return list.slice(0, LIMITS.branches).map(b => ({ id: String((b && b.id) || ''), name: String((b && b.name) || '') }));
+}
+
+/** The ports of a container that lead inside it. */
+export const innerPorts = (step) => (step.type === 'loop' ? ['each'] : step.type === 'parallel' ? branchesOf(step).map(b => b.id) : []);
+
+function reachFrom(edges, starts, self) {
+  const body = new Set();
+  const queue = [...starts];
+  while (queue.length) {
+    const id = queue.shift();
+    if (body.has(id) || id === self) continue;
+    body.add(id);
+    for (const e of edges) if (e.from === id) queue.push(e.to);
+  }
+  return body;
+}
+
+/**
+ * Which steps belong to each Loop and Parallel: `{ containerId: Set(stepIds) }`.
+ * One inside another's body is in the outer set, and its own body is too.
+ */
+export function containerBodies(def) {
   const out = {};
   const edges = def.edges || [];
   for (const step of def.steps || []) {
-    if (step.type !== 'loop') continue;
-    const body = new Set();
-    const queue = edges.filter(e => e.from === step.id && e.port === 'each').map(e => e.to);
-    while (queue.length) {
-      const id = queue.shift();
-      if (body.has(id) || id === step.id) continue;
-      body.add(id);
-      for (const e of edges) if (e.from === id) queue.push(e.to);
-    }
-    out[step.id] = body;
+    if (!CONTAINERS.has(step.type)) continue;
+    const ports = innerPorts(step);
+    out[step.id] = reachFrom(edges, edges.filter(e => e.from === step.id && ports.includes(e.port)).map(e => e.to), step.id);
   }
   return out;
 }
 
-/** The innermost loop each step sits in, or null: `{ stepId: loopId | null }`. */
+/** Each branch of each Parallel: `{ parallelId: { branchId: Set(stepIds) } }`. */
+export function branchBodies(def) {
+  const out = {};
+  const edges = def.edges || [];
+  for (const step of def.steps || []) {
+    if (step.type !== 'parallel') continue;
+    out[step.id] = {};
+    for (const b of branchesOf(step)) {
+      out[step.id][b.id] = reachFrom(edges, edges.filter(e => e.from === step.id && e.port === b.id).map(e => e.to), step.id);
+    }
+  }
+  return out;
+}
+
+/** Only the loops of containerBodies. */
+export function loopBodies(def) {
+  const all = containerBodies(def);
+  const loops = new Set((def.steps || []).filter(s => s.type === 'loop').map(s => s.id));
+  return Object.fromEntries(Object.entries(all).filter(([id]) => loops.has(id)));
+}
+
+/** The innermost Loop or Parallel each step sits in, or null: `{ stepId: containerId | null }`. */
 export function ownerOf(def) {
-  const bodies = loopBodies(def);
+  const bodies = containerBodies(def);
   const owner = {};
   for (const step of def.steps || []) {
     let best = null;
@@ -328,6 +379,34 @@ export function ownerOf(def) {
     owner[step.id] = best;
   }
   return owner;
+}
+
+/** For a step whose innermost container is a Parallel, the branch it is in: `{ stepId: branchId }`. */
+export function branchOfStep(def, owner = ownerOf(def)) {
+  const branches = branchBodies(def);
+  const out = {};
+  for (const step of def.steps || []) {
+    const of = owner[step.id] && branches[owner[step.id]];
+    if (!of) continue;
+    for (const [branchId, body] of Object.entries(of)) if (body.has(step.id)) { out[step.id] = branchId; break; }
+  }
+  return out;
+}
+
+/** Does this step stop the run until something outside it happens (or for long)? */
+export const stepParks = (step) => !!step && (PARKING.has(step.type) || (step.type === 'wait' && waitParks(step.config)));
+
+/**
+ * The containers that hold a step that parks: their items or branches run as
+ * passes of their own, so each can wait by itself. `{ containerId: true }`.
+ */
+export function parkedContainers(def, bodies = containerBodies(def)) {
+  const byId = new Map((def.steps || []).map(s => [s.id, s]));
+  const out = {};
+  for (const [id, body] of Object.entries(bodies)) {
+    if ([...body].some(x => stepParks(byId.get(x)))) out[id] = true;
+  }
+  return out;
 }
 
 function hasCycle(ids, edges) {
@@ -437,28 +516,52 @@ export function checkAutomation(input) {
     return { automation: def, errors, warnings, structural: errors };
   }
 
-  /* A loop's body is its own: nothing outside may lead into it. */
-  const bodies = loopBodies(def);
+  /* A Loop's or a Parallel's steps are its own: nothing outside may lead into them. */
+  const bodies = containerBodies(def);
   for (const [loopId, body] of Object.entries(bodies)) {
+    const box = byId.get(loopId);
+    const inner = innerPorts(box);
     for (const e of edges) {
       if (!body.has(e.to)) continue;
-      const fromInside = body.has(e.from) || (e.from === loopId && e.port === 'each');
+      const fromInside = body.has(e.from) || (e.from === loopId && inner.includes(e.port));
       if (!fromInside) {
-        errors.push(`"${label(byId.get(e.to))}" runs inside the loop "${label(byId.get(loopId))}", so only steps in that loop can lead to it`);
+        errors.push(box.type === 'parallel'
+          ? `"${label(byId.get(e.to))}" runs in a branch of "${label(box)}", so only steps in that branch can lead to it`
+          : `"${label(byId.get(e.to))}" runs inside the loop "${label(box)}", so only steps in that loop can lead to it`);
       }
     }
     for (const id of body) {
-      if (byId.get(id).type === 'wait' && waitParks(byId.get(id).config)) {
-        errors.push(waitMode(byId.get(id).config) === 'for'
-          ? `"${label(byId.get(id))}" waits inside a loop. A wait in a loop can be at most ${LIMITS.waitInlineSeconds} seconds.`
-          : `"${label(byId.get(id))}" waits until a time or a condition, so it cannot sit inside a loop.`);
-      }
-      if (PARKING.has(byId.get(id).type)) {
-        errors.push(`"${label(byId.get(id))}" waits for a person, so it cannot sit inside a loop.`);
-      }
       if (byId.get(id).type === 'output') {
-        errors.push(`"${label(byId.get(id))}" is an Output inside a loop. Put it after the loop's "done".`);
+        errors.push(box.type === 'parallel'
+          ? `"${label(byId.get(id))}" is an Output inside a branch of "${label(box)}". Put it after its "done".`
+          : `"${label(byId.get(id))}" is an Output inside a loop. Put it after the loop's "done".`);
       }
+    }
+  }
+  /* A Parallel's branches stay apart: they meet again at its "done". */
+  for (const [parallelId, branches] of Object.entries(branchBodies(def))) {
+    const seenIn = new Map();
+    for (const [branchId, body] of Object.entries(branches)) {
+      for (const id of body) {
+        if (seenIn.has(id) && seenIn.get(id) !== branchId) {
+          errors.push(`"${label(byId.get(id))}" is reached from two branches of "${label(byId.get(parallelId))}". Branches do not meet: what comes after them goes on from its "done".`);
+        }
+        seenIn.set(id, branchId);
+      }
+      if (!body.size) {
+        const b = branchesOf(byId.get(parallelId)).find(x => x.id === branchId);
+        warnings.push(`The branch "${(b && b.name) || branchId}" of "${label(byId.get(parallelId))}" leads nowhere`);
+      }
+    }
+  }
+  /* How deep Loops and Parallels sit inside each other. */
+  const owner = ownerOf(def);
+  for (const s of steps) {
+    if (!CONTAINERS.has(s.type)) continue;
+    let deep = 1;
+    for (let at = owner[s.id]; at && deep <= LIMITS.nesting; at = owner[at]) deep++;
+    if (deep > LIMITS.nesting) {
+      errors.push(`"${label(s)}" sits inside ${deep - 1} Loops or Parallels. They go at most ${LIMITS.nesting} deep inside each other.`);
     }
   }
 
@@ -661,8 +764,24 @@ function configProblems(step) {
       if (ids.some(id => !ID.test(id) || id === 'default')) return ['every case needs a simple id'];
       return new Set(ids).size === ids.length ? [] : ['two cases share an id'];
     }
-    case 'loop':
-      return String(c.items || '').trim() ? [] : ['needs the list to go over'];
+    case 'loop': {
+      const out = String(c.items || '').trim() ? [] : ['needs the list to go over'];
+      if (c.concurrency !== undefined && c.concurrency !== '' && !(Number.isInteger(Number(c.concurrency)) && Number(c.concurrency) >= 1 && Number(c.concurrency) <= LIMITS.loopConcurrency)) {
+        out.push(`runs 1 to ${LIMITS.loopConcurrency} items at once`);
+      }
+      return out;
+    }
+    case 'parallel': {
+      const raw = Array.isArray(c.branches) ? c.branches : [];
+      const ids = raw.map(b => String((b && b.id) || ''));
+      const out = [];
+      if (raw.length < 2) out.push('needs at least two branches');
+      if (raw.length > LIMITS.branches) out.push(`has at most ${LIMITS.branches} branches`);
+      if (ids.some(id => !ID.test(id) || id === 'done')) out.push('every branch needs a simple id (lowercase letters, digits and _)');
+      if (new Set(ids).size !== ids.length) out.push('two branches share an id');
+      if (c.wait !== undefined && !['all', 'any'].includes(c.wait)) out.push('goes on when "all" branches finish, or "any" (the first)');
+      return out;
+    }
     case 'wait': {
       const mode = waitMode(c);
       const out = [];

@@ -265,7 +265,8 @@ starts that one. Their places on the canvas are in
 | \`http\` | \`method\`, \`url\`, \`params\`, \`headers\` (\`[{ key, value, on }]\`), \`auth\` (\`none\`/\`bearer\`/\`basic\`/\`apikey\`), \`bodyType\` (\`none\`/\`json\`/\`form\`/\`text\`), \`body\`, \`form\`, \`timeout\`, \`failOnStatus\` | out | \`status\`, \`ok\`, \`headers\`, \`body\` |
 | \`if\` | \`match\` (\`all\`/\`any\`), \`conditions: [{ left, op, right }]\` — op: eq, neq, contains, not_contains, starts, ends, gt, gte, lt, lte, empty, not_empty | yes, no | \`result\` |
 | \`switch\` | \`value\`, \`cases: [{ id, value }]\` | each case id, default | \`case\` |
-| \`loop\` | \`items\` — a list | each, done | \`count\`, \`results\` |
+| \`loop\` | \`items\` — a list (at most 500), \`concurrency\` (items at once, 1–20, default 1) | each, done | \`count\`, \`results\` (what each item's last step returned, in order) |
+| \`parallel\` | \`branches: [{ id, name }]\` (2–10; the id is its port), \`wait\` (\`all\`: go on when every branch has finished; \`any\`: when the first has, stopping the rest) | each branch id, done | \`branches\` (branch id → what its last step returned), \`first\`, \`finished\`; and every branch step's own result, as \`{{step_id.…}}\` |
 | \`wait\` | \`mode\`: \`"for"\` (default) — \`amount\`, \`unit\` (seconds/minutes/hours/days) · \`"until"\` — \`at\` (a date and time, often a reference: \`{{trigger.row.appointment}}\`; Israel time when it has no zone; 2026-12-24 09:30 or 24/12/2026 09:30), \`offsetAmount\`, \`offsetUnit\`, \`offsetDir\` (\`before\`/\`after\`) · \`"condition"\` — \`table\`, \`rowId\`, \`match\` (all/any), \`conditions\` (as an \`if\`'s, reading the row as \`{{row.<column>}}\`), \`every\` (minutes between looks, ≥1), \`amount\` + \`unit\` (give up after, ≤30 days) | out; condition: met, timeout | for: \`waitedSeconds\`; until: \`until\`, \`late\` (the time had passed); condition: \`met\`, \`row\` |
 | \`set\` | \`fields: [{ key, value }]\` | out | the fields |
 | \`call\` | \`automationId\`, \`fields\` — runs another published automation | out | its Output |
@@ -284,8 +285,16 @@ starts that one. Their places on the canvas are in
 
 A \`wait\` step never holds anything up: a long wait, a wait until a date and a
 wait for a row park the run, which goes on by itself when the time comes (a
-row is looked at every \`every\` minutes). Until a later version, the ones
-that park cannot sit inside a loop.
+row is looked at every \`every\` minutes).
+
+Steps that wait (\`approval\`, \`wa_reply\`, \`phone_call\`, \`campaign\`, a
+\`wait\` that parks) may sit inside a \`loop\` or a \`parallel\` branch. Each
+item, or each branch, then runs as a pass of its own that waits by itself: a
+loop asks for approval of each item, \`concurrency\` at a time, starting the
+next as one is answered; a parallel asks two managers at once and goes on
+when both (or, with \`wait: "any"\`, the first) have answered. Their steps show
+in the run's log, each item's with its \`iteration\`. A pass that fails fails
+its loop or parallel, and the passes still waiting are stopped.
 
 An \`approval\` step by email sends an email with Approve and Reject buttons;
 they open a page (\`/approve/…\`, good for that one question only) where the
@@ -304,8 +313,9 @@ agent's conversations) the moment it runs, or at the next calling hour with
 \`retryMinutes\`, up to \`attempts\`. While the call is on the run waits;
 it goes on by \`answered\` when a person talked, by \`no_answer\` otherwise. A
 number that asked not to be called again is not called (\`no_answer\`,
-status \`opted_out\`). It cannot sit inside a loop: to call a list of people,
-use a \`campaign\` step, or one run per person (a table trigger).
+status \`opted_out\`). Inside a \`loop\` it calls each item's person (as many
+at once as the loop's \`concurrency\`); a \`campaign\` step is better for a
+long list.
 
 A \`campaign\` step (Call campaign) starts a call campaign, shown on the
 campaigns screen like any other, and the run waits, parked, until it is
@@ -339,8 +349,11 @@ organization's global variables as \`{{vars.NAME}}\`, and inside a loop
 its type (a number stays a number, a list a list); inside longer text it is
 written in as text.
 
-A loop's body is every step reached from its \`each\` port. Nothing outside
-the loop may connect into it.
+A loop's body is every step reached from its \`each\` port, and a parallel
+branch's every step reached from its port. Nothing outside may connect into
+them, and two branches never meet: what comes after them goes on from the
+parallel's \`done\`, where every branch step's result can be read. Loops and
+parallels go at most 3 deep inside each other.
 
 ## A Code step
 

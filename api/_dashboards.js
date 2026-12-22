@@ -384,7 +384,7 @@ async function readRows(source, me, seen, from) {
              greatest(extract(epoch from (coalesce(r.finished_at, now()) - r.started_at)), 0)::int as duration,
              coalesce((select array_agg(rt.tag_id) from run_tags rt where rt.run_id = r.id and rt.state = 'on'), '{}') as tags
       from automation_runs r join automations a on a.id = r.automation_id
-      where a.org_id = ${me.orgId} and r.mode = 'live' and r.started_at >= ${from}
+      where a.org_id = ${me.orgId} and r.mode = 'live' and r.source <> 'pass' and r.started_at >= ${from}
         and (${seen.all}::boolean or r.automation_id = any(${automations}::text[]))
       order by r.started_at desc
       limit ${MAX_ROWS}

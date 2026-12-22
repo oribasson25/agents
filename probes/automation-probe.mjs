@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import {
-  checkAutomation, resolve, resolveJsonText, compare, loopBodies, ownerOf, portsOf, blankAutomation,
+  checkAutomation, resolve, resolveJsonText, compare, loopBodies, ownerOf, portsOf, blankAutomation, parkedContainers,
 } from '../api/_automationSpec.js';
 import { advance, freshState, maskSecrets, clip } from '../api/_automationEngine.js';
 import { buildRequest, fillConfig, assertPublicUrl } from '../api/_automationSteps.js';
@@ -562,11 +562,12 @@ await check('an approval parks the run, and the answer decides the way out', asy
   assert.deepEqual(late.log.map(l => l.stepId), ['ask', 'late']);
 });
 
-await check('an approval inside a loop is refused', () => {
-  const { errors } = checkAutomation(auto(
+await check('an approval inside a loop asks for each item: the loop runs its items as passes', () => {
+  const { errors, automation } = checkAutomation(auto(
     [step('l', 'loop', { items: '{{trigger.x}}' }), step('ask', 'approval', { connection: 'c', to: '1', text: 't' })],
     [edge('trigger', 'l'), edge('l', 'ask', 'each')]));
-  assert.ok(errors.some(e => e.includes('cannot sit inside a loop')));
+  assert.ok(!errors.some(e => e.includes('inside a loop')), errors.join('; '));
+  assert.deepEqual(parkedContainers(automation), { l: true });
 });
 
 /* ─────────────────── connections, mail, WhatsApp ─────────────────── */
@@ -650,7 +651,7 @@ await check('"mail since" gives only what is newer, oldest first', async () => {
   assert.deepEqual(fresh.map(m => m.id), ['new1', 'new2']);
 });
 
-await check('waiting for a WhatsApp reply: two ways out, never in a loop, and it says what it needs', () => {
+await check('waiting for a WhatsApp reply: two ways out, a pass for each item in a loop, and it says what it needs', () => {
   const w = step('wait', 'wa_reply', { connection: 'Office', from: '{{trigger.from}}', amount: 30, unit: 'minutes' });
   assert.deepEqual(portsOf(w), ['reply', 'timeout']);
   assert.deepEqual(checkAutomation(auto([w], [edge('trigger', 'wait')])).errors, []);
@@ -658,7 +659,8 @@ await check('waiting for a WhatsApp reply: two ways out, never in a loop, and it
   assert.equal(empty.errors.length, 3);
   assert.deepEqual(empty.structural, [], 'an unfinished one is still a draft that can be saved');
   const looped = checkAutomation(auto([step('l', 'loop', { items: '{{trigger.x}}' }), w], [edge('trigger', 'l'), edge('l', 'wait', 'each')]));
-  assert.ok(looped.errors.some(e => e.includes('cannot sit inside a loop')));
+  assert.ok(!looped.errors.some(e => e.includes('inside a loop')), looped.errors.join('; '));
+  assert.deepEqual(parkedContainers(looped.automation), { l: true });
 });
 
 await check('a reply wakes the wait with what was written; silence leaves by timeout', async () => {
@@ -717,14 +719,15 @@ await check('a conversation: ask, wait, look at the answer, ask again', async ()
   assert.deepEqual(silent.result.output, { gave_up: true });
 });
 
-await check('a phone call: two ways out, never in a loop, and it says what it needs', () => {
+await check('a phone call: two ways out, a pass for each item in a loop, and it says what it needs', () => {
   const c = step('call', 'phone_call', { agentId: 'a1', to: '{{trigger.row.phone}}', variables: [{ key: 'car type', value: '{{trigger.row.car}}' }] });
   assert.deepEqual(portsOf(c), ['answered', 'no_answer']);
   assert.deepEqual(checkAutomation(auto([c], [edge('trigger', 'call')])).errors, []);
   const empty = checkAutomation(auto([step('call', 'phone_call', { agentId: '', to: '' })], [edge('trigger', 'call')]));
   assert.equal(empty.errors.length, 2, empty.errors.join('; '));
   const looped = checkAutomation(auto([step('l', 'loop', { items: '{{trigger.x}}' }), c], [edge('trigger', 'l'), edge('l', 'call', 'each')]));
-  assert.ok(looped.errors.some(e => e.includes('cannot sit inside a loop')));
+  assert.ok(!looped.errors.some(e => e.includes('inside a loop')), looped.errors.join('; '));
+  assert.deepEqual(parkedContainers(looped.automation), { l: true });
 });
 
 await check('a phone call parks the run, looks again by itself, and goes on with how the call went', async () => {
@@ -799,7 +802,7 @@ await check('the real phone call step: an example when tested alone, the call\'s
   } finally { globalThis.__db = prev; }
 });
 
-await check('a call campaign: one way out, never in a loop, and it says what it needs', () => {
+await check('a call campaign: one way out, a pass for each item in a loop, and it says what it needs', () => {
   const c = step('camp', 'campaign', { agentId: 'a1', people: '{{trigger.attachments}}' });
   assert.deepEqual(portsOf(c), ['out']);
   assert.deepEqual(checkAutomation(auto([c], [edge('trigger', 'camp')])).errors, []);
@@ -810,7 +813,8 @@ await check('a call campaign: one way out, never in a loop, and it says what it 
   const long = checkAutomation(auto([step('camp', 'campaign', { agentId: 'a1', people: '{{x}}', waitDays: 45 })], [edge('trigger', 'camp')]));
   assert.ok(long.errors.some(e => e.includes('30 days')), long.errors.join('; '));
   const looped = checkAutomation(auto([step('l', 'loop', { items: '{{trigger.x}}' }), c], [edge('trigger', 'l'), edge('l', 'camp', 'each')]));
-  assert.ok(looped.errors.some(e => e.includes('cannot sit inside a loop')));
+  assert.ok(!looped.errors.some(e => e.includes('inside a loop')), looped.errors.join('; '));
+  assert.deepEqual(parkedContainers(looped.automation), { l: true });
 });
 
 await check('a call campaign\'s people: the phone and name columns found by themselves, the row kept whole', async () => {

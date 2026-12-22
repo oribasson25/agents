@@ -13779,6 +13779,7 @@ npm run migrate            # run it`}</Block>
     switch: autoSvg('M4 12h5|M9 12l6-7h5|M9 12h11|M9 12l6 7h5'),
     set: autoSvg('M4 7h16|M4 12h10|M4 17h13'),
     loop: autoSvg('M17 2l4 4-4 4|M3 11V9a3 3 0 0 1 3-3h15|M7 22l-4-4 4-4|M21 13v2a3 3 0 0 1-3 3H3'),
+    parallel: autoSvg('M3 4h18|M3 20h18|M8 4v16|M16 4v16'),
     wait: autoSvg('M12 7v5l3 2', <circle cx="12" cy="12" r="9" />),
     call: autoSvg('M5 12h14|M13 6l6 6-6 6'),
     output: autoSvg('M5 21V4|M5 4h12l-2 4 2 4H5'),
@@ -13814,7 +13815,9 @@ npm run migrate            # run it`}</Block>
       switch: { label: L('Switch', 'פיצול'), icon: AutoIcons.switch,
                 note: L('Pick a path by a value', 'בחירת מסלול לפי ערך') },
       loop:   { label: L('Loop', 'לולאה'), icon: AutoIcons.loop,
-                note: L('Run steps once for every item in a list', 'הרצת צעדים פעם אחת לכל פריט ברשימה') },
+                note: L('Run steps once for every item in a list, one at a time or several at once', 'הרצת צעדים פעם אחת לכל פריט ברשימה, אחד אחרי השני או כמה בבת אחת') },
+      parallel: { label: L('Parallel', 'במקביל'), icon: AutoIcons.parallel,
+                note: L('Run several branches at the same time, then go on once all of them (or the first) have finished', 'כמה ענפים רצים בבת אחת, וממשיכים כשכולם (או הראשון) הסתיימו') },
       wait:   { label: L('Wait', 'המתנה'), icon: AutoIcons.wait,
                 note: L('Pause for a while, until a date (a day before an appointment), or until a table row changes', 'השהיה לזמן מסוים, עד תאריך (יום לפני תור), או עד ששורה בטבלה משתנה') },
       set:    { label: L('Set values', 'קביעת ערכים'), icon: AutoIcons.set,
@@ -13926,12 +13929,23 @@ npm run migrate            # run it`}</Block>
     if (node.type === 'wa_reply') return ['reply', 'timeout'];
     if (node.type === 'phone_call') return ['answered', 'no_answer'];
     if (node.type === 'loop') return ['each', 'done'];
+    if (node.type === 'parallel') return [...autoBranches(node).map(b => b.id), 'done'];
     if (node.type === 'wait' && (node.config || {}).mode === 'condition') return ['met', 'timeout'];
     if (node.type === 'output') return [];
     if (node.type === 'switch') return [...((node.config || {}).cases || []).map(c => String(c.id)), 'default'];
     return ['out'];
   };
-  const autoPortLabel = (port, node) => ({
+  /* A Parallel's branches: [{ id, name }]. */
+  const autoBranches = (node) => (Array.isArray((node.config || {}).branches) ? node.config.branches : []).map(b => ({ id: String(b.id || ''), name: String(b.name || '') }));
+  const autoPortLabel = (port, node) => {
+    if (node && node.type === 'parallel') {
+      if (port === 'done') return (node.config || {}).wait === 'any' ? L('the first is done', 'הראשון סיים') : L('all are done', 'כולם סיימו');
+      const b = autoBranches(node).find(x => x.id === port);
+      if (b) return b.name || port;
+    }
+    return autoPortWord(port, node);
+  };
+  const autoPortWord = (port, node) => ({
     yes: L('yes', 'כן'), no: L('no', 'לא'), each: L('each item', 'לכל פריט'), done: L('done', 'סיום'),
     default: L('otherwise', 'אחרת'), timeout: node && node.type === 'wait' ? L('time ran out', 'נגמר הזמן') : L('no answer', 'אין תשובה'), reply: L('they replied', 'ענו'),
     answered: L('they talked', 'דיברו'), no_answer: L('not reached', 'לא הושג'), met: L('it holds', 'התקיים'),
@@ -13944,7 +13958,8 @@ npm run migrate            # run it`}</Block>
       case 'if': return { match: 'all', conditions: [{ left: '', op: 'eq', right: '' }] };
       case 'switch': return { value: '', cases: [{ id: 'case_1', value: '' }] };
       case 'set': return { fields: [{ key: '', value: '' }] };
-      case 'loop': return { items: '' };
+      case 'loop': return { items: '', concurrency: 1 };
+      case 'parallel': return { branches: [{ id: 'branch_1', name: L('Branch 1', 'ענף 1') }, { id: 'branch_2', name: L('Branch 2', 'ענף 2') }], wait: 'all' };
       case 'wait': return { amount: 5, unit: 'minutes' };
       case 'call': return { automationId: '', fields: [] };
       case 'output': return { fields: [{ key: 'result', value: '' }] };
@@ -14001,6 +14016,14 @@ npm run migrate            # run it`}</Block>
         if (c.mode === 'condition') return c.table ? L('Until the row holds', 'עד שהשורה מתקיימת') : L('No table yet', 'עוד אין טבלה');
         return `${c.amount ?? 0} ${({ seconds: L('seconds', 'שניות'), minutes: L('minutes', 'דקות'), hours: L('hours', 'שעות'), days: L('days', 'ימים') })[c.unit] || ''}`;
       case 'call': { const t = (others || []).find(a => a.id === c.automationId); return t ? t.name : L('Pick an automation', 'בחר אוטומציה'); }
+      case 'loop': {
+        const n = Math.max(1, Number(c.concurrency) || 1);
+        return c.items ? `${cut(c.items, 22)}${n > 1 ? L(` · ${n} at once`, ` · ${n} במקביל`) : ''}` : L('No list yet', 'עוד אין רשימה');
+      }
+      case 'parallel': {
+        const n = autoBranches(node).length;
+        return `${L(`${n} branches`, `${n} ענפים`)} · ${c.wait === 'any' ? L('the first', 'הראשון') : L('all', 'כולם')}`;
+      }
       case 'whatsapp': return c.to ? `→ ${cut(c.to, 26)}` : L('No recipient yet', 'אין עדיין נמען');
       case 'email': return c.to ? `→ ${cut(c.to, 26)}` : L('No recipient yet', 'אין עדיין נמען');
       case 'wa_reply': return c.from ? `← ${cut(c.from, 26)}` : L('Nobody to wait for yet', 'עוד לא נבחר ממי לחכות');
@@ -14622,10 +14645,62 @@ npm run migrate            # run it`}</Block>
           hint={L('This is what a webhook set to wait answers with, and what a calling automation or agent gets back.', 'זה מה ש-webhook שמוגדר להמתין עונה, ומה שמקבלים אוטומציה או סוכן שקראו לה.')}>
           <AutoRows rows={c.fields} onChange={v => set({ fields: v })} addLabel={L('Add a value', 'הוסף ערך')} /></AutoField>;
       case 'loop':
-        return <AutoField label={L('The list to go over', 'הרשימה שעוברים עליה')}
-          hint={L('Steps connected to "each item" run once per item and read it as {{item}} (and its position as {{index}}). At most 500 items.',
-                  'צעדים שמחוברים ל"לכל פריט" רצים פעם לכל פריט וקוראים אותו כ-{{item}} (ואת המיקום שלו כ-{{index}}). עד 500 פריטים.')}>
-          <AutoExpr value={c.items} onChange={v => set({ items: v })} placeholder="{{http_1.body.items}}" mono /></AutoField>;
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <AutoField label={L('The list to go over', 'הרשימה שעוברים עליה')}
+              hint={L('Steps connected to "each item" run once per item and read it as {{item}} (and its position as {{index}}). At most 500 items.',
+                      'צעדים שמחוברים ל"לכל פריט" רצים פעם לכל פריט וקוראים אותו כ-{{item}} (ואת המיקום שלו כ-{{index}}). עד 500 פריטים.')}>
+              <AutoExpr value={c.items} onChange={v => set({ items: v })} placeholder="{{http_1.body.items}}" mono />
+            </AutoField>
+            <AutoField label={L('Items at once', 'כמה פריטים בבת אחת')}
+              hint={L('1 goes item by item. Steps inside may wait (an approval, a WhatsApp reply, a call, a wait until a date): each item then waits by itself, this many at a time, and the next starts as one ends. At most 20.',
+                      '1 עובר פריט אחרי פריט. הצעדים בפנים יכולים לחכות (אישור, תשובה בוואטסאפ, שיחה, המתנה עד תאריך): אז כל פריט מחכה בעצמו, כמה שקבעתם בבת אחת, והבא מתחיל כשאחד מסתיים. עד 20.')}>
+              <input type="number" min={1} max={20} value={c.concurrency ?? 1} onChange={e => set({ concurrency: e.target.value === '' ? '' : Math.max(1, Math.min(20, Math.round(Number(e.target.value) || 1))) })} style={{ width: 90, fontSize: 13 }} />
+            </AutoField>
+          </div>
+        );
+      case 'parallel': {
+        const branches = autoBranches(node);
+        const nextId = () => { for (let n = 1; ; n++) if (!branches.some(x => x.id === `branch_${n}`)) return `branch_${n}`; };
+        const setBranch = (i, patch) => set({ branches: branches.map((x, idx) => (idx === i ? { ...x, ...patch } : x)) });
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <AutoField label={L('Branches', 'ענפים')}
+              hint={L('Each branch is its own way out of the step: connect its steps to it. All of them run at the same time, and each may wait (an approval, a reply, a call) by itself. Branches do not connect to each other or back.',
+                      'לכל ענף יש יציאה משלו מהצעד: מחברים אליה את הצעדים שלו. כולם רצים בבת אחת, וכל אחד יכול לחכות בעצמו (אישור, תשובה, שיחה). הענפים לא מתחברים זה לזה ולא חוזרים אחורה.')}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {branches.map((x, i) => (
+                  <div key={x.id || i} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input value={x.name} onChange={e => setBranch(i, { name: e.target.value })} placeholder={L(`Branch ${i + 1}`, `ענף ${i + 1}`)} style={{ flex: 1, fontSize: 13 }} />
+                    <span dir="ltr" style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>{x.id}</span>
+                    {branches.length > 2 && (
+                      <button onClick={() => set({ branches: branches.filter((_, idx) => idx !== i) })} aria-label={L('Remove the branch', 'הסרת הענף')}
+                        style={{ background: 'transparent', color: 'var(--text-muted)', fontSize: 13, cursor: 'pointer', padding: '0 4px' }}>✕</button>
+                    )}
+                  </div>
+                ))}
+                {branches.length < 10 && (
+                  <button onClick={() => set({ branches: [...branches, { id: nextId(), name: L(`Branch ${branches.length + 1}`, `ענף ${branches.length + 1}`) }] })}
+                    style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>+ {L('Add a branch', 'הוסף ענף')}</button>
+                )}
+              </div>
+            </AutoField>
+            <AutoField label={L('Go on when', 'ממשיכים כש')}
+              hint={c.wait === 'any'
+                ? L('As soon as one branch finishes, the others are stopped and the run goes on. {{' + node.id + '.first}} says which one it was.',
+                    'ברגע שענף אחד מסתיים, האחרים נעצרים והריצה ממשיכה. {{' + node.id + '.first}} אומר איזה ענף זה היה.')
+                : L('The run goes on once every branch has finished. If one fails, the step fails.',
+                    'הריצה ממשיכה כשכל הענפים הסתיימו. אם אחד נכשל, הצעד נכשל.')}>
+              <AutoSeg value={c.wait === 'any' ? 'any' : 'all'} onChange={v => set({ wait: v })}
+                options={[{ id: 'all', label: L('All are done', 'כולם סיימו') }, { id: 'any', label: L('The first is done', 'הראשון סיים') }]} />
+            </AutoField>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              {L(`After it, every branch step's results can be used, as {{step.field}}. {{${node.id}.branches}} holds what each branch ended with.`,
+                 `אחריו אפשר להשתמש בתוצאות של כל הצעדים בענפים, כ-{{step.field}}. ב-{{${node.id}.branches}} יש את מה שכל ענף סיים איתו.`)}
+            </div>
+          </div>
+        );
+      }
       case 'wait':
         return <AutoWaitSettings node={node} c={c} set={set} />;
       case 'call':
@@ -16652,7 +16727,7 @@ npm run migrate            # run it`}</Block>
       [L('Do something', 'לעשות משהו'), ['http', 'code', 'set', 'call']],
       [L('Reach people', 'להגיע לאנשים'), ['whatsapp', 'wa_reply', 'approval', 'phone_call', 'campaign', 'email', 'email_search']],
       [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai', 'ocr']],
-      [L('Decide and repeat', 'להחליט ולחזור'), ['if', 'switch', 'loop', 'wait']],
+      [L('Decide and repeat', 'להחליט ולחזור'), ['if', 'switch', 'loop', 'parallel', 'wait']],
       [L('Finish', 'לסיים'), ['output']],
     ];
     return (
@@ -17067,6 +17142,25 @@ npm run migrate            # run it`}</Block>
         for (const e of def.edges) if (e.to === at && !before.has(e.from)) { before.add(e.from); queue.push(e.from); }
       }
       if (!before.size) before = null;
+      /* After a Parallel (past its "done"), every step of its branches. */
+      const reach = (starts) => {
+        const seenIds = new Set();
+        const q = [...starts];
+        while (q.length) { const at = q.shift(); if (seenIds.has(at)) continue; seenIds.add(at); for (const e of def.edges) if (e.from === at) q.push(e.to); }
+        return seenIds;
+      };
+      if (before) {
+        for (const p of def.steps.filter(x => x.type === 'parallel' && before.has(x.id))) {
+          if (!reach(def.edges.filter(e => e.from === p.id && e.port === 'done').map(e => e.to)).has(selected)) continue;
+          const queue2 = def.edges.filter(e => e.from === p.id && e.port !== 'done').map(e => e.to);
+          while (queue2.length) {
+            const at = queue2.shift();
+            if (before.has(at) || at === selected) continue;
+            before.add(at);
+            for (const e of def.edges) if (e.from === at) queue2.push(e.to);
+          }
+        }
+      }
     }
     let inLoop = false;
     for (const s of def.steps) {
@@ -17077,7 +17171,7 @@ npm run migrate            # run it`}</Block>
       if (seen(s.id)) autoPaths(samples[s.id], s.id, paths, 0);
       else {
         paths.push({ path: s.id });
-        const usual = { http: ['status', 'body', 'headers', 'ok'], loop: ['count', 'results'], if: ['result'], switch: ['case'],
+        const usual = { http: ['status', 'body', 'headers', 'ok'], loop: ['count', 'results'], parallel: ['branches', 'first', 'finished'], if: ['result'], switch: ['case'],
                         approval: ['answer', 'approved', 'text', 'by', 'fields', 'changed'], wait: s.config.mode === 'condition' ? ['met', 'row'] : s.config.mode === 'until' ? ['until', 'late'] : [], wa_reply: ['text', 'replied', 'from', 'name', 'file'], phone_call: ['answered', 'status', 'outcome', 'summary', 'fields', 'transcript', 'note', 'phone', 'attempts', 'duration'], email_search: ['count', 'messages'], agent: ['text'], ai: s.config.json ? [] : ['text'],
                         ocr: ['text', 'name', 'pages', 'method', 'rows', 'columns'],
                         campaign: ['finished', 'status', 'total', 'talked', 'notReached', 'reachRate', 'outcomes', 'people', 'text', 'html', 'file', 'campaignId'],
@@ -29533,11 +29627,11 @@ npm run migrate            # run it`}</Block>
       description: [
         'Create an automation, or replace the draft of an existing one with the same name. It saves the DRAFT only; nothing live changes until publish_automation.',
         'An automation is one trigger and steps connected by edges.',
-        'trigger: { type, config }. Types: manual { fields:[{key,value}] } (value is an example) · webhook { respond:"now"|"wait" } · schedule { mode:"every", every, unit:"minutes"|"hours"|"days" } or { mode:"daily", time:"09:00", days:[0-6] } or { mode:"cron", cron } · whatsapp { connection, match:"any"|"starts"|"contains", text } · email { connection, query } · table { table:<table id> }.',
+        'trigger: { type, config }. Types: manual { fields:[{key,value}] } (value is an example) · webhook { respond:"now"|"wait" } · schedule { mode:"every", every, unit:"minutes"|"hours"|"days" } or { mode:"daily", time:"09:00", days:[0-6] } or { mode:"cron", cron } · whatsapp { connection, match:"any"|"starts"|"contains", text } · email { connection, query } · table { table:<table id> } · platform events: conversation_end { agentIds, channels, minMessages } · tag_added { tagIds, items:"conversation"|"run" } · analysis_done { agentIds, when:"any"|"below"|"above"|"failed"|"passed", score } · campaign_done { campaignIds, agentIds } · issue_opened { severities }. Up to 7 more triggers go in moreTriggers:[{ id:"trigger_2", type, config }], each connected by edges from its id; {{run.trigger}} says which one started the run.',
         'steps: [{ id, type, name, config }]. id is lowercase letters, digits and _. Types and their config:',
-        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items } · wait { amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { connection, to, text, timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows).',
-        'edges: [{ from, to, port }]. from is "trigger" or a step id. port is omitted for most steps; an if leaves by "yes" or "no", an approval by "yes", "no" or "timeout", a wa_reply by "reply" or "timeout", a phone_call by "answered" or "no_answer", a campaign by "out" once it is finished, a switch by a case id or "default", a loop by "each" (run for every item) or "done".',
-        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved · wa_reply → text, replied, file · phone_call → answered, status (talked|not_reached|opted_out|skipped), outcome, summary, fields, transcript, note, attempts, duration · campaign → finished, total, talked, notReached, reachRate, outcomes, people, text, html (an email body with html:true), file (an email attachment) · ocr → text, pages, rows (a spreadsheet) · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
+        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items, concurrency:1-20 (items at once) } · parallel { branches:[{id,name}] (2-10, each id a way out), wait:"all"|"any" } (runs its branches at the same time; after "done" every branch step\'s result can be used) · wait { amount, unit } or { mode:"until", at:"{{trigger.row.date}}", offsetAmount, offsetUnit, offsetDir:"before"|"after" } or { mode:"condition", table, rowId, conditions, every, amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { channel:"whatsapp"|"email"|"app", connection, to, subject, text, fields:[{key,value}] (values they may change before approving), timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows).',
+        'edges: [{ from, to, port }]. from is "trigger" or a step id. port is omitted for most steps; an if leaves by "yes" or "no", an approval by "yes", "no" or "timeout", a wa_reply by "reply" or "timeout", a phone_call by "answered" or "no_answer", a campaign by "out" once it is finished, a switch by a case id or "default", a loop by "each" (run for every item) or "done", a parallel by each branch id or "done", a wait with mode "condition" by "met" or "timeout". Steps that wait (approval, wa_reply, phone_call, campaign, a long wait) may sit inside a loop or a branch: each item or branch then waits by itself.',
+        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved, fields, changed · parallel → branches, first, finished · wa_reply → text, replied, file · phone_call → answered, status (talked|not_reached|opted_out|skipped), outcome, summary, fields, transcript, note, attempts, duration · campaign → finished, total, talked, notReached, reachRate, outcomes, people, text, html (an email body with html:true), file (an email attachment) · ocr → text, pages, rows (a spreadsheet) · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
         'Never put a key or password in a step: use {{secrets.NAME}} and tell the user to add the secret in the automation\'s Settings tab. A connection is referred to by its name from list_automations; if the one needed does not exist, say the organization\'s admin adds it under Connections.',
       ].join('\n'),
       input_schema: {

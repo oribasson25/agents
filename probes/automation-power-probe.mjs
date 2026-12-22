@@ -9,11 +9,12 @@
 import assert from 'node:assert/strict';
 import {
   checkAutomation, triggersOf, triggerById, isTriggerId, portsOf, EVENT_TRIGGERS, parseWhen, waitTarget,
+  ownerOf, branchOfStep, parkedContainers,
 } from '../api/_automationSpec.js';
 import { CONNECTED_RUNNERS, approvalEmail, approvalToken } from '../api/_automationConnected.js';
 import { approvalByToken, answerApproval } from '../api/_approvals.js';
 import { page as approvalPage } from '../api/approvals.js';
-import { advance, freshState } from '../api/_automationEngine.js';
+import { advance, freshState, changesTheWorld } from '../api/_automationEngine.js';
 import { pickTrigger } from '../api/_automations.js';
 import { eventMatches, fireEvent, conversationInput } from '../api/_automationEvents.js';
 
@@ -244,14 +245,15 @@ await check('a wait until a row holds looks every few minutes, by met or by time
   assert.equal(out.state.outputs.late.ok, 'gave up');
 });
 
-await check('waiting until a time or a row cannot sit inside a loop yet', () => {
+await check('waiting until a time or a row may sit inside a loop: its items wait as passes', () => {
   const def = {
     name: 'Loop wait', trigger: { type: 'manual', config: { fields: [] } },
     steps: [step('each', 'loop', { items: '{{trigger.list}}' }), step('w', 'wait', { mode: 'until', at: '{{item.when}}' })],
     edges: [edge('trigger', 'each'), edge('each', 'w', 'each')],
   };
-  const { errors } = checkAutomation(def);
-  assert.ok(errors.some((e) => /cannot sit inside a loop/.test(e)), errors.join('; '));
+  const { errors, automation } = checkAutomation(def);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(parkedContainers(automation), { each: true });
 });
 
 /* ─────────────────── approval by email or in the app ─────────────────── */
@@ -319,6 +321,268 @@ await check('an approval link is the run and a signature; the page escapes what 
   assert.match(mail, /לאשר &lt;x&gt;\?/);
   assert.match(mail, /approve\/t\?a=yes/);
   assert.match(mail, /a &amp; b/);
+});
+
+/* ─────────────────── branches side by side, waiting steps in a loop ─────────────────── */
+
+/*
+ * A world of runs in memory: the run, and the passes its Loops and Parallels
+ * make, each worked by the same engine — as api/_automations.js does with
+ * rows. `tick(ms)` moves the clock; `cron()` works whatever is due, as the
+ * every-minute job does, until nothing moves.
+ */
+function passWorld(def, input = {}, { start = 1_000_000 } = {}) {
+  const { automation, errors } = checkAutomation(def);
+  assert.deepEqual(errors, [], `definition should be valid: ${errors.join('; ')}`);
+  let clock = start;
+  let seq = 0;
+  const runs = new Map();
+  const log = [];
+  let most = 0;
+  const root = { id: 'root', parent: null, status: 'queued', state: freshState(), outer: {}, resumeAt: start };
+  runs.set(root.id, root);
+  const going = (parent, stepId) => [...runs.values()].filter(r => r.parent === parent && r.stepId === stepId && !r.held && !['done', 'failed', 'stopped'].includes(r.status)).length;
+  const stopTree = (parentId, stepId) => {
+    for (const r of runs.values()) {
+      if (r.parent !== parentId || (stepId && r.stepId !== stepId)) continue;
+      if (['queued', 'waiting', 'running'].includes(r.status)) { r.status = 'stopped'; r.finishedAt = clock; }
+      stopTree(r.id, null);
+    }
+  };
+  const ctxOf = (run) => ({
+    runId: run.id, secrets: {}, baseUrl: 'https://platform.test',
+    fetch: async () => { throw new Error('no network in this probe'); },
+    now: () => clock, sleep: async (ms) => { clock += ms; },
+    recordStep: async (r) => { log.push({ run: run.id, ...r }); },
+    saveState: async () => !['stopped'].includes(run.status),
+    outer: run.outer,
+    passes: {
+      async create(stepId, list, { limit, trigger }) {
+        list.forEach((p, i) => {
+          const id = `p${++seq}`;
+          runs.set(id, {
+            id, parent: run.id, stepId, key: p.key, index: p.index, held: i >= limit, status: i >= limit ? 'waiting' : 'queued',
+            resumeAt: i >= limit ? null : clock, outer: { ...run.outer, ...run.state.outputs },
+            state: { ...freshState(), ...(trigger ? { trigger } : {}), scope: { containerId: stepId, key: p.key, port: p.port, branch: p.branch, index: p.index, extra: p.extra } },
+          });
+        });
+      },
+      async list(stepId) {
+        return [...runs.values()].filter(r => r.parent === run.id && r.stepId === stepId)
+          .map(r => ({ id: r.id, key: r.key, index: r.index, status: r.status, held: !!r.held, output: r.output ?? null, error: r.error ?? null, finishedAt: r.finishedAt ?? null }));
+      },
+      async release(stepId, n) {
+        const out = [];
+        for (const r of [...runs.values()].filter(x => x.parent === run.id && x.stepId === stepId && x.held).sort((a, b) => a.index - b.index)) {
+          if (out.length >= n) break;
+          r.held = false; r.status = 'queued'; r.resumeAt = clock; out.push(r.id);
+        }
+        return out;
+      },
+      async work(ids) { await Promise.all(ids.map(id => work(runs.get(id)))); },
+      async stop(stepId) { stopTree(run.id, stepId); },
+    },
+  });
+  async function work(r) {
+    if (!r || r.held || !['queued', 'waiting'].includes(r.status)) return;
+    r.status = 'running';
+    if (r.parent) most = Math.max(most, going(r.parent, r.stepId));
+    const res = await advance({ definition: automation, input, state: r.state, ctx: ctxOf(r) });
+    if (r.status === 'stopped') return;
+    r.status = res.status; r.output = res.output ?? null; r.error = res.error ?? null; r.resumeAt = res.resumeAt ?? null;
+    if (res.status === 'done' || res.status === 'failed') {
+      r.finishedAt = clock;
+      const parent = runs.get(r.parent);
+      if (parent && parent.status === 'waiting') parent.resumeAt = clock;
+    }
+  }
+  async function cron() {
+    for (let round = 0; round < 40; round++) {
+      const due = [...runs.values()].filter(r => !r.held && (r.status === 'queued' || (r.status === 'waiting' && r.resumeAt !== null && r.resumeAt <= clock)));
+      if (!due.length) return;
+      for (const r of due) await work(r);
+    }
+  }
+  return { root, runs, log, cron, tick: (ms) => { clock += ms; }, most: () => most, automation, now: () => clock };
+}
+
+await check('a Parallel\'s branches are its own; they meet again at "done"', () => {
+  const base = (more = {}) => ({
+    name: 'Side by side', trigger: { type: 'manual', config: { fields: [] } },
+    steps: [
+      step('both', 'parallel', { branches: [{ id: 'crm', name: 'CRM' }, { id: 'mail', name: 'Mail' }], wait: 'all' }),
+      step('a', 'set', { fields: [{ key: 'x', value: '1' }] }), step('b', 'set', { fields: [{ key: 'y', value: '2' }] }),
+      step('after', 'set', { fields: [{ key: 'z', value: '{{a.x}}{{b.y}}' }] }),
+    ],
+    edges: [edge('trigger', 'both'), edge('both', 'a', 'crm'), edge('both', 'b', 'mail'), edge('both', 'after', 'done')],
+    ...more,
+  });
+  const ok = checkAutomation(base());
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(portsOf(ok.automation.steps[0]), ['crm', 'mail', 'done']);
+  assert.deepEqual(branchOfStep(ok.automation), { a: 'crm', b: 'mail' });
+  assert.equal(ownerOf(ok.automation).after, null);
+
+  const joined = checkAutomation({ ...base(), edges: [...base().edges, edge('a', 'b')] });
+  assert.ok(joined.errors.some(e => /reached from two branches/.test(e)), joined.errors.join('; '));
+  const intoBranch = checkAutomation({ ...base(), edges: [...base().edges, edge('after', 'b')] });
+  assert.ok(intoBranch.errors.some(e => /runs in a branch of/.test(e)), intoBranch.errors.join('; '));
+  const output = checkAutomation({ ...base(), steps: [...base().steps, step('out', 'output', { fields: [] })], edges: [...base().edges, edge('a', 'out')] });
+  assert.ok(output.errors.some(e => /Output inside a branch/.test(e)), output.errors.join('; '));
+
+  const problems = (config) => checkAutomation({ ...base(), steps: [step('both', 'parallel', config), ...base().steps.slice(1)] }).errors.join('; ');
+  assert.match(problems({ branches: [{ id: 'crm' }] }), /at least two branches/);
+  assert.match(problems({ branches: [{ id: 'crm' }, { id: 'crm' }] }), /share an id/);
+  assert.match(problems({ branches: [{ id: 'crm' }, { id: 'done' }] }), /simple id/);
+  assert.match(problems({ branches: [{ id: 'crm' }, { id: 'mail' }], wait: 'most' }), /"all" branches finish, or "any"/);
+  const loopProblems = checkAutomation({ name: 'L', trigger: { type: 'manual', config: {} }, steps: [step('l', 'loop', { items: '{{trigger.x}}', concurrency: 50 })], edges: [edge('trigger', 'l')] }).errors.join('; ');
+  assert.match(loopProblems, /1 to 20 items at once/);
+});
+
+await check('Loops and Parallels go at most three deep inside each other', () => {
+  const steps = [step('l1', 'loop', { items: '{{trigger.a}}' }), step('l2', 'loop', { items: '{{item}}' }), step('l3', 'loop', { items: '{{item}}' }), step('l4', 'loop', { items: '{{item}}' }), step('s', 'set', { fields: [] })];
+  const edges = [edge('trigger', 'l1'), edge('l1', 'l2', 'each'), edge('l2', 'l3', 'each'), edge('l3', 's', 'each')];
+  assert.deepEqual(checkAutomation({ name: 'deep', trigger: { type: 'manual', config: {} }, steps: steps.filter(s => s.id !== 'l4'), edges }).errors, []);
+  const four = checkAutomation({ name: 'deep', trigger: { type: 'manual', config: {} }, steps, edges: [...edges.slice(0, 3), edge('l3', 'l4', 'each'), edge('l4', 's', 'each')] });
+  assert.ok(four.errors.some(e => /at most 3 deep/.test(e)), four.errors.join('; '));
+});
+
+await check('branches that do not wait run side by side, and every branch step can be used after "done"', async () => {
+  const def = {
+    name: 'Side by side', trigger: { type: 'manual', config: { fields: [] } },
+    steps: [
+      step('both', 'parallel', { branches: [{ id: 'crm', name: 'CRM' }, { id: 'mail', name: 'Mail' }], wait: 'all' }),
+      step('a', 'set', { fields: [{ key: 'x', value: 'A{{trigger.n}}' }] }),
+      step('a2', 'set', { fields: [{ key: 'x2', value: '{{a.x}}+' }] }),
+      step('b', 'set', { fields: [{ key: 'y', value: 'B' }] }),
+      step('after', 'set', { fields: [{ key: 'z', value: '{{a2.x2}} {{b.y}}' }] }),
+    ],
+    edges: [edge('trigger', 'both'), edge('both', 'a', 'crm'), edge('a', 'a2'), edge('both', 'b', 'mail'), edge('both', 'after', 'done')],
+  };
+  const { result, state } = await run(def, { n: 7 });
+  assert.equal(result.status, 'done');
+  assert.equal(state.outputs.after.z, 'A7+ B');
+  assert.deepEqual(state.outputs.both.branches, { crm: { x2: 'A7+' }, mail: { y: 'B' } });
+  assert.deepEqual([...state.outputs.both.finished].sort(), ['crm', 'mail']);
+});
+
+await check('a branch that fails fails the Parallel, unless it goes on with the first one done', async () => {
+  const def = (wait) => ({
+    name: 'One fails', trigger: { type: 'manual', config: { fields: [] } },
+    steps: [
+      step('both', 'parallel', { branches: [{ id: 'good', name: 'Good' }, { id: 'bad', name: 'Bad' }], wait }),
+      step('ok', 'set', { fields: [{ key: 'v', value: 'fine' }] }),
+      step('boom', 'http', { method: 'GET', url: 'https://example.com/x' }),
+      step('after', 'set', { fields: [{ key: 'first', value: '{{both.first}}' }] }),
+    ],
+    edges: [edge('trigger', 'both'), edge('both', 'ok', 'good'), edge('both', 'boom', 'bad'), edge('both', 'after', 'done')],
+  });
+  const all = await run(def('all'));
+  assert.equal(all.result.status, 'failed');
+  assert.match(all.result.error, /branch "Bad"/);
+  const any = await run(def('any'));
+  assert.equal(any.result.status, 'done');
+  assert.equal(any.state.outputs.after.first, 'good');
+});
+
+await check('a Loop may run several items at once, and keeps its results in order', async () => {
+  let active = 0;
+  let peak = 0;
+  const def = {
+    name: 'Many at once', trigger: { type: 'manual', config: { fields: [] } },
+    steps: [step('each', 'loop', { items: '{{trigger.list}}', concurrency: 3 }), step('w', 'wait', { amount: 1, unit: 'seconds' }), step('s', 'set', { fields: [{ key: 'v', value: 'n{{item}}' }] })],
+    edges: [edge('trigger', 'each'), edge('each', 'w', 'each'), edge('w', 's')],
+  };
+  const { result, state } = await run(def, { list: [1, 2, 3, 4, 5, 6, 7] }, {
+    ctx: { sleep: async () => { active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 5)); active--; } },
+  });
+  assert.equal(result.status, 'done');
+  assert.equal(peak, 3, 'three at a time');
+  assert.deepEqual(state.outputs.each.results.map(r => r.v), ['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7']);
+});
+
+await check('a Loop whose steps wait runs each item as a pass, at most so many at once', async () => {
+  const t0 = 1_000_000;
+  const def = {
+    name: 'Remind each', trigger: { type: 'manual', config: { fields: [] } },
+    steps: [
+      step('before', 'set', { fields: [{ key: 'tag', value: 'T' }] }),
+      step('each', 'loop', { items: '{{trigger.list}}', concurrency: 2 }),
+      step('w', 'wait', { mode: 'until', at: '{{item.at}}' }),
+      step('s', 'set', { fields: [{ key: 'v', value: '{{before.tag}}-{{item.name}}-{{index}}' }] }),
+      step('after', 'set', { fields: [{ key: 'n', value: '{{each.count}}' }] }),
+    ],
+    edges: [edge('trigger', 'before'), edge('before', 'each'), edge('each', 'w', 'each'), edge('w', 's'), edge('each', 'after', 'done')],
+  };
+  const list = ['a', 'b', 'c', 'd', 'e'].map((name, i) => ({ name, at: new Date(t0 + (i + 1) * 3600e3).toISOString() }));
+  const w = passWorld(def, { list }, { start: t0 });
+  await w.cron();
+  assert.equal(w.root.status, 'waiting');
+  const passes = [...w.runs.values()].filter(r => r.parent === 'root');
+  assert.equal(passes.length, 5);
+  assert.equal(passes.filter(r => r.held).length, 3, 'three wait their turn');
+  for (let h = 0; h < 6; h++) { w.tick(3600e3); await w.cron(); }
+  assert.equal(w.root.status, 'done', `root is ${w.root.status}: ${w.root.error || ''}`);
+  assert.ok(w.most() <= 2, `at most two at once, saw ${w.most()}`);
+  assert.deepEqual(w.root.state.outputs.each.results.map(r => r.v), ['T-a-0', 'T-b-1', 'T-c-2', 'T-d-3', 'T-e-4']);
+  assert.equal(w.root.state.outputs.after.n, 5);
+  assert.ok(w.log.some(r => r.run !== 'root' && r.stepId === 's' && r.iteration === 3), 'a pass records its steps with its item');
+});
+
+await check('branches that wait: "any" goes on with the first and stops the rest; "all" waits for every one', async () => {
+  const t0 = 2_000_000;
+  const def = (wait) => ({
+    name: 'Ask two', trigger: { type: 'manual', config: { fields: [] } },
+    steps: [
+      step('both', 'parallel', { branches: [{ id: 'fast', name: 'Fast' }, { id: 'slow', name: 'Slow' }], wait }),
+      step('w1', 'wait', { mode: 'until', at: new Date(t0 + 3600e3).toISOString() }),
+      step('a', 'set', { fields: [{ key: 'who', value: 'fast' }] }),
+      step('w2', 'wait', { mode: 'until', at: new Date(t0 + 5 * 3600e3).toISOString() }),
+      step('b', 'set', { fields: [{ key: 'who', value: 'slow' }] }),
+      step('after', 'set', { fields: [{ key: 'first', value: '{{both.first}}' }, { key: 'a', value: '{{a.who}}' }] }),
+    ],
+    edges: [edge('trigger', 'both'), edge('both', 'w1', 'fast'), edge('w1', 'a'), edge('both', 'w2', 'slow'), edge('w2', 'b'), edge('both', 'after', 'done')],
+  });
+  const any = passWorld(def('any'), {}, { start: t0 });
+  await any.cron();
+  assert.equal(any.root.status, 'waiting');
+  any.tick(3600e3 + 1000); await any.cron();
+  assert.equal(any.root.status, 'done');
+  assert.deepEqual(any.root.state.outputs.after, { first: 'fast', a: 'fast' });
+  const slow = [...any.runs.values()].find(r => r.key === 'slow');
+  assert.equal(slow.status, 'stopped', 'the slow branch is stopped');
+
+  const all = passWorld(def('all'), {}, { start: t0 });
+  await all.cron();
+  all.tick(3600e3 + 1000); await all.cron();
+  assert.equal(all.root.status, 'waiting', 'still waiting for the slow one');
+  all.tick(5 * 3600e3); await all.cron();
+  assert.equal(all.root.status, 'done');
+  assert.deepEqual(all.root.state.outputs.both.finished, ['fast', 'slow']);
+  assert.equal(all.root.state.outputs.b.who, 'slow');
+});
+
+await check('a pass that fails fails its Loop, and the others are stopped', async () => {
+  const t0 = 3_000_000;
+  const def = {
+    name: 'One bad item', trigger: { type: 'manual', config: { fields: [] } },
+    steps: [step('each', 'loop', { items: '{{trigger.list}}', concurrency: 3 }), step('w', 'wait', { mode: 'until', at: '{{item}}' })],
+    edges: [edge('trigger', 'each'), edge('each', 'w', 'each')],
+  };
+  const w = passWorld(def, { list: [new Date(t0 + 3600e3).toISOString(), 'not a date', new Date(t0 + 7200e3).toISOString()] }, { start: t0 });
+  await w.cron();
+  assert.equal(w.root.status, 'failed');
+  assert.match(w.root.error, /item 2 of 3/);
+  assert.ok([...w.runs.values()].filter(r => r.parent === 'root' && r.key !== '1').every(r => r.status === 'stopped'), 'the rest are stopped');
+});
+
+await check('a Parallel with a step that changes the world is not run twice', () => {
+  const def = checkAutomation({
+    name: 'x', trigger: { type: 'manual', config: {} },
+    steps: [step('p', 'parallel', { branches: [{ id: 'a' }, { id: 'b' }] }), step('m', 'email', { connection: 'Gmail', to: 'a@b.c', subject: 's', body: 'b' })],
+    edges: [edge('trigger', 'p'), edge('p', 'm', 'a')],
+  }).automation;
+  assert.equal(changesTheWorld(def.steps[0], def), true);
 });
 
 console.log(`automation-power-probe: ${passed} checks passed${process.exitCode ? ' — with failures above' : ''}`);

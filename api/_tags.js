@@ -450,7 +450,7 @@ export async function backfillTag(user, idOrName, { days = 30, dryRun = true } =
     ` : [{ n: 0 }],
     wantsRuns ? sql`
       select count(*)::int as n from automation_runs r join automations a on a.id = r.automation_id
-      where a.org_id = ${me.orgId} and r.mode = 'live' and r.finished_at >= ${since}
+      where a.org_id = ${me.orgId} and r.mode = 'live' and r.source <> 'pass' and r.finished_at >= ${since}
         and r.status in ('done', 'failed', 'stopped')
         and (${row.automation_ids}::text[] is null or r.automation_id = any(${row.automation_ids}::text[]))
         and not exists (select 1 from run_tags rt where rt.tag_id = ${row.id} and rt.run_id = r.id)
@@ -853,7 +853,7 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
   const runs = floor.runs ? await sql`
     with picked as (
       select r.id from automation_runs r join automations a on a.id = r.automation_id
-      where r.mode = 'live' and r.status in ('done', 'failed', 'stopped')
+      where r.mode = 'live' and r.source <> 'pass' and r.status in ('done', 'failed', 'stopped')
         and r.finished_at >= ${floor.since}
         and (r.tag_claimed_until is null or r.tag_claimed_until < now())
         and exists (

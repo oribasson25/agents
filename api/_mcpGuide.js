@@ -531,6 +531,15 @@ The guide below is the one the CLI writes into a pulled folder. Here:
 - A \`wait\` step waits for a while, until a date (\`mode: "until"\`, a day
   before an appointment: \`offsetAmount: 1, offsetUnit: "days"\`), or until a
   table row holds a condition (\`mode: "condition"\`, ways out met / timeout).
+- A \`parallel\` step runs its \`branches\` (each a port of its own) at the same
+  time and goes on from \`done\` when all have finished (\`wait: "all"\`) or the
+  first has (\`"any"\`, the rest stopped); after it, every branch step's result
+  is there. A \`loop\` takes \`concurrency\` (items at once, 1–20).
+- Steps that wait (approval, wa_reply, phone_call, campaign, a long wait) may
+  sit inside a loop or a branch: each item or branch then waits by itself, as a
+  pass. A loop of approvals over \`{{trigger.rows}}\` with \`concurrency: 5\`
+  asks five at a time. get_automation_runs shows the run waiting on the loop,
+  and its log every item's steps.
 - An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
   (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
   Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים

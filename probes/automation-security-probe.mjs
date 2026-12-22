@@ -337,7 +337,8 @@ await check('a stopped run is not brought back by the worker that held it', asyn
 
 await check('every write after the claim is conditional on holding it', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../api/_automations.js', import.meta.url), 'utf8');
-  const body = src.slice(src.indexOf('export async function workRun'), src.indexOf('/** A Run automation step'));
+  /* workRun's own writes; the passes after it write other rows (its passes, its container) on purpose. */
+  const body = src.slice(src.indexOf('export async function workRun'), src.indexOf('/* ─────────────────── passes ─────────────────── */'));
   const writes = body.match(/update automation_runs[\s\S]*?returning/g) || [];
   assert.ok(writes.length >= 5);
   for (const w of writes.slice(1)) assert.match(w, /claim_id = \$\{claim\} and status = 'running'/);
