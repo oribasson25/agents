@@ -1271,6 +1271,26 @@ export async function directCallOf(orgId, id, { appId = null, full = true } = {}
   return { ...base, ...said, note: got.note, summary: got.summary, fields: got.fields, transcript: got.transcript, conversationId: got.conversationId };
 }
 
+/**
+ * The calls an app asked for directly, newest first, each as directCallOf
+ * reads it: only those to `phone`, when given (as any way of writing the
+ * number). At most `limit` (up to 50).
+ */
+export async function directCallsOf(orgId, { appId, phone = '', limit = 10, full = true } = {}) {
+  if (!appId) return [];
+  const to = String(phone || '').trim() ? phoneOf(phone) : null;
+  if (String(phone || '').trim() && !to) return [];
+  const n = Math.max(1, Math.min(50, parseInt(limit, 10) || 10));
+  const rows = await sql`
+    select t.id, c.created_at from call_campaign_targets t join call_campaigns c on c.id = t.campaign_id
+    where c.org_id = ${orgId} and c.kind = 'automation'
+      and c.settings->'automation'->'via'->>'by' = 'app' and c.settings->'automation'->'via'->>'appId' = ${appId}
+      and (${to}::text is null or t.phone = ${to})
+    order by c.created_at desc, t.id desc
+    limit ${n}`;
+  return (await Promise.all(rows.map((r) => directCallOf(orgId, r.id, { appId, full })))).filter(Boolean);
+}
+
 /** Calls off a call asked for directly that is not on yet (one already on is left to end). */
 export async function cancelDirectCall(orgId, id, { appId = null, full = true } = {}) {
   const before = await directCallOf(orgId, id, { appId, full });

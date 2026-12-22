@@ -12825,9 +12825,10 @@ const raw = await legs.api.request('GET', 'tables');     // the REST endpoints, 
   // → { status: 'talked' | 'not_reached' | …, answered, outcome, summary, fields, transcript, duration }
 };
 await legs.calls.get(id);       // how it goes, at any time
-await legs.calls.cancel(id);    // not placed if it is not on yet`}</Block>
+await legs.calls.cancel(id);    // not placed if it is not on yet
+await legs.calls.list({ phone: lead.phone, limit: 3 });   // the calls this app placed, newest first`}</Block>
           <P>Other options: <Code>goal</Code>, <Code>opening</Code>, <Code>outcomes</Code>, <Code>language</Code> (<Code>he</Code>/<Code>en</Code>), <Code>attempts</Code> (1–5), <Code>retryMinutes</Code>, <Code>onlyInHours</Code> and <Code>from</Code> (one of the organization&rsquo;s numbers). The call is recorded and kept with the conversations. An app reads only the calls it placed.</P>
-          <Warn>Every call is real and costs money. Only the organization&rsquo;s admin can switch calls on, and while they are on only the admin can change the app. A number on the do-not-call list is not called, and one already being called is not called again until that call ends. In an app anyone with the link can open: only numbers in the calling number&rsquo;s country, a few calls a minute and 100 a day, and what was said is not shown on the page.</Warn>
+          <Warn>Every call is real and costs money. Only the organization&rsquo;s admin can switch calls on, and while they are on only the admin can change the app. A number on the do-not-call list is not called, and one already being called is not called again until that call ends. In an app anyone with the link can open: only numbers in the calling number&rsquo;s country, a few calls a minute and 100 a day, and what was said is not shown on the page &mdash; unless the admin ticks <strong>Show what was said</strong> (<Code>{'"calls": { "showWhatWasSaid": true }'}</Code>), for an app such as a demo whose calls anyone with its link may read.</Warn>
 
           <H3>Versions</H3>
           <P>Every save and every push is kept as a version, and exactly one is live. The <strong>Versions</strong> tab makes an earlier one live again at once; nothing is deleted by going back.</P>
@@ -17600,6 +17601,14 @@ npm run migrate            # run it`}</Block>
               onChange={e => onChange({ ...draft, calls: e.target.checked ? true : null })} />
             {L('This app may have its AI Agents call people', 'האפליקציה יכולה לגרום לסוכנים שלה להתקשר לאנשים')}
           </label>
+          {draft.calls && (
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, cursor: 'pointer', marginBottom: 10, lineHeight: 1.55 }}>
+              <input type="checkbox" style={{ width: 'auto', marginTop: 3 }} checked={!!(draft.calls && draft.calls.showWhatWasSaid)}
+                onChange={e => onChange({ ...draft, calls: e.target.checked ? { showWhatWasSaid: true } : true })} />
+              <span>{L('Show what was said (summary and transcript) even when anyone with the link can open the app. Only for an app whose calls anyone with its link may read, such as a demo.',
+                'להציג מה נאמר (סיכום ותמלול) גם כשכל מי שיש לו קישור יכול לפתוח את האפליקציה. רק לאפליקציה שכל מי שיש לו את הקישור שלה רשאי לקרוא את השיחות שלה, כמו דמו.')}</span>
+            </label>
+          )}
           {draft.calls && (
             <div dir="ltr" style={{ fontFamily: MONO, fontSize: 12, color: 'var(--teal)', background: 'var(--bg-hover)', borderRadius: 'var(--r-sm)', padding: '8px 10px', overflowX: 'auto', whiteSpace: 'pre' }}>
               {`const call = await legs.agent('${Object.keys(draft.agents || {})[0] || 'sales'}').call(phone, { variables: { car_type: 'Mazda 3' } })\nconst done = await legs.calls.wait(call.id)`}
@@ -28294,7 +28303,7 @@ npm run migrate            # run it`}</Block>
         "  await legs.api('tool_name', { ...args }) → that 8Legs tool's answer (parsed JSON or text): any tool of the platform's MCP server (list_chatbots, update_chatbot, start_call_campaign, read_table, …); await legs.api.tools() lists them; only when api is on",
         "  await legs.fetch(url, { method, headers, body }) → { status, ok, headers, body }: any public API, no CORS; {{vars.NAME}} filled from the visible global variables; only when fetch is on",
         "  await legs.me() → { id, username, role, organization } of whoever opened a private app (null when anyone with the link can open it)",
-        "  const call = await legs.agent('sales').call(phone, { name, variables: { car_type: 'Mazda 3' }, goal, opening, outcomes, fields: [{ name, description }], language, attempts, onlyInHours }) → { id, status: 'waiting'|'calling', phone } (status 'opted_out', no id: the number asked not to be called); await legs.calls.get(id) → how it goes, and once over: answered, outcome, summary, fields, transcript; await legs.calls.wait(id, { onUpdate }) resolves when over; await legs.calls.cancel(id). A real call each time; only when calls is on",
+        "  const call = await legs.agent('sales').call(phone, { name, variables: { car_type: 'Mazda 3' }, goal, opening, outcomes, fields: [{ name, description }], language, attempts, onlyInHours }) → { id, status: 'waiting'|'calling', phone } (status 'opted_out', no id: the number asked not to be called); await legs.calls.get(id) → how it goes, and once over: answered, outcome, summary, fields, transcript; await legs.calls.wait(id, { onUpdate }) resolves when over; await legs.calls.cancel(id); await legs.calls.list({ phone, limit }) → the calls this app placed, newest first. A real call each time; only when calls is on",
         "  legs.thumbnail is true when the page is drawn as a thumbnail on the Apps list, where only info() and rows() work: render the first screen without writing anything.",
         'Every name used in legs.agent / legs.table / legs.automation must be linked: agents, tables and automations are { "alias": "<id>" } (ids from list_apps), and a table may be { "alias": { "id": "<id>", "readonly": true } }. Link a table read-only unless the app must write to it.',
         'ai: true lets legs.ai run on the organization\'s default model (every call is charged to the organization); leave it out unless the app needs a model directly.',
@@ -28868,7 +28877,7 @@ npm run migrate            # run it`}</Block>
             return done(JSON.stringify({
               name: app.name, id: app.id, description: app.description || '', address: app.url || `/a/${app.slug}/`, entry: app.entry || 'index.html',
               open_to: app.access === 'link' ? 'anyone with the link' : 'signed-in people of the account',
-              agents: app.agents || {}, tables: app.tables || {}, automations: app.automations || {}, ai: app.ai || null, api: app.api || null, fetch: !!app.fetch, calls: !!app.calls,
+              agents: app.agents || {}, tables: app.tables || {}, automations: app.automations || {}, ai: app.ai || null, api: app.api || null, fetch: !!app.fetch, calls: app.calls || false,
               view_only: app._access === 'view' || undefined, files,
             }, null, 1));
           }
@@ -28899,7 +28908,7 @@ npm run migrate            # run it`}</Block>
           if (input.ai !== undefined) patch.ai = input.ai ? (base.ai || true) : null;
           if (input.api !== undefined) patch.api = input.api ? input.api : null;
           if (input.fetch !== undefined) patch.fetch = input.fetch ? true : null;
-          if (input.calls !== undefined) patch.calls = input.calls ? true : null;
+          if (input.calls !== undefined) patch.calls = input.calls ? (base.calls || true) : null;
           try {
             const saved = await apiSaveApp(base.id, patch);
             return done(`${hit ? 'Changed' : 'Created'} the app "${saved.name}"${saved.versionNumber ? ` (version ${saved.versionNumber}, live now)` : ''}. `

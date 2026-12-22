@@ -105,8 +105,24 @@ export function apiOf(value) {
 /** Whether the app may reach outside APIs through the platform (legs.fetch): "fetch": true. */
 export const fetchOf = (value) => value === true;
 
-/** Whether the app may have its linked AI Agents call people (legs.agent(name).call): "calls": true. */
-export const callsOf = (value) => value === true;
+/** Whether the app may have its linked AI Agents call people (legs.agent(name).call): "calls": true, or { "showWhatWasSaid": true }. */
+export const callsOf = (value) => value === true || (!!value && typeof value === 'object' && !Array.isArray(value));
+
+/**
+ * Whether an app open to anyone with the link still shows what was said on
+ * the calls it placed (summary, fields, note, transcript): "calls":
+ * { "showWhatWasSaid": true }, the admin's choice for that app. A private app
+ * always shows it.
+ */
+export const callsSaidOf = (value) => !!value && typeof value === 'object' && !Array.isArray(value) && value.showWhatWasSaid === true;
+
+/* "calls" as app.json and the app keep it. */
+const callsShape = (value) => (callsSaidOf(value) ? { showWhatWasSaid: true } : true);
+
+/* A "calls" app.json may hold: true or false, or an object with showWhatWasSaid alone. */
+const callsValid = (value) => typeof value === 'boolean'
+  || (!!value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).every((k) => k === 'showWhatWasSaid') && (value.showWhatWasSaid === undefined || typeof value.showWhatWasSaid === 'boolean'));
 
 /** The id behind a link, whichever of the two shapes it was written in. */
 export const linkId = (target) => (typeof target === 'string' ? target : (target && target.id) || '');
@@ -131,7 +147,7 @@ export function appToFiles(app) {
     ...(aiOf(app.ai) ? { ai: aiOf(app.ai).model ? { model: aiOf(app.ai).model } : true } : {}),
     ...(apiOf(app.api) ? { api: apiOf(app.api).all ? true : apiOf(app.api).tools } : {}),
     ...(fetchOf(app.fetch) ? { fetch: true } : {}),
-    ...(callsOf(app.calls) ? { calls: true } : {}),
+    ...(callsOf(app.calls) ? { calls: callsShape(app.calls) } : {}),
     extras: extrasOf(app, MAPPED),
   }));
   files['.gitignore'] = ['.8legs/', 'node_modules/', '*.log', '.DS_Store', ''].join('\n');
@@ -181,7 +197,7 @@ export function filesToApp(files, existing = {}) {
     errors.push('app.json: api is true (every 8Legs tool) or a list of tool names, e.g. ["list_tables", "start_call_campaign"]');
   }
   if (config.fetch !== undefined && typeof config.fetch !== 'boolean') errors.push('app.json: fetch is true or false');
-  if (config.calls !== undefined && typeof config.calls !== 'boolean') errors.push('app.json: calls is true or false');
+  if (config.calls !== undefined && !callsValid(config.calls)) errors.push('app.json: calls is true, false, or { "showWhatWasSaid": true } (also show what was said in an app open to anyone with the link)');
 
   if (errors.length) return { app: null, errors };
 
@@ -199,7 +215,7 @@ export function filesToApp(files, existing = {}) {
     ...(aiOf(config.ai) ? { ai: aiOf(config.ai) } : {}),
     ...(apiOf(config.api) ? { api: apiOf(config.api).all ? true : apiOf(config.api).tools } : {}),
     ...(fetchOf(config.fetch) ? { fetch: true } : {}),
-    ...(callsOf(config.calls) ? { calls: true } : {}),
+    ...(callsOf(config.calls) ? { calls: callsShape(config.calls) } : {}),
     files: own,
   });
   for (const key of SERVER_OWNED) if (existing[key] !== undefined) app[key] = existing[key];
@@ -354,6 +370,7 @@ const call = await legs.agent('sales').call('050-1234567', { name: 'Dana', varia
 const now = await legs.calls.get(call.id);                // how it goes; once over: answered, outcome, summary, fields, transcript…
 const done = await legs.calls.wait(call.id, { onUpdate: (c) => show(c.status) });   // resolves when the call is over
 await legs.calls.cancel(call.id);                          // not placed if it is not on yet
+const past = await legs.calls.list({ phone: '050-1234567', limit: 5 });  // the calls this app placed, newest first (to that number)
 \`\`\`
 
 Link them in \`app.json\` by the name your code will use:
@@ -424,14 +441,20 @@ organization's phone numbers.
 \`legs.calls.get(id)\` says how it goes: \`status\` is \`waiting\` (\`callsAt\`),
 \`calling\`, then \`talked\`, \`not_reached\`, \`opted_out\` or \`cancelled\`; once
 \`over\` it has \`answered\`, \`outcome\`, \`duration\` and, in a private app,
-\`summary\`, \`fields\`, \`note\` and \`transcript\`. An app reads only the calls it
-placed.
+\`summary\`, \`fields\`, \`note\` and \`transcript\`. \`legs.calls.list({ phone,
+limit })\` gives the calls the app placed, newest first, each read the same way
+(only those to \`phone\`, when given) — e.g. to show a lead's last call. An app
+reads only the calls it placed.
 - Only the organization's admin can switch \`calls\` on; while it is on, only
   the admin changes the app.
 - A number on the organization's do-not-call list is not called, and a number
   already being called is not called again until that call is over.
 - In an app open to anyone with the link: only numbers in the calling number's
-  country, a few calls a minute, and what was said is not shown.
+  country, a few calls a minute, and what was said is not shown — unless the
+  admin chose \`"calls": { "showWhatWasSaid": true }\`: then anyone with the
+  link reads the summary, fields and transcript of the calls the app placed
+  (e.g. a demo that shows its own call). Choose it only for an app whose
+  calls may be read by whoever has its link.
 
 ## Rules
 

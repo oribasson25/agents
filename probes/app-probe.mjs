@@ -584,6 +584,8 @@ await call(appHandler, 'PUT', { id: APP }, { fetch: null }, session);
   globalThis.__db = (text, p) => {
     const t = text.replace(/\s+/g, ' ').trim();
     if (t.startsWith('select t.id from call_campaign_targets t join call_campaigns c')) return [];
+    if (t.startsWith('select t.id, c.created_at from call_campaign_targets')) return p[0] === ORG
+      ? placed.filter(x => x.campaign_settings.automation.via && x.campaign_settings.automation.via.appId === p[1] && (!p[2] || x.phone === p[2])).map(x => ({ id: x.id })) : [];
     if (t.startsWith('select number from phone_numbers where org_id')) return [{ number: '+972521111111' }];
     if (t.startsWith('select t.*, c.agent_id')) return p[1] === ORG ? placed.filter(x => x.id === p[0]) : [];
     if (t.startsWith('select * from call_campaign_targets where id')) return placed.filter(x => x.id === p[0]);
@@ -605,7 +607,11 @@ await call(appHandler, 'PUT', { id: APP }, { fetch: null }, session);
     const byAdminCalls = await call(appHandler, 'PUT', { id: APP }, { calls: true }, session);
     check('the admin can', byAdminCalls.statusCode === 200 && db.apps.get(APP).data.calls === true, JSON.stringify(byAdminCalls.payload).slice(0, 200));
     check('calls survive a pull and a push', filesToApp(appToFiles(db.apps.get(APP).data), db.apps.get(APP).data).app.calls === true);
-    check('app.json takes calls as true or false only', /calls is true or false/.test(filesToApp({ ...appToFiles(db.apps.get(APP).data), 'app.json': JSON.stringify({ ...JSON.parse(appToFiles(db.apps.get(APP).data)['app.json']), calls: 'yes' }) }, {}).errors.join(';')));
+    const withCalls = (calls) => filesToApp({ ...appToFiles(db.apps.get(APP).data), 'app.json': JSON.stringify({ ...JSON.parse(appToFiles(db.apps.get(APP).data)['app.json']), calls }) }, {});
+    check('app.json takes calls as true, false or { showWhatWasSaid }', /calls is true, false/.test(withCalls('yes').errors.join(';'))
+          && /calls is true, false/.test(withCalls({ showWhatWasSaid: 'yes' }).errors.join(';')) && /calls is true, false/.test(withCalls({ everything: true }).errors.join(';'))
+          && withCalls({ showWhatWasSaid: true }).app.calls.showWhatWasSaid === true && withCalls({ showWhatWasSaid: false }).app.calls === true);
+    check('showWhatWasSaid survives a pull and a push', JSON.parse(appToFiles({ ...db.apps.get(APP).data, calls: { showWhatWasSaid: true } })['app.json']).calls.showWhatWasSaid === true);
     const memberEditCalls = await call(appHandler, 'PUT', { id: APP }, { name: 'Taken over' }, member);
     check('while calls are on, a member cannot change the app', memberEditCalls.statusCode === 422 && /places phone calls/.test(memberEditCalls.payload.error), JSON.stringify(memberEditCalls.payload));
     check('an agent the app does not link cannot call', (await ask({ op: 'agent.call', name: 'nobody', phone: '0501234567', token: tok() })).statusCode === 404);
@@ -629,8 +635,24 @@ await call(appHandler, 'PUT', { id: APP }, { fetch: null }, session);
     const shown = await ask({ op: 'call.get', id: 'call-mine' });
     check('and what was said is not shown there', shown.statusCode === 200 && shown.payload.call.outcome === 'Booked' && shown.payload.call.transcript === undefined
           && shown.payload.call.summary === undefined && shown.payload.call.fields === undefined, JSON.stringify(shown.payload));
+    const listedHidden = await ask({ op: 'call.list', phone: '050-1234567' });
+    check('legs.calls.list gives this app\'s calls to that number, without what was said', listedHidden.statusCode === 200
+          && listedHidden.payload.calls.map(c => c.id).sort().join() === 'call-mine,call-waiting' && listedHidden.payload.calls.every(c => c.transcript === undefined), JSON.stringify(listedHidden.payload).slice(0, 300));
+    check('and nothing for another number', (await ask({ op: 'call.list', phone: '052-9999999' })).payload.calls.length === 0);
+    const memberSaid = await call(appHandler, 'PUT', { id: APP }, { calls: { showWhatWasSaid: true } }, member);
+    check('only the admin chooses to show it to anyone with the link', memberSaid.statusCode === 422 && !(db.apps.get(APP).data.calls && db.apps.get(APP).data.calls.showWhatWasSaid), JSON.stringify(memberSaid.payload).slice(0, 200));
+    const adminSaid = await call(appHandler, 'PUT', { id: APP }, { calls: { showWhatWasSaid: true } }, session);
+    check('the admin can', adminSaid.statusCode === 200 && db.apps.get(APP).data.calls.showWhatWasSaid === true, JSON.stringify(adminSaid.payload).slice(0, 200));
+    const shownNow = await ask({ op: 'call.get', id: 'call-mine' });
+    check('then anyone with the link reads what was said on the app\'s own calls', shownNow.statusCode === 200 && /שלום דנה/.test(shownNow.payload.call.transcript || '') && shownNow.payload.call.fields.day === 'Sunday', JSON.stringify(shownNow.payload));
+    check('still never another app\'s call', (await ask({ op: 'call.get', id: 'call-other' })).statusCode === 404);
+    const listedShown = await ask({ op: 'call.list', phone: '+972501234567' });
+    check('and the list shows what was said too', listedShown.payload.calls.some(c => c.id === 'call-mine' && /שלום דנה/.test(c.transcript || '')), JSON.stringify(listedShown.payload).slice(0, 300));
+    const abroadStill = await ask({ op: 'agent.call', name: 'sales', phone: '+12025550123' });
+    check('and still only numbers in the calling number\'s country', abroadStill.statusCode === 403 && /same country/.test(abroadStill.payload.error), JSON.stringify(abroadStill.payload));
+    await call(appHandler, 'PUT', { id: APP }, { calls: true }, session);
     const callPage = (await get('/a/leads-desk/')).body;
-    check('the page handle has legs.agent().call and legs.calls', callPage.includes("call('agent.call'") && callPage.includes('window.legs.calls=') && callPage.includes("call('call.get'"));
+    check('the page handle has legs.agent().call and legs.calls', callPage.includes("call('agent.call'") && callPage.includes('window.legs.calls=') && callPage.includes("call('call.get'") && callPage.includes("call('call.list'"));
     await call(appHandler, 'PUT', { id: APP }, { access: 'private' }, session);
     check('a member may take calls out', (await call(appHandler, 'PUT', { id: APP }, { calls: null }, member)).statusCode === 200 && !db.apps.get(APP).data.calls);
     const backCalls = db.versions.filter(v => v.app_id === APP && v.data.calls).at(-1);

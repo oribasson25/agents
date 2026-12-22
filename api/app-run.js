@@ -1,6 +1,6 @@
 import { sql } from './_db.js';
 import { loadAppById, mayOpen, viewerOf } from './_apps.js';
-import { linkId, aiOf, apiOf, fetchOf, callsOf } from './_appFiles.js';
+import { linkId, aiOf, apiOf, fetchOf, callsOf, callsSaidOf } from './_appFiles.js';
 import { personRow } from './_access.js';
 import { safeFetch } from './_netGuard.js';
 import { orgVarsOf, fillVars } from './_orgVars.js';
@@ -269,7 +269,7 @@ export default async function handler(req, res) {
       try {
         const { call } = await placeDirectCall({
           orgId, userId: viewer || null, via: { by: 'app', appId: app.id, ...(viewer ? { userId: viewer } : {}) },
-          baseUrl: appBaseUrl(req), sameCountryOnly: open, full: !open, call: { ...options, agentId, to: body.phone },
+          baseUrl: appBaseUrl(req), sameCountryOnly: open, full: !open || callsSaidOf(app.calls), call: { ...options, agentId, to: body.phone },
         });
         return res.json({ call });
       } catch (err) {
@@ -278,16 +278,25 @@ export default async function handler(req, res) {
       }
     }
 
-    /* legs.calls.get / legs.calls.cancel — only the calls this app placed. What was said is not shown in an app open to anyone with the link. */
+    /* legs.calls.get / legs.calls.cancel / legs.calls.list — only the calls this app placed. What was said is not shown in an app open to anyone with the link, unless its admin chose "calls": { "showWhatWasSaid": true }. */
+    if (op === 'call.list') {
+      if (!callsOf(app.calls)) return res.status(403).json({ error: 'This app may not place phone calls: add "calls": true to its app.json.' });
+      const open = app.access === 'link';
+      if (await overLimit(res, [rateLimit(`app-call-read:${app.id}:${clientIp(req)}`, CALL_READS_PER_IP_PER_MINUTE, 60, { failOpen: !open })])) return;
+      const { directCallsOf } = await import('./_campaigns.js');
+      const calls = await directCallsOf(orgId, { appId: app.id, phone: String(body.phone || ''), limit: body.limit, full: !open || callsSaidOf(app.calls) });
+      return res.json({ calls });
+    }
     if (op === 'call.get' || op === 'call.cancel') {
       if (!callsOf(app.calls)) return res.status(403).json({ error: 'This app may not place phone calls: add "calls": true to its app.json.' });
       const open = app.access === 'link';
+      const shown = !open || callsSaidOf(app.calls);
       if (await overLimit(res, [rateLimit(`app-call-read:${app.id}:${clientIp(req)}`, CALL_READS_PER_IP_PER_MINUTE, 60, { failOpen: !open })])) return;
       const { directCallOf, cancelDirectCall } = await import('./_campaigns.js');
       const id = String(body.id || '');
       const call = op === 'call.get'
-        ? await directCallOf(orgId, id, { appId: app.id, full: !open })
-        : await cancelDirectCall(orgId, id, { appId: app.id, full: !open });
+        ? await directCallOf(orgId, id, { appId: app.id, full: shown })
+        : await cancelDirectCall(orgId, id, { appId: app.id, full: shown });
       return call ? res.json({ call }) : res.status(404).json({ error: 'This app placed no such call.' });
     }
 

@@ -1930,8 +1930,8 @@ def('get_app', 'Read an app', R,
             : `legs.api, acting as whoever opens it, with ${Array.isArray(loaded.app.api) ? loaded.app.api.join(', ') : 'every tool (and legs.api.request)'}`)
           : undefined,
         outside_apis: loaded.app.fetch === true ? 'legs.fetch (app.json "fetch")' : undefined,
-        phone_calls: loaded.app.calls === true
-          ? `legs.agent(name).call by ${Object.keys(loaded.app.agents || {}).join(', ') || 'no linked chatbot yet'} (app.json "calls")${(loaded.app.access || 'private') === 'link' ? ': anyone with the link can press, so same-country numbers only, 100 a day' : ''}`
+        phone_calls: loaded.app.calls
+          ? `legs.agent(name).call by ${Object.keys(loaded.app.agents || {}).join(', ') || 'no linked chatbot yet'} (app.json "calls")${(loaded.app.access || 'private') === 'link' ? `: anyone with the link can press, so same-country numbers only, 100 a day; what was said ${loaded.app.calls && loaded.app.calls.showWhatWasSaid === true ? 'IS shown to anyone with the link ("showWhatWasSaid")' : 'is not shown'}` : ''}`
           : undefined,
       }),
       versions: versions.slice(0, 10).map(v => drop({ version: v.number, at: v.created_at, message: v.message || undefined, live: v.active || undefined })),

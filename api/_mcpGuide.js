@@ -545,11 +545,14 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   \`legs.calls.get(id)\` says how it goes and, once \`over\`, what came of it
   (answered, outcome, summary, fields, transcript — in a private app);
   \`legs.calls.wait(id, { onUpdate })\` resolves when it is over;
-  \`legs.calls.cancel(id)\` calls it off before it is placed. An app reads only
+  \`legs.calls.cancel(id)\` calls it off before it is placed;
+  \`legs.calls.list({ phone, limit })\` the calls it placed, newest first. An app reads only
   the calls it placed. Only the organization's admin switches \`calls\` on, and
   while it is on only the admin changes the app. In an app open to anyone with
   the link: only numbers in the calling number's country, a few calls a minute
-  and 100 a day, and what was said is not shown. Each call costs money: when
+  and 100 a day, and what was said is not shown — unless the admin sets
+  \`"calls": { "showWhatWasSaid": true }\` (ask the person first: anyone with
+  the link then reads the summary and transcript of the app's calls). Each call costs money: when
   you build one, tell the person, and test with their own number.
 
 ---

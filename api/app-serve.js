@@ -102,6 +102,7 @@ window.legs.api=function(tool,args){
 window.legs.calls={
   get:function(id){return call('call.get',{id:String(id||'')}).then(function(d){return d.call})},
   cancel:function(id){return call('call.cancel',{id:String(id||'')}).then(function(d){return d.call})},
+  list:function(o){o=o||{};return call('call.list',{phone:String(o.phone||''),limit:Number(o.limit)||10}).then(function(d){return d.calls})},
   wait:function(id,o){o=o||{};var every=Math.max(3000,Number(o.every)||5000),until=Date.now()+(Number(o.timeout)||30*60000);
     return new Promise(function(ok,no){(function look(){window.legs.calls.get(id).then(function(c){
       if(o.onUpdate){try{o.onUpdate(c)}catch(e){}}
