@@ -332,6 +332,12 @@ voices are ids with names (list_voices with \`language: "he"\` and a gender), an
   ("לבסון") unless \`also_after_prefixes\` is false. Nikud is ignored by some
   voices: tell the person to hear each word in the Voice call tab, and to spell
   it the way it sounds when nikud changes nothing. The list is whole each time.
+- Words said one way to a man and another to a woman ("לך", "שלך", "אמרת"…):
+  every chatbot has a fixed set (get_chatbot \`calls.gender_pronunciation\`),
+  read the way that fits once it is known whom it is talking to, and as written
+  until then. \`call_gender_pronunciation\` sets this chatbot's own list (start
+  from the fixed set and change it); \`call_gender_pronunciation_fixed_set\`
+  true goes back to the fixed set.
 - \`transfer_enabled\` + \`transfer_destinations\`: on phone calls it may pass
   the call to a number, with an extension dialled once it answers. Give each
   destination a short name and a description of who belongs there: the chatbot

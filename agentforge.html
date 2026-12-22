@@ -10259,6 +10259,8 @@ function markSvgString(color, size = 30) {
       checkHearing: saved.checkHearing !== false,
       /* Words it says its own way (Pronunciation, api/_voice.js pronounce). */
       pronunciation: Array.isArray(saved.pronunciation) ? saved.pronunciation : [],
+      /* Words said one way to a man and another to a woman: undefined = the fixed set, which the server keeps (api/_voice.js GENDER_WORDS). */
+      genderWords: Array.isArray(saved.genderWords) ? saved.genderWords : undefined,
     };
   }
 
@@ -10271,11 +10273,14 @@ function markSvgString(color, size = 30) {
    */
   const PRONUNCIATION_MAX = 200;
   const pronKey = (s) => String(s || '').replace(/[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
-  function PronunciationEditor({ settings, agentId, onChange }) {
+  function PronunciationEditor({ settings, agentId, genderWords = [], onChange }) {
     const list = Array.isArray(settings.pronunciation) ? settings.pronunciation : [];
     const [playing, setPlaying] = useState('');
     const [error, setError] = useState('');
     const [sentence, setSentence] = useState('');
+    const [to, setTo] = useState('');
+    /* As on a call (api/_voice.js wordsFor): its own words, then the gender words for whom it talks to. */
+    const sentenceWords = () => [...list, ...(to ? genderWords.filter((w) => w && w[to]).map((w) => ({ word: w.word, say: w[to], prefixes: w.prefixes !== false })) : [])];
 
     const setAt = (i, patch) => onChange(list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
     const hear = (key, text, words) => {
@@ -10352,20 +10357,131 @@ function markSvgString(color, size = 30) {
             {L('＋ Add a word', '＋ הוספת מילה')}
           </button>
         )}
-        {list.some((x) => pronKey(x.word) && String(x.say || '').trim()) && (
-          <div style={{ marginTop: 4 }}>
-            <label style={label}>{L('Hear a sentence the way the agent will say it', 'לשמוע משפט כמו שהסוכן יגיד אותו')}</label>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input value={sentence} onChange={(e) => setSentence(e.target.value)} dir="auto" maxLength={300} data-pron-sentence
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); hear('sentence', sentence, list); } }}
-                placeholder={L('A sentence with one of the words', 'משפט עם אחת המילים')} style={{ flex: 1, minWidth: 0 }} />
-              <button type="button" style={pill(playing === 'sentence')} disabled={!sentence.trim()} onClick={() => hear('sentence', sentence, list)} data-pron-hear-sentence>
-                {play('sentence')}{L('Hear', 'השמעה')}
+        <div style={{ marginTop: 4 }}>
+          <label style={label}>{L('Hear a sentence the way the agent will say it', 'לשמוע משפט כמו שהסוכן יגיד אותו')}</label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }} data-pron-to>
+            <span style={{ fontSize: 11.5, color: 'var(--text-2)', fontWeight: 600 }}>{L('Talking to', 'מדבר עם')}</span>
+            <AutoSeg value={to} onChange={setTo}
+              options={[{ id: 'male', label: L('A man', 'גבר') }, { id: 'female', label: L('A woman', 'אישה') }, { id: '', label: L('Not known yet', 'עוד לא ידוע') }]} />
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input value={sentence} onChange={(e) => setSentence(e.target.value)} dir="auto" maxLength={300} data-pron-sentence
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); hear('sentence', sentence, sentenceWords()); } }}
+              placeholder={L('e.g. Thank you for calling, I\'ll send it to you', 'למשל: תודה שהתקשרת, אשלח לך את זה')} style={{ flex: 1, minWidth: 0 }} />
+            <button type="button" style={pill(playing === 'sentence')} disabled={!sentence.trim()} onClick={() => hear('sentence', sentence, sentenceWords())} data-pron-hear-sentence>
+              {play('sentence')}{L('Hear', 'השמעה')}
+            </button>
+          </div>
+        </div>
+        {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
+      </div>
+    );
+  }
+
+  /*
+   * The Voice call tab's words said by whom the agent talks to ("לך": לְךָ to a
+   * man, לָךְ to a woman). Every agent has the fixed set the server keeps
+   * (cat.genderWords, api/_voice.js GENDER_WORDS) until it is changed here; the
+   * first change keeps a copy on the agent (agent.voice.genderWords), and
+   * "Back to the fixed set" removes it. Each word can be heard either way.
+   */
+  function GenderWordsEditor({ settings, agentId, fixed, onChange }) {
+    const own = Array.isArray(settings.genderWords);
+    const list = own ? settings.genderWords : (Array.isArray(fixed) ? fixed : []);
+    const [open, setOpen] = useState(false);
+    const [playing, setPlaying] = useState('');
+    const [error, setError] = useState('');
+
+    const setAt = (i, patch) => onChange(list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+    const hear = (key, word, say, prefixes) => {
+      setError('');
+      if (playing === key) { voiceSampleStop(); setPlaying(''); return; }
+      const w = String(word || '').trim();
+      if (!w || !String(say || '').trim()) return;
+      setPlaying(key);
+      voiceSample({ model: settings.tts, voice: settings.voice, speed: settings.speed, gender: settings.gender, language: settings.language, agentId, text: w, words: [{ word: w, say, prefixes: prefixes !== false }] })
+        .catch((e) => setError(e.message))
+        .finally(() => setPlaying((k) => (k === key ? '' : k)));
+    };
+    const dup = (x, i) => { const k = pronKey(x.word); return !!k && list.some((y, j) => j < i && pronKey(y.word) === k); };
+
+    const cellInput = { width: '100%', minWidth: 0, padding: '6px 8px', fontSize: 13 };
+    const head = { fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' };
+    const playBtn = (key, word, say, prefixes, label) => (
+      <button type="button" onClick={() => hear(key, word, say, prefixes)} disabled={!String(word || '').trim() || !String(say || '').trim()}
+        title={label} aria-label={label} data-gender-play={key}
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, flexShrink: 0, borderRadius: 99, cursor: 'pointer',
+          border: `1px solid ${playing === key ? 'transparent' : 'var(--border)'}`, background: playing === key ? 'var(--sel)' : 'var(--bg-input)', color: playing === key ? 'var(--sel-ink)' : 'var(--text-2)' }}>
+        {iconAt(playing === key ? Icons.stopSq : Icons.play, 9)}
+      </button>
+    );
+    const grid = { display: 'grid', gridTemplateColumns: 'minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1fr) 18px 26px', gap: 6, alignItems: 'center' };
+
+    return (
+      <div style={{ marginTop: 18, borderTop: '1px solid var(--border)', paddingTop: 16 }} data-gender-words>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 13, fontWeight: 650 }}>{L('Said to a man or to a woman', 'לפי מי שמדברים איתו')}</div>
+          <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: 'var(--bg-input)', color: 'var(--text-2)' }} data-gender-source>
+            {own ? L('Changed for this agent', 'שונה לסוכן הזה') : L('The fixed set', 'הסט הקבוע')}
+          </span>
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 }}>
+          {L('Words written the same to a man and to a woman but said differently. Once it is known whom the agent is talking to, the voice says them the way that fits; until then they are said as written. Every agent has this set; a change here is for this agent only.',
+            'מילים שנכתבות אותו דבר לגבר ולאישה אבל נהגות אחרת. כשידוע עם מי הסוכן מדבר, הקול אומר אותן בצורה שמתאימה. עד אז הן נאמרות כמו שנכתבו. הסט הזה קיים בכל סוכן, ושינוי כאן הוא לסוכן הזה בלבד.')}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => setOpen((o) => !o)} data-gender-toggle
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 650, color: 'var(--text-2)', background: 'transparent', cursor: 'pointer', padding: 0 }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ transform: open ? 'rotate(180deg)' : 'none' }}><path d="M6 9l6 6 6-6"/></svg>
+            {open ? L('Hide the words', 'הסתרת המילים') : (list.length ? L(`Show the ${list.length} words`, `הצגת ${list.length} המילים`) : L('Show the words', 'הצגת המילים'))}
+          </button>
+          {own && (
+            <button type="button" onClick={() => onChange(undefined)} data-gender-reset
+              style={{ fontSize: 12.5, fontWeight: 650, color: 'var(--text-2)', background: 'transparent', cursor: 'pointer', padding: 0, textDecoration: 'underline' }}>
+              {L('Back to the fixed set', 'החזרה לסט הקבוע')}
+            </button>
+          )}
+        </div>
+        {open && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 12 }}>
+            {!list.length && !own && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Loading…', 'טוען…')}</div>}
+            {list.length > 0 && (
+              <div style={grid}>
+                <span style={head}>{L('Word', 'מילה')}</span>
+                <span style={head}>{L('To a man', 'לגבר')}</span>
+                <span style={head}>{L('To a woman', 'לאישה')}</span>
+                <span style={{ ...head, fontSize: 10 }} title={L('Also after ו ה ב כ ל מ ש', 'גם אחרי ו/ה/ב/כ/ל/מ/ש')}>{L('ו/ה', 'ו/ה')}</span>
+                <span />
+              </div>
+            )}
+            {list.map((x, i) => (
+              <div key={i} data-gender-row>
+                <div style={grid}>
+                  <input value={x.word || ''} onChange={(e) => setAt(i, { word: e.target.value })} dir="auto" maxLength={60} style={{ ...cellInput, fontWeight: 600 }} data-gender-word />
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center', minWidth: 0 }}>
+                    <input value={x.male || ''} onChange={(e) => setAt(i, { male: e.target.value })} dir="auto" maxLength={120} style={cellInput} data-gender-male />
+                    {playBtn(`${i}:male`, x.word, x.male, x.prefixes, L('Hear it said to a man', 'לשמוע איך זה נאמר לגבר'))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center', minWidth: 0 }}>
+                    <input value={x.female || ''} onChange={(e) => setAt(i, { female: e.target.value })} dir="auto" maxLength={120} style={cellInput} data-gender-female />
+                    {playBtn(`${i}:female`, x.word, x.female, x.prefixes, L('Hear it said to a woman', 'לשמוע איך זה נאמר לאישה'))}
+                  </div>
+                  <input type="checkbox" checked={x.prefixes !== false} onChange={(e) => setAt(i, { prefixes: e.target.checked })} style={{ width: 'auto', margin: 0 }}
+                    title={L('Also when ו ה ב כ ל מ or ש is written before it. Off for a short word that is part of others ("לך" in "מלך").', 'גם כשלפניה כתובה ו, ה, ב, כ, ל, מ או ש. כבוי למילה קצרה שהיא חלק ממילים אחרות ("לך" ב"מלך").')} data-gender-prefixes />
+                  <IconBtn danger title={L('Remove', 'הסרה')} onClick={() => onChange(list.filter((_, j) => j !== i))}>{Icons.trash}</IconBtn>
+                </div>
+                {dup(x, i) && <div style={{ fontSize: 11.5, color: 'var(--danger)', marginTop: 2 }}>{L('This word is already on the list.', 'המילה הזאת כבר ברשימה.')}</div>}
+              </div>
+            ))}
+            {list.length < PRONUNCIATION_MAX && (
+              <button type="button" onClick={() => onChange([...list, { word: '', male: '', female: '', prefixes: true }])} data-gender-add
+                style={{ alignSelf: 'flex-start', marginTop: 4, padding: '7px 12px', borderRadius: 8, fontSize: 12.5, fontWeight: 650, cursor: 'pointer', background: 'transparent', border: '1px dashed var(--border)', color: 'var(--text-2)' }}>
+                {L('＋ Add a word', '＋ הוספת מילה')}
               </button>
-            </div>
+            )}
           </div>
         )}
-        {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
+        {error && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 8 }}>{error}</div>}
       </div>
     );
   }
@@ -10552,7 +10668,9 @@ function markSvgString(color, size = 30) {
             {L('A word the agent says wrong: write how to say it, with nikud, spelled the way it sounds, or in other letters. The voice says it that way on every call; the transcript keeps the word as written. Some voices ignore nikud, so hear it: if nothing changes, spell it the way it sounds.',
               'מילה שהסוכן הוגה לא נכון: כתבו איך להגיד אותה, עם ניקוד, בכתיב לפי הצליל או באותיות אחרות. הקול יגיד אותה כך בכל שיחה, והתמליל ישאיר את המילה כמו שנכתבה. יש קולות שמתעלמים מניקוד, אז כדאי לשמוע: אם לא השתנה כלום, כתבו את המילה לפי הצליל.')}
           </div>
-          <PronunciationEditor settings={settings} agentId={agent.id} onChange={(pronunciation) => set({ pronunciation })} />
+          <PronunciationEditor settings={settings} agentId={agent.id} onChange={(pronunciation) => set({ pronunciation })}
+            genderWords={Array.isArray(settings.genderWords) ? settings.genderWords : ((cat && cat.genderWords) || [])} />
+          <GenderWordsEditor settings={settings} agentId={agent.id} fixed={cat && cat.genderWords} onChange={(genderWords) => set({ genderWords })} />
         </div>
 
         <div style={sec(false)}>

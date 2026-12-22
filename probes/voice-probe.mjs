@@ -1375,4 +1375,57 @@ await check('a Cartesia key is checked with Cartesia before it is kept', async (
   assert.deepEqual(bad, { ok: false, why: 'Invalid API key' });
 });
 
+/* ── words said to a man or to a woman (api/_voice.js GENDER_WORDS, wordsFor) ── */
+
+await check('the fixed set: each word once, a way to say it to a man and to a woman', async () => {
+  assert.ok(voice.GENDER_WORDS.length >= 20);
+  assert.equal(voice.cleanGenderWords(voice.GENDER_WORDS).length, voice.GENDER_WORDS.length);
+  for (const w of voice.GENDER_WORDS) assert.ok(w.male && w.female && w.male !== w.female, w.word);
+  for (const risky of ['הזמנת', 'השארת', 'שאלת', 'הבנת', 'את']) assert.ok(!voice.GENDER_WORDS.some((w) => w.word === risky), `${risky} means something else too`);
+  assert.equal(voice.GENDER_WORDS.find((w) => w.word === 'לך').prefixes, false, '"מלך" and "הלך" are other words');
+});
+
+await check('to a man, to a woman, and as written while it is not known', async () => {
+  const s = cleanSettings({}, { pronunciation: [{ word: 'שלך', say: 'OWN' }] });
+  const t = 'תודה שהתקשרת. מה שלך? אשלח לך את זה, והמלך הלך.';
+  assert.equal(voice.pronounce(t, voice.wordsFor(s, 'male')), 'תודה שהִתְקַשַּׁרְתָּ. מה OWN? אשלח לְךָ את זה, והמלך הלך.');
+  assert.equal(voice.pronounce(t, voice.wordsFor(s, 'female')), 'תודה שהִתְקַשַּׁרְתְּ. מה OWN? אשלח לָךְ את זה, והמלך הלך.', 'the agent\'s own word wins');
+  assert.equal(voice.pronounce(t, voice.wordsFor(s, '')), 'תודה שהתקשרת. מה OWN? אשלח לך את זה, והמלך הלך.');
+  assert.equal(voice.pronounce(t, voice.wordsFor(s, undefined)), voice.pronounce(t, voice.wordsFor(s, '')));
+});
+
+await check('every agent has the fixed set until its tab changes it; then its own list, even empty', async () => {
+  assert.deepEqual(cleanSettings({}).genderWords, voice.GENDER_WORDS);
+  assert.deepEqual(cleanSettings({}, { genderWords: [{ word: 'לך', male: 'X', female: '' }, { word: 'בלי', male: '', female: '' }] }).genderWords,
+    [{ word: 'לך', male: 'X', female: '', prefixes: true }]);
+  assert.deepEqual(cleanSettings({}, { genderWords: [] }).genderWords, []);
+  const s = cleanSettings({}, { genderWords: [{ word: 'לך', male: 'X', female: '' }] });
+  assert.equal(voice.pronounce('לך', voice.wordsFor(s, 'female')), 'לך', 'no way to say it to a woman: as written');
+});
+
+await check('on a call the voice says them to the person as known this turn; the words shown stay as written', async () => {
+  const run = async (caller) => {
+    const events = [];
+    const spoken = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = audioFetch(spoken);
+    try {
+      const { voiceTurn } = await import('../api/_voiceCall.js');
+      await voiceTurn({
+        agent: { tools: [] }, agentId: 'a1', settings: { ...cleanSettings({}), language: 'he' }, history: [], prior: 'אני רוצה לבדוק משהו', caller,
+        cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal, emit: (e) => events.push(e),
+        runTurn: async ({ onText }) => { onText('תודה שהתקשרת, אשלח לך את זה.'); return { text: 'תודה שהתקשרת, אשלח לך את זה.', tools: [] }; },
+      });
+      return { spoken: spoken.join(' '), done: events.find((e) => e.t === 'done') };
+    } finally { globalThis.fetch = realFetch; }
+  };
+  const woman = await run({ gender: 'female', by: 'words', turn: 1, done: true });
+  assert.equal(woman.spoken, 'תודה שהִתְקַשַּׁרְתְּ, אשלח לָךְ את זה.');
+  assert.equal(woman.done.text, 'תודה שהתקשרת, אשלח לך את זה.');
+  const man = await run({ gender: 'male', by: 'voice', turn: 1, done: true });
+  assert.equal(man.spoken, 'תודה שהִתְקַשַּׁרְתָּ, אשלח לְךָ את זה.');
+  const nobody = await run(null);
+  assert.equal(nobody.spoken, 'תודה שהתקשרת, אשלח לך את זה.', 'not known yet: as written');
+});
+
 console.log(`voice-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

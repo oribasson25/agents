@@ -1,7 +1,7 @@
 import { runVoiceTurn } from './_agentRunner.js';
 import { isStopped, openRouterModels } from './_llm.js';
 import { logError } from './_errorLog.js';
-import { transcribe, speak, speechModels, wavInfo, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine, transferTool } from './_voice.js';
+import { transcribe, speak, wordsFor, speechModels, wavInfo, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine, transferTool } from './_voice.js';
 import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.js';
 import { describeFrames, framesForModel, seenNote, videoInstructions } from './_video.js';
 import { CONSULT_TOOL, consultToolDef, pickTarget } from './_handoff.js';
@@ -239,7 +239,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
           const job = waiting.shift();
           inFlight++;
           speak({
-            cfg, meta, model: settings.tts, voice: settings.voice, text: sayAs(job.text), words: settings.pronunciation, speed: settings.speed, language: settings.language, signal,
+            cfg, meta, model: settings.tts, voice: settings.voice, text: sayAs(job.text), words: wordsFor(settings, known && known.gender), speed: settings.speed, language: settings.language, signal,
             onAudio: (buf, rate) => { job.rate = rate; job.chunks.push(buf); news.ring(); },
           }).catch((err) => { job.error = err; })
             .finally(() => { job.done = true; inFlight--; startNext(); news.ring(); });

@@ -349,11 +349,11 @@ const HE_PREFIX = '[והבכלמש]{1,3}?[-\u05BE]?';
 const STARTS_HEBREW = /^[\u0591-\u05F4]/;
 
 /** The list as kept: whole entries only, each word once, at most PRONUNCIATION_MAX. */
-export function cleanPronunciation(list) {
+export function cleanPronunciation(list, max = PRONUNCIATION_MAX) {
   const out = [];
   const seen = new Set();
   for (const x of Array.isArray(list) ? list : []) {
-    if (out.length >= PRONUNCIATION_MAX) break;
+    if (out.length >= max) break;
     if (!x || typeof x !== 'object') continue;
     const word = String(x.word || '').replace(/\s+/g, ' ').trim().slice(0, PRON_WORD_MAX);
     const say = String(x.say || '').replace(/\s+/g, ' ').trim().slice(0, PRON_SAY_MAX);
@@ -391,7 +391,8 @@ function pronMatcher(list) {
 /** `text` as the voice is to read it: every word on the list said its own way. */
 export function pronounce(text, list) {
   const s = String(text || '');
-  const words = cleanPronunciation(list);
+  /* The agent's own list and its gender list together (wordsFor). */
+  const words = cleanPronunciation(list, PRONUNCIATION_MAX * 2);
   if (!s || !words.length) return s;
   /* A list that cannot be applied never keeps the voice from speaking: it says the text as written. */
   try {
@@ -406,6 +407,90 @@ export function pronounce(text, list) {
   } catch {
     return s;
   }
+}
+
+/*
+ * Words written the same to a man and to a woman but said differently ("לך":
+ * לְךָ to a man, לָךְ to a woman): on a call the voice says each the way that
+ * fits the person it is talking to, as far as that is known
+ * (api/_callerGender.js). Until it is known nothing changes; the agent is then
+ * told to use forms that fit both.
+ *
+ * Every agent has GENDER_WORDS until its Voice call tab changes them
+ * (agent.voice.genderWords, `[{ word, male, female, prefixes }]`); then its
+ * own list is kept, and "Back to the fixed set" removes it. Left out on
+ * purpose: words that are also something else when written this way
+ * ("הזמנת", "השארת", "שאלת", "הבנת", "את"). "לך" and "בך" are not matched
+ * behind a prefix: "מלך" and "הלך" are other words.
+ */
+export const GENDER_WORDS = [
+  ['לך', 'לְךָ', 'לָךְ', false],
+  ['שלך', 'שֶׁלְּךָ', 'שֶׁלָּךְ'],
+  ['אותך', 'אוֹתְךָ', 'אוֹתָךְ'],
+  ['איתך', 'אִיתְּךָ', 'אִיתָּךְ'],
+  ['בך', 'בְּךָ', 'בָּךְ', false],
+  ['ממך', 'מִמְּךָ', 'מִמֵּךְ'],
+  ['אליך', 'אֵלֶיךָ', 'אֵלַיִךְ'],
+  ['עליך', 'עָלֶיךָ', 'עָלַיִךְ'],
+  ['לפניך', 'לְפָנֶיךָ', 'לְפָנַיִךְ'],
+  ['אצלך', 'אֶצְלְךָ', 'אֶצְלֵךְ'],
+  ['בשבילך', 'בִּשְׁבִילְךָ', 'בִּשְׁבִילֵךְ'],
+  ['עבורך', 'עֲבוּרְךָ', 'עֲבוּרֵךְ'],
+  ['שמך', 'שִׁמְךָ', 'שְׁמֵךְ'],
+  ['אמרת', 'אָמַרְתָּ', 'אָמַרְתְּ'],
+  ['רצית', 'רָצִיתָ', 'רָצִית'],
+  ['ביקשת', 'בִּיקַּשְׁתָּ', 'בִּיקַּשְׁתְּ'],
+  ['קיבלת', 'קִיבַּלְתָּ', 'קִיבַּלְתְּ'],
+  ['שלחת', 'שָׁלַחְתָּ', 'שָׁלַחַתְּ'],
+  ['התקשרת', 'הִתְקַשַּׁרְתָּ', 'הִתְקַשַּׁרְתְּ'],
+  ['ציינת', 'צִיַּנְתָּ', 'צִיַּנְתְּ'],
+  ['שילמת', 'שִׁילַּמְתָּ', 'שִׁילַּמְתְּ'],
+  ['עשית', 'עָשִׂיתָ', 'עָשִׂית'],
+  ['בחרת', 'בָּחַרְתָּ', 'בָּחַרְתְּ'],
+  ['הזכרת', 'הִזְכַּרְתָּ', 'הִזְכַּרְתְּ'],
+  ['קנית', 'קָנִיתָ', 'קָנִית'],
+  ['היית', 'הָיִיתָ', 'הָיִית'],
+  ['ידעת', 'יָדַעְתָּ', 'יָדַעַתְּ'],
+  ['שמעת', 'שָׁמַעְתָּ', 'שָׁמַעַתְּ'],
+].map(([word, male, female, prefixes = true]) => ({ word, male, female, prefixes }));
+
+/** A gender list as kept: a word with a way to say it to a man, a woman or both; each word once. */
+export function cleanGenderWords(list) {
+  const out = [];
+  const seen = new Set();
+  for (const x of Array.isArray(list) ? list : []) {
+    if (out.length >= PRONUNCIATION_MAX) break;
+    if (!x || typeof x !== 'object') continue;
+    const word = String(x.word || '').replace(/\s+/g, ' ').trim().slice(0, PRON_WORD_MAX);
+    const male = String(x.male || '').replace(/\s+/g, ' ').trim().slice(0, PRON_SAY_MAX);
+    const female = String(x.female || '').replace(/\s+/g, ' ').trim().slice(0, PRON_SAY_MAX);
+    const key = pronKey(word);
+    if (!key || (!male && !female) || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ word, male, female, prefixes: x.prefixes !== false });
+  }
+  return out;
+}
+
+/** The agent's gender list: its own once the tab changed it, the fixed set until then. */
+export function genderWordsOf(voice) {
+  const v = voice && typeof voice === 'object' ? voice : {};
+  return Array.isArray(v.genderWords) ? cleanGenderWords(v.genderWords) : GENDER_WORDS;
+}
+
+/**
+ * What the voice reads a call's words with, talking to a man ('male'), a
+ * woman ('female') or someone not known yet (''): the agent's own list, then
+ * the gender list for that person. A word on the agent's own list wins.
+ */
+export function wordsFor(settings, gender) {
+  const s = settings && typeof settings === 'object' ? settings : {};
+  const own = Array.isArray(s.pronunciation) ? s.pronunciation : [];
+  if (gender !== 'male' && gender !== 'female') return own;
+  const by = (Array.isArray(s.genderWords) ? s.genderWords : [])
+    .filter((w) => w && w[gender])
+    .map((w) => ({ word: w.word, say: w[gender], prefixes: w.prefixes !== false }));
+  return by.length ? [...own, ...by] : own;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { voiceTurn } from './_voiceCall.js';
-import { speak, transferFailedLine, keypadText } from './_voice.js';
+import { speak, wordsFor, transferFailedLine, keypadText } from './_voice.js';
 import { saveSession } from './_agentRunner.js';
 import { fromUlaw, toUlaw, samplesOf, LineResampler, wavOf, LINE_RATE } from './_twilio.js';
 import { VoiceGate } from './_rnnoise.js';
@@ -463,7 +463,7 @@ export class PhoneCall {
     const s = this.settings;
     try {
       await this.sayFn({
-        cfg: this.cfg, meta: this.meta, model: s.tts, voice: s.voice, text: this.sayAs(text), words: s.pronunciation, speed: s.speed, language: s.language, signal: r.controller.signal,
+        cfg: this.cfg, meta: this.meta, model: s.tts, voice: s.voice, text: this.sayAs(text), words: wordsFor(s, (this.caller && this.caller.gender) || ''), speed: s.speed, language: s.language, signal: r.controller.signal,
         onAudio: (buf, rate) => {
           if (this.reply !== r) return;
           const at = this.play(0, this.toLine(r, 0, buf, rate));

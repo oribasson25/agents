@@ -6,7 +6,7 @@ import { loadAgent } from './_branches.js';
 import { appBaseUrl } from './_agentRunner.js';
 import { voiceReady } from './_llm.js';
 import { rateLimit } from './_throttle.js';
-import { speechModels, transcriptionModels, speak, cleanTransfer, cleanPronunciation, INTERRUPT, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
+import { speechModels, transcriptionModels, speak, cleanTransfer, cleanPronunciation, genderWordsOf, GENDER_WORDS, INTERRUPT, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
 import { voiceTurn } from './_voiceCall.js';
 import { cleanDetails } from './_sessionMeta.js';
 import { cleanStart } from './_startTools.js';
@@ -91,6 +91,8 @@ export function cleanSettings(s, saved = {}) {
     keypadEnd: v.keypadEnd === '#' ? '#' : '*',
     /* How it says words it would otherwise get wrong (api/_voice.js pronounce): the voice only, on every call. */
     pronunciation: cleanPronunciation(v.pronunciation),
+    /* Words said one way to a man and another to a woman: the fixed set until the tab changes them (api/_voice.js wordsFor). */
+    genderWords: genderWordsOf(v),
   };
 }
 
@@ -129,6 +131,8 @@ async function models(req, res, user, me) {
   return res.json({
     ready: !!ready.ok, why: ready.why || '', code: ready.code || '',
     defaults: VOICE_DEFAULTS,
+    /* The words every agent says by whom it talks to, until its tab changes them. */
+    genderWords: GENDER_WORDS,
     tts: tts.map((m) => ({
       id: m.id, name: m.name, provider: m.provider, about: m.about, voices: m.voices, speed: m.speed, he: m.he, ms: m.ms,
       /* USD per 1,000 characters spoken, what the organization is charged; null when priced otherwise. */

@@ -30,7 +30,7 @@ import { resolveAgentApiConfig } from './_settings.js';
 import { loadApp, appUrl } from './_apps.js';
 import { appToFiles } from './_appFiles.js';
 import { redactAgentSecrets } from './_agentFiles.js';
-import { cleanTransfer, cleanPronunciation, PRONUNCIATION_MAX, INTERRUPT } from './_voice.js';
+import { cleanTransfer, cleanPronunciation, cleanGenderWords, genderWordsOf, PRONUNCIATION_MAX, INTERRUPT } from './_voice.js';
 import { cleanVideo, cleanSite } from './_video.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
 import { avatarSvg, markColor } from './_mark.js';
@@ -197,6 +197,18 @@ const PRONUNCIATION_ITEM = {
   required: ['word', 'say_as'],
 };
 
+/* A word said one way to a man and another to a woman (agent.voice.genderWords, api/_voice.js wordsFor). */
+const GENDER_WORD_ITEM = {
+  type: 'object',
+  properties: {
+    word: S('The word as the chatbot writes it, e.g. "לך" or "אמרת"'),
+    to_a_man: S('How the voice reads it to a man, e.g. "לְךָ"; "" to leave it as written'),
+    to_a_woman: S('How the voice reads it to a woman, e.g. "לָךְ"; "" to leave it as written'),
+    also_after_prefixes: Bo('Also when one of Hebrew\'s one-letter prefixes (ו ה ב כ ל מ ש) is written before it. Default true; false for a short word that is part of other words ("לך" in "מלך").'),
+  },
+  required: ['word'],
+};
+
 /* Settings on calls, shared by create_chatbot and update_chatbot. */
 const CALL_FIELDS = {
   time_zone: S(`The time zone of the date and time it is told every turn: an IANA name such as "Asia/Jerusalem" or "America/New_York", or "" for the platform's default (${PLATFORM_TZ})`),
@@ -217,6 +229,8 @@ const CALL_FIELDS = {
   call_speed: { type: 'number', description: 'How fast it speaks, 0.5 to 2 (1 is normal)' },
   call_model: S('The model it answers with on calls (a model id from get_account): calls run on a model of their own, quick to start answering; "" for the platform\'s default for calls'),
   call_pronunciation: Arr(PRONUNCIATION_ITEM, `The complete list of words its voice says its own way, on every call (voice, phone, video): wherever it would say "word" the voice reads "say_as" instead, so a name it gets wrong sounds the same every time. Only the speech changes: the transcript keeps the word as written. Matched as a whole word, Latin in any case. Up to ${PRONUNCIATION_MAX}. [] clears it. The person can hear each one in the Voice call tab.`),
+  call_gender_pronunciation: Arr(GENDER_WORD_ITEM, `The complete list of words said one way to a man and another to a woman ("לך": לְךָ / לָךְ). Once it is known whom it is talking to (from how they speak of themselves, or their voice), the voice reads each the way that fits; until then as written. Every chatbot has a fixed set of these (get_chatbot calls.gender_pronunciation) until this is set; setting it keeps this chatbot's own list. Up to ${PRONUNCIATION_MAX}.`),
+  call_gender_pronunciation_fixed_set: Bo('true: back to the fixed set of words said to a man or a woman, dropping this chatbot\'s own list'),
   video_enabled: Bo('Video calls: a page any website can show (get_video_call_code) where visitors talk with it out loud and show it things with their camera or by sharing their screen. It speaks with the call settings above. Reaches visitors once published.'),
   video_can_show: S('What visitors can show it on a video call', { enum: ['camera_and_screen', 'camera', 'screen'] }),
   video_hint: S('One or two lines on what people will show it on video calls (e.g. "routers: the lights and the model sticker"): it steers what it looks for and the line kept about each picture. How to handle what it sees belongs in a skill. "" for none.'),
@@ -613,6 +627,26 @@ function shapePronunciation(list) {
   return out.map((w, i) => ({ id: `w${i + 1}`, ...w }));
 }
 
+/** A gender word list as kept, each word checked on its own. */
+function shapeGenderWords(list) {
+  if (!Array.isArray(list)) throw new ToolError('call_gender_pronunciation is a list of { word, to_a_man, to_a_woman, also_after_prefixes }.');
+  if (list.length > PRONUNCIATION_MAX) throw new ToolError(`A chatbot can have up to ${PRONUNCIATION_MAX} words in call_gender_pronunciation.`);
+  const out = [];
+  for (const d of list) {
+    const word = String((d && d.word) || '').replace(/\s+/g, ' ').trim();
+    const male = String((d && d.to_a_man) || '').replace(/\s+/g, ' ').trim();
+    const female = String((d && d.to_a_woman) || '').replace(/\s+/g, ' ').trim();
+    if (!word) throw new ToolError('Every call_gender_pronunciation entry needs its word.');
+    if (word.length > 60) throw new ToolError(`"${clip(word, 60)}" is too long for call_gender_pronunciation: 60 characters at most.`);
+    if (!male && !female) throw new ToolError(`Say how to read "${word}" to a man, to a woman, or both (to_a_man, to_a_woman).`);
+    if (male.length > 120 || female.length > 120) throw new ToolError(`How to read "${word}" is too long: 120 characters at most.`);
+    const raw = { word, male, female, prefixes: !(d && d.also_after_prefixes === false) };
+    if (cleanGenderWords([...out, raw]).length === out.length) throw new ToolError(`"${word}" is in call_gender_pronunciation twice.`);
+    out.push(raw);
+  }
+  return out;
+}
+
 /**
  * The fields in CALL_FIELDS onto `next` (the chatbot as it will be saved),
  * naming each one changed in `touched`. Returns notes worth telling the model.
@@ -639,6 +673,18 @@ async function applyCallFields(ctx, a, cur, next, touched) {
     voice.pronunciation = shapePronunciation(a.call_pronunciation === null ? [] : a.call_pronunciation);
     voiceTouched = true;
     touched.push('pronunciation');
+  }
+  if (a.call_gender_pronunciation_fixed_set === true && a.call_gender_pronunciation !== undefined) {
+    throw new ToolError('Pass call_gender_pronunciation or call_gender_pronunciation_fixed_set, not both.');
+  }
+  if (a.call_gender_pronunciation !== undefined && a.call_gender_pronunciation !== null) {
+    voice.genderWords = shapeGenderWords(a.call_gender_pronunciation);
+    voiceTouched = true;
+    touched.push('words said to a man or a woman');
+  } else if (a.call_gender_pronunciation_fixed_set === true || a.call_gender_pronunciation === null) {
+    delete voice.genderWords;
+    voiceTouched = true;
+    touched.push('words said to a man or a woman (back to the fixed set)');
   }
   if (a.keypad_enabled !== undefined) { voice.keypad = !!a.keypad_enabled; voiceTouched = true; touched.push('typing on the keypad'); }
   if (a.keypad_end_key !== undefined) {
@@ -827,6 +873,10 @@ async function describeChatbot(ctx, data) {
       speed: Number(voice.speed) || 1,
       model: voice.model || '(the platform\'s default for calls)',
       pronunciation: cleanPronunciation(voice.pronunciation).map(w => ({ word: w.word, say_as: w.say, also_after_prefixes: w.prefixes })),
+      gender_pronunciation: {
+        uses: Array.isArray(voice.genderWords) ? 'its own list' : 'the fixed set',
+        words: genderWordsOf(voice).map(w => ({ word: w.word, to_a_man: w.male, to_a_woman: w.female, also_after_prefixes: w.prefixes })),
+      },
     },
     video_calls: (() => {
       const v = cleanVideo(safe.video);

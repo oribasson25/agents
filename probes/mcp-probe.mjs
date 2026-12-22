@@ -589,6 +589,19 @@ db.users[0].must_change_password = false;
   o = await run('update_chatbot', { chatbot: 'b1', call_pronunciation: [{ word: 'בסון' }] });
   check('a word without say_as is refused', o.isError === true && /say_as/.test(o.text), o.text);
 
+  o = await run('get_chatbot', { chatbot: 'b1' });
+  check('get_chatbot shows the fixed set of words said to a man or a woman', /"uses": "the fixed set"/.test(o.text) && /"word": "לך",\s*"to_a_man": "לְךָ",\s*"to_a_woman": "לָךְ",\s*"also_after_prefixes": false/.test(o.text), o.text.slice(0, 400));
+  o = await run('update_chatbot', { chatbot: 'b1', call_gender_pronunciation: [{ word: 'לך', to_a_man: 'לְךָ', to_a_woman: 'לָךְ', also_after_prefixes: false }, { word: 'אמרת', to_a_woman: 'אָמַרְתְּ' }] });
+  check('update_chatbot keeps its own list of words said to a man or a woman',
+    o.isError === false && JSON.stringify(last().voice.genderWords) === JSON.stringify([{ word: 'לך', male: 'לְךָ', female: 'לָךְ', prefixes: false }, { word: 'אמרת', male: '', female: 'אָמַרְתְּ', prefixes: true }])
+    && last().voice.pronunciation.length === 2, o.text);
+  o = await run('update_chatbot', { chatbot: 'b1', call_gender_pronunciation: [{ word: 'לך' }] });
+  check('a gender word with no way to say it is refused', o.isError === true && /to_a_man, to_a_woman/.test(o.text), o.text);
+  o = await run('get_chatbot', { chatbot: 'b1' });
+  check('get_chatbot says it uses its own list', /"uses": "its own list"/.test(o.text) && /"to_a_woman": "אָמַרְתְּ"/.test(o.text), o.text.slice(0, 400));
+  o = await run('update_chatbot', { chatbot: 'b1', call_gender_pronunciation_fixed_set: true });
+  check('call_gender_pronunciation_fixed_set goes back to the fixed set', o.isError === false && !('genderWords' in last().voice) && last().voice.pronunciation.length === 2, o.text);
+
   o = await run('update_chatbot', { chatbot: 'b1', video_enabled: true, video_can_show: 'camera', video_hint: 'נתבים', video_sites: ['Shop.Example.com', '*.example.co.il'], video_minutes: 20 });
   check('update_chatbot switches video calls on: what can be shown, the hint, the websites and the longest call',
     o.isError === false && last().video.enabled === true && last().video.camera === true && last().video.screen === false && last().video.hint === 'נתבים'
