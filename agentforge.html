@@ -47,6 +47,7 @@
   <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous"></script>
   <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js" integrity="sha384-x/ilTFv/u/eu6YSmkFDZl5V5Mm/pkxxcVv2cVJOrr1J0rvILhMvRBCy6yA75wYBj" crossorigin="anonymous"></script>
   <script src="/mobile/rnnoise.js"></script>
+  <script src="/mobile/call-sounds.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.44.0/min/vs/loader.min.js" integrity="sha384-UcP5/iVWyRzIhnVjcB2o9W1eoYKL5fAhHTRzvFZg8ctOsoAoDeBQyQuyIk+BJ/nh" crossorigin="anonymous"></script>
   <style>
     /*
@@ -9498,6 +9499,8 @@ function markSvgString(color, size = 30) {
       /* RNNoise, once loaded (until then, or without it, loudness alone). */
       this.gate = null;
       this.voice = 1;
+      /* Typing while it thinks, an office behind the call (mobile/call-sounds.js). */
+      this.sounds = null;
       /* What the server learned of the person (its 'caller' event), given back with each turn. */
       this.caller = null;
       /* The conversation's details (save_conversation_detail): sent with each turn, and written after each save. */
@@ -9539,6 +9542,7 @@ function markSvgString(color, size = 30) {
         tap.connect(sink);
         sink.connect(ctx.destination);
         this.player = new VoicePlayer(ctx);
+        if (window.EightLegsCallSounds) this.sounds = window.EightLegsCallSounds.create(ctx);
       } catch (e) {
         this.fail(e && e.name === 'NotAllowedError'
           ? L('The browser was not allowed to use the microphone. Allow it in the address bar and start again.', 'הדפדפן לא קיבל גישה למיקרופון. אשרו גישה בשורת הכתובת והתחילו שוב.')
@@ -9651,6 +9655,15 @@ function markSvgString(color, size = 30) {
       const t = this.turn;
       if (t && !t.committed && !this.inSpeech && this.quiet >= VOICE_COMMIT) this.commit(t);
       if (this.reply && this.reply.done && !this.player.busy()) this.finish(this.reply);
+      if (this.sounds) this.sounds.frame(this.voiceNow(), this.work(), this.player.busy(), this.inSpeech);
+    }
+
+    /* What the agent is working on with nothing more to say yet: a turn not answered, an answer that waits for a tool, another AI Agent taking over (as api/_phoneCall.js). */
+    work() {
+      const { turn: t, reply: r } = this;
+      if (t && !t.playing) return t;
+      if (r) return r.playing && !r.done && !r.greeting ? r : null;
+      return this.status === 'thinking' ? 'passing' : null;
     }
 
     speechStarts() {
@@ -10018,6 +10031,7 @@ function markSvgString(color, size = 30) {
     }
 
     release() {
+      if (this.sounds) { this.sounds.close(); this.sounds = null; }
       if (this.gate) { this.gate.close(); this.gate = null; }
       if (this.stream) this.stream.getTracks().forEach((tr) => tr.stop());
       if (this.ctx && this.ctx.state !== 'closed') this.ctx.close().catch(() => {});
@@ -10340,6 +10354,9 @@ function markSvgString(color, size = 30) {
       interrupt: ['always', 'not-opening', 'never'].includes(saved.interrupt) ? saved.interrupt : 'always',
       /* Where transfer_call may pass a call (Tools › transfer_call). */
       transfer: saved.transfer && typeof saved.transfer === 'object' ? saved.transfer : { on: false, targets: [] },
+      /* What is heard while it thinks, and the office behind the whole call; '' for nothing. */
+      thinkingSound: ['typing', 'paper'].includes(saved.thinkingSound) ? saved.thinkingSound : '',
+      background: ['low', 'medium', 'high'].includes(saved.background) ? saved.background : '',
       keypad: saved.keypad === true,
       keypadEnd: saved.keypadEnd === '#' ? '#' : '*',
       /* Short turns are also heard by a model that knows the conversation (api/_hearing.js). */
@@ -10349,6 +10366,67 @@ function markSvgString(color, size = 30) {
       /* Words said one way to a man and another to a woman: undefined = the fixed set, which the server keeps (api/_voice.js GENDER_WORDS). */
       genderWords: Array.isArray(saved.genderWords) ? saved.genderWords : undefined,
     };
+  }
+
+  /*
+   * The Voice call tab's "Sounds on the call": typing or paper while the agent
+   * thinks (agent.voice.thinkingSound), an office behind the whole call
+   * (agent.voice.background). Each can be heard here, as loud as on a call.
+   */
+  function CallSoundsEditor({ settings, onChange }) {
+    const [playing, setPlaying] = useState('');
+    const now = useRef(null);
+    const stop = () => { if (now.current) now.current.stop(); now.current = null; };
+    useEffect(() => stop, []);
+    const start = (key, what) => {
+      voiceSampleStop();
+      const p = window.EightLegsCallSounds.preview(what);
+      now.current = p;
+      setPlaying(key);
+      p.done.then(() => { if (now.current === p) { now.current = null; setPlaying(''); } });
+    };
+    const hear = (key, what) => {
+      stop();
+      if (playing === key || !window.EightLegsCallSounds) { setPlaying(''); return; }
+      start(key, what);
+    };
+    const label = { fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6, display: 'block' };
+    const hint = { fontSize: 12, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 };
+    /* A choice made while a sound plays is heard in its place. */
+    const pick = (key, patch, what) => {
+      onChange(patch);
+      if (playing !== key) return;
+      stop();
+      if (what) start(key, what); else setPlaying('');
+    };
+    const listen = (key, what) => (
+      <button type="button" onClick={() => hear(key, what)} data-call-sound-play={key} style={{
+        display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 11px', borderRadius: 99, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+        border: `1px solid ${playing === key ? 'transparent' : 'var(--border)'}`, background: playing === key ? 'var(--sel)' : 'var(--bg-input)', color: playing === key ? 'var(--sel-ink)' : 'var(--text-2)',
+      }}>{iconAt(playing === key ? Icons.stopSq : Icons.play, 10)}{L('Hear it', 'האזנה')}</button>
+    );
+    const row = { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' };
+    return (
+      <>
+        <label style={label}>{L('While the agent thinks', 'בזמן שהסוכן חושב')}</label>
+        <div style={row} data-thinking-sound>
+          <AutoSeg value={settings.thinkingSound} onChange={(v) => pick('thinking', { thinkingSound: v }, v ? { thinkingSound: v } : null)}
+            options={[{ id: '', label: L('Silence', 'שקט') }, { id: 'typing', label: L('Typing', 'הקלדה') }, { id: 'paper', label: L('Paper', 'דפדוף נייר') }]} />
+          {settings.thinkingSound && listen('thinking', { thinkingSound: settings.thinkingSound })}
+        </div>
+        <div style={hint}>{L('Heard once the agent has been thinking for more than 0.75 seconds, until it starts to speak. Also while a slow tool runs in the middle of an answer.',
+          'נשמע כשהסוכן חושב יותר מ-0.75 שניות, עד שהוא מתחיל לדבר. גם כשטול איטי רץ באמצע תשובה.')}</div>
+
+        <label style={{ ...label, marginTop: 16 }}>{L('Office noise during the whole call', 'רעש משרד לאורך כל השיחה')}</label>
+        <div style={row} data-background-noise>
+          <AutoSeg value={settings.background} onChange={(v) => pick('background', { background: v }, v ? { background: v } : null)}
+            options={[{ id: '', label: L('Off', 'כבוי') }, { id: 'low', label: L('Weak', 'חלש') }, { id: 'medium', label: L('Medium', 'בינוני') }, { id: 'high', label: L('Strong', 'חזק') }]} />
+          {settings.background && listen('background', { background: settings.background })}
+        </div>
+        <div style={hint}>{L('People talking far away, keyboards and air conditioning, under the agent\'s voice. On phone calls, video calls and test calls here.',
+          'אנשים שמדברים ברקע, מקלדות ומזגן, מתחת לקול של הסוכן. בשיחות טלפון, בשיחות וידאו ובשיחות הבדיקה כאן.')}</div>
+      </>
+    );
   }
 
   /*
@@ -10812,6 +10890,11 @@ function markSvgString(color, size = 30) {
           <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('Model on calls', 'המודל בשיחות')}</div>
           <VoiceModelField value={settings.model} fallback={defaults.model} onChange={(id) => set({ model: id })} />
           <div style={hint}>{L('Calls run on a model of their own, quick to start answering. The prompt, skills, tools and knowledge are the agent\'s.', 'שיחות רצות על מודל משלהן, שמתחיל לענות מהר. הפרומפט, הסקילים, הכלים והידע הם של הסוכן.')}</div>
+        </div>
+
+        <div style={sec(false)} data-voice-sounds>
+          <div style={{ fontWeight: 700, marginBottom: 14, fontSize: 15 }}>{L('Sounds on the call', 'צלילים בשיחה')}</div>
+          <CallSoundsEditor settings={settings} onChange={set} />
         </div>
 
         <div style={sec(false)} data-voice-call-rules>

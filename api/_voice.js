@@ -867,6 +867,12 @@ export function callInstructions(language, { hangUp = false, transfer = false, k
 /* When the caller may cut the agent off (agent.voice.interrupt): any time, not while the opening is said, or never. */
 export const INTERRUPT = ['always', 'not-opening', 'never'];
 
+/* What is heard while the agent works on its answer (agent.voice.thinkingSound), and the office behind the
+   whole call (agent.voice.background); '' for neither. api/_callSounds.js plays them on a phone call,
+   mobile/call-sounds.js in a browser. */
+export const THINKING_SOUNDS = ['typing', 'paper'];
+export const BACKGROUND_LEVELS = ['low', 'medium', 'high'];
+
 const TRANSFER_MAX = 20;
 /* A number as dialled: an international one (+972…), or a local one in digits. */
 const DIALLABLE = /^\+?[0-9]{3,16}$/;

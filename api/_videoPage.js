@@ -153,6 +153,8 @@ export function videoPage({ agentId, setup, query = {}, nonce }) {
     screen,
     opening: !!setup.opening,
     interrupt: setup.settings.interrupt,
+    /* What is heard while it thinks, and the office behind the call (mobile/call-sounds.js). */
+    sounds: { thinkingSound: setup.settings.thinkingSound, background: setup.settings.background },
     strings: t,
     icons: ICON,
   };
@@ -243,6 +245,7 @@ body:not(.live) #bar{display:none}
 </div>
 <script type="application/json" id="vc-config">${js(config)}</script>
 <script src="/mobile/rnnoise.js" nonce="${nonce}"></script>
+<script src="/mobile/call-sounds.js" nonce="${nonce}"></script>
 <script src="/mobile/video-call.js" nonce="${nonce}"></script>
 </body>
 </html>`;

@@ -321,6 +321,10 @@ voices are ids with names (list_voices with \`language: "he"\` and a gender), an
   it agrees, about a second later. On a phone line, short answers are often
   misheard as words that sound alike ("בעיר" as "ביי"). Turn it off only when
   speed matters more than that.
+- \`call_thinking_sound\` (\`off\` by default): \`typing\` or \`paper\`, heard
+  once it has been thinking for more than 0.75 seconds and until it speaks.
+  \`call_background_noise\` (\`off\` by default): an office behind the whole
+  call, \`low\`, \`medium\` or \`high\`. Both on phone, video and test calls.
 - \`keypad_enabled\` (+ \`keypad_end_key\`, \`*\` or \`#\`): on phone calls the
   caller can type numbers on the keypad, such as an ID number, and press the end
   key; the chatbot gets exactly what was typed and knows it can ask for it. Say

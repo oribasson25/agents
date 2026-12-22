@@ -579,6 +579,13 @@ db.users[0].must_change_password = false;
   o = await run('update_chatbot', { chatbot: 'b1', keypad_enabled: true, keypad_end_key: '#' });
   check('update_chatbot lets callers type on the keypad, with its end key', o.isError === false && last().voice.keypad === true && last().voice.keypadEnd === '#' && last().voice.interrupt === 'never', o.text);
 
+  o = await run('update_chatbot', { chatbot: 'b1', call_thinking_sound: 'typing', call_background_noise: 'medium' });
+  check('update_chatbot sets the sound while it thinks and the office noise', o.isError === false && last().voice.thinkingSound === 'typing' && last().voice.background === 'medium' && last().voice.keypad === true, o.text);
+  o = await run('get_chatbot', { chatbot: 'b1' });
+  check('and get_chatbot shows them', /"thinking_sound": "typing"/.test(o.text) && /"background_noise": "medium"/.test(o.text), o.text.slice(0, 400));
+  o = await run('update_chatbot', { chatbot: 'b1', call_thinking_sound: 'off', call_background_noise: 'off' });
+  check('and switches them off', o.isError === false && last().voice.thinkingSound === '' && last().voice.background === '', o.text);
+
   o = await run('update_chatbot', { chatbot: 'b1', call_pronunciation: [{ word: 'בסון', say_as: 'בָּסוֹן' }, { word: ' טל ', say_as: 'טַל', also_after_prefixes: false }] });
   check('update_chatbot sets how its voice says words, keeping the other call settings',
     o.isError === false && JSON.stringify(last().voice.pronunciation) === JSON.stringify([{ id: 'w1', word: 'בסון', say: 'בָּסוֹן', prefixes: true }, { id: 'w2', word: 'טל', say: 'טַל', prefixes: false }])
@@ -625,6 +632,8 @@ db.users[0].must_change_password = false;
   for (const [args, re, label] of [
     [{ time_zone: 'Mars/Olympus' }, /not a time zone/, 'an unknown time zone'],
     [{ caller_can_interrupt: 'sometimes' }, /one of always, not-opening, never/, 'an unknown interrupt mode'],
+    [{ call_thinking_sound: 'drums' }, /call_thinking_sound is one of off, typing, paper/, 'an unknown thinking sound'],
+    [{ call_background_noise: 'loud' }, /call_background_noise is one of off, low, medium, high/, 'an unknown noise level'],
     [{ keypad_end_key: '5' }, /keypad_end_key is "\*" or "#"/, 'an end key other than * or #'],
     [{ video_sites: ['example.com; script-src *'] }, /Not a website address/, 'a website that is not one'],
     [{ video_minutes: 7 }, /video_minutes is 5, 10, 20 or 30/, 'a call length not offered'],

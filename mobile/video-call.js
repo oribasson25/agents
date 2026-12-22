@@ -289,6 +289,8 @@
     this.turn = null; this.reply = null;
     this.floor = 0.004; this.above = 0; this.quiet = 0; this.inSpeech = false;
     this.gate = null; this.voice = 1; this.caller = null;
+    /* Typing while it thinks, an office behind the call (mobile/call-sounds.js). */
+    this.sounds = null;
     this.seg = []; this.voiced = 0; this.preroll = []; this.ducked = false;
     this.mic = 0; this.muted = false;
     this.sampler = null; this.lastLook = null;
@@ -360,6 +362,7 @@
       var sink = ctx.createGain(); sink.gain.value = 0;
       tap.connect(sink); sink.connect(ctx.destination);
       this.player = new Player(ctx);
+      if (window.EightLegsCallSounds && C.sounds) this.sounds = window.EightLegsCallSounds.create(ctx);
     } catch (e) {
       this.end(T.micFail);
       return;
@@ -425,6 +428,13 @@
     var t = this.turn;
     if (t && !t.committed && !this.inSpeech && this.quiet >= COMMIT) this.commit(t);
     if (this.reply && this.reply.done && !this.player.busy()) this.finish(this.reply);
+    if (this.sounds) this.sounds.frame(C.sounds, this.work(), this.player.busy(), this.inSpeech);
+  };
+  /* What the agent is working on with nothing more to say yet: a turn not answered, or an answer that waits for a tool. */
+  Call.prototype.work = function () {
+    var t = this.turn, r = this.reply;
+    if (t && !t.playing) return t;
+    return r && r.playing && !r.done && !r.greeting ? r : null;
   };
 
   Call.prototype.speechStarts = function () {
@@ -640,6 +650,7 @@
     goBtn.textContent = T.again;
   };
   Call.prototype.release = function () {
+    if (this.sounds) { this.sounds.close(); this.sounds = null; }
     if (this.gate) { this.gate.close(); this.gate = null; }
     if (this.stream) this.stream.getTracks().forEach(function (tr) { tr.stop(); });
     if (this.ctx && this.ctx.state !== 'closed') this.ctx.close().catch(function () {});

@@ -6,7 +6,7 @@ import { loadAgent } from './_branches.js';
 import { appBaseUrl } from './_agentRunner.js';
 import { voiceReady } from './_llm.js';
 import { rateLimit } from './_throttle.js';
-import { speechModels, transcriptionModels, speak, cleanTransfer, cleanPronunciation, genderWordsOf, GENDER_WORDS, INTERRUPT, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
+import { speechModels, transcriptionModels, speak, cleanTransfer, cleanPronunciation, genderWordsOf, GENDER_WORDS, INTERRUPT, THINKING_SOUNDS, BACKGROUND_LEVELS, VOICE_DEFAULTS, MAX_SEGMENT_SECONDS } from './_voice.js';
 import { voiceTurn } from './_voiceCall.js';
 import { cleanDetails } from './_sessionMeta.js';
 import { cleanStart } from './_startTools.js';
@@ -84,6 +84,9 @@ export function cleanSettings(s, saved = {}) {
     skipOpening: v.skipOpening === true,
     /* When the caller may cut the agent off: any time, not while the opening is said, or never. */
     interrupt: INTERRUPT.includes(v.interrupt) ? v.interrupt : 'always',
+    /* What is heard while it thinks, and the office behind the whole call; '' for nothing (whatever carries the call plays them). */
+    thinkingSound: THINKING_SOUNDS.includes(v.thinkingSound) ? v.thinkingSound : '',
+    background: BACKGROUND_LEVELS.includes(v.background) ? v.background : '',
     /* Where it may pass the call on to (transfer_call). */
     transfer: cleanTransfer(v.transfer),
     /* On phone calls, what the caller types on the keypad reaches the chatbot, sent when they press this key. */

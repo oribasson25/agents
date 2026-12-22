@@ -3,6 +3,7 @@ import { speak, wordsFor, transferFailedLine, keypadText } from './_voice.js';
 import { saveSession } from './_agentRunner.js';
 import { fromUlaw, toUlaw, samplesOf, LineResampler, wavOf, LINE_RATE } from './_twilio.js';
 import { VoiceGate } from './_rnnoise.js';
+import { LineSounds, THINK_AFTER_MS } from './_callSounds.js';
 import { callerDetails } from './_callerGender.js';
 import { applyDetails, getMeta, mergeChanges, withChange } from './_sessionMeta.js';
 import { handoffRecord } from './_handoff.js';
@@ -21,6 +22,12 @@ import { handoffRecord } from './_handoff.js';
  * order; when each piece will have been heard is reckoned from how long it
  * is, and a mark after each clause, which Twilio sends back once it has
  * played it, says when an answer is really over.
+ *
+ * With sounds on (the same tab: api/_callSounds.js), what is sent never stops
+ * while there is something to hear: the office is mixed into the voice, and
+ * between answers a little of it, or of the typing, is kept ahead of what is
+ * being heard (fillLine). An answer does not wait for it: what was sent and
+ * not heard yet is dropped (dropFill).
  *
  * With the keypad on (the chatbot's Voice call tab), the keys the caller
  * presses are gathered until the end key, and go to the chatbot as their
@@ -42,6 +49,8 @@ const MAX_EVENTS = 1500;            // the call's log keeps this many entries
 const KEY_WAIT_MS = 6000;           // keys typed without the end key go after this long with no other key
 const KEY_QUIET_MS = 400;           // the line is not listened to this long after a key: its tone is not words
 const MAX_KEYS = 40;                // keys typed go once there are this many, end key or not
+const FILL_MS = 400;                // sounds with nobody talking are sent this far ahead of what is heard
+const FILL_MID_MS = 40;             // ... and in the middle of an answer, whose next piece is on its way, only once there is nothing left to hear
 const END_WAIT_MS = 3000;           // at the end of a call, how long a turn still running may take to say what it kept
 /* Telling a voice from noise (api/_rnnoise.js): how likely a frame must sound like a voice to start
    speech, and to carry it on; the likelihood fades rather than drops, so the gap inside a word is not a pause. */
@@ -223,6 +232,12 @@ export class PhoneCall {
     this.spans = new Map();
     this.marks = new Map();
     this.markN = 0;
+    /* the sounds behind the call: how far they were sent, whether that has the thinking sound in it, and since when it works in silence */
+    this.sounds = new LineSounds(st);
+    this.fillEnd = 0;
+    this.fillThinks = false;
+    this.workOn = null;
+    this.workFrom = 0;
   }
 
   /* ─────────── what a live view shows ─────────── */
@@ -246,18 +261,23 @@ export class PhoneCall {
   play(seq, pcm) {
     if (!pcm.length) return null;
     const now = this.now();
-    const start = Math.max(now, this.playEnd);
+    this.dropFill();
+    const start = Math.max(now, this.playEnd, this.fillEnd);
     const ms = (pcm.length / LINE_RATE) * 1000;
     this.playEnd = start + ms;
     const span = this.spans.get(seq) || { start, end: start, secs: 0 };
     span.end = this.playEnd;
     span.secs += ms / 1000;
     this.spans.set(seq, span);
+    this.sendAudio(this.sounds.mix(pcm));
+    return start;
+  }
+
+  sendAudio(pcm) {
     const bytes = toUlaw(pcm);
     for (let i = 0; i < bytes.length; i += CHUNK_BYTES) {
       this.sendMsg({ event: 'media', media: { payload: bytes.subarray(i, i + CHUNK_BYTES).toString('base64') } });
     }
-    return start;
   }
 
   /** A mark after what has been sent so far: `fn` runs when Twilio has played up to it (or dropped it). */
@@ -269,9 +289,68 @@ export class PhoneCall {
 
   busy() { return this.playEnd + SLACK_MS > this.now(); }
 
+  /** What the agent is working on with nothing more to say yet: a turn not answered, an answer that waits for a tool, another chatbot taking over. */
+  work() {
+    const { turn: t, reply: r } = this;
+    if (t && !t.playing) return t;
+    if (r) return r.playing && !r.done && !r.greeting ? r : null;
+    return this.state === 'thinking' ? 'passing' : null;
+  }
+
+  /**
+   * Keeps the call's sounds going where nobody talks: the office, and once the
+   * agent has worked in silence for THINK_AFTER_MS, the thinking sound (not
+   * while the caller talks or types). Runs with every piece of the line that
+   * comes in, which is the call's clock.
+   */
+  fillLine() {
+    if (!this.sounds.on || this.status !== 'live') return;
+    const now = this.now();
+    const work = this.work();
+    /* Another turn is another wait; the first words of a chatbot that took over go on with the wait for it. */
+    if (!this.workOn || (work !== this.workOn && this.workOn !== 'passing')) this.workFrom = now;
+    this.workOn = work;
+    const theirs = (this.inSpeech && !this.passing) || this.keys;
+    const from = work && !theirs ? Math.max(this.workFrom, this.playEnd) + THINK_AFTER_MS : Infinity;
+    if (this.fillThinks && from === Infinity) this.dropFill();
+    /* Between two pieces of one answer only a sliver goes out, and late: the next piece must not be put off. */
+    const r = this.reply;
+    const mid = !!(r && r.playing && !r.done && this.playEnd && this.busy());
+    const ahead = mid ? FILL_MID_MS : FILL_MS;
+    let at = Math.max(now, this.playEnd, this.fillEnd);
+    if (mid ? at > now : at - now > ahead * 0.75) return;
+    const parts = [];
+    while (at < now + ahead) {
+      const part = this.sounds.take(FRAME, at >= from);
+      if (!part) break;
+      if (at >= from) this.fillThinks = true;
+      parts.push(part);
+      at += 20;
+    }
+    if (!parts.length) return;
+    this.fillEnd = at;
+    const pcm = new Int16Array(parts.length * FRAME);
+    parts.forEach((p, i) => pcm.set(p, i * FRAME));
+    this.sendAudio(pcm);
+  }
+
+  /** Drops the sounds sent and not heard yet, unless some of an answer may still be playing before them. */
+  dropFill() {
+    const now = this.now();
+    if (this.fillEnd <= now) { this.fillThinks = false; return; }
+    if (this.playEnd >= this.fillEnd || this.busy() || (this.marks.size && now - this.playEnd < MARK_WAIT_MS)) return;
+    this.sendMsg({ event: 'clear' });
+    this.sounds.back(this.fillEnd - now);
+    this.fillEnd = 0;
+    this.fillThinks = false;
+  }
+
   /** Stops what is playing, and says how far each clause got. */
   stopPlaying() {
     this.sendMsg({ event: 'clear' });
+    this.sounds.back(Math.max(this.playEnd, this.fillEnd) - this.now());
+    this.fillEnd = 0;
+    this.fillThinks = false;
     const spans = this.spans;
     this.spans = new Map();
     this.marks = new Map();
@@ -283,6 +362,7 @@ export class PhoneCall {
 
   /** A media message's payload: base64 μ-law. */
   media(payload) {
+    this.fillLine();
     if (this.status === 'ended' || this.passing) return;
     const pcm = fromUlaw(Buffer.from(payload || '', 'base64'));
     let buf = pcm;
@@ -770,6 +850,7 @@ export class PhoneCall {
     this.handoffs.push(record);
     Object.assign(this, { agent: next.agent, agentId: next.agentId, settings: next.settings || this.settings, cfg: next.cfg || this.cfg, meta: next.meta || this.meta });
     const st = this.settings || {};
+    this.sounds.set(st);
     this.note('handed', { to: record.toName, model: (this.cfg && this.cfg.model) || st.model || '', tts: st.tts || '', voice: st.voice || '' });
     /* What its own start tools returned joins what the call's did. */
     this.startDone = Promise.resolve(this.started || []).then((list) => [...list, ...record.start]);

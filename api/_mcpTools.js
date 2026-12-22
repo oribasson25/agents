@@ -30,7 +30,7 @@ import { resolveAgentApiConfig } from './_settings.js';
 import { loadApp, appUrl } from './_apps.js';
 import { appToFiles } from './_appFiles.js';
 import { redactAgentSecrets } from './_agentFiles.js';
-import { cleanTransfer, cleanPronunciation, cleanGenderWords, genderWordsOf, PRONUNCIATION_MAX, INTERRUPT } from './_voice.js';
+import { cleanTransfer, cleanPronunciation, cleanGenderWords, genderWordsOf, PRONUNCIATION_MAX, INTERRUPT, THINKING_SOUNDS, BACKGROUND_LEVELS } from './_voice.js';
 import { cleanVideo, cleanSite } from './_video.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
 import { avatarSvg, markColor } from './_mark.js';
@@ -216,6 +216,8 @@ const CALL_FIELDS = {
   caller_can_interrupt: S('On calls, when the caller can cut it off by speaking: "always"; "not-opening" (the opening message is always heard to the end); "never" (what the caller says over it is ignored)', { enum: INTERRUPT }),
   end_call_enabled: Bo('Its end_call tool: on calls it may hang up once the goodbye is said'),
   check_hearing: Bo('On calls, a short answer (up to six words) is also heard by a model that knows what was just asked, and the chatbot answers once it agrees (about a second later); when it heard something else, the chatbot answers that. On by default: short answers on phone lines are often misheard as words that sound alike.'),
+  call_thinking_sound: S('On calls, what is heard once it has been thinking for more than 0.75 seconds, until it starts to speak (also while a slow tool runs in the middle of an answer): "typing" (a keyboard), "paper" (pages turned) or "off" (silence, the default)', { enum: ['off', ...THINKING_SOUNDS] }),
+  call_background_noise: S('On calls, office noise behind the whole call (people far away, keyboards, air conditioning), and how loud: "low", "medium", "high" or "off" (the default)', { enum: ['off', ...BACKGROUND_LEVELS] }),
   keypad_enabled: Bo('On phone calls the caller can type on the keypad (an ID number, an order number): what they type reaches it as "[typed on the keypad: …]" once they press keypad_end_key, and it knows it can ask for numbers this way. Say in the prompt or a skill when to ask.'),
   keypad_end_key: S('The key the caller presses after typing: "*" (the default) or "#"', { enum: ['*', '#'] }),
   transfer_enabled: Bo('Its transfer_call tool: on phone calls it may pass the call to one of transfer_destinations'),
@@ -669,6 +671,16 @@ async function applyCallFields(ctx, a, cur, next, touched) {
   }
   if (a.end_call_enabled !== undefined) { voice.hangUp = !!a.end_call_enabled; voiceTouched = true; touched.push('end_call'); }
   if (a.check_hearing !== undefined) { voice.checkHearing = !!a.check_hearing; voiceTouched = true; touched.push('checking short answers'); }
+  if (a.call_thinking_sound !== undefined) {
+    if (a.call_thinking_sound !== 'off' && !THINKING_SOUNDS.includes(a.call_thinking_sound)) throw new ToolError(`call_thinking_sound is one of off, ${THINKING_SOUNDS.join(', ')}.`);
+    voice.thinkingSound = a.call_thinking_sound === 'off' ? '' : a.call_thinking_sound;
+    voiceTouched = true; touched.push('the sound while it thinks');
+  }
+  if (a.call_background_noise !== undefined) {
+    if (a.call_background_noise !== 'off' && !BACKGROUND_LEVELS.includes(a.call_background_noise)) throw new ToolError(`call_background_noise is one of off, ${BACKGROUND_LEVELS.join(', ')}.`);
+    voice.background = a.call_background_noise === 'off' ? '' : a.call_background_noise;
+    voiceTouched = true; touched.push('the office noise on calls');
+  }
   if (a.call_pronunciation !== undefined) {
     voice.pronunciation = shapePronunciation(a.call_pronunciation === null ? [] : a.call_pronunciation);
     voiceTouched = true;
@@ -861,6 +873,8 @@ async function describeChatbot(ctx, data) {
       caller_can_interrupt: INTERRUPT.includes(voice.interrupt) ? voice.interrupt : 'always',
       end_call_enabled: voice.hangUp !== false,
       check_hearing: voice.checkHearing !== false,
+      thinking_sound: THINKING_SOUNDS.includes(voice.thinkingSound) ? voice.thinkingSound : 'off',
+      background_noise: BACKGROUND_LEVELS.includes(voice.background) ? voice.background : 'off',
       keypad_enabled: voice.keypad === true,
       keypad_end_key: voice.keypadEnd === '#' ? '#' : '*',
       transfer_enabled: transfer.on,
