@@ -25,7 +25,8 @@ globalThis.__db = (text, params) => {
   if (/left join org_model_keys k on k.org_id = o.id/.test(text)) return [{ model_source: 'platform', platform_enabled: true, provider: null, api_key: null, default_model: null }];
   if (/with want as \(/.test(text)) return [{ wanted: [{ scope: 'platform', key: '', amt: params[params.length - 1] }], held: ['platform'] }];
   if (/select data, user_id, org_id from agents where id/.test(text)) return agentRow && params[0] === agentRow.id ? [agentRow] : [];
-  if (/ts_rank/.test(text)) { searched.push(params.map(String).join(' ')); return []; }
+  if (/count\(\*\)::int as docs/.test(text)) return [{ docs: 3, chars: 90000, bare: 0 }];
+  if (/from knowledge_chunks c join documents d/.test(text)) { searched.push(params.map(String).join(' ')); return []; }
   return [];
 };
 
@@ -257,7 +258,7 @@ await check('the model gets the picture in the person\'s last message, and knowl
     assert.ok(Array.isArray(msgs[3].content));
     assert.equal(msgs[3].content[1].type, 'image_url');
     assert.deepEqual(msgs[3].content.at(-1), { type: 'text', text: 'מה זה האור הזה?' });
-    assert.ok(searched.some((q) => /Archer/.test(q) && /האור/.test(q)), 'searched with the words and the line');
+    assert.ok(searched.some((q) => /archer/i.test(q) && /אור/.test(q)), 'searched with the words and the line');
   } finally { globalThis.fetch = realFetch; }
 });
 

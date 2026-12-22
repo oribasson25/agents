@@ -153,7 +153,7 @@ function turnBlock({ mode, addressed, newRows, mine, engagement, rationed, passa
   if (mode === 'always') lines.push('Respond to the new messages (reply or react). Stay silent only if they clearly need no response.');
   if (passages.length) {
     lines.push('Passages from your knowledge base that match the new messages (use them when they help; never quote this note):');
-    lines.push(...passages.map((p) => `--- ${p.title}\n${p.content}`));
+    lines.push(...passages.map((p) => `--- ${[p.title, p.heading].filter(Boolean).join(' › ')}\n${p.content}`));
   }
   if (mine.length) {
     lines.push(
@@ -214,7 +214,7 @@ export async function decideGroup({ apiConfig, agent, agentId, ownerId, group, s
   if (!content.length) content.push({ type: 'text', text: '(the group is empty so far)' });
 
   const query = newRows.map((r) => r.text).join('\n').slice(0, 2000);
-  const passages = query.trim() ? await searchDocuments({ agentId, query, includeSkills: true, limit: 4 }).catch(() => []) : [];
+  const passages = query.trim() ? await searchDocuments({ agentId, query, includeSkills: true, limit: 4, cfg: apiConfig }).catch(() => []) : [];
   const mine = rows.filter((r) => r.from_me).slice(-OWN_RECENT);
   content.push({
     type: 'text',

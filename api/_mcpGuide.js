@@ -184,15 +184,25 @@ their number, read their open orders. The person never sees the result.
 
 ## Knowledge
 
-Search is **lexical, not semantic**: a question finds a document only through
-words they share. Write knowledge as short \`## \` sections, one fact per line,
-in the language users ask in, and end each section with a keyword line naming
-the words people will use — in every language they use, with Hebrew prefixed
-forms where relevant (e.g. \`**Keywords:** refund, return | מילים: החזר, להחזיר, בהחזר\`).
-On upload each document is rewritten by the model into that shape and split
-into chunks. Every turn searches all of the chatbot's documents (a document may
-be filed under a skill, for your own order) and the five best chunks go into the
-prompt; search_knowledge shows what a question would retrieve.
+A document is kept exactly as written. Beside it the platform indexes its pieces
+(cut along headings, tables, clauses and question-and-answer pairs) three ways:
+by words, with Hebrew prefixes and endings understood; by meaning, so "אני עובר
+דירה, כמה יעלה לעזוב" finds the clause on exit fees, and a Hebrew question finds
+an English document; and by the questions a model says each piece answers. (An
+organization on its own Claude key has no search by meaning; the other two
+cover most of it.) Keyword lines are not needed. What helps: \`## \` headings
+that name their subject, one subject per section, the conditions beside each rule.
+
+Every turn searches all of the chatbot's documents (a document may be filed
+under a skill, for your own order) with the person's message and the talk
+before it, and the best passages go into the prompt with rules for using them:
+facts only from there, say plainly when it is not there. When they do not
+answer, the chatbot can search again in its own words (a built-in
+search_knowledge tool, there whenever its documents hold more than it was
+handed). Documents of up to about 8,000 characters in all are given whole.
+So the base prompt need not explain how to use knowledge; say in it only what
+to offer when the answer is not there (a phone number, someone to call back).
+The MCP tool search_knowledge shows what a question finds.
 
 - add_knowledge_file adds a PDF, a Word file or a scan from a link (or the file
   in base64), as an upload on the Knowledge tab does.

@@ -50,7 +50,7 @@ ok(london.includes('22:30') && london.includes('Today is 2026-09-20') && london.
 /* ── the browser says the same words ── */
 const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url), 'utf8');
 const a = src.indexOf("  const PLATFORM_TZ = 'Asia/Jerusalem';");
-const b = src.indexOf('\n  function buildSystemPrompt(agent, ragChunks = [], webChunks = []', a);
+const b = src.indexOf('\n  function buildSystemPrompt(agent, knowledge = \'\', webChunks = []', a);
 ok(a > 0 && b > a, 'the browser carries its own copy');
 const browser = new Function(`${src.slice(a, b)}\nreturn { nowBlock, PLATFORM_TZ, zoneOf };`)();
 ok(browser.PLATFORM_TZ === PLATFORM_TZ, 'in the same zone');

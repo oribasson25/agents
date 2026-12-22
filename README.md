@@ -45,6 +45,7 @@ api/
   whatsapp/                webhook, connection test
   widget/                  public embed endpoints
   cron/crawl-all.js        re-crawls every agent's sites
+  cron/knowledge.js        indexes documents, and finishes the ones left half done
 migrations/                schema changes, applied in filename order
   run.mjs                  the migration runner
 privacy.html               public privacy policy, served at /privacy
@@ -84,15 +85,29 @@ stays signed in and the Python runner refuses every call — set it.
 
 ### Knowledge base
 
-A document is rewritten once by the account's model on upload — short titled
-sections, resolved references, and a keyword line in both Hebrew and English —
-then split into chunk rows that search reads. The original is kept in
-`raw_content`, so the rewrite is always undoable from the UI.
+A document is stored as it was written. Beside it, `knowledge_chunks` holds its pieces and
+`knowledge_vectors` their embeddings (migration `065`, which needs the `vector` extension Neon has):
 
-`node migrations/backfill-knowledge.mjs --dry` reports what would happen to
-documents stored before this existed; without `--dry` it rewrites and re-chunks
-them, spending the owner's API credits, one call per ~9k characters.
-`--chunk-only` rebuilds chunks without calling any model.
+- **Pieces** (`api/_chunks.js`) follow the document: headings, numbered clauses, tables (each piece of
+  one keeps its header row) and question-and-answer pairs, about 700 characters each. A piece knows
+  its document and its section.
+- **Words** (`api/_lex.js`): BM25 in SQL over Hebrew-aware forms of each word.
+- **Meaning**: `baai/bge-m3` through the platform's OpenRouter key, or `text-embedding-3-small` on an
+  organization's own OpenAI key (`KNOWLEDGE_EMBED_MODEL` overrides the first). An organization on its
+  own Anthropic key has none, as Anthropic has no embeddings; it is found by the other two.
+- **The questions each piece answers**, written by the organization's model and used for search only.
+
+Saving a document indexes its words at once; the rest follows after the answer, and
+`cron/knowledge.js` finishes what was cut off and indexes documents from before `065`. The rankings
+are fused, the message is searched with the talk before it, and `knowledgeBlock` says how to use what
+was found, the same on every channel and in the test chat (`POST /api/agents/:id/retrieve`). The
+chatbot has `search_knowledge` to look again. Up to 8,000 characters in all, documents are handed over
+whole. Until `065` has run, everything falls back to the index before it.
+
+**Releasing it:** merge, then `npm run migrate`. The cron then indexes the existing documents, a few
+each minute. `node migrations/backfill-knowledge.mjs --dry` says how many are waiting, and without
+`--dry` does it now. No document's text is changed. `npm run probe:knowledge` covers the pieces, the
+words, what is searched and what the chatbot is told.
 
 ## Models
 

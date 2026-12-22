@@ -75,6 +75,9 @@ globalThis.__db = (text, p) => {
     return [{ id, agent_id: agentId, skill_id: null, title: p[3], content: p[4], normalized: false, created_at: 'now', inserted: !had }];
   }
   if (t.startsWith('insert into documents') || t.startsWith('with gone as (delete from documents')) { db.inserts.push(t); return []; }
+  if (t.startsWith('with gone as (delete from knowledge_chunks')) { db.inserts.push(t); return []; }
+  if (t.startsWith('select user_id from agents where id')) return [];   /* no owner's settings: no model */
+  if (t.includes('knowledge_chunks') || t.startsWith('update documents set index_')) return [];
   if (t.startsWith('delete from documents where parent_id')) { db.inserts.push(t); return []; }
   if (t.includes('error_log')) return [];
   if (t.includes('from automations a')) return [];   /* row-added triggers: none here */
@@ -152,8 +155,8 @@ check("uploading with another chatbot's document id -> 409, and theirs is untouc
       JSON.stringify(hijack.payload));
 const fresh = await call(documents, 'POST', { id: AGENT_ID }, { docId: 'new-doc', title: 'x', content: 'para one\n\n'.repeat(400) }, 'admin');
 check('a new document is stored', fresh.statusCode === 201, JSON.stringify(fresh.payload).slice(0, 200));
-check('and its chunks go in with one insert, without deleting anything first',
-      db.inserts.length === 1 && /unnest/.test(db.inserts[0]) && !/delete/.test(db.inserts[0]), db.inserts.join(' | ').slice(0, 300));
+check('and its pieces go in with one statement, which touches only that document',
+      db.inserts.length === 1 && /jsonb_to_recordset/.test(db.inserts[0]) && /delete from knowledge_chunks where doc_id = \?/.test(db.inserts[0]), db.inserts.join(' | ').slice(0, 300));
 
 /* ── #14: credentials are not handed to someone who may only look ────────── */
 const { default: agentsList } = await import(`${ROOT}/api/agents.js`);
