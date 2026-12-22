@@ -9768,7 +9768,11 @@ function markSvgString(color, size = 30) {
           if (t.committed && !t.playing) this.begin(t);
           break;
         case 'error':
-          if (ev.seq !== undefined) break;   // one clause could not be voiced; the rest still is
+          /* One sentence could not be voiced; the rest still is. It is on screen as if it was said, so say it was not. */
+          if (ev.seq !== undefined) {
+            if (t.playing || t.committed) this.line({ role: 'error', text: `${L('A sentence of this answer was not heard', 'משפט אחד בתשובה הזאת לא נשמע')}: ${ev.message}` });
+            break;
+          }
           if (VOICE_FATAL.includes(ev.code)) { this.fail(ev.message); return; }
           if (t.playing) { t.done = true; t.final = t.text; break; }
           this.turn = null;

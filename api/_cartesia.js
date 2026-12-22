@@ -65,16 +65,29 @@ export const cartesiaHeaders = (key) => ({
   'Content-Type': 'application/json',
 });
 
-/** Cartesia's words when it refuses something (`{ message, title }`), or the status. */
-export async function cartesiaSaid(r) {
+/** What Cartesia answered when it refused something: `{ said, code }`, its words (or the status) and its error_code. */
+export async function cartesiaRefusal(r) {
   const t = await r.text().catch(() => '');
   try {
     const j = JSON.parse(t);
     const m = j && (j.message || j.title || (j.error && j.error.message) || j.error);
-    if (m) return String(m).slice(0, 300);
-  } catch { if (t) return t.slice(0, 300); }
-  return `HTTP ${r.status}`;
+    if (m) return { said: String(m).slice(0, 300), code: String(j.error_code || '') };
+  } catch { if (t) return { said: t.slice(0, 300), code: '' }; }
+  return { said: `HTTP ${r.status}`, code: '' };
 }
+/** Its words alone. */
+export const cartesiaSaid = async (r) => (await cartesiaRefusal(r)).said;
+
+/*
+ * A Cartesia plan speaks only so many sentences at once, over all calls (Free
+ * 2, Pro 3, Startup 5, Scale 15). Over it, Free answers 429 at once, and the
+ * paid plans once their queue is full. The sentence is asked for again after
+ * each of these waits: a call asks for sentences ahead of when they are
+ * heard, so most of them cost the person nothing.
+ */
+export const CARTESIA_BUSY_WAITS_MS = [150, 250, 400, 600, 800, 1000, 1200, 1500, 2000];
+/** Whether a refusal only means "too many at once". */
+export const cartesiaBusy = (status, code) => status === 429 && (!code || code === 'concurrency_limited');
 
 /** Whether Cartesia accepts a key: `{ ok, why }`. */
 export async function checkCartesiaKey(key, { fetchImpl = fetch } = {}) {

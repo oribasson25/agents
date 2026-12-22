@@ -1368,6 +1368,67 @@ await check('Cartesia refusing gives the hold back and says why', async () => {
   });
 });
 
+/* Cartesia on a plan that speaks two sentences at once and answers 429 to a third, as its Free plan does. */
+const busyCartesia = ({ limit = 2, ms = 60 } = {}) => {
+  const state = { running: 0, refused: 0, spoken: [] };
+  state.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (!/api\.cartesia\.ai\/tts\/bytes$/.test(u)) return catalogFetch(u) || { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+    if (state.running >= limit) {
+      state.refused++;
+      return { ok: false, status: 429, headers: headers({}), body: null, text: async () => '{"error_code":"concurrency_limited","title":"Too many concurrent requests","message":"You have exceeded your plan\'s concurrency limit."}' };
+    }
+    state.running++;
+    const { transcript } = JSON.parse(opts.body);
+    return { ok: true, status: 200, headers: headers({}), body: (async function* audio() {
+      try { yield new Uint8Array([1, 2]); await new Promise((r) => setTimeout(r, ms)); state.spoken.push(transcript); yield new Uint8Array([3, 4]); } finally { state.running--; }
+    })() };
+  };
+  return state;
+};
+
+await check('a call whose voice is busy waits for it: every sentence of the answer is heard, in order', async () => {
+  await withCartesiaKey(async () => {
+    reset();
+    const { voiceTurn } = await import('../api/_voiceCall.js');
+    const busy = busyCartesia();
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = busy.fetch;
+    const events = [];
+    /* The answer whose question was written and never heard, on a real call (2026-12-22). */
+    const answer = 'אין בעיה. אני אמשיך בלי פרטי חברת הביטוח. מה השם הפרטי של הנהג בצד השני?';
+    try {
+      await voiceTurn({
+        agent: { tools: [] }, agentId: 'a1', settings: { ...cleanSettings({ tts: 'cartesia/sonic-3.6', voice: AYALA }), language: 'he' }, history: [], prior: 'אני לא יודע.',
+        cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal, emit: (e) => events.push(e),
+        runTurn: async ({ onText }) => { onText(answer); return { text: answer, tools: [] }; },
+      });
+    } finally { globalThis.fetch = realFetch; }
+    assert.ok(busy.refused > 0, 'the third sentence was refused at first');
+    assert.deepEqual(events.filter((e) => e.t === 'error'), []);
+    const heard = [...new Set(events.filter((e) => e.t === 'audio').map((e) => e.seq))];
+    assert.deepEqual(heard, [0, 1, 2]);
+    assert.deepEqual([...busy.spoken].sort(), ['אין בעיה.', 'אני אמשיך בלי פרטי חברת הביטוח.', 'מה השם הפרטי של הנהג בצד השני?'].sort());
+  });
+});
+
+await check('a busy voice is not waited for once the person cuts in, and a refusal that is not "busy" is not asked again', async () => {
+  await withCartesiaKey(async () => {
+    reset();
+    const cut = new AbortController();
+    const busy = busyCartesia({ limit: 0 });
+    const said = voice.speak({ cfg: CFG, meta: META, model: 'cartesia/sonic-3.6', voice: AYALA, text: 'שלום', signal: cut.signal, fetchImpl: busy.fetch });
+    setTimeout(() => cut.abort(), 30);
+    await assert.rejects(() => said, (e) => e.name === 'AbortError');
+    assert.equal(busy.refused, 1);
+    assert.equal(releases.length, 1, 'the hold is given back');
+    let asked = 0;
+    const spent = async () => { asked++; return { ok: false, status: 429, headers: headers({}), body: null, text: async () => '{"error_code":"quota_exceeded","message":"Out of credits"}' }; };
+    await assert.rejects(() => voice.speak({ cfg: CFG, meta: META, model: 'cartesia/sonic-3.6', voice: AYALA, text: 'שלום', fetchImpl: spent }), (e) => /Out of credits/.test(e.message));
+    assert.equal(asked, 1);
+  });
+});
+
 await check('a Cartesia key is checked with Cartesia before it is kept', async () => {
   const ok = await cartesia.checkCartesiaKey('sk_car_good', { fetchImpl: async (url, opts) => ({ ok: opts.headers.Authorization === 'Bearer sk_car_good', status: 200, text: async () => '' }) });
   assert.deepEqual(ok, { ok: true, why: '' });

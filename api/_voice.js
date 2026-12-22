@@ -22,8 +22,8 @@
 import { OPENROUTER_BASE, orHeaders, holdAudio, settleAudio, releaseAudio, llmStream, replyText } from './_llm.js';
 import { logError } from './_errorLog.js';
 import {
-  isCartesia, isCartesiaVoice, cartesiaKey, cartesiaSpeechModels, cartesiaRequest, cartesiaSaid, cartesiaPerChar,
-  CARTESIA_DEFAULT_VOICE,
+  isCartesia, isCartesiaVoice, cartesiaKey, cartesiaSpeechModels, cartesiaRequest, cartesiaRefusal, cartesiaBusy, cartesiaPerChar,
+  CARTESIA_DEFAULT_VOICE, CARTESIA_BUSY_WAITS_MS,
 } from './_cartesia.js';
 
 const fail = (message, code, status) => Object.assign(new Error(message), { code, status });
@@ -528,7 +528,7 @@ export async function speak({ cfg, meta = {}, model, voice, text, words, speed, 
     let said = `HTTP ${r.status}`;
     try { const j = JSON.parse(t); said = (j.error && j.error.message) || said; } catch { if (t) said = t.slice(0, 300); }
     await releaseAudio(hold);
-    await logError({ source: 'openrouter', message: `Speech failed (${model}): ${String(said).slice(0, 400)}`, context: { model, voice: voice || null, from: meta.source || null, org: orgId } });
+    await logError({ agentId: agentOf(meta), source: 'openrouter', message: `Speech failed (${model}): ${String(said).slice(0, 400)}`, context: { model, voice: voice || null, from: meta.source || null, org: orgId } });
     throw fail(`The answer could not be spoken: ${said}`, 'TTS', r.status || 502);
   }
   const rate = Number(((r.headers.get('content-type') || '').match(/rate=(\d+)/) || [])[1]) || 24000;
@@ -556,6 +556,17 @@ export async function speak({ cfg, meta = {}, model, voice, text, words, speed, 
   })());
   return { seconds, rate, cost: estimate };
 }
+
+/* The chatbot a speech failure is recorded under, so its owner sees it (api/_errorLog.js recentErrors). */
+const agentOf = (meta) => (meta && meta.itemType === 'agent' && meta.itemId ? meta.itemId : null);
+
+/* A wait that ends early, with an AbortError, when `signal` fires. */
+const waitFor = (ms, signal) => new Promise((resolve, reject) => {
+  const stop = () => { clearTimeout(t); reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })); };
+  const t = setTimeout(() => { if (signal) signal.removeEventListener('abort', stop); resolve(); }, ms);
+  if (!signal) return;
+  if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+});
 
 /*
  * Hands streamed 16-bit PCM to `onAudio(buffer, rate)`, each piece a whole
@@ -594,7 +605,9 @@ export function cartesiaVoiceOf(voice) {
 /*
  * speak, on Cartesia (api/_cartesia.js): its key, its voices, its price by
  * the character. The text is paid for once it is sent, also when the call
- * cuts it off.
+ * cuts it off. When Cartesia is already speaking as many sentences as its plan
+ * allows, it is asked again (CARTESIA_BUSY_WAITS_MS): a sentence dropped there
+ * was written in the conversation and never heard (2026-12-22).
  */
 async function speakCartesia({ cfg, meta, model, voice, text, speed, language, signal, onAudio, fetchImpl }) {
   const key = await cartesiaKey();
@@ -606,16 +619,23 @@ async function speakCartesia({ cfg, meta, model, voice, text, speed, language, s
   const { url, init } = cartesiaRequest({ key, model, voice: voiceId, text, speed, language, rate, signal });
 
   let r;
+  let refusal = null;
   try {
-    r = await fetchImpl(url, init);
+    for (let tries = 0; ; tries++) {
+      r = await fetchImpl(url, init);
+      if (r.ok && r.body) { refusal = null; break; }
+      refusal = await cartesiaRefusal(r);
+      if (!cartesiaBusy(r.status, refusal.code) || tries >= CARTESIA_BUSY_WAITS_MS.length) break;
+      await waitFor(CARTESIA_BUSY_WAITS_MS[tries], signal);
+    }
   } catch (err) {
     await releaseAudio(hold);
     throw err;
   }
-  if (!r.ok || !r.body) {
-    const said = await cartesiaSaid(r);
+  if (refusal) {
+    const { said } = refusal;
     await releaseAudio(hold);
-    await logError({ source: 'cartesia', message: `Speech failed (${model}): ${said}`, context: { model, voice: voiceId, from: meta.source || null, org: orgId } });
+    await logError({ agentId: agentOf(meta), source: 'cartesia', message: `Speech failed (${model}): ${said}`, context: { model, voice: voiceId, from: meta.source || null, org: orgId } });
     throw fail(`The answer could not be spoken: ${said}`, 'TTS', r.status && r.status >= 400 ? r.status : 502);
   }
 
