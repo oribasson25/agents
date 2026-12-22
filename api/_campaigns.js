@@ -1488,9 +1488,9 @@ export async function campaignReport(orgId, id, { baseUrl = '' } = {}) {
     `<table style="border-collapse:collapse;width:100%;font-size:13px"><tr>${[W.name, W.phone, W.statusCol, W.outcome, W.summary, ...fieldNames, W.conversation].map(th).join('')}</tr>`,
     ...listed.map((p) => `<tr>${[
       td(escapeHtml(p.name || W.noName), 'white-space:nowrap'), td(`<span dir="ltr">${escapeHtml(p.phone)}</span>`, 'white-space:nowrap'),
-      td(escapeHtml(p.statusText), 'white-space:nowrap'), td(escapeHtml(p.outcome)), td(escapeHtml(p.summary)),
-      ...fieldNames.map((f) => td(escapeHtml(p.fields[f] || ''))),
-      td(p.link ? `<a href="${escapeHtml(p.link)}">${escapeHtml(W.conversation)}</a>` : ''),
+      td(escapeHtml(p.statusText), 'white-space:nowrap'), td(escapeHtml(p.outcome), 'min-width:80px'), td(escapeHtml(p.summary), 'min-width:260px'),
+      ...fieldNames.map((f) => td(escapeHtml(p.fields[f] || ''), 'min-width:90px')),
+      td(p.link ? `<a href="${escapeHtml(p.link)}">${escapeHtml(W.conversation)}</a>` : '', 'white-space:nowrap'),
     ].join('')}</tr>`),
     '</table>',
     ...(people.length > listed.length ? [`<p style="color:#666">${escapeHtml(W.more(people.length - listed.length))}</p>`] : []),
@@ -1507,7 +1507,7 @@ export async function campaignReport(orgId, id, { baseUrl = '' } = {}) {
     [W.attempts]: p.attempts, [W.duration]: p.duration ?? '', [W.link]: p.link,
     ...Object.fromEntries(leadColumns.filter((k) => !fieldNames.includes(k)).map((k) => [k, p.lead[k]])),
   }));
-  const fileName = `${W.file} - ${String(c.name).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)}.xlsx`;
+  const fileName = `${W.file} - ${String(c.name).replace(/(\d):(\d)/g, '$1.$2').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)}.xlsx`;
   const file = { name: fileName, mime: XLSX, data: writeXlsx({ sheet: W.file, columns, rows, rtl: lang !== 'en', widths: { [W.summary]: 60 } }).toString('base64') };
 
   const out = {
