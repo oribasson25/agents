@@ -22,6 +22,7 @@ import hmac
 import io
 import json
 import os
+import re
 import time
 import zipfile
 import xml.etree.ElementTree as ET
@@ -89,8 +90,49 @@ def _authorized(headers) -> bool:
 
 # ─── DOCX (stdlib) ────────────────────────────────────────────────────────────
 
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _docx_styles(z) -> dict:
+    """Style id -> heading level, or 0 for a list's. A Hebrew Word names its styles by number, so the
+    level is read from styles.xml (the style's outline level, or its English name)."""
+    levels = {}
+    try:
+        with z.open("word/styles.xml") as fh:
+            root = ET.fromstring(fh.read(MAX_UNZIPPED))
+    except (KeyError, ET.ParseError):
+        return levels
+    based = {}
+    for st in root.iter(f"{_W}style"):
+        sid = st.get(f"{_W}styleId") or ""
+        name = st.find(f"{_W}name")
+        name = (name.get(f"{_W}val") if name is not None else "") or ""
+        m = re.match(r"heading (\d)$", name.strip().lower())
+        out = st.find(f"{_W}pPr/{_W}outlineLvl")
+        parent = st.find(f"{_W}basedOn")
+        if m:
+            levels[sid] = int(m.group(1))
+        elif name.strip().lower() == "title":
+            levels[sid] = 1
+        elif out is not None and (out.get(f"{_W}val") or "").isdigit() and int(out.get(f"{_W}val")) < 6:
+            levels[sid] = int(out.get(f"{_W}val")) + 1
+        elif st.find(f"{_W}pPr/{_W}numPr") is not None:
+            levels[sid] = 0
+        elif parent is not None:
+            based[sid] = parent.get(f"{_W}val")
+    for sid in based:
+        seen, at = set(), sid
+        while at in based and at not in seen:
+            seen.add(at)
+            at = based[at]
+        if at in levels:
+            levels[sid] = levels[at]
+    return levels
+
+
 def _extract_docx(data: bytes) -> str:
-    NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    """The text with its structure: headings as `## `, lists as `- `, tables as
+    markdown tables. The knowledge index splits a document along these."""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         infos = z.infolist()
         if sum(i.file_size for i in infos) > MAX_UNZIPPED:
@@ -104,34 +146,67 @@ def _extract_docx(data: bytes) -> str:
             xml_bytes = fh.read(MAX_UNZIPPED + 1)
         if len(xml_bytes) > MAX_UNZIPPED:
             raise ValueError("The document unpacks to more than 50 MB")
+        styles = _docx_styles(z)
     root = ET.fromstring(xml_bytes)
-    lines = []
 
-    def _para_text(para) -> str:
+    def text_of(node) -> str:
         parts = []
-        for t in para.iter(f"{{{NS}}}t"):
-            if t.text:
+        for t in node.iter():
+            if t.tag == f"{_W}t" and t.text:
                 parts.append(t.text)
+            elif t.tag == f"{_W}tab":
+                parts.append(" ")
+            elif t.tag in (f"{_W}br", f"{_W}cr"):
+                parts.append("\n")
         return "".join(parts).strip()
 
-    for node in root.iter():
-        if node.tag == f"{{{NS}}}p":
-            line = _para_text(node)
-            if line:
-                lines.append(line)
-        elif node.tag == f"{{{NS}}}tr":
-            cells = []
-            for tc in node.iter(f"{{{NS}}}tc"):
-                cell_parts = []
-                for t in tc.iter(f"{{{NS}}}t"):
-                    if t.text:
-                        cell_parts.append(t.text)
-                cells.append("".join(cell_parts).strip())
-            row = "\t".join(cells)
-            if row.strip():
-                lines.append(row)
+    def paragraph(p) -> str:
+        line = text_of(p)
+        if not line:
+            return ""
+        style = p.find(f"{_W}pPr/{_W}pStyle")
+        level = styles.get(style.get(f"{_W}val") if style is not None else None)
+        if level and len(line) <= 200:
+            return "#" * min(level + 1, 6) + " " + " ".join(line.split())
+        if level == 0 or p.find(f"{_W}pPr/{_W}numPr") is not None:
+            return "- " + line
+        return line
 
-    return "\n".join(lines)
+    def table(t) -> list:
+        rows = []
+        for tr in t.findall(f"{_W}tr"):
+            cells = [" ".join(text_of(tc).split()).replace("|", "/") for tc in tr.findall(f"{_W}tc")]
+            if any(cells):
+                rows.append(cells)
+        if not rows:
+            return []
+        width = max(len(r) for r in rows)
+        if width == 1:                      # a box around text, not a table
+            return [r[0] for r in rows]
+        lines = ["| " + " | ".join(r + [""] * (width - len(r))) + " |" for r in rows]
+        lines.insert(1, "|" + " --- |" * width)
+        return ["\n".join(lines)]
+
+    out = []
+
+    def walk(node):
+        for child in node:
+            if child.tag == f"{_W}p":
+                line = paragraph(child)
+                if line:
+                    out.append(line)
+                # a text box sits inside a paragraph: its text came with it
+            elif child.tag == f"{_W}tbl":
+                out.extend(table(child))
+            else:
+                walk(child)
+
+    walk(root)
+    text = ""
+    for i, block in enumerate(out):
+        tight = block.startswith("- ") and i and out[i - 1].startswith("- ")
+        text += ("" if not i else "\n" if tight else "\n\n") + block
+    return text
 
 
 # ─── PDF (pymupdf primary, pypdf fallback) ────────────────────────────────────

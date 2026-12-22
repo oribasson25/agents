@@ -23,7 +23,7 @@ import Anthropic from '@anthropic-ai/sdk';
 export const PROVIDERS = ['anthropic', 'openai'];
 
 /* Overridable for local testing against a stand-in server; never set in production. */
-const OPENAI_BASE = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
+export const OPENAI_BASE = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
 const ANTHROPIC_BASE = process.env.ANTHROPIC_BASE_URL || undefined;
 
 const CALL_TIMEOUT_MS = 120_000;

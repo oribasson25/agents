@@ -1489,11 +1489,17 @@ def('list_test_conversations', 'Read test conversations', R,
 /* ── knowledge ── */
 
 async function documentsOf(ctx, bot) {
-  return ctx.call('GET', `agents/${seg(bot.id)}/documents`);
+  return ctx.call('GET', `agents/${seg(bot.id)}/documents`, { query: { list: '1' } });
+}
+/** One of its documents, with its text. */
+async function documentOf(ctx, bot, id) {
+  const doc = (await documentsOf(ctx, bot)).find(d => d.id === id);
+  if (!doc) throw new ToolError(`"${bot.name}" has no document ${id}. See list_knowledge.`);
+  return ctx.call('GET', `documents/${seg(doc.id)}`);
 }
 
 def('list_knowledge', 'List a chatbot\'s knowledge', R,
-  'The documents in an AI Chatbot\'s knowledge base: id, title, which skill it is filed under, where it came from (typed, uploaded, crawled), and how many chunks it was split into.',
+  'The documents in an AI Chatbot\'s knowledge base: id, title, which skill it is filed under, where it came from (typed, uploaded, crawled), how many pieces search reads it in, and whether its index is ready.',
   input({ chatbot: CHATBOT }, ['chatbot']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
@@ -1502,7 +1508,8 @@ def('list_knowledge', 'List a chatbot\'s knowledge', R,
     const skillName = (id) => ((data.skills || []).find(s => s.id === id) || {}).name;
     return json(docs.map(d => drop({
       id: d.id, title: d.title, skill: d.skill_id ? skillName(d.skill_id) || d.skill_id : undefined,
-      source: d.source_type || 'manual', url: d.source_url || undefined, chunks: d.chunks, chars: (d.content || '').length,
+      source: d.source_type || 'manual', url: d.source_url || undefined, chunks: d.chunks, chars: d.chars,
+      index: d.index_state === 'failed' ? `searched by words only (${d.index_error || 'the rest could not be made'})` : d.index_state === 'working' ? 'searchable by words; by meaning in a moment' : undefined,
       rewritten_by_model: d.normalized || undefined, original_kept: d.has_original || undefined,
     })));
   });
@@ -1512,13 +1519,12 @@ def('read_knowledge', 'Read a knowledge document', R,
   input({ chatbot: CHATBOT, document_id: S('The document id from list_knowledge') }, ['chatbot', 'document_id']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
-    const doc = (await documentsOf(ctx, bot)).find(d => d.id === a.document_id);
-    if (!doc) throw new ToolError(`"${bot.name}" has no document ${a.document_id}. See list_knowledge.`);
+    const doc = await documentOf(ctx, bot, a.document_id);
     return untrusted(`knowledge: ${doc.title}`, clip(doc.content, 60000));
   });
 
 def('add_knowledge', 'Add knowledge', W,
-  'Adds a text document to an AI Chatbot\'s knowledge base (live at once — knowledge is not drafted). The platform rewrites it into short titled sections with keyword lines and indexes it; this takes up to a few minutes for a long text. Search is by shared words, so write in the words users will ask with.',
+  'Adds a text document to an AI Chatbot\'s knowledge base (live at once — knowledge is not drafted). The text is kept exactly as you give it. The platform cuts it into pieces along its headings, tables and questions, and indexes each by its words (Hebrew prefixes and endings included), by its meaning, and by the questions it answers: searchable by words at once, and by the rest within a minute or so. Headings (## ) that name their subject help.',
   input({
     chatbot: CHATBOT,
     title: S('Document title'),
@@ -1534,8 +1540,7 @@ def('add_knowledge', 'Add knowledge', W,
     });
     const chunks = stored && (Array.isArray(stored.chunks) ? stored.chunks.length : stored.chunks);
     return `Added "${a.title}" to "${bot.name}"${stored && stored.id ? ` (document ${stored.id})` : ''}`
-      + (stored && stored.normalized ? ', rewritten into sections' : '')
-      + (chunks ? `, indexed as ${chunks} chunk(s)` : ', indexed whole (it is short)')
+      + (chunks ? `, indexed as ${chunks} piece(s)` : ', indexed whole (it is short)')
       + '. Check what a question finds with search_knowledge.';
   });
 
@@ -1544,8 +1549,7 @@ def('update_knowledge', 'Change a knowledge document', WI,
   input({ chatbot: CHATBOT, document_id: S('The document id from list_knowledge'), title: S('New title'), content: S('New text') }, ['chatbot', 'document_id']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
-    const doc = (await documentsOf(ctx, bot)).find(d => d.id === a.document_id);
-    if (!doc) throw new ToolError(`"${bot.name}" has no document ${a.document_id}. See list_knowledge.`);
+    const doc = await documentOf(ctx, bot, a.document_id);
     if (a.title === undefined && a.content === undefined) return 'Nothing to change: pass title or content.';
     const out = await ctx.call('PATCH', `documents/${seg(doc.id)}`, {
       body: { title: a.title !== undefined ? String(a.title) : doc.title, content: a.content !== undefined ? String(a.content) : doc.content },
@@ -1576,14 +1580,14 @@ def('crawl_website', 'Crawl a website into knowledge', OUT,
   });
 
 def('search_knowledge', 'Search a chatbot\'s knowledge', R,
-  'What a question would retrieve from an AI Chatbot\'s knowledge base — to check a fact can be found before blaming the prompt.',
-  input({ chatbot: CHATBOT, query: S('The question, worded as a user would'), skill: S('Also search this skill\'s documents (name or id)') }, ['chatbot', 'query']),
+  'What a question finds in an AI Chatbot\'s knowledge base, best first — to check a fact can be found before blaming the prompt. (A chatbot whose documents are short enough is given all of them on every message, whatever a search finds.)',
+  input({ chatbot: CHATBOT, query: S('The question, worded as a user would'), skill: S('Search only the chatbot-wide documents and this skill\'s (name or id); left out, every document, as a conversation does') }, ['chatbot', 'query']),
   async (ctx, a) => {
     const { bot, data } = await editable(ctx, a.chatbot);
     const skillId = a.skill ? pick(data.skills || [], a.skill, `skill of "${bot.name}"`).id : undefined;
-    const { chunks = [] } = await ctx.call('POST', `agents/${seg(bot.id)}/retrieve`, { body: { query: String(a.query), skill_id: skillId } });
-    if (!chunks.length) return 'Nothing matched. Retrieval matches words, so the knowledge needs the words this question uses (a keyword line helps).';
-    return untrusted('knowledge search', chunks.map((c, i) => `#${i + 1} ${c.title} (rank ${Number(c.rank || 0).toFixed(3)})\n${clip(c.content, 1500)}`).join('\n\n'));
+    const { chunks = [] } = await ctx.call('POST', `agents/${seg(bot.id)}/retrieve`, { body: { query: String(a.query), skill_id: skillId, only_skill: !!skillId, try: true } });
+    if (!chunks.length) return 'Nothing matched. The documents probably do not answer this: add what is missing with add_knowledge.';
+    return untrusted('knowledge search', chunks.map((c, i) => `#${i + 1} ${[c.title, c.heading].filter(Boolean).join(' › ')}${c.found ? ` (found by ${Object.keys(c.found).join(' and ') || 'words'})` : ''}\n${clip(c.content, 1500)}`).join('\n\n'));
   });
 
 /* ── tables ── */
@@ -3603,7 +3607,7 @@ function fileIo(ctx, bot) {
 }
 
 def('add_knowledge_file', 'Add a file to knowledge', OUT,
-  'Adds a PDF, a Word file (.docx) or a picture of a document (a scan, a photo) to an AI Chatbot\'s knowledge, as uploading it on its Knowledge tab does: from a link on the public internet, or the file itself in base64. A PDF with its own text is read as written; a scan or a picture is read by the organization\'s model (charged like any model call). Up to 10 MB. Then, as with add_knowledge, the platform rewrites it into sections and indexes it.',
+  'Adds a PDF, a Word file (.docx) or a picture of a document (a scan, a photo) to an AI Chatbot\'s knowledge, as uploading it on its Knowledge tab does: from a link on the public internet, or the file itself in base64. A PDF with its own text is read as written; a scan or a picture is read by the organization\'s model (charged like any model call). Up to 10 MB. Then, as with add_knowledge, the text is kept as it was read, and indexed.',
   input({
     chatbot: CHATBOT,
     url: S('A link to the file, e.g. https://example.com/price-list.pdf'),
@@ -3637,11 +3641,11 @@ def('add_knowledge_file', 'Add a file to knowledge', OUT,
     const stored = await ctx.call('POST', `agents/${seg(bot.id)}/documents`, { body: { docId: newId(), skillId, title, content: text } });
     const how = read.method === 'text' ? 'its own text' : 'the model, which read it';
     return `Added "${title}" to "${bot.name}"${stored && stored.id ? ` (document ${stored.id})` : ''}: ${text.length} characters, by ${how}${read.pages ? `, ${read.pages} page(s)` : ''}`
-      + (stored && stored.normalized ? '; rewritten into sections' : '') + '. Check what a question finds with search_knowledge.';
+      + '. Check what a question finds with search_knowledge.';
   });
 
 def('reorganize_knowledge', 'Rewrite a document, or put its original back', W,
-  'For one knowledge document, as its Knowledge tab does: "reorganize" has the model rewrite it again from the original into short titled sections with keyword lines (a model call, charged), and "restore" puts back the text as it was added, undoing the model\'s rewrite. Live at once. list_knowledge says which documents were rewritten and still have their original.',
+  'For one knowledge document, as its Knowledge tab does: "reorganize" has the model rewrite its text into short titled sections (a model call, charged; worth it for a messy text, not needed for search), and "restore" puts back the text as it was added, undoing the model\'s rewrite. Live at once. list_knowledge says which documents were rewritten and still have their original.',
   input({ chatbot: CHATBOT, document_id: S('The document id from list_knowledge'), action: S('"reorganize" or "restore"', { enum: ['reorganize', 'restore'] }) }, ['chatbot', 'document_id', 'action']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);

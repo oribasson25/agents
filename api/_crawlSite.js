@@ -1,5 +1,5 @@
 import { sql } from './_db.js';
-import { rechunk } from './_knowledge.js';
+import { indexDocument } from './_knowledge.js';
 import { safeFetch } from './_netGuard.js';
 
 /**
@@ -453,17 +453,17 @@ export async function crawlSite({ startUrl, agentId, maxPages = DEFAULT_MAX_PAGE
 
     await clearOld();
 
-    // A crawled page is chunked like any other document — a whole page is far
-    // too much to hand an agent as one hit. It is not put through the model
-    // rewrite: a crawl can be a hundred pages, and that would be a hundred
-    // model calls on the user's key.
+    // A crawled page is cut into pieces and indexed like any other document.
+    // No model writes about its pieces: a crawl can be hundreds of pages. Its
+    // vectors are made by /api/cron/knowledge within a minute or so, only for
+    // text the last crawl did not already have.
     const docId = uid();
     const pageTitle = title.slice(0, 200);
     await sql`
       INSERT INTO documents (id, agent_id, skill_id, title, content, source_type, source_url)
       VALUES (${docId}, ${agentId}, NULL, ${pageTitle}, ${content}, 'crawl', ${startNormalized})
     `;
-    await rechunk(docId, agentId, null, pageTitle, content, { fresh: true });
+    await indexDocument({ docId, agentId, title: pageTitle, content, fresh: true });
     stored++;
     totalChars += content.length;
     if (onProgress && stored % 10 === 0) {

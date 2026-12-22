@@ -1,5 +1,6 @@
 import { sql } from '../_db.js';
 import { crawlSite, crawlKey } from '../_crawlSite.js';
+import { withIndex } from '../_knowledge.js';
 import { workerAuthorized } from '../_waControl.js';
 
 /* How many chatbots one run looks at. The oldest crawls come first, so a
@@ -138,7 +139,22 @@ export default async function handler(req, res) {
  */
 export async function copyCrawl({ from, to, key }) {
   const prefix = `${to}:`;
-  await sql`
+  /* With their index: the pieces come along, and their vectors are the same text's, so nothing is made again. */
+  await withIndex(() => sql`
+    with gone as (
+      delete from documents where agent_id = ${to} and source_url = ${key} returning 1
+    ), pages as (
+      insert into documents (id, agent_id, skill_id, title, content, source_type, source_url, index_version, index_state, index_next)
+      select ${prefix}::text || d.id, ${to}, null, d.title, d.content, d.source_type, d.source_url, d.index_version, 'working', now()
+      from documents d
+      where d.agent_id = ${from} and d.source_url = ${key} and d.parent_id is null and (select count(*) from gone) >= 0
+      returning 1
+    )
+    insert into knowledge_chunks (id, doc_id, agent_id, idx, heading, content, start_at, end_at, context, terms, words, vector_key)
+    select ${prefix}::text || c.id, ${prefix}::text || c.doc_id, ${to}, c.idx, c.heading, c.content, c.start_at, c.end_at, c.context, c.terms, c.words, c.vector_key
+    from knowledge_chunks c join documents d on d.id = c.doc_id
+    where d.agent_id = ${from} and d.source_url = ${key} and (select count(*) from pages) >= 0
+  `, () => sql`
     with gone as (
       delete from documents where agent_id = ${to} and source_url = ${key} returning 1
     )
@@ -152,5 +168,5 @@ export async function copyCrawl({ from, to, key }) {
            or d.parent_id in (select p.id from documents p where p.agent_id = ${from} and p.source_url = ${key}))
       and (select count(*) from gone) >= 0
     order by d.parent_id nulls first
-  `;
+  `);
 }
