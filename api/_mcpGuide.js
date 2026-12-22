@@ -641,7 +641,8 @@ so a link someone pasted goes straight to get_conversation.
 To hand the person a conversation as files: get_conversation is its transcript;
 get_phone_call's recording_download and get_recording_analysis's
 recording.download are links that save the recording itself (they work for 6
-hours). In 8Legs, Download at the top of an open conversation does the same.
+hours). A voice test made in the editor is recorded too, and kept for 30 days:
+get_conversation gives its link. In 8Legs, Download at the top of an open conversation does the same.
 
 ## Conversation details (KV)
 

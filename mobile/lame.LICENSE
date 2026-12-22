@@ -1,0 +1,10 @@
+mobile/lame.js is lamejs 1.2.7 (npm: @breezystack/lamejs, dist/lamejs.iife.js),
+unmodified: an MP3 encoder in JavaScript, a port of LAME.
+
+  Source:   https://github.com/shijinyu/lamejs
+  LAME:     https://lame.sourceforge.net
+  License:  GNU Lesser General Public License, version 3
+            https://www.gnu.org/licenses/lgpl-3.0.html
+
+It is loaded as a file of its own (mobile/call-recording-worker.js), so it can
+be replaced by another build of it. This product uses LAME.

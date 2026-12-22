@@ -1475,7 +1475,7 @@ def('delete_global_variable', 'Delete a global variable', D,
   });
 
 def('list_test_conversations', 'Read test conversations', R,
-  'The builders\' own test conversations with an AI Chatbot (its Manual tests tab, and test_chatbot\'s), as transcripts with the tools it called. Read them before changing a chatbot someone says misbehaves.',
+  'The builders\' own test conversations with an AI Chatbot (its Manual tests tab, and test_chatbot\'s), as transcripts with the tools it called. Read them before changing a chatbot someone says misbehaves. A voice test is marked "recorded" while its recording is kept: get_conversation gives the link to it.',
   input({ chatbot: CHATBOT, search: S('Only conversations containing this text'), limit: I('How many (default 5, max 20)') }, ['chatbot']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
@@ -1483,7 +1483,7 @@ def('list_test_conversations', 'Read test conversations', R,
     const rows = d.sessions || [];
     if (!rows.length) return `No test conversations with "${bot.name}" yet.`;
     return untrusted('test conversations', rows.map(s =>
-      `── ${s.id} · ${s.started_at} · ${s.message_count} messages\n${transcript(s.messages)}`).join('\n\n'));
+      `── ${s.id} · ${s.started_at} · ${s.message_count} messages${s.recorded ? ' · recorded' : ''}\n${transcript(s.messages)}`).join('\n\n'));
   });
 
 /* ── knowledge ── */
@@ -2083,7 +2083,7 @@ def('list_conversations', 'List conversations', R,
   });
 
 def('get_conversation', 'Read a conversation', R,
-  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), which chatbot wrote each answer and every time the conversation was passed to another chatbot (why, and the notes handed over), its tags (and why the model put each on), its one-line summary, its analysis (score, passed, the summary by the chatbot\'s instructions, and each success goal with why and the message it rests on), its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), the issues opened about it, and its link (it opens the conversation in Interactions, for whoever may see its chatbot). Each message is numbered [n]: that is the message_index create_issue takes. Takes the link someone shared as well.',
+  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), which chatbot wrote each answer and every time the conversation was passed to another chatbot (why, and the notes handed over), its tags (and why the model put each on), its one-line summary, its analysis (score, passed, the summary by the chatbot\'s instructions, and each success goal with why and the message it rests on), its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), the issues opened about it, its recording when it is a voice test (get_phone_call has the one of a phone call), and its link (it opens the conversation in Interactions, for whoever may see its chatbot). Each message is numbered [n]: that is the message_index create_issue takes. Takes the link someone shared as well.',
   input({ conversation_id: CONVERSATION('The conversation, from list_conversations or a link someone shared') }, ['conversation_id']),
   async (ctx, a) => {
     const { session: s } = await ctx.call('GET', 'chat-sessions', { query: { id: conversationKey(a.conversation_id) } });
@@ -2103,6 +2103,7 @@ def('get_conversation', 'Read a conversation', R,
     });
     return `${s.agent_name} · ${s.source} · started ${s.started_at} · ${s.message_count} messages\n`
       + `conversation_id: ${s.id}${s.ref ? ` · ref: ${s.ref} · link: ${conversationLink(ctx, s.ref)}` : ''}\n`
+      + (s.recording ? `recording: ${absolute(ctx, s.recording.url)} (both sides, MP3; the link works for 6 hours; add &download=1 for the file) · kept until ${s.recording.keptUntil}\n` : '')
       + untrusted('conversation', transcript(numbered, { perMessage: 4000, names: s.agents || null }))
       + (Object.keys(about).length ? `\n${untrusted('about this conversation', about)}` : '');
   });

@@ -48,6 +48,7 @@
   <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js" integrity="sha384-x/ilTFv/u/eu6YSmkFDZl5V5Mm/pkxxcVv2cVJOrr1J0rvILhMvRBCy6yA75wYBj" crossorigin="anonymous"></script>
   <script src="/mobile/rnnoise.js"></script>
   <script src="/mobile/call-sounds.js"></script>
+  <script src="/mobile/call-recording.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.44.0/min/vs/loader.min.js" integrity="sha384-UcP5/iVWyRzIhnVjcB2o9W1eoYKL5fAhHTRzvFZg8ctOsoAoDeBQyQuyIk+BJ/nh" crossorigin="anonymous"></script>
   <style>
     /*
@@ -1621,7 +1622,41 @@
         body: JSON.stringify({ id, agentId, messages, handoffs }),
       });
       if (!r.ok) console.warn(`[test chat] the conversation was not saved (${r.status})`);
-    } catch (_) { /* never let a failed save break the conversation */ }
+      return r.ok;
+    } catch (_) { return false; /* never let a failed save break the conversation */ }
+  }
+
+  /**
+   * Sends a voice test's recording, as it is made, to be kept with its
+   * conversation (api/test-recording.js): in order, one part at a time, and
+   * only once the conversation itself is stored (`open`). A part that does
+   * not get through is tried again; if it still does not, the recording is
+   * what was sent before it.
+   */
+  function testRecordingUpload(id) {
+    const parts = [];
+    let n = 0, stored = false, busy = false, off = false;
+    async function send() {
+      if (busy || off || !stored) return;
+      busy = true;
+      let tries = 0;
+      while (parts.length && !off) {
+        const r = await apiFetch(`/api/test-recording?id=${seg(id)}&part=${n}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: parts[0],
+        }).catch(() => null);
+        if (r && r.ok) { parts.shift(); n++; tries = 0; }
+        else if ((r && r.status < 500) || ++tries > 4) {
+          off = true;
+          parts.length = 0;
+          console.warn(`[voice call] the rest of the recording was not kept (${r ? r.status : 'no connection'})`);
+        } else await new Promise((ok) => setTimeout(ok, 1000 * 2 ** tries));
+      }
+      busy = false;
+    }
+    return {
+      add(bytes) { if (!off) { parts.push(bytes); send(); } },
+      open() { stored = true; send(); },
+    };
   }
 
   async function apiListTestSessions(agentId, params = {}) {
@@ -7542,12 +7577,15 @@ function markSvgString(color, size = 30) {
             role: m.role === 'assistant' ? 'agent' : m.role,
             content: m.content,
             agent: m.agent,
+            start: m.start,
             timestamp: new Date(row.started_at),
           },
         ]),
         handoffs: Array.isArray(row.handoffs) ? row.handoffs : [],
+        row,
       };
     }
+    const viewedRecording = useTestRecording(viewingSession && viewingSession.row);
 
     /* The list holds a line per conversation; one is read whole when it is opened. */
     const openSeq = useRef(0);
@@ -7752,7 +7790,7 @@ function markSvgString(color, size = 30) {
               {!fullScreen && (
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
                   {voice
-                    ? L(`A voice call${!live && branch && branch !== 'main' ? ` on ${branch}` : ''} — saved to Manual tests`, `שיחה קולית${!live && branch && branch !== 'main' ? ` על ${branch}` : ''} — נשמרת ב-Manual tests`)
+                    ? L(`A voice call${!live && branch && branch !== 'main' ? ` on ${branch}` : ''} — recorded and saved to Manual tests`, `שיחה קולית${!live && branch && branch !== 'main' ? ` על ${branch}` : ''} — מוקלטת ונשמרת ב-Manual tests`)
                     : live
                     ? L('A real conversation — it goes through the live channel and is saved to Interactions', 'שיחה אמיתית — עוברת דרך הערוץ החי ונשמרת ב-Interactions')
                     : L(`A manual test${branch && branch !== 'main' ? ` on ${branch}` : ''} — saved to Manual tests`, `בדיקה ידנית${branch && branch !== 'main' ? ` על ${branch}` : ''} — נשמרת ב-Manual tests`)}
@@ -7792,7 +7830,8 @@ function markSvgString(color, size = 30) {
                     ? (() => {
                         const marks = handoffMarks(viewingSession.messages.map(m => ({ role: m.role === 'agent' ? 'assistant' : m.role, agent: m.agent })), viewingSession.handoffs);
                         let whoBefore = null;
-                        return viewingSession.messages.map((msg, i, all) => {
+                        const play = viewedRecording.play;
+                        const rows = viewingSession.messages.map((msg, i, all) => {
                         if (msg.role === 'tool') return <div key={msg.id} className="cb-sys"><InvocationChip msg={msg} /></div>;
                         if (msg.role === 'skill') return <div key={msg.id} className="cb-sys"><SkillBanner msg={msg} /></div>;
                         const prev = all[i - 1];
@@ -7802,16 +7841,21 @@ function markSvgString(color, size = 30) {
                         const isUser = msg.role === 'user';
                         const note = mark && <HandoffNote back={mark.back} to={nameOf(mark.to)} from={(mark.record && mark.record.fromName) || nameOf(whoBefore)} record={mark.record} />;
                         if (!isUser) whoBefore = msg.agent || null;
+                        /* An answer talked over ends with the mark the model is shown: here, a word under it (as in TranscriptThread). */
+                        const said = isUser ? { text: contentText(msg.content), cut: false } : voiceText(contentText(msg.content));
                         return (
                           <React.Fragment key={msg.id}>
                             {note}
-                            <ChatLine mine={isUser} lead={lead} time={chatTime(msg.timestamp)}
-                              avatar={lead ? avatarOf(isUser ? null : msg.agent) : null}>
-                              {contentText(msg.content)}
+                            <ChatLine mine={isUser} lead={lead}
+                              time={!play || typeof msg.start !== 'number' ? chatTime(msg.timestamp) : play.on ? <PlayFrom ms={msg.start * 1000} onSeek={play.seek} /> : callAt(msg.start * 1000)}
+                              avatar={lead ? avatarOf(isUser ? null : msg.agent) : null}
+                              under={said.cut ? <span style={{ color: 'var(--danger)' }}>{L('Cut off', 'נקטע')}</span> : undefined}>
+                              {said.text || (said.cut ? '…' : '')}
                             </ChatLine>
                           </React.Fragment>
                         );
                         });
+                        return <>{viewedRecording.player}{rows}</>;
                       })()
                     : sessions.length === 0
                       ? <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: 13, marginTop: 40 }}>No previous conversations</div>
@@ -9020,6 +9064,7 @@ function markSvgString(color, size = 30) {
 
     /* The issues opened about the test conversation on screen, for the red outlines. */
     const openId = open && open.id;
+    const recording = useTestRecording(open);
     useEffect(() => { setOpenTab('chat'); }, [openId]);
     useEffect(() => {
       let live = true;
@@ -9054,9 +9099,10 @@ function markSvgString(color, size = 30) {
             <div style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '20px 18px' }}>
               {loading && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading the conversation…', 'טוען את השיחה…')}</div>}
               {open.loadError && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{open.loadError}</div>}
+              {recording.player}
               {/* What ran as a test through MCP began; one in the editor keeps it with the opening message. */}
               <StartToolsNote start={open.start} />
-              <TranscriptThread messages={msgs} avatar={<AvatarDisplay value={agent.avatar} size={22} />} issues={openIssues}
+              <TranscriptThread messages={msgs} avatar={<AvatarDisplay value={agent.avatar} size={22} />} issues={openIssues} play={recording.play}
                 onFlag={(i, text) => setIssueFor({ conversationId: open.id, messageIndex: i, quote: text })}
                 onOpenIssue={(x) => goToIssue(x.id)}
                 agents={agentsHereMap} handoffs={open.handoffs} entryName={agent.name} />
@@ -9118,6 +9164,7 @@ function markSvgString(color, size = 30) {
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>
                       {new Date(s.started_at).toLocaleString()} · {fmtSessionDuration(s.duration_seconds)} · {s.message_count} messages
+                      {s.recorded && <span data-recorded style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginInlineStart: 8, color: 'var(--text-2)', verticalAlign: 'bottom' }}>{iconAt(Icons.play, 10)}{L('Recording', 'הקלטה')}</span>}
                     </div>
                   </div>
                   <button onClick={e => { e.stopPropagation(); remove(s.id); }} title="Delete"
@@ -9662,10 +9709,10 @@ function markSvgString(color, size = 30) {
    * knows how much of an answer was heard.
    */
   class VoicePlayer {
-    constructor(ctx) {
+    constructor(ctx, out) {
       this.ctx = ctx;
       this.gain = ctx.createGain();
-      this.gain.connect(ctx.destination);
+      this.gain.connect(out || ctx.destination);
       this.at = 0;
       this.sources = new Set();
       this.spans = new Map();
@@ -9777,6 +9824,9 @@ function markSvgString(color, size = 30) {
       /* The conversation's details (save_conversation_detail): sent with each turn, and written after each save. */
       this.known = {};
       this.detailsOwed = null;
+      /* The call's recording (mobile/call-recording.js), null when the browser cannot make one, and where its parts go. */
+      this.rec = null;
+      this.upload = testRecordingUpload(this.sessionId);
       this.turnN = 0;
       this.keptBy = 0;   // the newest turn whose details were kept
     }
@@ -9806,14 +9856,27 @@ function markSvgString(color, size = 30) {
         URL.revokeObjectURL(url);
         const tap = new AudioWorkletNode(ctx, 'voice-tap');
         tap.port.onmessage = (e) => this.frame(e.data);
-        ctx.createMediaStreamSource(this.stream).connect(tap);
+        const mic = ctx.createMediaStreamSource(this.stream);
+        mic.connect(tap);
         /* Some browsers only run a node whose sound goes somewhere: here, nowhere audible. */
         const sink = ctx.createGain();
         sink.gain.value = 0;
         tap.connect(sink);
         sink.connect(ctx.destination);
-        this.player = new VoicePlayer(ctx);
-        if (window.EightLegsCallSounds) this.sounds = window.EightLegsCallSounds.create(ctx);
+        /* Both sides are recorded: the microphone, and everything that is played. */
+        let out = ctx.destination;
+        const rec = window.EightLegsCallRecording ? await window.EightLegsCallRecording.create(ctx, (bytes) => this.upload.add(bytes)) : null;
+        if (this.status === 'ended') { if (rec) rec.stop(); return; }
+        if (rec) {
+          this.rec = rec;
+          rec.mic.gain.value = this.muted ? 0 : 1;
+          mic.connect(rec.mic);
+          out = ctx.createGain();
+          out.connect(ctx.destination);
+          out.connect(rec.agent);
+        }
+        this.player = new VoicePlayer(ctx, out);
+        if (window.EightLegsCallSounds) this.sounds = window.EightLegsCallSounds.create(ctx, out);
       } catch (e) {
         this.fail(e && e.name === 'NotAllowedError'
           ? L('The browser was not allowed to use the microphone. Allow it in the address bar and start again.', 'הדפדפן לא קיבל גישה למיקרופון. אשרו גישה בשורת הכתובת והתחילו שוב.')
@@ -9864,7 +9927,11 @@ function markSvgString(color, size = 30) {
           const d = await r.json().catch(() => null);
           throw Object.assign(new Error((d && d.error && d.error.message) || `HTTP ${r.status}`), { code: (d && d.error && d.error.code) || '' });
         }
-        await voiceReadPcm(r, (pcm, rate) => { if (this.reply === reply) this.player.play(0, pcm, rate); });
+        await voiceReadPcm(r, (pcm, rate) => {
+          if (this.reply !== reply) return;
+          const at = this.player.play(0, pcm, rate);
+          if (reply.playedAt === undefined && at !== null) reply.playedAt = at;
+        });
       } catch (e) {
         if (reply.controller.signal.aborted) return;
         if (VOICE_FATAL.includes(e.code)) { this.fail(e.message); return; }
@@ -9939,6 +10006,7 @@ function markSvgString(color, size = 30) {
 
     speechStarts() {
       this.inSpeech = true;
+      this.segAt = this.ctx.currentTime - this.preroll.length / 50;
       this.seg = this.preroll;
       this.preroll = [];
       this.voiced = this.above;
@@ -9959,6 +10027,7 @@ function markSvgString(color, size = 30) {
         else if (this.turn && !this.turn.playing) this.setStatus('thinking');
         return;
       }
+      if (this.pending.at === undefined) this.pending.at = this.segAt;
       this.pending.segments.push(seg);
       this.send();
     }
@@ -9966,12 +10035,12 @@ function markSvgString(color, size = 30) {
     /* What was said and not yet answered, to the server. */
     send() {
       if (this.turn) this.dropTurn();
-      const { prior, segments } = this.pending;
+      const { prior, segments, at } = this.pending;
       const gap = Array.from({ length: 6 }, () => new Int16Array(VOICE_RATE / 50));
       const frames = segments.flatMap((seg, i) => (i ? [...gap, ...seg] : seg));
       const t = {
         id: ++this.turnN, controller: new AbortController(), heard: null, committed: false, playing: false, queue: [],
-        says: [], text: '', done: false, tools: [], endedAt: this.lastVoice, line: null,
+        says: [], text: '', done: false, tools: [], endedAt: this.lastVoice, line: null, saidAt: at,
       };
       this.turn = t;
       this.setStatus('thinking');
@@ -9987,8 +10056,10 @@ function markSvgString(color, size = 30) {
     voiceNow() { return this.holder ? this.holder.settings : this.settings(); }
     /* Who said an answer, when it is not the chatbot the call began with. */
     byWhom() { return this.agentId !== this.entryId ? { agent: this.agentId } : {}; }
+    /* Where in the recording something began, from its AudioContext time: kept with what was said, to play it from there. */
+    startOf(t) { return this.rec && this.rec.on && Number.isFinite(t) ? { start: this.rec.at(t) } : {}; }
     /* The conversation as the server is sent it with each turn: the words, without what the tools returned. */
-    words() { return this.history.map(({ toolCalls, ...m }) => m); }
+    words() { return this.history.map(({ toolCalls, start, ...m }) => m); }
     /* What an answer's tools were given and gave back, kept with it for Manual tests. One cut off before they were
        reported keeps their names, and whether each was done (as api/_phoneCall.js toolsOfAnswer). */
     ranFor(r) {
@@ -10166,6 +10237,7 @@ function markSvgString(color, size = 30) {
       const at = this.player.play(seq, pcm, rate);
       if (!t.playing && at !== null) {
         t.firstAudio = performance.now() + (at - this.ctx.currentTime) * 1000;
+        t.playedAt = at;
         this.begin(t);
       }
     }
@@ -10174,9 +10246,10 @@ function markSvgString(color, size = 30) {
     begin(t) {
       t.playing = true;
       this.reply = t;
+      if (t.playedAt === undefined) t.playedAt = this.ctx.currentTime;   // nothing of it could be voiced
       /* The first words of the AI Agent the call was just passed to answer what was already heard. */
       if (!t.opener) {
-        this.history.push({ role: 'user', content: t.heard || '' });
+        this.history.push({ role: 'user', content: t.heard || '', ...this.startOf(t.saidAt) });
         if (t.caller) this.caller = t.caller;
       }
       this.keepDetails(t);
@@ -10194,7 +10267,7 @@ function markSvgString(color, size = 30) {
       this.reply = null;
       if (this.turn === r) this.turn = null;
       const text = r.greeting ? r.text : (r.final || r.text);
-      this.history.push({ role: 'assistant', content: text, ...this.ranFor(r), ...this.byWhom() });
+      this.history.push({ role: 'assistant', content: text, ...this.ranFor(r), ...this.byWhom(), ...this.startOf(r.playedAt) });
       if (r.line) this.edit(r.line, { text, tools: r.tools.slice() });
       /* It passed the call to another AI Agent: that one carries on, in its voice. */
       if (r.handoff && this.takeOver) { this.handOver(r, text); return; }
@@ -10218,6 +10291,13 @@ function markSvgString(color, size = 30) {
 
     /* The person talked over the answer: it stops where they cut in. */
     bargeIn() {
+      this.cutShort();
+      this.save();
+      this.setStatus('hearing');
+    }
+
+    /* The answer stops here, and what was heard of it is the conversation's. */
+    cutShort() {
       const r = this.reply;
       const { now, spans } = this.player.stop();
       this.ducked = false;
@@ -10225,20 +10305,18 @@ function markSvgString(color, size = 30) {
       this.reply = null;
       if (this.turn === r) this.turn = null;
       const part = voiceHeardPart(r.says, spans, now);
-      this.history.push({ role: 'assistant', content: part ? `${part}… ${VOICE_CUT_MARK}` : VOICE_CUT_MARK, ...this.ranFor(r), ...this.byWhom() });
+      this.history.push({ role: 'assistant', content: part ? `${part}… ${VOICE_CUT_MARK}` : VOICE_CUT_MARK, ...this.ranFor(r), ...this.byWhom(), ...this.startOf(r.playedAt) });
       if (r.line) this.edit(r.line, { text: part ? `${part}…` : '', cut: true });
-      this.save();
-      this.setStatus('hearing');
     }
 
     dropTurn() {
       const t = this.turn;
       this.turn = null;
       t.controller.abort();
-      if (t.heard !== null) this.pending = { prior: t.heard, segments: [] };
+      if (t.heard !== null) this.pending = { prior: t.heard, segments: [], at: t.saidAt };
     }
 
-    setMuted(on) { this.muted = !!on; this.changed(); }
+    setMuted(on) { this.muted = !!on; if (this.rec) this.rec.mic.gain.value = on ? 0 : 1; this.changed(); }
 
     save() {
       if (!this.history.some((m) => m.role === 'user' && m.content)) return;
@@ -10253,7 +10331,8 @@ function markSvgString(color, size = 30) {
         if (i >= 0) history = history.map((m, j) => (j === i ? { ...m, toolCalls: [...toolCalls, ...(m.toolCalls || [])] } : m));
       }
       const id = this.sessionId;
-      saveTestSession(id, this.entryId, [...msgs, ...history], this.handoffs).then(async () => {
+      saveTestSession(id, this.entryId, [...msgs, ...history], this.handoffs).then(async (stored) => {
+        if (stored) this.upload.open();
         /* The conversation's details: what the chatbot kept, and the caller's gender (api/_callerGender.js callerDetails). */
         const c = this.caller;
         const gender = c ? { caller_gender: c.gender || 'unknown', caller_gender_by: c.by || 'none', caller_gender_turn: c.turn || 0 } : null;
@@ -10286,15 +10365,14 @@ function markSvgString(color, size = 30) {
       /* They were heard and the answer had not started: what they said, and what the chatbot kept of it, still count. */
       const t = this.turn;
       if (t && !t.playing && t.heard) {
-        this.history.push({ role: 'user', content: t.heard });
+        this.history.push({ role: 'user', content: t.heard, ...this.startOf(t.saidAt) });
         if (this.userLine) { this.edit(this.userLine, { pending: false }); this.userLine = null; }
         this.keepDetails(t);
       }
       if (this.turn) this.turn.controller.abort();
-      if (this.reply && this.reply.controller) this.reply.controller.abort();
-      if (this.player) this.player.stop();
+      /* Hung up while the agent was talking: what was heard of the answer is in the recording, so it is in the conversation. */
+      if (this.reply) this.cutShort();
       this.turn = null;
-      this.reply = null;
       this.release();
       this.save();
       this.status = 'ended';
@@ -10302,6 +10380,7 @@ function markSvgString(color, size = 30) {
     }
 
     release() {
+      if (this.rec) this.rec.stop();
       if (this.sounds) { this.sounds.close(); this.sounds = null; }
       if (this.gate) { this.gate.close(); this.gate = null; }
       if (this.stream) this.stream.getTracks().forEach((tr) => tr.stop());
@@ -10414,6 +10493,9 @@ function markSvgString(color, size = 30) {
     );
   }
 
+  /* How long a voice test's recording is kept (api/_testRecording.js KEEP_DAYS). */
+  const TEST_RECORDING_DAYS = 30;
+
   /*
    * A voice call with the chatbot: how it is going, what was said, and the
    * buttons. The Voice call tab shows it beside the settings; the Test panel
@@ -10443,6 +10525,7 @@ function markSvgString(color, size = 30) {
     const inCall = call && status !== 'ended';
     const ready = cat && cat.ready;
     const lines = call ? call.lines : [];
+    const recorded = !call || status === 'starting' ? !!window.EightLegsCallRecording : !!call.rec && (call.rec.on || !inCall);
     const startCall = () => {
       voiceSampleStop();
       /* Its start tools run in this tab, as the test chat runs them, while the greeting is said. */
@@ -10505,8 +10588,9 @@ function markSvgString(color, size = 30) {
           <div style={{ fontWeight: 700, fontSize: compact ? 14 : 15 }} data-voice-status={status}>{statusText}</div>
           <div style={{ fontSize: compact ? 11 : 12, color: 'var(--text-muted)', marginTop: 2 }}>
             {call && call.holder
-              ? L(`Talking to ${call.holder.name} (draft), passed from ${agent.name} · saved in Manual tests`, `מדבר עם ${call.holder.name} (טיוטה), הועבר מ-${agent.name} · נשמר בבדיקות ידניות`)
-              : L(`Talking to ${branch || 'main'} · saved in Manual tests`, `מדבר עם ${branch || 'main'} · נשמר בבדיקות ידניות`)}
+              ? L(`Talking to ${call.holder.name} (draft), passed from ${agent.name}`, `מדבר עם ${call.holder.name} (טיוטה), הועבר מ-${agent.name}`)
+              : L(`Talking to ${branch || 'main'}`, `מדבר עם ${branch || 'main'}`)}
+            {recorded ? L(' · recorded and saved in Manual tests', ' · מוקלט ונשמר בבדיקות ידניות') : L(' · saved in Manual tests', ' · נשמר בבדיקות ידניות')}
           </div>
         </div>
         {inCall && (compact
@@ -10536,6 +10620,7 @@ function markSvgString(color, size = 30) {
           <div style={{ color: 'var(--text-muted)', fontSize: 13, lineHeight: 1.7, maxWidth: 460 }}>
             {L('Start a call and talk. The agent answers out loud as soon as you pause, and you can cut in while it talks, the way you would on the phone. Headphones help it hear you over itself.',
                'התחילו שיחה ודברו. הסוכן עונה בקול ברגע שאתם עוצרים, ואפשר לקטוע אותו באמצע, כמו בטלפון. עם אוזניות הוא שומע אתכם טוב יותר.')}
+            {recorded && <div style={{ marginTop: 8 }}>{L(`The call is recorded, both sides. You can listen to it in Manual tests for ${TEST_RECORDING_DAYS} days.`, `השיחה מוקלטת, שני הצדדים. אפשר להאזין לה בבדיקות ידניות במשך ${TEST_RECORDING_DAYS} יום.`)}</div>}
             {compact && <div style={{ marginTop: 8 }}>{L('Its voice and models are set in its Voice call tab.', 'הקול והמודלים מוגדרים בטאב Voice call שלו.')}</div>}
           </div>
         )}
@@ -12418,6 +12503,7 @@ def run(**kwargs):
 
           <H3>History — the Manual tests tab</H3>
           <P>Every test conversation is saved on the server automatically, after each turn, so closing a tab halfway does not lose the run. The clock icon in the chat header lists them, and exactly those conversations appear on the agent&rsquo;s <strong>Manual tests</strong> tab — with search across every transcript, the duration, and a delete. A saved conversation shows the skill it switched to and every tool it ran, above the answer they led to; click a tool to see what it was given and what it returned.</P>
+          <P>A <strong>voice test</strong> is recorded, both sides. Open it on the Manual tests tab to listen to it: click the time of a message to play from there. The recording is kept for 30 days, then only the text is. Whoever can see the agent can listen to its tests.</P>
           <P>They do <strong>not</strong> appear in <strong>Interactions</strong>, deliberately: that is where real end-user conversations through the widget or WhatsApp live, and these are yours with your own agent.</P>
           <P><strong>Every assistant reads them.</strong> The tool, skill and base-prompt assistants are given the recent runs as context, and the platform assistant can ask for them itself through <Code>get_test_conversations</Code>. So you can tell the assistant &ldquo;it answered wrong, fix it&rdquo; without pasting the conversation.</P>
           <Warn>Every conversation starts from nothing — an agent does not remember earlier ones. Anything that must always be available belongs in the prompt or the knowledge base.</Warn>
@@ -21964,6 +22050,62 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /* The time something was said, as a button that plays the recording from there. */
+  function PlayFrom({ ms, onSeek }) {
+    return (
+      <button type="button" onClick={() => onSeek(ms)} title={L('Play from here', 'לנגן מכאן')}
+        style={{ background: 'transparent', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted' }}>{callAt(ms)}</button>
+    );
+  }
+  const playFromAction = (ms, onSeek) => ({ key: 'play', title: L('Play from here', 'לנגן מכאן'), icon: iconAt(Icons.play, 12), label: callAt(ms), onClick: () => onSeek(ms) });
+  /* What is being heard now, among the messages. */
+  const PLAYING_ROW = { background: 'var(--primary-dim)', borderRadius: 14, boxShadow: '0 0 0 6px var(--primary-dim)' };
+
+  /**
+   * A voice test's recording (api/_testRecording.js), above what was said in
+   * it. `session` is the conversation as it was read, null while it is not.
+   * Gives the player to show, `null` when it was never recorded, and `play`
+   * for TranscriptThread: `{ on, ms, seek(ms) }`, whether it can be played,
+   * where it is now, and to play it from somewhere.
+   */
+  function useTestRecording(session) {
+    const audioRef = useRef(null);
+    const [ms, setMs] = useState(null);
+    const [failed, setFailed] = useState(false);
+    const id = session && session.id;
+    const rec = session && session.recording;
+    /* Read again, the same recording comes under a new address: what is playing goes on. */
+    const [kept, setKept] = useState(null);
+    useEffect(() => { setMs(null); setFailed(false); setKept(null); }, [id]);
+    useEffect(() => { if (rec && rec.url) setKept((k) => (k && k.id === id ? k : { id, ...rec })); }, [id, rec && rec.url]);
+    const now = kept && kept.id === id ? kept : null;
+    const timed = !!session && session.source === 'test' && (session.messages || []).some((m) => m && typeof m.start === 'number');
+    if (!timed) return { player: null, play: null };
+    const on = !!now && !failed;
+    const seek = (to) => {
+      const a = audioRef.current;
+      if (!a || !on) return;
+      a.currentTime = Math.max(0, to / 1000);
+      a.play().catch(() => {});
+    };
+    const age = Date.now() - new Date(session.started_at).getTime();
+    const note = failed ? L('The recording could not be played. Open the conversation again.', 'לא הצלחנו לנגן את ההקלטה. כדאי לפתוח את השיחה שוב.')
+      : now ? L(`Kept until ${jobWhen(now.keptUntil)}`, `נשמרת עד ${jobWhen(now.keptUntil)}`)
+      : age > TEST_RECORDING_DAYS * 86400000 ? L(`The recording is no longer kept: recordings of tests are kept for ${TEST_RECORDING_DAYS} days, then only their text.`, `ההקלטה כבר לא נשמרת: הקלטות של בדיקות נשמרות ${TEST_RECORDING_DAYS} יום, ואחר כך רק הטקסט שלהן.`)
+      : Date.now() - new Date(session.updated_at).getTime() < 120000 ? L('The recording is still on its way. Open the conversation again in a moment.', 'ההקלטה עוד בדרך. כדאי לפתוח את השיחה שוב בעוד רגע.')
+      : L('The recording of this call was not kept.', 'ההקלטה של השיחה הזאת לא נשמרה.');
+    return {
+      play: { on, ms, seek },
+      player: (
+        <div data-test-recording style={{ marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {on && <audio ref={audioRef} controls preload="metadata" src={now.url} style={{ width: '100%', height: 36 }}
+            onTimeUpdate={(e) => setMs(e.currentTarget.currentTime * 1000)} onError={() => setFailed(true)} />}
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{note}</div>
+        </div>
+      ),
+    };
+  }
+
   /**
    * A phone call in Interactions: its recording, a strip of who spoke when,
    * the conversation with the second each line was said and how long each
@@ -22063,16 +22205,16 @@ npm run migrate            # run it`}</Block>
                 if (l.role === 'error') return <ChatLine key={l.id} error lead avatar={avatar}>{l.text}</ChatLine>;
                 const startMs = Number.isFinite(l.start) ? l.start : l.at;
                 const time = Number.isFinite(startMs)
-                  ? (canPlay ? <button type="button" onClick={() => seek(startMs)} title={L('Play from here', 'לנגן מכאן')} style={{ background: 'transparent', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted' }}>{callAt(startMs)}</button> : callAt(startMs))
+                  ? (canPlay ? <PlayFrom ms={startMs} onSeek={seek} /> : callAt(startMs))
                   : null;
                 const k = index.get(l.id);
                 const about = k === undefined ? [] : (byIndex.get(k) || []);
                 const open = about.filter((x) => x.status === 'open' || x.status === 'in_progress');
                 const actions = [copyAction(l.text || '')];
-                if (canPlay && Number.isFinite(startMs)) actions.push({ key: 'play', title: L('Play from here', 'לנגן מכאן'), icon: iconAt(Icons.play, 12), label: callAt(startMs), onClick: () => seek(startMs) });
+                if (canPlay && Number.isFinite(startMs)) actions.push(playFromAction(startMs, seek));
                 if (onFlag && k !== undefined) actions.push({ key: 'flag', title: L('Open an issue about this message', 'פתיחת בעיה על ההודעה הזאת'), icon: iconAt(Icons.flag, 13), label: L('Issue', 'בעיה'), onClick: () => onFlag(k, l.text || '') });
                 const playing = activeId === l.id;
-                const rowStyle = { ...(l.pending ? { opacity: 0.55 } : {}), ...(playing ? { background: 'var(--primary-dim)', borderRadius: 14, boxShadow: '0 0 0 6px var(--primary-dim)' } : {}) };
+                const rowStyle = { ...(l.pending ? { opacity: 0.55 } : {}), ...(playing ? PLAYING_ROW : {}) };
                 const issueNote = open.length > 0 && open.map((x) => (
                   <button key={x.id} type="button" onClick={() => onOpenIssue && onOpenIssue(x)}>
                     <span style={{ fontFamily: MONO }}>{x.key}</span> · {severityWord(x.severity)} · {x.title}
@@ -22120,9 +22262,10 @@ npm run migrate            # run it`}</Block>
    * Passed between AI Agents (api/_handoff.js), each message wears the mark
    * of the one that wrote it, with a note where it changed hands: `agents`
    * names them ({ id: { name, avatar } }), `handoffs` is the log, `entryName`
-   * the one it began with.
+   * the one it began with. `play` (useTestRecording): it was recorded, so each
+   * message has its time in the recording, and a click plays it from there.
    */
-  function TranscriptThread({ messages, avatar, issues = [], onFlag, onOpenIssue, highlight, agents = null, handoffs = null, entryName = '' }) {
+  function TranscriptThread({ messages, avatar, issues = [], onFlag, onOpenIssue, highlight, agents = null, handoffs = null, entryName = '', play = null }) {
     const marks = handoffMarks(messages, handoffs);
     const names = agents || {};
     const log = Array.isArray(handoffs) ? handoffs : [];
@@ -22137,6 +22280,9 @@ npm run migrate            # run it`}</Block>
       if (!byIndex.has(i.messageIndex)) byIndex.set(i.messageIndex, []);
       byIndex.get(i.messageIndex).push(i);
     }
+    const startOf = (m) => (play && typeof m.start === 'number' ? m.start * 1000 : null);
+    /* The message being heard: the last one that began by now. */
+    const heard = play && play.ms !== null ? (messages || []).reduce((at, m, i) => (m && startOf(m) !== null && startOf(m) <= play.ms + 50 ? i : at), -1) : -1;
     const rows = [];
     let prev = null;
     (messages || []).forEach((m, i) => {
@@ -22163,11 +22309,13 @@ npm run migrate            # run it`}</Block>
       const about = byIndex.get(i) || [];
       const open = about.filter((x) => x.status === 'open' || x.status === 'in_progress');
       const done = about.filter((x) => x.status === 'resolved' || x.status === 'closed');
+      const at = startOf(m);
       const actions = [copyAction(text)];
+      if (at !== null && play.on) actions.push(playFromAction(at, play.seek));
       if (onFlag) actions.push({ key: 'flag', title: L('Open an issue about this message', 'פתיחת בעיה על ההודעה הזאת'), icon: iconAt(Icons.flag, 13), label: L('Issue', 'בעיה'), onClick: () => onFlag(i, text) });
       rows.push(
-        <ChatLine key={i} mine={mine} lead={lead} avatar={lead ? avatarOf(who) : null}
-          time={chatTime(m.at || m.timestamp || m.created_at)} flagged={open.length > 0 || highlight === i}
+        <ChatLine key={i} mine={mine} lead={lead} avatar={lead ? avatarOf(who) : null} style={heard === i ? PLAYING_ROW : undefined}
+          time={at === null ? chatTime(m.at || m.timestamp || m.created_at) : play.on ? <PlayFrom ms={at} onSeek={play.seek} /> : callAt(at)} flagged={open.length > 0 || highlight === i}
           actions={actions}
           note={open.length > 0 && open.map((x) => (
             <button key={x.id} type="button" onClick={() => onOpenIssue && onOpenIssue(x)}>
@@ -22514,6 +22662,7 @@ npm run migrate            # run it`}</Block>
        kept). Its address is asked for again on the click: the one on screen
        is signed for a few hours only. */
     const job = useAnalyzerJob(session.source === 'api' && session.id ? session.id : null);
+    const recording = useTestRecording(session);
     const [recBusy, setRecBusy] = useState(false);
     useEffect(() => { setRecBusy(false); }, [session.id]);
     let recUrl = null;
@@ -22528,7 +22677,7 @@ npm run migrate            # run it`}</Block>
       recExt = job.recording.format || 'mp3';
       if (job.recording.url) recUrl = job.recording.url;
       else recWhy = L('Recordings are kept for two days, then only their text.', 'הקלטות נשמרות יומיים, ואחר כך רק הטקסט שלהן.');
-    }
+    } else if (session.recording) recUrl = session.recording.url;   // a voice test, opened by its link
     const fileBase = conversationFileName(session);
     const downloadTranscript = () => saveTextFile(`${fileBase}.txt`, conversationTranscript(session, call));
     const downloadRecording = async () => {
@@ -22537,6 +22686,7 @@ npm run migrate            # run it`}</Block>
       let url = recUrl;
       try {
         if (isPhone) { const d = await apiPhoneCall(session.id); url = (d && d.call && d.call.recording && d.call.recording.url) || url; }
+        else if (session.recording) { const s = await apiGetChatSession(session.id); url = (s && s.recording && s.recording.url) || null; }
         else { const j = await apiAnalyzerJob(session.id); url = (j && j.recording && j.recording.url) || null; }
       } catch (_) { /* the one on screen, then */ }
       const why = url ? await saveRecording(url, fileBase, recExt) : L('The recording is no longer kept.', 'ההקלטה כבר לא נשמרת.');
@@ -22568,8 +22718,9 @@ npm run migrate            # run it`}</Block>
               {session.loadError && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{session.loadError}</div>}
               {callError && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{callError}</div>}
               {session.source === 'api' && session.id && <RecordingPanel job={job} />}
+              {recording.player}
               {!phoneLoading && (
-                <TranscriptThread messages={msgs} avatar={avatar} issues={issues} onFlag={onFlag} onOpenIssue={(x) => goToIssue(x.id)}
+                <TranscriptThread messages={msgs} avatar={avatar} issues={issues} onFlag={onFlag} onOpenIssue={(x) => goToIssue(x.id)} play={recording.play}
                   agents={session.agents} handoffs={session.handoffs} entryName={session.agent_name} />
               )}
             </div>

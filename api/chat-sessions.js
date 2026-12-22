@@ -9,6 +9,7 @@ import { changeMeta } from './_sessionMeta.js';
 import { cleanRecords } from './_handoff.js';
 import { analysisOf } from './_analysis.js';
 import { keptTools } from './_toolOutcome.js';
+import { recordingOf, recordedAmong } from './_testRecording.js';
 
 /* How much of what a tool was given and gave back a test keeps: more than a customer's conversation does, since a test is there to be read. */
 const TEST_TOOL_CHARS = 2000;
@@ -42,7 +43,8 @@ async function readableAgentIds(user) {
  *                                  its summary, the issues opened about it, `start`:
  *                                  what its start tools returned (api/_startTools.js), or null,
  *                                  `meta`: its details (api/_sessionMeta.js), {} if none, and
- *                                  `analysis`: its conversation analysis (api/_analysis.js), or null
+ *                                  `analysis`: its conversation analysis (api/_analysis.js), or null,
+ *                                  and, for a voice test, `recording`: { url, keptUntil } (api/_testRecording.js), or null
  *   PATCH ?id=<id> { set?, remove? } → { ok, meta } — changes its details, for whoever may
  *                                  edit the chatbot: set { key: value } (null takes a key
  *                                  off), remove [key]
@@ -52,7 +54,8 @@ async function readableAgentIds(user) {
  * `analysis_status` (null when it has none); `tagId` keeps only the
  * conversations with that tag, `analysis` (passed, failed, analyzed, none),
  * `minScore`/`maxScore` and `goalFailed` (a goal's id) filter by the analysis,
- * and sort=score orders by its score.
+ * and sort=score orders by its score. A test listed says whether it was recorded
+ * (`recorded`).
  *
  * Every conversation also has `ref`, a short id of its own (migration 060)
  * that a link carries: /app#conversation/<ref>. Its full id cannot go in a
@@ -230,14 +233,15 @@ export default async function handler(req, res) {
   /* Three independent questions: asked at once rather than one after another. */
   const [rows, [countRow], sources] = await Promise.all([listed, counted, present]);
   const ids = rows.map((r) => r.id);
-  const [tags, issues] = await Promise.all([
+  const [tags, issues, recorded] = await Promise.all([
     tagsFor('conversation', ids),
     ids.length ? sql`
       select session_id, count(*)::int as n from issues
       where session_id = any(${ids}::text[]) and status in ('open', 'in_progress') group by session_id` : [],
+    recordedAmong(rows.filter((r) => r.source === 'test').map((r) => r.id)),
   ]);
   const openIssues = new Map(issues.map((r) => [r.session_id, r.n]));
-  const sessions = rows.map((r) => ({ ...r, tags: tags.get(r.id) || [], open_issues: openIssues.get(r.id) || 0 }));
+  const sessions = rows.map((r) => ({ ...r, tags: tags.get(r.id) || [], open_issues: openIssues.get(r.id) || 0, ...(recorded.has(r.id) ? { recorded: true } : {}) }));
   return res.json({ sessions, total: countRow.total, sources, limit, offset });
 }
 
@@ -267,16 +271,17 @@ async function oneSession(req, res, user) {
     const levels = await Promise.all([row.agent_id, ...held.filter((x) => x !== row.agent_id)].map((id) => accessTo(user, 'agent', id).then((r) => r.level)));
     if (!levels.some((level) => allows(level, 'view'))) return res.status(404).json({ error: 'Not found' });
   }
-  const [tags, issues, start, analysis, names] = await Promise.all([
+  const [tags, issues, start, analysis, recording, names] = await Promise.all([
     tagsFor('conversation', [row.id]),
     listIssues(user, { conversationId: row.id, limit: 50 }),
     startOf(row.id),
     analysisOf(row.id),
+    row.source === 'test' ? recordingOf(row.id) : null,
     held.length ? sql`select id, data->>'name' as name, data->>'avatar' as avatar from agents where id = any(${held}::text[])` : [],
   ]);
   /* Who each chatbot that held it is, for the labels on its messages. */
   const agents = Object.fromEntries(names.map((r) => [r.id, { name: r.name || 'AI Agent', avatar: r.avatar || null }]));
-  return res.json({ session: { ...row, tags: tags.get(row.id) || [], issues: issues.issues, start, analysis, agents } });
+  return res.json({ session: { ...row, tags: tags.get(row.id) || [], issues: issues.issues, start, analysis, recording, agents } });
 }
 
 /**
@@ -287,7 +292,9 @@ async function oneSession(req, res, user) {
  *
  * An answer comes with the skill it was given under (`skillName`) and the
  * tools it ran (`toolCalls`), or, as MCP's test_chatbot sends a conversation
- * back, under the names they are stored by (`skill`, `tools`).
+ * back, under the names they are stored by (`skill`, `tools`). What was said in
+ * a recorded voice test comes with the second of the recording it begins at
+ * (`start`, as in a recording sent to an analyzer).
  */
 async function saveTestSession(req, res, user) {
   const { id, agentId, messages, handoffs } = req.body || {};
@@ -314,6 +321,7 @@ async function saveTestSession(req, res, user) {
         /* Which chatbot wrote it, once another took the conversation over (api/_handoff.js). */
         agent: said && typeof m.agent === 'string' && /^[\w-]{1,64}$/.test(m.agent) ? m.agent : undefined,
         tools: tools.length ? tools : undefined,
+        start: typeof m.start === 'number' && m.start >= 0 && m.start < 86400 ? Math.round(m.start * 100) / 100 : undefined,
       };
     });
   if (clean.length === 0) return res.status(400).json({ error: 'nothing worth storing' });
