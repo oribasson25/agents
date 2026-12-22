@@ -2,10 +2,11 @@ import crypto from 'node:crypto';
 import { sql } from './_db.js';
 import { twilioAccount, placeCall, e164 } from './_twilio.js';
 import { numberById, callSetup } from './_phoneNumbers.js';
-import { normalizeColumns, findColumn, updateRow } from './_tables.js';
+import { normalizeColumns, findColumn, updateRow, shapeRowDetailed } from './_tables.js';
 import { llmFetch, replyText, voiceReady } from './_llm.js';
 import { logError } from './_errorLog.js';
 import { varKey, varsUsed, cleanName, cleanValue, givenVariables, openingFor, fillTemplate, valuesFor } from './_convVars.js';
+import { writeXlsx, XLSX } from './_sheets.js';
 
 /*
  * Outbound call campaigns (migrations/057-call-campaigns.sql): one of the
@@ -133,6 +134,8 @@ export function cleanSettings(input = {}, prev = {}) {
     ...(p.columns ? { columns: p.columns } : {}),
     /* A call an automation's Phone call step placed: which run waits for it (createAutomationCall). Never taken from input. */
     ...(p.automation ? { automation: p.automation } : {}),
+    /* A campaign an automation's Call campaign step started: which run waits for it to finish (createRunCampaign). Never taken from input. */
+    ...(p.run ? { run: p.run } : {}),
   };
 }
 
@@ -356,6 +359,8 @@ export async function deleteCampaign(orgId, id) {
   const [{ n }] = await sql`select count(*)::int as n from call_campaign_targets where campaign_id = ${c.id} and status = 'calling'`;
   if (n) throw fail('A call of this campaign is still on. Try again when it is over.', 409);
   await sql`delete from call_campaigns where id = ${c.id} and org_id = ${orgId}`;
+  /* A run waiting for it hears at once that it is gone. */
+  if (c.settings && c.settings.run) await wakeCampaignRun(c);
   return { ok: true };
 }
 
@@ -685,10 +690,20 @@ export async function tick({ baseUrl, now = Date.now(), budgetMs = 60000 } = {})
       from call_campaign_targets where campaign_id = ${c.id}`;
     if (!pending && !calling) {
       await sql`update call_campaigns set status = 'done', finished_at = now(), updated_at = now() where id = ${c.id} and status = 'running'`;
+      /* An automation that started it is waiting for this: it goes on with the report. */
+      await wakeCampaignRun(c);
       report.done++;
       continue;
     }
     const s = cleanSettings({}, c.settings);
+    /* The automation run that started it was stopped: the campaign stops with it (and is its own from now on, to resume on the screen). */
+    if (s.run && !(await campaignRunWaits(c))) {
+      await sql`
+        update call_campaigns set status = 'paused', settings = settings - 'run', updated_at = now(),
+               note = ${s.language === 'en' ? 'The automation run that started it was stopped.' : 'ריצת האוטומציה שהפעילה אותו נעצרה.'}
+        where id = ${c.id} and status = 'running'`;
+      continue;
+    }
     if (!pending || !inHours(s, now)) continue;
     if (!activeByOrg.has(c.org_id)) {
       const [{ n }] = await sql`
@@ -1159,6 +1174,357 @@ export async function dropAutomationCall(targetId) {
   await sql`
     update call_campaign_targets set status = 'skipped', outcome = 'run_stopped', locked_until = null, updated_at = now()
     where id = ${String(targetId || '')} and status = 'pending'`;
+}
+
+/* ─────────────────── a campaign an automation starts (api/_automationConnected.js) ─────────────────── */
+
+/*
+ * An automation's "Call campaign" step starts a campaign of its own: a list
+ * campaign like one made on the screen (and shown there, where it can be
+ * paused), with the people the step read, started at once. settings.run says
+ * which run waits for it: when the dialler finds it done, wakeCampaignRun()
+ * tells the run, which reads the report (campaignReport) and goes on. A run
+ * that is stopped pauses its campaign (tick()); one that stops waiting first
+ * (its time ran out) lets it go on by itself (detachCampaign).
+ */
+
+/** Whether the run that started a campaign still waits for it. */
+async function campaignRunWaits(c) {
+  const r = c && c.settings && c.settings.run;
+  if (!r || !r.runId) return true;
+  const [run] = await sql`select status, state->'wait'->>'campaignId' as campaign from automation_runs where id = ${r.runId}`;
+  /* 'running' too: the run may be parking itself right now. */
+  return !!run && (run.status === 'running' || (run.status === 'waiting' && run.campaign === c.id));
+}
+
+/* The campaign is over (or gone): the run waiting for it is woken to read the report. */
+async function wakeCampaignRun(c) {
+  const r = c && c.settings && c.settings.run;
+  if (!r || !r.runId) return;
+  try {
+    await sql`
+      update automation_runs set resume_at = now()
+      where id = ${r.runId} and status = 'waiting' and state->'wait'->>'campaignId' = ${c.id}`;
+  } catch (err) {
+    console.warn('[campaigns] could not wake the automation run:', err.message);
+  }
+}
+
+/** The run stopped waiting (its time ran out): the campaign goes on by itself. */
+export async function detachCampaign(orgId, id) {
+  await sql`update call_campaigns set settings = settings - 'run', updated_at = now() where id = ${String(id || '')} and org_id = ${orgId}`;
+}
+
+const PHONE_COLUMN = /phone|mobile|cell|tel\b|טלפון|נייד|פלאפון|פלא?פון|סלולרי|מספר טלפון/i;
+const NAME_COLUMN = /^(name|full ?name|customer|customer name|contact|שם|שם מלא|שם הלקוח|שם לקוח|לקוח|שם ושם משפחה|איש קשר)$/i;
+
+/**
+ * Rows of a file (objects by column name) as the people of a campaign:
+ * `{ phone, name, ...the whole row }` each, for cleanContacts. The phone is
+ * the column `phoneColumn` names, else one whose name says phone, else the
+ * one whose values read as phone numbers; the name likewise (or a first and
+ * a last name put together). The row itself is kept whole, so its columns
+ * fill the chatbot's {{variables}} of the same name, and the phone column
+ * keeps the number as it was written.
+ */
+export function contactsFromRows(rows, { phoneColumn = '', nameColumn = '' } = {}) {
+  const list = (Array.isArray(rows) ? rows : []).filter((r) => r !== null && r !== undefined && r !== '');
+  /* A list of plain numbers. */
+  if (list.length && list.every((r) => typeof r !== 'object')) return { contacts: list.map((p) => ({ phone: p })), phoneColumn: '', nameColumn: '' };
+  const objects = list.filter((r) => r && typeof r === 'object' && !Array.isArray(r));
+  const keys = [...new Set(objects.slice(0, 500).flatMap((r) => Object.keys(r)))];
+  const named = (want) => (want ? keys.find((k) => k === want) || keys.find((k) => varKey(k) === varKey(want)) : null);
+  let phone = named(phoneColumn);
+  if (phoneColumn && !phone) throw fail(`has no column "${clip(phoneColumn, 60)}" to take the phone numbers from (its columns: ${keys.slice(0, 20).join(', ') || 'none'})`);
+  if (!phone) phone = keys.find((k) => /^(phone|טלפון)$/i.test(k.trim())) || keys.find((k) => PHONE_COLUMN.test(k));
+  if (!phone) {
+    /* No column says so: the one whose values are phone numbers. */
+    let best = null;
+    let bestN = 0;
+    for (const k of keys) {
+      const n = objects.slice(0, 200).filter((r) => phoneOf(r[k])).length;
+      if (n > bestN) { best = k; bestN = n; }
+    }
+    if (best && bestN >= Math.max(1, Math.ceil(Math.min(objects.length, 200) / 2))) phone = best;
+  }
+  if (!phone) throw fail(`found no phone number column (its columns: ${keys.slice(0, 20).join(', ') || 'none'}). Say which column holds them.`);
+  let name = named(nameColumn);
+  if (nameColumn && !name) throw fail(`has no column "${clip(nameColumn, 60)}" to take the names from`);
+  if (!name) name = keys.find((k) => NAME_COLUMN.test(k.trim()));
+  const first = !name && keys.find((k) => /^(first ?name|שם פרטי)$/i.test(k.trim()));
+  const last = !name && keys.find((k) => /^(last ?name|surname|שם משפחה)$/i.test(k.trim()));
+  const contacts = objects.map((r) => {
+    const who = name ? r[name] : [first && r[first], last && r[last]].filter(Boolean).join(' ');
+    return { ...r, phone: r[phone], name: who ?? '' };
+  });
+  return { contacts, phoneColumn: phone, nameColumn: name || [first, last].filter(Boolean).join(' + ') };
+}
+
+/*
+ * Each person as a row of a table: the row with the same phone number when
+ * there is one, otherwise a new row of what the file said (its columns that
+ * the table has) and `rowValues`. Rows added here do not start the table's
+ * automations: the campaign is already calling these people.
+ */
+async function rowsFor(orgId, tableId, people, rowValues, writtenBy) {
+  const [t] = await sql`select id, org_id, columns from data_tables where id = ${tableId} and org_id = ${orgId}`;
+  if (!t) throw fail('the table no longer exists, or is not this organization\'s');
+  const columns = Array.isArray(t.columns) ? t.columns : [];
+  const phoneCol = columns.find((c) => /^(phone|טלפון)$/i.test(String(c.name).trim())) || columns.find((c) => PHONE_COLUMN.test(`${c.key} ${c.name}`));
+  const nameCol = columns.find((c) => NAME_COLUMN.test(String(c.name).trim()));
+  const existing = new Map();
+  if (phoneCol) {
+    const rows = await sql`select id, data from data_table_rows where table_id = ${t.id} order by created_at limit 20000`;
+    for (const r of rows) {
+      const p = phoneOf((r.data || {})[phoneCol.key]);
+      if (p && !existing.has(p)) existing.set(p, r.id);
+    }
+  }
+  const adding = [];
+  for (const p of people) {
+    const found = existing.get(p.phone);
+    if (found) { p.row_id = found; continue; }
+    const { data } = shapeRowDetailed(columns, { ...p.context, ...(rowValues || {}) });
+    if (phoneCol && (data[phoneCol.key] === undefined || data[phoneCol.key] === '')) data[phoneCol.key] = p.phone;
+    if (nameCol && p.name && (data[nameCol.key] === undefined || data[nameCol.key] === '')) data[nameCol.key] = p.name;
+    p.row_id = crypto.randomUUID();
+    existing.set(p.phone, p.row_id);
+    adding.push({ id: p.row_id, data });
+  }
+  for (let i = 0; i < adding.length; i += 500) {
+    await sql`
+      insert into data_table_rows (id, table_id, data, written_by)
+      select x.id, ${t.id}, x.data, ${writtenBy}
+      from json_to_recordset(${JSON.stringify(adding.slice(i, i + 500))}::json) as x(id text, data jsonb)`;
+  }
+  if (adding.length) await sql`update data_tables set updated_at = now() where id = ${t.id}`;
+  return { added: adding.length, found: people.length - adding.length };
+}
+
+/**
+ * Starts the campaign of an automation's Call campaign step. `contacts` are
+ * `{ phone, name, ...anything else known }` (contactsFromRows). Checks the
+ * number, the chatbot and that calls can be made now before anything is kept;
+ * a campaign that cannot start is not left behind.
+ */
+export async function createRunCampaign({
+  orgId, userId = null, automationId = null, automationName = '', runId = null, stepId = null,
+  agentId, from = '', contacts = [], tableId = '', rowValues = {}, name = '', kind = 'service', consent = false,
+  goal = '', opening = '', outcomes = [], fields = [], language = 'he', attempts = 3, retryMinutes = 120,
+  maxConcurrent = 3, onlyInHours = true, variables = {},
+}) {
+  if (!twilioAccount()) throw fail('Phone calls are not set up on this platform.', 503);
+  const ref = clip(from, 80);
+  const [number] = ref
+    ? await sql`select * from phone_numbers where org_id = ${orgId} and (id = ${ref} or number = ${e164(ref) || ref}) limit 1`
+    : await sql`select * from phone_numbers where org_id = ${orgId} order by created_at limit 1`;
+  if (!number) throw fail(ref ? `the organization has no phone number "${ref}"` : 'the organization has no phone number to call from');
+  const [agent] = await sql`select id, data ->> 'kind' as kind from agents where id = ${String(agentId || '')} and org_id = ${orgId}`;
+  if (!agent) throw fail('the AI Agent no longer exists, or is not this organization\'s');
+  if (agent.kind === 'analyzer') throw fail('a recording analyzer does not make calls');
+  const setup = await callSetup({ ...number, agent_id: agent.id });
+  if (!setup) throw fail('the AI Agent and the number must belong to this organization');
+  const ready = await voiceReady(setup.cfg, setup.meta);
+  if (!ready.ok) throw fail(ready.why, 402);
+  const campaignKind = kind === 'marketing' ? 'marketing' : 'service';
+  if (campaignKind === 'marketing' && consent !== true) {
+    throw fail('a marketing campaign calls only people who agreed in writing to be called: tick the declaration that everyone on the list agreed, or make it a service campaign');
+  }
+
+  const { people, bad, tooMany } = cleanContacts(contacts);
+  if (!people.length) throw fail(bad ? `none of the ${bad} phone numbers could be read as a number to call` : 'has nobody with a phone number to call');
+  const phones = people.map((p) => p.phone);
+  const [{ opted }] = await sql`select count(*)::int as opted from call_opt_outs where org_id = ${orgId} and phone = any(${phones}::text[])`;
+
+  const settings = cleanSettings({
+    source: 'list', goal, opening, outcomes, fields, language,
+    hours: onlyInHours === false ? ALL_DAY : undefined,
+    maxAttempts: attempts, retryMinutes, maxConcurrent, recordingNotice: true, variables,
+  });
+  settings.run = { automationId: automationId || null, automationName: clip(automationName, 80), runId: runId || null, stepId: stepId || null };
+  const id = crypto.randomUUID();
+  const when = new Date().toLocaleString(settings.language === 'en' ? 'en-GB' : 'he-IL', { timeZone: settings.hours.tz, dateStyle: 'short', timeStyle: 'short' });
+  const title = clip(name, 80) || clip(`${automationName || (settings.language === 'en' ? 'Automation' : 'אוטומציה')} · ${when}`, 80);
+  await sql`
+    insert into call_campaigns (id, org_id, name, kind, number_id, agent_id, table_id, settings, created_by)
+    values (${id}, ${orgId}, ${title}, ${campaignKind}, ${number.id}, ${agent.id}, null, ${JSON.stringify(settings)}::jsonb, ${userId})`;
+  try {
+    let rows = null;
+    if (tableId) {
+      rows = await rowsFor(orgId, String(tableId), people, rowValues, `automation:${automationId || ''}`);
+      const columns = await ensureColumns(orgId, String(tableId), settings);
+      await sql`update call_campaigns set table_id = ${String(tableId)}, settings = ${JSON.stringify({ ...settings, columns })}::jsonb where id = ${id}`;
+    }
+    /* A microsecond apart, so they are called, and listed in the report, in the file's order. */
+    await sql`
+      insert into call_campaign_targets (id, campaign_id, row_id, phone, name, context, created_at, next_at)
+      select x.id, ${id}, x.row_id, x.phone, x.name, coalesce(x.context, '{}'::jsonb),
+             now() + make_interval(secs => x.n / 1000000.0), now() + make_interval(secs => x.n / 1000000.0)
+      from json_to_recordset(${JSON.stringify(people.map((p, n) => ({ ...p, n })))}::json)
+           as x(id text, row_id text, phone text, name text, context jsonb, n int)
+      on conflict (campaign_id, phone) do nothing`;
+    const started = await startCampaign(orgId, userId, id, {
+      consent: campaignKind === 'marketing' ? { confirmed: true, text: `Declared in the automation "${clip(automationName, 80)}"` } : null,
+    });
+    return { campaign: started, people: people.length, unreadable: bad, tooMany, optedOut: opted, rows };
+  } catch (err) {
+    await sql`delete from call_campaigns where id = ${id} and org_id = ${orgId}`.catch(() => {});
+    throw err;
+  }
+}
+
+/* ─────────────────── the report of a campaign ─────────────────── */
+
+const REPORT_WORDS = {
+  he: {
+    status: { talked: 'דיבר', not_reached: 'לא הושג', opted_out: 'ביקש לא להתקשר', skipped: 'דולג', pending: 'ממתין לחיוג', calling: 'בשיחה' },
+    campaign: { done: 'הסתיים', running: 'עדיין רץ', paused: 'מושהה', draft: 'טיוטה' },
+    title: 'דוח קמפיין', state: 'מצב', started: 'התחיל', finished: 'הסתיים', people: 'ברשימה', talked: 'דיברו',
+    notReached: 'לא הושגו', optedOut: 'ביקשו לא להתקשר', skipped: 'דולגו', pending: 'עוד לא הושגו', outcomes: 'תוצאות',
+    details: 'פירוט', name: 'שם', phone: 'טלפון', statusCol: 'סטטוס', outcome: 'תוצאה', summary: 'סיכום', attempts: 'ניסיונות',
+    duration: 'משך (שניות)', link: 'קישור לשיחה', conversation: 'השיחה', more: (n) => `ועוד ${n}: הרשימה המלאה בקובץ המצורף.`,
+    noName: 'ללא שם', minutes: 'דקות שיחה', reach: 'אחוז מענה', file: 'דוח קמפיין',
+  },
+  en: {
+    status: { talked: 'Talked', not_reached: 'Not reached', opted_out: 'Asked not to be called', skipped: 'Skipped', pending: 'Waiting to be called', calling: 'On a call' },
+    campaign: { done: 'Finished', running: 'Still running', paused: 'Paused', draft: 'Draft' },
+    title: 'Campaign report', state: 'State', started: 'Started', finished: 'Finished', people: 'On the list', talked: 'Talked',
+    notReached: 'Not reached', optedOut: 'Asked not to be called', skipped: 'Skipped', pending: 'Not reached yet', outcomes: 'Outcomes',
+    details: 'Details', name: 'Name', phone: 'Phone', statusCol: 'Status', outcome: 'Outcome', summary: 'Summary', attempts: 'Attempts',
+    duration: 'Duration (seconds)', link: 'Conversation link', conversation: 'Conversation', more: (n) => `And ${n} more: the full list is in the attached file.`,
+    noName: 'No name', minutes: 'minutes on calls', reach: 'Reach rate', file: 'Campaign report',
+  },
+};
+
+/* What the report hands on stays well inside what one step may hand to the next (1 MB): a long list is in full only in the file. */
+const REPORT_LIMITS = { people: 300, listed: 150, summary: 400, bytes: 900 * 1024 };
+
+const escapeHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+/* +972501234567 → 050-1234567; any other country as it is. */
+const localPhone = (p) => { const m = /^\+972(\d{8,9})$/.exec(String(p || '')); return m ? `0${m[1].replace(/^(\d{2})(\d+)$/, '$1-$2')}` : String(p || ''); };
+const targetState = (t) => (t.status === 'done' ? 'talked' : t.status === 'failed' ? 'not_reached' : t.status === 'skipped' ? (t.outcome === 'opted_out' ? 'opted_out' : 'skipped')
+  : t.status === 'calling' ? 'calling' : 'pending');
+
+/**
+ * What came of a campaign, for whoever started it: the counts, the outcomes,
+ * each person with what came of their call, and the same as text, as an
+ * email-ready HTML page and as an Excel file (`file`: { name, mime, data }
+ * in base64, what a Send email step attaches). null when the campaign is gone.
+ */
+export async function campaignReport(orgId, id, { baseUrl = '' } = {}) {
+  const c = await own(orgId, id);
+  if (!c) return null;
+  const s = cleanSettings({}, c.settings);
+  const lang = s.language === 'en' ? 'en' : 'he';
+  const W = REPORT_WORDS[lang];
+  const targets = await sql`
+    select t.*, cs.ref from call_campaign_targets t left join chat_sessions cs on cs.id = t.session_id
+    where t.campaign_id = ${c.id} order by t.created_at limit ${MAX_TARGETS}`;
+  const base = String(baseUrl || '').replace(/\/+$/, '');
+  const tz = (s.hours && s.hours.tz) || DEFAULT_HOURS.tz;
+  const when = (d) => (d ? new Date(d).toLocaleString(lang === 'en' ? 'en-GB' : 'he-IL', { timeZone: tz, dateStyle: 'short', timeStyle: 'short' }) : '');
+
+  const people = targets.map((t) => {
+    const state = targetState(t);
+    const outcome = t.outcome === 'opted_out' || t.outcome === 'run_stopped' ? '' : t.outcome || '';
+    return {
+      name: t.name || '', phone: localPhone(t.phone), status: state, statusText: W.status[state], outcome,
+      summary: t.summary || '', fields: t.details || {}, attempts: t.attempts || 0, duration: t.duration ?? null,
+      link: t.ref && base ? `${base}/app#conversation/${t.ref}` : '', lead: t.context || {},
+    };
+  });
+  const count = (st) => people.filter((p) => p.status === st).length;
+  const counts = {
+    total: people.length, talked: count('talked'), notReached: count('not_reached'), optedOut: count('opted_out'),
+    skipped: count('skipped'), pending: count('pending') + count('calling'),
+  };
+  const outcomes = {};
+  for (const p of people) if (p.status === 'talked') { const k = p.outcome || '—'; outcomes[k] = (outcomes[k] || 0) + 1; }
+  const seconds = targets.filter((t) => t.status === 'done').reduce((n, t) => n + (Number(t.duration) || 0), 0);
+  const reachRate = counts.total ? Math.round((counts.talked / counts.total) * 100) : 0;
+  const finished = c.status === 'done';
+  const fieldNames = s.fields.map((f) => f.name);
+
+  /* The text: a summary, then each person. */
+  const headline = [
+    `${W.people}: ${counts.total}`, `${W.talked}: ${counts.talked} (${reachRate}%)`, `${W.notReached}: ${counts.notReached}`,
+    ...(counts.optedOut ? [`${W.optedOut}: ${counts.optedOut}`] : []), ...(counts.skipped ? [`${W.skipped}: ${counts.skipped}`] : []),
+    ...(counts.pending ? [`${W.pending}: ${counts.pending}`] : []),
+  ].join(' · ');
+  const outcomeLine = Object.entries(outcomes).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · ');
+  const listed = people.slice(0, people.length > 600 ? 50 : REPORT_LIMITS.listed);
+  const textLines = [
+    `${W.title}: ${c.name}`,
+    `${W.state}: ${W.campaign[c.status] || c.status}${c.started_at ? ` · ${W.started}: ${when(c.started_at)}` : ''}${c.finished_at ? ` · ${W.finished}: ${when(c.finished_at)}` : ''}`,
+    headline,
+    ...(outcomeLine ? [`${W.outcomes}: ${outcomeLine}`] : []),
+    '',
+    `${W.details}:`,
+    ...listed.flatMap((p, i) => [
+      `${i + 1}. ${p.name || W.noName} (${p.phone}): ${p.statusText}${p.outcome ? ` · ${p.outcome}` : ''}`,
+      ...(p.summary ? [`   ${p.summary}`] : []),
+      ...Object.entries(p.fields).filter(([, v]) => v).map(([k, v]) => `   ${k}: ${v}`),
+      ...(p.link ? [`   ${p.link}`] : []),
+    ]),
+    ...(people.length > listed.length ? ['', W.more(people.length - listed.length)] : []),
+  ];
+
+  /* The same, as a page an email can carry. */
+  const dir = lang === 'en' ? 'ltr' : 'rtl';
+  const align = lang === 'en' ? 'left' : 'right';
+  const th = (v) => `<th style="text-align:${align};padding:6px 8px;border-bottom:2px solid #ddd;background:#f6f6f6;font-weight:600;white-space:nowrap">${escapeHtml(v)}</th>`;
+  const td = (v, extra = '') => `<td style="text-align:${align};padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top;${extra}">${v}</td>`;
+  const stat = (label, value) => `<td style="padding:8px 14px;border:1px solid #eee;text-align:center"><div style="font-size:20px;font-weight:700">${escapeHtml(value)}</div><div style="font-size:12px;color:#666">${escapeHtml(label)}</div></td>`;
+  const html = [
+    `<div dir="${dir}" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;text-align:${align}">`,
+    `<h2 style="margin:0 0 4px">${escapeHtml(W.title)}: ${escapeHtml(c.name)}</h2>`,
+    `<div style="color:#666;margin-bottom:12px">${escapeHtml(W.campaign[c.status] || c.status)}${c.started_at ? ` · ${escapeHtml(W.started)}: ${escapeHtml(when(c.started_at))}` : ''}${c.finished_at ? ` · ${escapeHtml(W.finished)}: ${escapeHtml(when(c.finished_at))}` : ''}</div>`,
+    `<table style="border-collapse:collapse;margin-bottom:14px"><tr>${[
+      stat(W.people, counts.total), stat(W.talked, counts.talked), stat(W.reach, `${reachRate}%`), stat(W.notReached, counts.notReached),
+      ...(counts.optedOut ? [stat(W.optedOut, counts.optedOut)] : []), ...(counts.pending ? [stat(W.pending, counts.pending)] : []),
+      stat(W.minutes, Math.round(seconds / 60)),
+    ].join('')}</tr></table>`,
+    ...(outcomeLine ? [`<p style="margin:0 0 14px"><b>${escapeHtml(W.outcomes)}:</b> ${escapeHtml(outcomeLine)}</p>`] : []),
+    `<table style="border-collapse:collapse;width:100%;font-size:13px"><tr>${[W.name, W.phone, W.statusCol, W.outcome, W.summary, ...fieldNames, W.conversation].map(th).join('')}</tr>`,
+    ...listed.map((p) => `<tr>${[
+      td(escapeHtml(p.name || W.noName), 'white-space:nowrap'), td(`<span dir="ltr">${escapeHtml(p.phone)}</span>`, 'white-space:nowrap'),
+      td(escapeHtml(p.statusText), 'white-space:nowrap'), td(escapeHtml(p.outcome)), td(escapeHtml(p.summary)),
+      ...fieldNames.map((f) => td(escapeHtml(p.fields[f] || ''))),
+      td(p.link ? `<a href="${escapeHtml(p.link)}">${escapeHtml(W.conversation)}</a>` : ''),
+    ].join('')}</tr>`),
+    '</table>',
+    ...(people.length > listed.length ? [`<p style="color:#666">${escapeHtml(W.more(people.length - listed.length))}</p>`] : []),
+    '</div>',
+  ].join('\n');
+
+  /* Everything, every person, as an Excel file: what came of the call, then what the list said of them. */
+  const leadColumns = [...new Set(people.flatMap((p) => Object.keys(p.lead)))]
+    .filter((k) => ![W.name, W.phone].includes(k) && !/^(name|phone)$/i.test(k));
+  const columns = [W.name, W.phone, W.statusCol, W.outcome, W.summary, ...fieldNames, W.attempts, W.duration, W.link, ...leadColumns.filter((k) => !fieldNames.includes(k))];
+  const rows = people.map((p) => ({
+    [W.name]: p.name, [W.phone]: p.phone, [W.statusCol]: p.statusText, [W.outcome]: p.outcome, [W.summary]: p.summary,
+    ...Object.fromEntries(fieldNames.map((f) => [f, p.fields[f] || ''])),
+    [W.attempts]: p.attempts, [W.duration]: p.duration ?? '', [W.link]: p.link,
+    ...Object.fromEntries(leadColumns.filter((k) => !fieldNames.includes(k)).map((k) => [k, p.lead[k]])),
+  }));
+  const fileName = `${W.file} - ${String(c.name).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)}.xlsx`;
+  const file = { name: fileName, mime: XLSX, data: writeXlsx({ sheet: W.file, columns, rows, rtl: lang !== 'en', widths: { [W.summary]: 60 } }).toString('base64') };
+
+  const out = {
+    campaignId: c.id, campaign: c.name, status: c.status, finished, note: c.note || '',
+    startedAt: c.started_at, finishedAt: c.finished_at,
+    ...counts, reachRate, minutes: Math.round(seconds / 60), outcomes,
+    people: people.slice(0, REPORT_LIMITS.people).map(({ lead, ...p }) => ({ ...p, summary: clip(p.summary, REPORT_LIMITS.summary) })),
+    ...(people.length > REPORT_LIMITS.people ? { peopleCut: true } : {}),
+    text: textLines.join('\n'),
+    html,
+    file,
+  };
+  /* Still too much to hand on: the people are in the file and the page, then in the file alone. */
+  if (JSON.stringify(out).length > REPORT_LIMITS.bytes) { out.people = out.people.slice(0, 30); out.peopleCut = true; }
+  if (JSON.stringify(out).length > REPORT_LIMITS.bytes) out.text = textLines.slice(0, 4).join('\n');
+  if (JSON.stringify(out).length > REPORT_LIMITS.bytes) out.html = html.split('<table style="border-collapse:collapse;width:100%')[0] + '</div>';
+  return out;
 }
 
 /* ─────────────────── one call asked for directly (an app's button, the 8Legs API) ─────────────────── */

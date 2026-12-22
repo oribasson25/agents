@@ -79,8 +79,10 @@ connected you.
 - **Call campaigns** — a number calls a list of people (a table, or numbers of
   its own), and a chatbot talks to each as it is set up, its \`{{variables}}\`
   filled from each person's row (create_call_campaign, start_call_campaign…;
-  see "Outbound call campaigns" in the \`chatbots\` guide). One call at a time
-  from an automation: its \`phone_call\` step (the \`automations\` guide). One
+  see "Outbound call campaigns" in the \`chatbots\` guide). From an
+  automation: its \`campaign\` step starts one with a list it got (an Excel
+  file that came by email, say) and waits for it to finish, then hands on the
+  report; its \`phone_call\` step calls one person (the \`automations\` guide). One
   call to one person, now: place_call (then get_placed_call), or from an app's
   button with \`legs.agent(name).call\` (the \`apps\` guide).
 - **Conversations** — every conversation real users had, by channel
@@ -497,6 +499,19 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   person, and test with their own number). test_automation_step does not call;
   it gives an example result. get_automation_runs shows the step waiting while
   the call is on, and get_phone_call (or list_phone_calls) the call itself.
+- A \`campaign\` step starts a real call campaign when the run reaches it
+  (test_automation too: ask first, and test with a list holding only the
+  person's own number). test_automation_step calls nobody: it reads the list
+  and shows whom it would call, which phone and name columns it took, and the
+  columns it found, which is how to check a spreadsheet before going live.
+  While it runs, get_call_campaign shows each call; the run waits, then goes
+  on with the report (\`html\`, \`text\`, \`file\`, the counts). To email it:
+  a Send email step with \`html: true\`, \`body\` \`{{id.html}}\` and
+  \`attachments\` \`{{id.file}}\`.
+- An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
+  (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
+  Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים
+  has:attachment\`) so that only the emails meant for it start a run.
 
 ---
 

@@ -28,7 +28,7 @@ function workSoon(runId, host) {
 export const WA_FILE_MAX_BYTES = 5 * 1024 * 1024;
 
 /** Does this definition have a step that reads files (Read document)? */
-export const readsFiles = (def) => !!def && Array.isArray(def.steps) && def.steps.some(s => s && s.type === 'ocr');
+export const readsFiles = (def) => !!def && Array.isArray(def.steps) && def.steps.some(s => s && (s.type === 'ocr' || s.type === 'campaign'));
 
 /**
  * The file a message brought (a photo, a PDF), kept for a run that will read

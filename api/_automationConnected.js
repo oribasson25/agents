@@ -112,7 +112,8 @@ async function waReply(config, ctx) {
 
 async function email(config, ctx) {
   const conn = await connection(config, ctx, ['gmail', 'microsoft']);
-  const sent = await sendMail(conn, { to: config.to, cc: config.cc, subject: config.subject, body: config.body }, { fetchImpl: ctx.fetch });
+  const sent = await sendMail(conn, { to: config.to, cc: config.cc, subject: config.subject, body: config.body, html: config.html === true, attachments: config.attachments },
+                              { fetchImpl: ctx.fetch });
   return { output: sent, port: 'out' };
 }
 
@@ -234,6 +235,124 @@ async function phoneCall(config, ctx) {
   };
 }
 
+/* ─────────────────── Call campaign ─────────────────── */
+
+/* Looked at again this often while the campaign runs, in case the word that it finished was missed. */
+const CAMPAIGN_CHECK_MS = 15 * 60 * 1000;
+
+/* A step's [{ key, value }] (or an object) as { key: value }, empty values left out. */
+const pairs = (v) => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return Object.fromEntries(Object.entries(v).filter(([k, x]) => k && x !== '' && x !== null && x !== undefined));
+  return Object.fromEntries((Array.isArray(v) ? v : []).map((f) => [String((f && f.key) ?? '').trim(), f && f.value]).filter(([k, x]) => k && x !== '' && x !== null && x !== undefined));
+};
+
+/** Is this a file, or a list of files, rather than people? (What Read document takes.) */
+const isFile = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && (v.file === 'whatsapp' || v.file === 'email' || typeof v.data === 'string' || (typeof v.url === 'string' && Object.keys(v).length <= 3));
+
+/**
+ * The people a Call campaign step was handed, as rows: rows already (a Read
+ * document step's {{step.rows}}, a table step's rows, a list of numbers), or
+ * a step's whole output that has them, or a spreadsheet to read: an email's
+ * attachments, a WhatsApp file, a link, a file's contents.
+ */
+async function peopleRows(value, config, ctx) {
+  let v = value;
+  if (typeof v === 'string' && /^\s*[[{]/.test(v)) { try { v = JSON.parse(v); } catch { /* not a list written as JSON */ } }
+  if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) {
+    throw new Error('has nobody to call: point "People" at a list of people, such as {{trigger.attachments}} (an Excel file that came by email) or {{read.rows}}');
+  }
+  const files = Array.isArray(v) ? v.length && v.every(isFile) : isFile(v) || (typeof v === 'string' && /^(https?:|data:)/i.test(v.trim()));
+  if (!files && v && typeof v === 'object' && !Array.isArray(v)) {
+    if (Array.isArray(v.rows)) return { rows: v.rows, from: 'rows' };
+    if (Array.isArray(v.attachments)) return peopleRows(v.attachments, config, ctx);
+    throw new Error('was handed something that is not a list of people or a spreadsheet');
+  }
+  if (!files) {
+    if (typeof v === 'string') return { rows: v.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean), from: 'numbers' };
+    return { rows: v, from: 'rows' };
+  }
+  const read = await readDocuments(v, { mode: 'auto', io: {
+    whatsappFile: async (id) => {
+      const [row] = await sql`select name, mime, data from automation_files where id = ${id} and org_id = ${ctx.orgId}`;
+      return row ? { bytes: Buffer.from(String(row.data || ''), 'base64'), name: row.name || '', mime: row.mime || '' } : null;
+    },
+    mailAttachment: async (name, ref) => mailAttachment(await connection({ connection: name }, ctx, ['gmail', 'microsoft']), ref, { fetchImpl: ctx.fetch, maxBytes: OCR_LIMITS.bytes }),
+    download: (url) => download(url, ctx),
+    textLayer: async () => { throw new Error('is a document, not a spreadsheet'); },
+    model: async () => { throw new Error('is a document, not a spreadsheet'); },
+  } }).catch((err) => { throw new Error(`could not read the list of people: ${err.message}`); });
+  if (!Array.isArray(read.rows)) {
+    throw new Error(`found no spreadsheet to read the people from${read.documents ? ` (it got ${read.documents.map((d) => `"${d.name}"`).join(', ')})` : ''}: send an Excel (.xlsx) or CSV file`);
+  }
+  const names = read.documents ? read.documents.filter((d) => d.columns).map((d) => d.name) : [read.name];
+  return { rows: read.rows, from: 'file', files: names.filter(Boolean) };
+}
+
+/**
+ * One of the organization's AI Agents calls a whole list of people, as a call
+ * campaign (shown on the campaigns screen), and the run waits for the
+ * campaign to finish; then it goes on with the report: the counts, each
+ * person's outcome and summary, and the same as text, HTML and an Excel file.
+ * The people come as rows, or as a spreadsheet the step reads (an Excel file
+ * that came by email). How a campaign calls (hours, retries, do-not-call) is
+ * api/_campaigns.js.
+ */
+async function campaign(config, ctx) {
+  const now = ctx.now ? ctx.now() : Date.now();
+  const calls = await import('./_campaigns.js');
+  if (ctx.parked) {
+    const report = await calls.campaignReport(ctx.orgId, ctx.parked.campaignId, { baseUrl: ctx.baseUrl });
+    if (!report) throw new Error('the campaign was deleted before it finished');
+    if (report.finished) return { output: report, port: 'out' };
+    if (now >= ctx.parked.until) {
+      /* The run goes on with what is known so far; the campaign keeps calling by itself. */
+      await calls.detachCampaign(ctx.orgId, ctx.parked.campaignId);
+      return { output: { ...report, timedOut: true }, port: 'out' };
+    }
+    return { park: { ...ctx.parked, checkAt: Math.min(ctx.parked.until, now + CAMPAIGN_CHECK_MS) } };
+  }
+
+  const got = await peopleRows(config.people, config, ctx);
+  const { contacts, phoneColumn, nameColumn } = calls.contactsFromRows(got.rows, { phoneColumn: config.phoneColumn, nameColumn: config.nameColumn });
+  const variables = pairs(config.variableColumns);
+  const language = config.language === 'en' ? 'en' : 'he';
+  const days = Math.max(0.1, Math.min(30, Number(config.waitDays) || 7));
+  /* Tested on its own, nobody is called: it shows whom it would call, and answers with an example report. */
+  if (ctx.single) {
+    const { people, bad } = calls.cleanContacts(contacts);
+    return {
+      output: {
+        note: 'An example: testing this step on its own calls nobody. Run the automation to start the campaign.',
+        wouldCall: people.length, unreadable: bad, phoneColumn, nameColumn, columns: [...new Set(got.rows.filter((r) => r && typeof r === 'object').slice(0, 200).flatMap((r) => Object.keys(r)))],
+        firstPeople: people.slice(0, 5).map((p) => ({ name: p.name, phone: p.phone, ...p.context })),
+        campaignId: '', campaign: String(config.name || ''), status: 'done', finished: true,
+        total: people.length, talked: 0, notReached: 0, optedOut: 0, skipped: 0, pending: 0, reachRate: 0, minutes: 0, outcomes: {},
+        people: people.slice(0, 3).map((p) => ({ name: p.name, phone: p.phone, status: 'talked', statusText: language === 'en' ? 'Talked' : 'דיבר', outcome: '', summary: '', fields: {}, attempts: 1, duration: 0, link: '' })),
+        text: '', html: '', file: null,
+      },
+      port: 'out',
+    };
+  }
+  const created = await calls.createRunCampaign({
+    orgId: ctx.orgId, userId: ctx.actorId ?? ctx.ownerId ?? null,
+    automationId: ctx.automationId, automationName: ctx.automationName || '', runId: ctx.runId, stepId: ctx.stepId,
+    agentId: config.agentId, from: config.from, contacts, tableId: config.table || '', rowValues: pairs(config.rowValues),
+    name: config.name, kind: config.kind, consent: config.consent === true,
+    goal: config.goal, opening: config.opening, outcomes: outcomeList(config.outcomes), fields: fieldList(config.fields), language,
+    attempts: config.attempts ?? 3, retryMinutes: config.retryMinutes ?? 120, maxConcurrent: config.maxConcurrent ?? 3,
+    onlyInHours: config.onlyInHours !== false, variables,
+  });
+  const until = now + days * 86400 * 1000;
+  return {
+    park: { kind: 'campaign', campaignId: created.campaign.id, until, checkAt: Math.min(until, now + CAMPAIGN_CHECK_MS) },
+    waitingOutput: {
+      campaignId: created.campaign.id, campaign: created.campaign.name, calling: created.people, unreadable: created.unreadable,
+      optedOut: created.optedOut, phoneColumn, nameColumn, ...(created.rows ? { rowsAdded: created.rows.added, rowsFound: created.rows.found } : {}),
+      waitsUntil: new Date(until).toISOString(),
+    },
+  };
+}
+
 function parseJsonReply(text) {
   const body = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
   try { return JSON.parse(body); } catch { /* look for the object inside the words */ }
@@ -339,4 +458,4 @@ async function ocr(config, ctx) {
   return { output, port: 'out' };
 }
 
-export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall };
+export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign };

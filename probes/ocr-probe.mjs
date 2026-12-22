@@ -12,6 +12,7 @@ import {
   sniff, loadDocuments, readDocument, readDocuments, textLayerReads, mightRead, nameFromDisposition,
   PDF, DOCX, OCR_LIMITS, READ_PROMPT, providerReason,
 } from '../api/_ocr.js';
+import { XLSX, CSV, writeXlsx } from '../api/_sheets.js';
 import { checkAutomation, portsOf } from '../api/_automationSpec.js';
 import { fillConfig } from '../api/_automationSteps.js';
 
@@ -57,16 +58,21 @@ await check('a file is known by its first bytes, not by what it claims', () => {
   assert.equal(sniff(Buffer.from('GIF89a......')), 'image/gif');
   assert.equal(sniff(Buffer.from('RIFF\0\0\0\0WEBPVP8 ')), 'image/webp');
   assert.equal(sniff(docx), DOCX);
-  assert.equal(sniff(xlsx, 'sheet.xlsx'), null, 'a zip that is not a Word file');
+  assert.equal(sniff(xlsx, 'sheet.xlsx'), XLSX, 'an Excel file is a zip with a workbook');
+  assert.equal(sniff(Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('....photos/a.jpg....')]), 'a.zip'), null, 'a zip that is neither');
+  assert.equal(sniff(Buffer.from('name,phone\nDana,0501234567'), 'leads.csv'), CSV, 'a CSV by its name');
+  assert.equal(sniff(Buffer.from('name,phone'), 'leads.txt', 'text/csv'), CSV, 'or by its type');
+  assert.equal(sniff(Buffer.from('name,phone'), 'leads.txt'), null, 'text alone is not a CSV');
   assert.equal(sniff(Buffer.from('hello'), 'notes.pdf', 'application/pdf'), null, 'a name or a type alone do not make a PDF');
   assert.equal(sniff(Buffer.alloc(0)), null);
 });
 
 await check('which names and types might be readable (unsure counts as yes)', () => {
-  for (const [n, m] of [['a.pdf', ''], ['', 'application/pdf'], ['scan.JPG', ''], ['x', 'image/webp'], ['x', ''], ['x', 'application/octet-stream'], ['c.docx', 'application/zip']]) {
+  for (const [n, m] of [['a.pdf', ''], ['', 'application/pdf'], ['scan.JPG', ''], ['x', 'image/webp'], ['x', ''], ['x', 'application/octet-stream'], ['c.docx', 'application/zip'],
+                        ['sheet.xlsx', XLSX], ['leads.csv', 'text/csv'], ['x', 'text/csv'], ['old.xls', 'application/vnd.ms-excel']]) {
     assert.equal(mightRead(n, m), true, `${n} ${m}`);
   }
-  for (const [n, m] of [['sheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], ['a.zip', 'application/zip'], ['v.mp4', 'video/mp4'], ['invite.ics', 'text/calendar']]) {
+  for (const [n, m] of [['a.zip', 'application/zip'], ['v.mp4', 'video/mp4'], ['invite.ics', 'text/calendar']]) {
     assert.equal(mightRead(n, m), false, `${n} ${m}`);
   }
 });
@@ -132,9 +138,9 @@ await check('a reference written inside longer text still works', async () => {
 await check('an email attachment is fetched from its mailbox; in a list, files it cannot read are passed over unfetched', async () => {
   const att = (n, name, mime, size = 1000) => ({ file: 'email', connection: 'Sales', message: 'm1', attachment: `a${n}`, name, mime, size });
   const w = world();
-  const docs = await loadDocuments([att(1, 'invoice.pdf', PDF), att(2, 'prices.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), att(3, 'scan.jpg', 'image/jpeg')], { io: w.io });
-  assert.deepEqual(w.calls, [['mail', 'Sales', 'm1', 'a1'], ['mail', 'Sales', 'm1', 'a3']]);
-  assert.deepEqual(docs.map(d => d.skipped ? `skip ${d.name}` : d.name), ['skip prices.xlsx', 'invoice.pdf', 'scan.jpg']);
+  const docs = await loadDocuments([att(1, 'invoice.pdf', PDF), att(2, 'invite.ics', 'text/calendar'), att(3, 'scan.jpg', 'image/jpeg'), att(5, 'prices.xlsx', XLSX)], { io: w.io });
+  assert.deepEqual(w.calls, [['mail', 'Sales', 'm1', 'a1'], ['mail', 'Sales', 'm1', 'a3'], ['mail', 'Sales', 'm1', 'a5']]);
+  assert.deepEqual(docs.map(d => d.skipped ? `skip ${d.name}` : d.name), ['skip invite.ics', 'invoice.pdf', 'scan.jpg', 'prices.xlsx']);
   await rejects(loadDocuments(att(4, 'huge.pdf', PDF, 30 * 1048576), { io: w.io }), /more than the 10 MB/);
   await rejects(loadDocuments([1, 2, 3, 4, 5, 6].map(n => att(n, `${n}.pdf`, PDF)), { io: w.io }), /at most 5/);
 });
@@ -215,7 +221,9 @@ await check('a Word file is read by the text reader, never the model', async () 
 });
 
 await check('a file of another kind is refused, saying what is read', async () => {
-  await rejects(readDocument({ bytes: xlsx, name: 'prices.xlsx' }, { io: world().io }), /\(xlsx\).*PDF, Word \(\.docx\) and pictures/);
+  await rejects(readDocument({ bytes: Buffer.from('BEGIN:VCALENDAR'), name: 'invite.ics' }, { io: world().io }), /\(ics\).*PDF, Word \(\.docx\), Excel \(\.xlsx\), CSV and pictures/);
+  await rejects(readDocument({ bytes: xlsx, name: 'prices.xlsx' }, { io: world().io }), /not a whole Excel file/);
+  await rejects(readDocument({ bytes: Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(100)]), name: 'old.xls' }, { io: world().io }), /old Excel file.*\.xlsx or CSV/);
   await rejects(readDocument({ bytes: Buffer.alloc(0), name: 'e.pdf' }, { io: world().io }), /is empty/);
   await rejects(readDocument({ bytes: Buffer.concat([pdf(), Buffer.alloc(OCR_LIMITS.bytes)]), name: 'x.pdf' }, { io: world().io }), /more than the 10 MB/);
 });
@@ -458,6 +466,29 @@ await check('only an automation with a Read document step keeps files', () => {
   assert.equal(readsFiles({ steps: [{ type: 'ai' }, { type: 'ocr' }] }), true);
   assert.equal(readsFiles({ steps: [{ type: 'ai' }] }), false);
   assert.equal(readsFiles(null), false);
+});
+
+await check('a spreadsheet hands on its rows, by column name, without the model', async () => {
+  const book = writeXlsx({ columns: ['שם', 'טלפון', 'תקציב'], rows: [{ 'שם': 'דנה', 'טלפון': '050-1234567', 'תקציב': 160000 }, { 'שם': 'רון', 'טלפון': 541112222 }] });
+  const w = world();
+  const one = await readDocuments({ data: book.toString('base64'), name: 'leads.xlsx' }, { io: w.io });
+  assert.equal(one.type, 'Excel');
+  assert.equal(one.method, 'sheet');
+  assert.deepEqual(one.columns, ['שם', 'טלפון', 'תקציב']);
+  assert.deepEqual(one.rows, [{ 'שם': 'דנה', 'טלפון': '050-1234567', 'תקציב': 160000 }, { 'שם': 'רון', 'טלפון': 541112222 }]);
+  assert.equal(one.text, 'שם\tטלפון\tתקציב\nדנה\t050-1234567\t160000\nרון\t541112222');
+  assert.deepEqual(w.kinds(), [], 'no text reader, no model');
+
+  const att = (n, name, mime) => ({ file: 'email', connection: 'Sales', message: 'm1', attachment: n, name, mime, size: 10 });
+  const csv = Buffer.from('\uFEFFשם;טלפון\n"לוי, דנה";052-3334444\n', 'utf8');
+  const w2 = world({ mail: (ref) => ({ bytes: ref.name.endsWith('.csv') ? csv : ref.name.endsWith('.xlsx') ? book : pdf(), name: ref.name, mime: ref.mime }) });
+  const many = await readDocuments([att('1', 'leads.xlsx', XLSX), att('2', 'more.csv', 'text/csv'), att('3', 'invoice.pdf', PDF)], { io: w2.io });
+  assert.equal(many.count, 3);
+  assert.deepEqual(many.columns, ['שם', 'טלפון', 'תקציב']);
+  assert.equal(many.rows.length, 3, 'every spreadsheet\'s rows together');
+  assert.deepEqual(many.rows[2], { 'שם': 'לוי, דנה', 'טלפון': '052-3334444' });
+  assert.deepEqual(many.documents.map(d => [d.name, d.type, d.rowCount ?? null, 'rows' in d]), [['leads.xlsx', 'Excel', 2, false], ['more.csv', 'CSV', 1, false], ['invoice.pdf', 'PDF', null, false]]);
+  assert.equal(readsFiles({ steps: [{ type: 'campaign' }] }), true, 'a campaign reads a WhatsApp file too');
 });
 
 await check('a reply to a wait hands on the file it brought', async () => {

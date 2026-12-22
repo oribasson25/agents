@@ -78,7 +78,7 @@ export function changesTheWorld(step, def, owner = ownerOf(def)) {
   if (!step) return false;
   const c = step.config || {};
   switch (step.type) {
-    case 'email': case 'whatsapp': case 'approval': case 'code': case 'call': case 'agent': case 'phone_call':
+    case 'email': case 'whatsapp': case 'approval': case 'code': case 'call': case 'agent': case 'phone_call': case 'campaign':
       return true;
     case 'http':
       return !READ_ONLY_METHODS.has(String(c.method || 'GET').toUpperCase());

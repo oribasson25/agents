@@ -417,7 +417,7 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
     `;
     return gaveUp || null;
   }
-  const [auto] = await sql`select id, org_id, user_id, published_by, secrets, samples from automations where id = ${run.automation_id}`;
+  const [auto] = await sql`select id, org_id, user_id, published_by, secrets, samples, coalesce(published->>'name', data->>'name', '') as name from automations where id = ${run.automation_id}`;
   if (!auto) return null;
 
   const started = Date.now();
@@ -462,6 +462,7 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
     /* Who the run acts for: whoever is testing it, or whoever published what runs. */
     actorId: run.mode === 'test' ? (run.started_by || auto.user_id) : (auto.published_by || auto.user_id),
     automationId: auto.id,
+    automationName: auto.name || '',
     depth,
     secrets,
     vars: vars.values,

@@ -47,13 +47,14 @@ export const STEPS = {
   table:        { label: 'Table',           ports: ['out'] },
   agent:        { label: 'Ask AI Agent',  ports: ['out'] },
   phone_call:   { label: 'Phone call',      ports: ['answered', 'no_answer'] },
+  campaign:     { label: 'Call campaign',   ports: ['out'] },
   ai:           { label: 'AI',              ports: ['out'] },
   ocr:          { label: 'Read document',   ports: ['out'] },
 };
 
 /* Steps that stop the run until something outside it happens. Like a long
    Wait, they cannot sit inside a loop. */
-export const PARKING = new Set(['approval', 'wa_reply', 'phone_call']);
+export const PARKING = new Set(['approval', 'wa_reply', 'phone_call', 'campaign']);
 
 export const LIMITS = {
   steps: 100,
@@ -115,12 +116,15 @@ export function defaultConfig(type, isTrigger = false) {
     case 'whatsapp': return { connection: '', to: '', text: '' };
     case 'approval': return { connection: '', to: '', text: '', timeoutHours: 24 };
     case 'wa_reply': return { connection: '', from: '', amount: 1, unit: 'hours' };
-    case 'email': return { connection: '', to: '', cc: '', subject: '', body: '' };
+    case 'email': return { connection: '', to: '', cc: '', subject: '', body: '', html: false, attachments: '' };
     case 'email_search': return { connection: '', query: '', limit: 10 };
     case 'table': return { table: '', action: 'find', q: '', limit: 20, rowId: '', fields: [] };
     case 'agent': return { agentId: '', message: '', variables: [] };
     case 'phone_call': return { agentId: '', from: '', to: '', name: '', variables: [], goal: '', opening: '', outcomes: [], fields: [],
                                 language: 'he', attempts: 1, retryMinutes: 30, onlyInHours: false, waitHours: 24 };
+    case 'campaign': return { agentId: '', from: '', people: '', phoneColumn: '', nameColumn: '', variableColumns: [], table: '', rowValues: [],
+                              name: '', kind: 'service', consent: false, goal: '', opening: '', outcomes: [], fields: [], language: 'he',
+                              attempts: 3, retryMinutes: 120, maxConcurrent: 3, onlyInHours: true, waitDays: 7 };
     case 'ai': return { prompt: '', json: false, model: '' };
     case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
     default: return {};
@@ -536,6 +540,17 @@ function configProblems(step) {
       const out = [];
       if (!c.agentId) out.push('pick the AI Agent that talks');
       if (!String(c.to || '').trim()) out.push('needs the phone number to call');
+      return out;
+    }
+    case 'campaign': {
+      const out = [];
+      if (!c.agentId) out.push('pick the AI Agent that talks');
+      const p = c.people;
+      if (p === undefined || p === null || (typeof p === 'string' && !p.trim()) || (Array.isArray(p) && !p.length)) out.push('needs the people to call, such as {{trigger.attachments}} (an Excel file that came by email)');
+      if (c.kind !== undefined && !['service', 'marketing'].includes(c.kind)) out.push('kind is "service" or "marketing"');
+      if (c.kind === 'marketing' && c.consent !== true) out.push('a marketing campaign needs the declaration that everyone on the list agreed in writing to be called');
+      const days = Number(c.waitDays ?? 7);
+      if (!(days > 0) || days > LIMITS.waitMaxDays) out.push(`waits for the campaign between a few hours and ${LIMITS.waitMaxDays} days`);
       return out;
     }
     case 'ai':

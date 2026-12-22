@@ -230,13 +230,14 @@ step by it, so renaming one means updating every \`{{id.…}}\` that reads it.
 | \`whatsapp\` | \`connection\`, \`to\` (a phone number with country code, or a group id), \`text\` | out | \`queued\`, \`to\` |
 | \`approval\` | \`connection\`, \`to\`, \`text\`, \`timeoutHours\` — asks a person on WhatsApp and waits for yes or no | yes, no, timeout | \`answer\`, \`text\` |
 | \`wa_reply\` | \`connection\`, \`from\` (the person's phone number), \`amount\`, \`unit\` (minutes/hours/days) — waits for that person's next WhatsApp message. It sends nothing: put a \`whatsapp\` step before it to ask. | reply, timeout | \`text\`, \`replied\`, \`from\`, \`name\`, \`kind\`; \`file\` when they sent one and the automation has an \`ocr\` step |
-| \`email\` | \`connection\`, \`to\`, \`subject\`, \`body\`, \`cc\` | out | \`id\` |
+| \`email\` | \`connection\`, \`to\`, \`subject\`, \`body\`, \`cc\`, \`html\` (true: the body is HTML), \`attachments\` (a file \`{ name, mime, data }\` in base64, or a list of them, e.g. a \`campaign\` step's \`{{id.file}}\`; 3 MB in all) | out | \`id\` |
 | \`email_search\` | \`connection\`, \`query\`, \`limit\` | out | \`messages\` (from, subject, text, id, attachments) |
 | \`table\` | \`table\` (id), \`action\`: \`find\` (\`q\`, \`limit\`), \`add\` (\`fields\`), \`update\` (\`rowId\`, \`fields\`) | out | \`rows\` / \`row\` |
 | \`agent\` | \`agentId\`, \`message\`, \`variables: [{ key, value }]\` (optional: fills the agent's \`{{variables}}\`) — asks one of your AI Agents | out | \`text\` |
 | \`phone_call\` | \`agentId\` (the AI Agent that talks), \`to\` (the number to call, e.g. \`{{trigger.row.Phone}}\`), \`from\` (one of the organization's phone numbers, its id or the number; empty = its first), \`variables: [{ key, value }]\` (fill the agent's \`{{variables}}\` and tell it about the person), \`name\`, \`goal\` (what the call is for, added to the agent's own prompt; optional), \`opening\` (instead of the agent's opening message; optional), \`outcomes\` (the outcomes it picks from; default Goal reached / Interested / Not interested / Call back later / Wrong person, said in the call's language), \`fields: [{ name, description }]\` (what to find out), \`language\` (\`he\`/\`en\`), \`attempts\` (1–5), \`retryMinutes\` (≥30), \`onlyInHours\` (true: Sun–Thu 09–20, Fri 09–13, Israel time; false: any time), \`waitHours\` (give up after; default 24) — the agent calls the person and the run waits for the call to end | answered, no_answer | \`answered\`, \`status\` (talked / not_reached / opted_out / timeout), \`outcome\`, \`note\`, \`summary\`, \`fields\`, \`transcript\`, \`attempts\`, \`duration\` (seconds), \`phone\`, \`conversationId\` |
+| \`campaign\` | \`agentId\` (the AI Agent that talks), \`people\` (whom to call: a spreadsheet, e.g. \`{{trigger.attachments}}\` of an email with an Excel or CSV file, or rows, e.g. an \`ocr\` step's \`{{id.rows}}\`, or a list of phone numbers), \`phoneColumn\`, \`nameColumn\` (found by themselves when left empty), \`variableColumns: [{ key, value }]\` (the agent's variable ← the column that fills it; a column of the variable's own name fills it anyway), \`from\`, \`table\` (optional: each person is also a row of this table, found by phone or added, and what came of each call is written into it), \`rowValues: [{ key, value }]\` (put in every row it adds), \`name\`, \`kind\` (\`service\`/\`marketing\`; marketing needs \`consent: true\`), \`goal\`, \`opening\`, \`outcomes\`, \`fields: [{ name, description }]\`, \`language\`, \`attempts\` (1–5, default 3), \`retryMinutes\` (default 120), \`maxConcurrent\` (1–10, default 3), \`onlyInHours\` (default true), \`waitDays\` (give up waiting after; default 7) — starts a call campaign and the run waits until it is finished | out | \`finished\`, \`status\`, \`total\`, \`talked\`, \`notReached\`, \`optedOut\`, \`pending\`, \`reachRate\`, \`outcomes\` (outcome → how many), \`people\` (\`name\`, \`phone\`, \`status\`, \`outcome\`, \`summary\`, \`fields\`, \`link\`), \`text\`, \`html\` (the report, for an email), \`file\` (the report as an Excel file, for an email's \`attachments\`), \`campaignId\` |
 | \`ai\` | \`prompt\`, \`json\` (true to get an object back), \`model\` (optional) | out | \`text\`, or the object |
-| \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` (not files it reads), \`failed\` (\`name\`, \`error\`) |
+| \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; a spreadsheet also \`rows\` (objects by column name) and \`columns\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` (not files it reads), \`failed\` (\`name\`, \`error\`), and \`rows\` of every spreadsheet |
 
 A \`phone_call\` step places a real call (a recorded one, kept with the
 agent's conversations) the moment it runs, or at the next calling hour with
@@ -245,10 +246,23 @@ agent's conversations) the moment it runs, or at the next calling hour with
 it goes on by \`answered\` when a person talked, by \`no_answer\` otherwise. A
 number that asked not to be called again is not called (\`no_answer\`,
 status \`opted_out\`). It cannot sit inside a loop: to call a list of people,
-use a call campaign, or one run per person (a table trigger).
+use a \`campaign\` step, or one run per person (a table trigger).
 
-An \`ocr\` step (Read document) reads PDF, Word (.docx) and pictures (JPEG,
-PNG, WebP, GIF) up to 10 MB, and hands on the text as it is written: put an
+A \`campaign\` step (Call campaign) starts a call campaign, shown on the
+campaigns screen like any other, and the run waits, parked, until it is
+finished: everyone called, within calling hours, with retries, never a number
+that asked not to be called. Then it goes on with the report, ready for a
+Send email step: \`html\` as the body (with \`html: true\`) and \`file\` as an
+attachment. It calls for real, in a test run too; testing the step on its
+own reads the list and shows whom it would call. Stopping the run pauses the
+campaign; when \`waitDays\` runs out first, the run goes on with the report
+so far (\`finished: false\`) and the campaign keeps calling. Rows it adds to
+\`table\` do not start that table's automations.
+
+An \`ocr\` step (Read document) reads PDF, Word (.docx), Excel (.xlsx), CSV
+and pictures (JPEG, PNG, WebP, GIF) up to 10 MB, and hands on the text as it
+is written; a spreadsheet's rows come as \`rows\` too (its first sheet; the
+first row names the columns). Put an
 \`ai\` step with \`json: true\` after it to pull out fields (an invoice's
 number and total), and a \`table\` step to keep them. A WhatsApp file is kept
 30 days and only for an automation with an \`ocr\` step; an email attachment
