@@ -1,7 +1,7 @@
 import { runVoiceTurn } from './_agentRunner.js';
 import { isStopped, openRouterModels } from './_llm.js';
 import { logError } from './_errorLog.js';
-import { transcribe, speak, wordsFor, speechModels, wavInfo, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine, transferTool } from './_voice.js';
+import { transcribe, speak, wordsFor, speechModels, speechAhead, audioTab, wavInfo, nextClause, callInstructions, announceOf, announcementLine, stillWorkingLine, transferTool } from './_voice.js';
 import { cleanCaller, updateCaller, callerLine, voiceOf } from './_callerGender.js';
 import { describeFrames, framesForModel, seenNote, videoInstructions } from './_video.js';
 import { CONSULT_TOOL, consultToolDef, pickTarget } from './_handoff.js';
@@ -99,6 +99,9 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
   const keys = String(typed || '').trim();
   let shown = [];
   let seeing = null;
+  /* The turn's transcription and speech draw on one hold and are settled together, after the turn (api/_voice.js audioTab). */
+  const tab = audioTab({ cfg, meta, ahead: () => speechAhead(settings.tts) });
+  const speaking = [];
   try {
     /* The model and voice lists the calls below look up, fetched while the person is heard. */
     openRouterModels().catch(() => {});
@@ -125,7 +128,7 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
         .then((c) => ({ text: String((c && c.text) || '').trim(), ms: c && c.ms }), (error) => ({ error }));
     let fast;
     try {
-      ({ text: fast } = await hear({ cfg, meta, model: settings.stt, wav, language: settings.language, signal }));
+      ({ text: fast } = await hear({ cfg, meta, model: settings.stt, wav, language: settings.language, signal, tab }));
     } catch (err) {
       /* The fast model failed: the check's words, when it has any. */
       const c = checking && !signal.aborted ? await checking : null;
@@ -180,6 +183,9 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
   } catch (err) {
     if (signal.aborted) return;
     emit(await failure(err, agentId));
+  } finally {
+    /* Once every clause has finished (or stopped), the turn's audio is settled, in the background. */
+    inBackground(Promise.allSettled(speaking).then(() => tab.close()));
   }
 
   /* Everything after the words are heard: the chatbot's answer, spoken, on its own `signal` and `emit`. */
@@ -238,11 +244,11 @@ export async function voiceTurn({ agent, agentId, settings, history, prior = '',
         while (inFlight < 3 && waiting.length) {
           const job = waiting.shift();
           inFlight++;
-          speak({
-            cfg, meta, model: settings.tts, voice: settings.voice, text: sayAs(job.text), words: wordsFor(settings, known && known.gender), speed: settings.speed, language: settings.language, signal,
+          speaking.push(speak({
+            cfg, meta, model: settings.tts, voice: settings.voice, text: sayAs(job.text), words: wordsFor(settings, known && known.gender), speed: settings.speed, language: settings.language, signal, tab,
             onAudio: (buf, rate) => { job.rate = rate; job.chunks.push(buf); news.ring(); },
           }).catch((err) => { job.error = err; })
-            .finally(() => { job.done = true; inFlight--; startNext(); news.ring(); });
+            .finally(() => { job.done = true; inFlight--; startNext(); news.ring(); }));
         }
       };
       const say = (text) => {
@@ -385,6 +391,12 @@ async function failure(err, agentId) {
     await logError({ agentId, source: 'voice', message: err.message, context: { code: err.code || null } }).catch(() => {});
   }
   return { t: 'error', message: err.message, code: err.code || '' };
+}
+
+/* Work that may outlive the request: Vercel keeps the function alive for it. */
+function inBackground(work) {
+  import('@vercel/functions').then(({ waitUntil }) => waitUntil(work)).catch(() => {});
+  return work;
 }
 
 /* A promise that a waiting loop can sleep on until something happens. */

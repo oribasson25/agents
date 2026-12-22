@@ -5,7 +5,7 @@ import { sql } from './_db.js';
  * (migrations/050-phone-calls.sql, read by api/phone/calls.js).
  */
 
-const EVERY_MS = 400;          // at most this often while it changes
+const EVERY_MS = 1000;         // at most this often while it changes (each write is the call's whole transcript, so not more)
 const BEAT_MS = 15_000;        // and this often while nothing does
 export const STALE_SECONDS = 45;
 const MAX_LINES = 300;

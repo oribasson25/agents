@@ -260,14 +260,16 @@ export const MAX_SEGMENT_SECONDS = 55;
  * Transcribes one stretch of speech (a WAV buffer). Held and settled on the
  * platform's tokens. Returns `{ text, cost, seconds }`.
  */
-export async function transcribe({ cfg, meta = {}, model, wav, language, signal, fetchImpl = fetch }) {
+export async function transcribe({ cfg, meta = {}, model, wav, language, signal, tab = null, fetchImpl = fetch }) {
   const info = wavInfo(wav);
   if (!info) throw fail('The audio must be 16-bit PCM WAV.', 'BAD_AUDIO', 400);
   if (info.seconds > MAX_SEGMENT_SECONDS) throw fail(`A stretch of speech may be up to ${MAX_SEGMENT_SECONDS} seconds.`, 'TOO_LONG', 413);
   const measured = MEASURED.stt[model];
   const perSecond = measured && measured.perMin ? measured.perMin / 60 : 0.0005;
   const est = Math.max(info.seconds * perSecond * 2, 0.00005);
-  const { key, hold, orgId } = await holdAudio({ cfg, meta, est });
+  /* On a turn's tab (audioTab), the hold is the tab's and the cost is settled with the turn's. */
+  const { key, hold, orgId } = tab ? { key: await tab.reserve(est), hold: null, orgId: null } : await holdAudio({ cfg, meta, est });
+  const giveBack = () => (tab ? tab.refund(est) : releaseAudio(hold));
 
   const body = { model, input_audio: { data: wav.toString('base64'), format: 'wav' } };
   if (language && /^[a-z]{2}$/.test(language)) body.language = language;
@@ -277,17 +279,18 @@ export async function transcribe({ cfg, meta = {}, model, wav, language, signal,
     r = await fetchImpl(`${OPENROUTER_BASE}/audio/transcriptions`, { method: 'POST', headers: orHeaders(key), body: JSON.stringify(body), signal });
     d = await r.json().catch(() => ({}));
   } catch (err) {
-    await releaseAudio(hold);
+    await giveBack();
     throw err;
   }
   if (!r.ok || typeof d.text !== 'string') {
-    await releaseAudio(hold);
+    await giveBack();
     const said = (d.error && d.error.message) || `HTTP ${r.status}`;
     await logError({ source: 'openrouter', message: `Transcription failed (${model}): ${String(said).slice(0, 400)}`, context: { model, from: meta.source || null, org: orgId } });
     throw fail(`The speech could not be transcribed: ${said}`, 'STT', r.ok ? 502 : r.status);
   }
   const cost = d.usage && Number.isFinite(Number(d.usage.cost)) ? Number(d.usage.cost) : info.seconds * perSecond;
-  await settleAudio({ orgId, meta, model, cost, hold, fetchImpl });
+  if (tab) tab.charge(model, cost);
+  else await settleAudio({ orgId, meta, model, cost, hold, fetchImpl });
   return { text: d.text.trim(), cost, seconds: info.seconds };
 }
 
@@ -502,13 +505,16 @@ export function wordsFor(settings, gender) {
  * `words` is the agent's pronunciation list (pronounce): the voice reads the
  * text with them. Returns `{ seconds, rate, cost }`.
  */
-export async function speak({ cfg, meta = {}, model, voice, text, words, speed, instructions, language, signal, onAudio = () => {}, fetchImpl = fetch }) {
+export async function speak({ cfg, meta = {}, model, voice, text, words, speed, instructions, language, signal, tab = null, onAudio = () => {}, fetchImpl = fetch }) {
   const input = pronounce(String(text || ''), words).trim();
   if (!input) return { seconds: 0, rate: 24000, cost: 0 };
-  if (isCartesia(model)) return speakCartesia({ cfg, meta, model, voice, text: input, speed, language, signal, onAudio, fetchImpl });
+  if (isCartesia(model)) return speakCartesia({ cfg, meta, model, voice, text: input, speed, language, signal, tab, onAudio, fetchImpl });
   const info = (await openRouterSpeechModels({ fetchImpl }).catch(() => [])).find((m) => m.id === model) || null;
   const est = speechEstimate(info, input.length, input.length / 12) * 1.5;
-  const { key, hold, orgId } = await holdAudio({ cfg, meta, est });
+  /* On a turn's tab (audioTab), the clause draws on the turn's hold, and its cost is settled with the turn's. */
+  const { key, hold, orgId } = tab ? { key: await tab.reserve(est), hold: null, orgId: null } : await holdAudio({ cfg, meta, est });
+  const giveBack = () => (tab ? tab.refund(est) : releaseAudio(hold));
+  const settle = (cost) => (tab ? tab.charge(model, cost) : settleAudio({ orgId, meta, model, cost, hold, fetchImpl }));
 
   const body = { model, input, response_format: 'pcm' };
   if (voice) body.voice = String(voice);
@@ -520,14 +526,14 @@ export async function speak({ cfg, meta = {}, model, voice, text, words, speed, 
   try {
     r = await fetchImpl(`${OPENROUTER_BASE}/audio/speech`, { method: 'POST', headers: orHeaders(key), body: JSON.stringify(body), signal });
   } catch (err) {
-    await releaseAudio(hold);
+    await giveBack();
     throw err;
   }
   if (!r.ok || !r.body) {
     const t = await r.text().catch(() => '');
     let said = `HTTP ${r.status}`;
     try { const j = JSON.parse(t); said = (j.error && j.error.message) || said; } catch { if (t) said = t.slice(0, 300); }
-    await releaseAudio(hold);
+    await giveBack();
     await logError({ agentId: agentOf(meta), source: 'openrouter', message: `Speech failed (${model}): ${String(said).slice(0, 400)}`, context: { model, voice: voice || null, from: meta.source || null, org: orgId } });
     throw fail(`The answer could not be spoken: ${said}`, 'TTS', r.status || 502);
   }
@@ -539,7 +545,7 @@ export async function speak({ cfg, meta = {}, model, voice, text, words, speed, 
     bytes = await pipePcm(r.body, rate, onAudio);
   } catch (err) {
     if (!(signal && signal.aborted)) {
-      await settleAudio({ orgId, meta, model, cost: speechEstimate(info, input.length, (err.bytes || 0) / (rate * 2)), hold, fetchImpl });
+      await settle(speechEstimate(info, input.length, (err.bytes || 0) / (rate * 2)));
       throw err;
     }
     bytes = err.bytes || 0;
@@ -547,13 +553,13 @@ export async function speak({ cfg, meta = {}, model, voice, text, words, speed, 
   const seconds = bytes / (rate * 2);
   const estimate = speechEstimate(info, input.length, seconds);
   if (info && info.perChar) {
-    await settleAudio({ orgId, meta, model, cost: estimate, hold, fetchImpl });
+    await settle(estimate);
     return { seconds, rate, cost: estimate };
   }
-  await later((async () => {
-    const real = genId ? await generationCost(genId, key, fetchImpl) : null;
-    await settleAudio({ orgId, meta, model, cost: real === null ? estimate : real, hold, fetchImpl });
-  })());
+  const real = genId ? generationCost(genId, key, fetchImpl).then((c) => (c === null ? estimate : c)) : Promise.resolve(estimate);
+  /* A tab waits for the real figure as it closes, in the background; alone, it is settled in the background. */
+  if (tab) tab.charge(model, real);
+  else await later(real.then((cost) => settleAudio({ orgId, meta, model, cost, hold, fetchImpl })));
   return { seconds, rate, cost: estimate };
 }
 
@@ -609,11 +615,15 @@ export function cartesiaVoiceOf(voice) {
  * allows, it is asked again (CARTESIA_BUSY_WAITS_MS): a sentence dropped there
  * was written in the conversation and never heard (2026-12-22).
  */
-async function speakCartesia({ cfg, meta, model, voice, text, speed, language, signal, onAudio, fetchImpl }) {
+async function speakCartesia({ cfg, meta, model, voice, text, speed, language, signal, tab = null, onAudio, fetchImpl }) {
   const key = await cartesiaKey();
   if (!key) throw fail('Cartesia voices are not set up on this platform: it has no Cartesia key.', 'TTS', 503);
   const cost = text.length * cartesiaPerChar();
-  const { hold, orgId } = await holdAudio({ cfg, meta, est: cost * 1.2 });
+  const est = cost * 1.2;
+  /* On a turn's tab (audioTab), as in speak. */
+  const { hold, orgId } = tab ? (await tab.reserve(est), { hold: null, orgId: null }) : await holdAudio({ cfg, meta, est });
+  const giveBack = () => (tab ? tab.refund(est) : releaseAudio(hold));
+  const settle = () => (tab ? tab.charge(model, cost) : settleAudio({ orgId, meta, model, cost, hold, fetchImpl }));
   const rate = 24000;
   const voiceId = cartesiaVoiceOf(voice);
   const { url, init } = cartesiaRequest({ key, model, voice: voiceId, text, speed, language, rate, signal });
@@ -629,12 +639,12 @@ async function speakCartesia({ cfg, meta, model, voice, text, speed, language, s
       await waitFor(CARTESIA_BUSY_WAITS_MS[tries], signal);
     }
   } catch (err) {
-    await releaseAudio(hold);
+    await giveBack();
     throw err;
   }
   if (refusal) {
     const { said } = refusal;
-    await releaseAudio(hold);
+    await giveBack();
     await logError({ agentId: agentOf(meta), source: 'cartesia', message: `Speech failed (${model}): ${said}`, context: { model, voice: voiceId, from: meta.source || null, org: orgId } });
     throw fail(`The answer could not be spoken: ${said}`, 'TTS', r.status && r.status >= 400 ? r.status : 502);
   }
@@ -645,12 +655,120 @@ async function speakCartesia({ cfg, meta, model, voice, text, speed, language, s
   } catch (err) {
     bytes = err.bytes || 0;
     if (!(signal && signal.aborted)) {
-      await settleAudio({ orgId, meta, model, cost, hold, fetchImpl });
+      await settle();
       throw err;
     }
   }
-  await settleAudio({ orgId, meta, model, cost, hold, fetchImpl });
+  await settle();
   return { seconds: bytes / (rate * 2), rate, cost };
+}
+
+/* ─────────────────── one turn's audio, held and settled together ─────────────────── */
+
+/* What a turn's answer is held for ahead, before its length is known: about this many characters of speech. */
+export const TAB_AHEAD_CHARS = 400;
+
+/**
+ * What `chars` characters of speech with `model` may cost, from the catalog
+ * as it was last fetched (never waits for it): for holding ahead.
+ */
+export function speechAhead(model, chars = TAB_AHEAD_CHARS) {
+  if (isCartesia(model)) return chars * cartesiaPerChar() * 1.2;
+  const list = caches.tts ? caches.tts.list : [];
+  const info = list.find((m) => m.id === model) || null;
+  return speechEstimate(info, chars, chars / 12) * 1.5;
+}
+
+/**
+ * A voice turn's tab: its transcription and every clause of its answer draw
+ * on one hold, and are settled together when the turn is over, in the
+ * background (close). Holding and settling each clause on its own took a
+ * database write before every clause was spoken and one after; a busy line
+ * of calls was mostly that. Money still fails closed: nothing is sent until
+ * the tab holds at least what it may cost, and a turn that says more than was
+ * held ahead holds more before it goes on.
+ *
+ *   reserve(est)    holds what one call may cost (USD) and returns the key to
+ *                   send it with; the first one also holds `ahead()` more, for
+ *                   what is still to come in the turn. Throws the refusal.
+ *   refund(est)     a call that failed before it cost anything
+ *   charge(model, cost)   what a call cost (a number, or a promise of one)
+ *   close()         settles: one row per model, with what it cost in the turn,
+ *                   and gives back the rest of what was held. Never throws.
+ */
+export function audioTab({ cfg, meta = {}, ahead = () => 0, fetchImpl = fetch } = {}) {
+  let chain = Promise.resolve();
+  let key = '';
+  let orgId = null;
+  let held = 0;
+  let used = 0;
+  let first = true;
+  const holds = [];
+  const costs = [];
+  let closed = null;
+
+  const reserve = (est) => {
+    const amount = Math.max(Number(est) || 0, 0);
+    const step = chain.then(async () => {
+      if (closed) throw fail('The turn is over.', 'TAB_CLOSED', 409);
+      used += amount;
+      if (used <= held) return key;
+      let want = used - held;
+      if (first) want += Math.max(Number(ahead()) || 0, 0);
+      try {
+        const h = await holdAudio({ cfg, meta, est: want });
+        key = h.key;
+        orgId = h.orgId;
+        holds.push(h.hold);
+        held += want;
+        first = false;
+        return key;
+      } catch (err) {
+        used -= amount;
+        throw err;
+      }
+    });
+    chain = step.catch(() => {});
+    return step;
+  };
+
+  const refund = (est) => {
+    chain = chain.then(() => { used = Math.max(used - (Math.max(Number(est) || 0, 0)), 0); });
+    return chain;
+  };
+
+  const charge = (model, cost) => { costs.push({ model: String(model || 'unknown'), cost: Promise.resolve(cost) }); };
+
+  /* A hold that settles a call without giving anything back: the turn's hold is given back once, with its first row. */
+  const nothingHeld = (h) => (!h || h.legacy ? h : { ...h, scopes: (h.scopes || []).map((x) => ({ ...x, amt: 0 })) });
+
+  const close = () => {
+    if (closed) return closed;
+    closed = (async () => {
+      await chain;
+      const byModel = new Map();
+      for (const c of costs) {
+        const v = Number(await c.cost.catch(() => 0));
+        byModel.set(c.model, (byModel.get(c.model) || 0) + (Number.isFinite(v) && v > 0 ? v : 0));
+      }
+      if (!holds.length) return;
+      const [main, ...more] = holds;
+      let i = 0;
+      for (const [model, cost] of byModel) {
+        try {
+          await settleAudio({ orgId, meta, model, cost: Math.round(cost * 1e6) / 1e6, hold: i === 0 ? main : nothingHeld(main), fetchImpl });
+        } catch (err) {
+          console.warn('[voice] a turn\'s audio could not be settled:', err.message);
+        }
+        i++;
+      }
+      if (!byModel.size) await releaseAudio(main);
+      for (const h of more) await releaseAudio(h);
+    })().catch((err) => console.warn('[voice] a turn\'s tab could not close:', err.message));
+    return closed;
+  };
+
+  return { reserve, refund, charge, close, get held() { return held; }, get used() { return used; } };
 }
 
 /* ─────────────────── answers, a clause at a time ─────────────────── */

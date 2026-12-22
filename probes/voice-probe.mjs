@@ -1489,4 +1489,100 @@ await check('on a call the voice says them to the person as known this turn; the
   assert.equal(nobody.spoken, 'תודה שהתקשרת, אשלח לך את זה.', 'not known yet: as written');
 });
 
+/* ── one turn's audio on one tab ── */
+
+const holdsSeen = () => (globalThis.__holds || 0);
+const countHolds = (fn) => async (...a) => {
+  const before = globalThis.__db;
+  globalThis.__holds = 0;
+  globalThis.__db = (text, params) => { if (/with want as \(/.test(text)) globalThis.__holds++; return before(text, params); };
+  try { return await fn(...a); } finally { globalThis.__db = before; }
+};
+const settled = () => new Promise((r) => setTimeout(r, 30));
+
+await check('a turn holds once for its transcription and all its clauses, and settles one row a model after it', countHolds(async () => {
+  await settled();   // what earlier turns settle in the background lands before this one starts
+  reset();
+  const { says, spoken } = await turnWith({ mode: 'off' }, 5, { checkHearing: false });
+  assert.equal(says.length, 2, 'two clauses were spoken');
+  assert.deepEqual(spoken, says);
+  await settled();
+  assert.equal(holdsSeen(), 1, 'one hold for the transcription and both clauses, before anything was sent');
+  const rows = writes.map(usageRow);
+  assert.deepEqual(rows.map((r) => r.model).sort(), ['assemblyai/universal-3-6-pro', 'elevenlabs/eleven-v4-turbo']);
+  assert.equal(rows.find((r) => r.model === 'assemblyai/universal-3-6-pro').cost, 0.0001, 'what OpenRouter said the transcription cost');
+  const chars = says.join('').length;
+  assert.equal(Math.round(rows.find((r) => r.model === 'elevenlabs/eleven-v4-turbo').cost * 1e8), Math.round(chars * 0.00004 * 1e8), 'the clauses, priced together');
+  assert.equal(releases.length, 0, 'the hold went back with the first row');
+}));
+
+await check('a turn that says more than it held ahead holds again before it goes on; the extra goes back at the end', countHolds(async () => {
+  reset();
+  const { voiceTurn } = await import('../api/_voiceCall.js');
+  const spoken = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = audioFetch(spoken);
+  const long = 'זו תשובה ארוכה מאוד שנאמרת לאט ובפירוט רב כדי לבדוק את ההחזקה. '.repeat(20);
+  try {
+    await voiceTurn({
+      agent: { tools: [] }, agentId: 'a1', settings: { stt: 'assemblyai/universal-3-6-pro', tts: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', language: 'he', speed: 1, checkHearing: false },
+      history: [], wav: wav(1), cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal, emit: () => {},
+      runTurn: async ({ onText }) => { onText(long); return { text: long, tools: [], aborted: false }; },
+    });
+  } finally { globalThis.fetch = realFetch; }
+  await settled();
+  assert.ok(spoken.join('').length > 400, 'the whole answer was spoken');
+  assert.ok(holdsSeen() >= 2, 'more was held once the first hold ran out');
+  assert.equal(releases.length, holdsSeen() - 1, 'every hold but the first goes back on its own');
+  assert.equal(writes.filter((w) => usageRow(w).model === 'elevenlabs/eleven-v4-turbo').length, 1, 'still one row for the speech');
+}));
+
+await check('a turn whose hold is refused sends nothing and says why', async () => {
+  reset();
+  routeRow = { model_source: 'anthropic', platform_enabled: false, provider: 'anthropic', api_key: seal('sk-ant-x'), default_model: 'claude' };
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => { if (!catalogFetch(String(url))) sent.push(String(url)); return catalogFetch(String(url)) || { ok: false, status: 500 }; };
+  const events = [];
+  try {
+    const { voiceTurn } = await import('../api/_voiceCall.js');
+    await voiceTurn({
+      agent: { tools: [] }, agentId: 'a1', settings: { stt: 'assemblyai/universal-3-6-pro', tts: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', language: 'he', checkHearing: false },
+      history: [], wav: wav(1), cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal, emit: (e) => events.push(e),
+      runTurn: async () => { throw new Error('the chatbot was asked'); },
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+    routeRow = { model_source: 'platform', platform_enabled: true, provider: null, api_key: null, default_model: null };
+    llm.forgetOrgRoute();
+  }
+  await settled();
+  assert.deepEqual(sent, [], 'nothing went to OpenRouter');
+  assert.equal(events.find((e) => e.t === 'error').code, 'VOICE_NEEDS_TOKENS');
+  assert.equal(writes.length + releases.length, 0);
+});
+
+await check('a clause that could not be spoken is not paid for, and the rest of the turn still is', countHolds(async () => {
+  reset();
+  const { voiceTurn } = await import('../api/_voiceCall.js');
+  const realFetch = globalThis.fetch;
+  let n = 0;
+  globalThis.fetch = async (url, opts) => {
+    if (/audio\/speech$/.test(String(url)) && n++ === 0) return { ok: false, status: 500, headers: headers({}), body: null, text: async () => '{"error":{"message":"busy"}}' };
+    return audioFetch([])(url, opts);
+  };
+  const events = [];
+  try {
+    await voiceTurn({
+      agent: { tools: [] }, agentId: 'a1', settings: { stt: 'assemblyai/universal-3-6-pro', tts: 'elevenlabs/eleven-v4-turbo', voice: 'sarah', language: 'he', speed: 1, checkHearing: false },
+      history: [], wav: wav(1), cfg: CFG, meta: META, baseUrl: 'http://x', signal: new AbortController().signal, emit: (e) => events.push(e),
+      runTurn: async ({ onText }) => { onText('ראשון. '); onText('שני.'); return { text: 'ראשון. שני.', tools: [], aborted: false }; },
+    });
+  } finally { globalThis.fetch = realFetch; }
+  await settled();
+  assert.ok(events.some((e) => e.t === 'error' && e.code === 'TTS'), 'the failed clause is reported');
+  const tts = writes.map(usageRow).find((r) => r.model === 'elevenlabs/eleven-v4-turbo');
+  assert.equal(Math.round(tts.cost * 1e8), Math.round('שני.'.length * 0.00004 * 1e8), 'only the clause that was spoken');
+}));
+
 console.log(`voice-probe: ${passed} passed${process.exitCode ? ', some failed' : ''}`);
