@@ -1899,11 +1899,14 @@ const CRON_WHEN = {
 const cronWhen = (job) => (job.schedule ? describeSchedule(job.schedule) : 'only when someone runs it');
 const cronTook = (r) => (r.startedAt && r.finishedAt ? `${Math.max(0, Math.round((new Date(r.finishedAt) - new Date(r.startedAt)) / 100) / 10)} s` : undefined);
 
+/** "admin", or who carries on for the organization once the script's author is gone. */
+const cronActor = (x) => (!x.runAs ? '(no admin can act right now: they hold a temporary password)' : x.forOrg ? `${x.runAs}, for the organization (its author is no longer an admin)` : x.runAs);
+
 function cronJobLine(j) {
   return drop({
     id: j.id, name: j.name, description: j.description || undefined, when: cronWhen(j), on: j.enabled,
     next_run: j.nextRunAt ? `${localTime(j.nextRunAt)} (${PLATFORM_TZ})` : undefined,
-    acts_as: j.runAs || '(nobody any more: an admin has to save its script again)',
+    acts_as: cronActor(j),
     last_run: j.lastRun ? drop({ run_id: j.lastRun.id, status: j.lastRun.status, started: j.lastRun.startedAt, took: cronTook(j.lastRun), error: j.lastRun.error || undefined }) : undefined,
   });
 }
@@ -1913,7 +1916,7 @@ function cronRunText(run) {
   const head = {
     running: 'It is still running.', done: 'It finished.', failed: 'It FAILED.', stopped: 'It was stopped.',
   }[run.status] || `Status: ${run.status}.`;
-  const facts = json(drop({ run_id: run.id, job: run.jobName, status: run.status, started_by: run.startedBy || run.source, acted_as: run.runAs || undefined, started: run.startedAt, took: cronTook(run), calls_to_8legs: run.calls }));
+  const facts = json(drop({ run_id: run.id, job: run.jobName, status: run.status, started_by: run.startedBy || run.source, acted_as: run.runAs ? cronActor(run) : undefined, started: run.startedAt, took: cronTook(run), calls_to_8legs: run.calls }));
   const parts = [run.error ? `Error:\n${run.error}` : '', run.result ? `Returned:\n${run.result}` : '', run.output ? `Printed:\n${run.output}` : ''].filter(Boolean).join('\n\n');
   return `${head}\n${facts}${parts ? `\n\n${untrusted('what the script printed and returned', parts)}` : run.status === 'done' ? '\n\nIt printed and returned nothing.' : ''}`;
 }
@@ -1961,7 +1964,7 @@ def('save_cron_job', 'Create or change a cron job', W,
     const next = !j.schedule ? 'It runs only when someone runs it (run_cron_job).'
       : !j.enabled ? `Its schedule (${cronWhen(j)}) is off.`
         : `It runs ${cronWhen(j)}${j.nextRunAt ? `; next: ${localTime(j.nextRunAt)} (${PLATFORM_TZ})` : ''}.`;
-    return `${was ? 'Changed' : 'Created'} the cron job "${j.name}" (${j.id}). ${next} It acts as ${j.runAs || 'nobody'}. See it under Cron jobs in 8Legs.`;
+    return `${was ? 'Changed' : 'Created'} the cron job "${j.name}" (${j.id}). ${next} It acts as ${cronActor(j)}. See it under Cron jobs in 8Legs.`;
   });
 
 def('run_cron_job', 'Run a cron job now', OUT,

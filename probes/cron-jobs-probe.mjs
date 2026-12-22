@@ -6,7 +6,8 @@
  *   - only the organization's admin sees, writes and runs them; another
  *     organization reaches none of them;
  *   - a script acts as the admin who last wrote it; someone who only moves its
- *     schedule lends it nothing; it stops when that person may no longer;
+ *     schedule lends it nothing; it outlives them: when they left, it goes on
+ *     through another admin, for the organization and not as that person;
  *   - each due job starts once, however many ticks look; a job never overlaps
  *     itself; a one-off switches itself off;
  *   - a run's key works while the run is on, and is dead after it;
@@ -48,7 +49,7 @@ process.env.TOOL_RUNNER_URL = `http://127.0.0.1:${runnerPort}`;
 const { encryptSecret } = await import(`${ROOT}/api/_connections.js`);
 const sealed = encryptSecret('sk-very-secret-value');
 const people = { a: { org: 'o1', role: 'admin', username: 'Ann' }, b: { org: 'o1', role: 'admin', username: 'Ben' }, m: { org: 'o1', role: 'member', username: 'Mia' }, x: { org: 'o2', role: 'admin', username: 'Xi' } };
-const access = accessStub({ users: people, strict: true });
+const access = accessStub({ users: people, strict: true, item: (kind, id) => (id === 'theirs' ? { org: 'o2', user: 'x' } : null) });
 const db = { jobs: [], runs: [] };
 const clone = (o) => ({ ...o });
 const j = (v) => (v === null || v === undefined ? null : JSON.parse(v));
@@ -57,8 +58,12 @@ globalThis.__db = (text, p) => {
   const known = access(text, p);
   if (known) return known;
   const t = String(text).replace(/\s+/g, ' ').trim();
-  if (t.startsWith('select j.*, a.username as run_as_name')) {
-    return db.jobs.filter((r) => r.org_id === p[0] && (p[1] === null || r.id === p[1])).map((r) => ({ ...r, run_as_name: (people[r.run_as] || {}).username, updated_by_name: (people[r.updated_by] || {}).username }));
+  if (t.startsWith('select id, username, org_role from users where org_id')) {
+    return Object.entries(people).map(([id, u]) => ({ id, ...u })).filter((u) => u.org === p[0] && (u.role === 'admin' || u.isAdmin) && !u.mustChange)
+      .sort((x, y) => !!x.isAdmin - !!y.isAdmin).map((u) => ({ id: u.id, username: u.username, org_role: u.role }));
+  }
+  if (t.startsWith('select j.*, u.username as updated_by_name')) {
+    return db.jobs.filter((r) => r.org_id === p[0] && (p[1] === null || r.id === p[1])).map((r) => ({ ...r, updated_by_name: (people[r.updated_by] || {}).username }));
   }
   if (t.startsWith('select * from cron_jobs where id')) return db.jobs.filter((r) => r.id === p[0] && r.org_id === p[1]).map(clone);
   if (t.startsWith('select count(*)::int as n from cron_jobs')) return [{ n: db.jobs.filter((r) => r.org_id === p[0]).length }];
@@ -77,7 +82,6 @@ globalThis.__db = (text, p) => {
     Object.assign(r, { next_run_at: p[0], enabled: p[1] });
     return [{ id: r.id }];
   }
-  if (t.startsWith('update cron_jobs set enabled = false')) { Object.assign(db.jobs.find((x) => x.id === p[0]), { enabled: false, next_run_at: null }); return []; }
   if (t.startsWith('update cron_jobs set enabled = true')) { Object.assign(db.jobs.find((x) => x.id === p[1]), { enabled: true, next_run_at: p[0] }); return []; }
   if (t.startsWith('delete from cron_jobs')) { const gone = db.jobs.filter((r) => r.id === p[0] && r.org_id === p[1]); db.jobs = db.jobs.filter((r) => !gone.includes(r)); return gone; }
   if (t.startsWith('select j.*, (select count(*)::int from cron_runs')) {
@@ -86,7 +90,7 @@ globalThis.__db = (text, p) => {
   if (t.startsWith('select count(*)::int as n from cron_runs')) return [{ n: db.runs.filter((r) => r.org_id === p[0] && running(r)).length }];
   if (t.startsWith('insert into cron_runs')) {
     if (db.runs.some((r) => r.job_id === p[1] && running(r))) return [];
-    const r = { id: p[0], job_id: p[1], org_id: p[2], source: p[3], run_as: p[4], started_by: p[5], scheduled_for: p[6], token_hash: p[7], status: 'running', started_at: new Date(), calls: 0 };
+    const r = { id: p[0], job_id: p[1], org_id: p[2], source: p[3], run_as: p[4], for_org: p[5], started_by: p[6], scheduled_for: p[7], token_hash: p[8], status: 'running', started_at: new Date(), calls: 0 };
     db.runs.push(r);
     return [clone(r)];
   }
@@ -98,8 +102,9 @@ globalThis.__db = (text, p) => {
   if (t.startsWith("update cron_runs set status = 'stopped'")) { const r = db.runs.find((x) => x.id === p[0] && x.org_id === p[1] && running(x)); if (!r) return []; Object.assign(r, { status: 'stopped', token_hash: null }); return [{ id: r.id }]; }
   if (t.startsWith("update cron_runs set status = 'failed'")) return [];
   if (t.startsWith('update cron_runs set calls')) { const r = db.runs.find((x) => x.token_hash && x.token_hash === p[0] && running(x)); if (!r) return []; r.calls += 1; return [clone(r)]; }
-  if (t.startsWith('select r.*, s.username as started_by_name')) return db.runs.filter((r) => r.id === p[0] && r.org_id === p[1]).map((r) => ({ ...r, job_name: db.jobs.find((x) => x.id === r.job_id).name }));
+  if (t.startsWith('select r.*, s.username as started_by_name')) return db.runs.filter((r) => r.id === p[0] && r.org_id === p[1]).map((r) => ({ ...r, run_as_name: (people[r.run_as] || {}).username, job_name: db.jobs.find((x) => x.id === r.job_id).name }));
   if (t.startsWith('select r.id, r.job_id')) return db.runs.filter((r) => r.job_id === p[0]).reverse();
+  if (/^select a\.data, \(select b\.id from agent_branches/.test(t) && p[0] === 'theirs') return [{ data: { name: 'Xi\'s agent' }, draft_id: null }];
   if (/from org_variables/.test(t)) return [{ name: 'SHOP', value: 'north', secret: false }, { name: 'CRM_KEY', value: sealed, secret: true }];
   if (/from connections/.test(t)) return [];
   return [];
@@ -134,7 +139,7 @@ async function hit(handler, { method = 'GET', query = {}, body, headers = {} } =
 }
 const as = (id, options = {}) => hit(api, { ...options, headers: { authorization: `Bearer ${sessionToken({ id, username: people[id].username })}` } });
 const save = (id, job) => as(id, { method: 'PUT', body: { job } });
-const tick = () => hit(clock, { headers: { authorization: 'Bearer clock' } });
+const tick = () => hit(clock, { headers: { authorization: 'Bearer clock', host: new URL(HERE).host } });
 const ME = { userId: 'a', orgId: 'o1', orgRole: 'admin' };
 /** Runs a script to its end and gives the run as the screen gets it. */
 let made = 0;
@@ -217,14 +222,60 @@ check('stopping a run kills its key', (await withKey(first.token)) === 401);
 await jobs.doRun(first);
 check('and what it did after stays out of the record', of(slow)[0].status === 'stopped' && !of(slow)[0].output, of(slow)[0]);
 
-console.log('── the person it acts as ──');
-const orphan = await due('Orphan', { mode: 'interval', every: 1, unit: 'hours' });
-people.a.role = 'member';
+console.log('── it outlives its author ──');
+const TRY = `
+def attempt(label, fn):
+    try:
+        fn(); print(label, "ok")
+    except legs.LegsError as e:
+        print(label, "refused:", e)
+attempt("jobs", lambda: legs.request("GET", "cron-jobs"))
+attempt("agents of a person", lambda: legs.request("GET", "psa"))
+attempt("their chats", lambda: legs.list_assistant_conversations())
+attempt("their settings", lambda: legs.request("PUT", "settings", body={"assistantLanguage": "he"}))
+attempt("another organization", lambda: legs.request("GET", "agents/theirs"))
+legs.request("PUT", "cron-jobs", body={"job": {"name": "Made by a script", "code": "print(1)", "schedule": None}})
+`;
+const orphan = await due('Orphan', { mode: 'interval', every: 1, unit: 'hours' }, TRY);
+const orphanJob = async () => (await as('b', { query: { id: orphan.id } })).body.job;
+const { a: ann } = people;
+people.b.isAdmin = true;               // the one who is left is also the platform's admin
+delete people.a;
+db.jobs.forEach((x) => { if (x.run_as === 'a') x.run_as = null; });     // on delete set null
 await tick();
-check('no longer the admin: it does not run, says why and is switched off', of(orphan)[0].status === 'failed' && /no longer an admin/.test(of(orphan)[0].error) && !orphan.enabled, of(orphan)[0]);
-r = await save('b', { id: orphan.id, enabled: true });
-check('another admin who switches it on takes it over', r.body.job.runAs === 'Ben' && r.body.job.enabled, r);
+const kept = of(orphan)[0];
+check('its author is gone: it runs all the same, and stays on', kept.status === 'done' && orphan.enabled && new Date(orphan.next_run_at) > new Date(), kept);
+check('through another admin, for the organization, and it says so', kept.run_as === 'b' && kept.for_org === true && (await orphanJob()).runAs === 'Ben' && (await orphanJob()).forOrg === true, kept);
+check('it reaches what is the organization\'s', /^jobs ok/m.test(kept.output), kept.output);
+check('not that admin\'s own agents, chats or settings', ['agents of a person', 'their chats', 'their settings'].every((x) => new RegExp(`^${x} refused: .*belongs to one person`, 'm').test(kept.output)), kept.output);
+check('nor, through a platform admin, another organization', /^another organization refused: (?!.*could not be reached)/m.test(kept.output), kept.output);
+const child = db.jobs.find((x) => x.name === 'Made by a script');
+check('a job it makes has no author either', !!child && child.run_as === null, child);
+r = await save('b', { id: orphan.id, schedule: { mode: 'interval', every: 2, unit: 'hours' } });
+check('moving its schedule does not make it that admin\'s', r.body.job.forOrg === true && orphan.run_as === null, r);
+r = await save('b', { id: orphan.id, code: 'print("mine now")' });
+check('writing its script does', r.body.job.runAs === 'Ben' && r.body.job.forOrg === false && orphan.run_as === 'b', r);
+people.a = ann;
+delete people.b.isAdmin;
+
+const mid = await due('Mid', { mode: 'interval', every: 1, unit: 'hours' });
+const half = await jobs.openRunNow(ME, mid.id);
+people.a.role = 'member';
+check('an author who stops being admin in the middle of a run does not end it', half.actor.forOrg === false && (await withKey(half.token)) === 200);
+const midCall = await jobs.runOfToken(half.token);
+check('it goes on for the organization', midCall.actor.id === 'b' && midCall.actor.forOrg === true, midCall);
 people.a.role = 'admin';
+await jobs.stopCronRun('o1', half.run.id);
+
+const alone = await due('Alone', { mode: 'interval', every: 1, unit: 'hours' });
+const aloneOnce = await due('Alone once', { mode: 'once', at: new Date(Date.now() + 3600_000).toISOString() });
+people.a.mustChange = people.b.mustChange = true;
+await tick();
+check('every admin on a temporary password: the turn says so, and the schedule stays on', of(alone)[0].status === 'failed' && /temporary password/.test(of(alone)[0].error) && alone.enabled && !!alone.next_run_at, of(alone)[0]);
+check('a one-off waits instead', of(aloneOnce).length === 0 && aloneOnce.enabled && !!aloneOnce.next_run_at);
+delete people.a.mustChange; delete people.b.mustChange;
+await tick();
+check('and runs once one of them can act again', of(aloneOnce).length === 1 && of(aloneOnce)[0].status === 'done', of(aloneOnce)[0]);
 
 console.log('── the runner ──');
 const runTool = (body) => fetch(process.env.TOOL_RUNNER_URL, { method: 'POST', headers: { 'content-type': 'application/json', 'x-internal-secret': 'runner' }, body: JSON.stringify(body) }).then((x) => x.json());

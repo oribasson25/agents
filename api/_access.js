@@ -81,7 +81,8 @@ export async function member(user) {
   return {
     userId: row.id,
     username: row.username,
-    isPlatformAdmin: !!row.is_admin,
+    /* forOrg: someone standing in for their organization (a cron job whose author left) brings only what they are in it. */
+    isPlatformAdmin: !!row.is_admin && !user.forOrg,
     orgId: row.org_id,
     orgName: row.org_name || '',
     /* A personal account is one person: an organization nobody can be added to. */
@@ -89,6 +90,7 @@ export async function member(user) {
     orgRole: row.org_role === 'admin' ? 'admin' : 'member',
     orgAccess: LEVELS.includes(row.org_access) ? row.org_access : 'none',
     mustChangePassword: !!row.must_change_password,
+    ...(user.forOrg ? { forOrg: true } : {}),
   };
 }
 

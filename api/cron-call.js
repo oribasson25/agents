@@ -85,7 +85,7 @@ export default async function handler(req, res) {
   try {
     const token = String((req.headers && req.headers.authorization) || '').replace(/^Bearer\s+/i, '');
     const found = await runOfToken(token);
-    if (!found) return res.status(401).json({ error: 'This run is over (or was stopped), or the person it acts as is no longer the organization\'s admin, so its script can no longer reach 8Legs.' });
+    if (!found) return res.status(401).json({ error: 'This run is over (or was stopped), so its script can no longer reach 8Legs.' });
     const { run, actor } = found;
     if (!(await rateLimit(`cron-call:${run.id}`, CALLS_PER_MINUTE, 60, { failOpen: true }))) {
       res.setHeader('Retry-After', '15');
@@ -118,7 +118,7 @@ async function answer(body, { run, actor, req, started }) {
     for (const key of (tool.inputSchema && tool.inputSchema.required) || []) {
       if (args[key] === undefined || args[key] === null || args[key] === '') throw refuse(`${name} needs ${key}.`);
     }
-    const ctx = toolContext({ api: platformApi({ userId: actor.id, req, via: 'cron' }), user: { userId: actor.id, username: actor.username, viaToken: true }, req });
+    const ctx = toolContext({ api: platformApi({ userId: actor.id, req, via: 'cron', forOrg: actor.forOrg }), user: { userId: actor.id, username: actor.username, viaToken: true, ...(actor.forOrg ? { forOrg: true } : {}) }, req });
     try {
       return forProgram(await tool.run(ctx, args));
     } catch (err) {
@@ -135,7 +135,7 @@ async function answer(body, { run, actor, req, started }) {
     if (!path || /(^|\/)\.\.?(\/|$)/.test(path) || /[?#]/.test(path)) throw refuse('The path is an endpoint\'s, like "tables" or "tables/<id>/rows"; what follows a ? goes in query.');
     let out;
     try {
-      out = await platformApi({ userId: actor.id, req, via: 'cron' })(method, path, { query: body.query && typeof body.query === 'object' ? body.query : undefined, body: body.body === null ? undefined : body.body });
+      out = await platformApi({ userId: actor.id, req, via: 'cron', forOrg: actor.forOrg })(method, path, { query: body.query && typeof body.query === 'object' ? body.query : undefined, body: body.body === null ? undefined : body.body });
     } catch (err) { throw refuse(err.message || 'No such endpoint.', 404); }
     if (out.status >= 400) {
       const said = out.data && (out.data.error || out.data.message);

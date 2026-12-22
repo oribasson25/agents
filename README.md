@@ -864,11 +864,15 @@ api/cron/jobs.js      the clock, every minute
 
 - **A script is code in the tool runner**, with `timeout_seconds` (240) and `logs`. It gets no
   credential of the platform's: only its run's key (`8legs_run_…`, stored hashed), which works
-  while that run is on and is dead the moment it ends, is stopped, or its person is no longer the
-  admin. Every call it makes goes through the same endpoints as the browser, as that person.
+  while that run is on and is dead the moment it ends or is stopped. Every call it makes goes
+  through the same endpoints as the browser, as that person.
 - **It acts as whoever last wrote its code** (`run_as`). Someone who only moves the schedule lends
-  it nothing. When that person leaves or stops being the admin, the next turn fails with the
-  reason and the job switches off, until another admin saves it.
+  it nothing. **It outlives its author**: when they leave or stop being the admin, its runs go on
+  through the organization's longest-standing admin (`cron_runs.for_org`), and an organization never
+  loses its last admin. Such a run brings only what that admin is in the organization: not their
+  personal agents, assistant conversations or settings, nor the platform admin's reach (`forOrg` in
+  the token `_mcpDispatch.js` mints). An admin who holds a temporary password cannot act; when that
+  is the only one, turns fail with that reason and the schedule stays on.
 - **Once per turn.** A tick claims a job by moving `next_run_at` on; one running run per job is a
   unique index. A turn that comes while the last run is on is passed over. A run whose function
   died is closed after 6 minutes. A failed run is not retried.
@@ -876,8 +880,8 @@ api/cron/jobs.js      the clock, every minute
   and its own key masked; 300 runs a job, for 30 days.
 - A script cannot start a cron job or answer a personal agent's card.
 
-Migration `066` must be applied **before** the code. `npm run probe:cronjobs` runs real scripts on
-the real runner (it needs `python3`).
+Migrations `066` and `070` must be applied **before** the code. `npm run probe:cronjobs` runs real
+scripts on the real runner (it needs `python3`).
 
 ## Personal Service Agents Group
 

@@ -5,9 +5,11 @@
  *
  * Who. A script reaches everything, so only the organization's admin (or the
  * platform's) sees, writes or runs one. A job acts as `run_as`: the admin who
- * last wrote its code. That is checked again as each run starts and on every
- * call a script makes, so a job whose person left the organization, or is no
- * longer its admin, stops until another admin saves it and takes it over.
+ * last wrote its code. It outlives them: when they left the organization, or
+ * are no longer its admin, its runs go on through another of its admins, for
+ * the organization only (`for_org`, api/_mcpDispatch.js): what is that admin's
+ * own stays out of the script's reach, because they did not write it. Who it is
+ * is decided as each run starts, and again on every call a script makes.
  *
  * Where. The script runs in the tool runner, the separate deployment that
  * holds none of the platform's secrets (api/_toolRunner.js), inside a few
@@ -22,7 +24,6 @@
 import crypto from 'node:crypto';
 import { sql } from './_db.js';
 import { hashToken } from './_auth.js';
-import { personRow } from './_access.js';
 import { orgVarsOf, maskVarSecrets } from './_orgVars.js';
 import { runToolCode } from './_toolRunner.js';
 import { publicBase } from './_automations.js';
@@ -54,12 +55,30 @@ const iso = (v) => (v ? new Date(v).toISOString() : null);
 /** Whether this person may see, write and run the organization's cron jobs. */
 export const mayUseCronJobs = (me) => !!me && !!me.orgId && (me.orgRole === 'admin' || me.isPlatformAdmin);
 
-/** The person a job acts as, or null when they may not (left, no longer an admin, holding a temporary password). */
-export async function actorOf(userId, orgId) {
-  const row = userId ? await personRow(userId) : null;
-  if (!row || row.org_id !== orgId || row.must_change_password) return null;
-  return row.org_role === 'admin' || row.is_admin ? row : null;
+/*
+ * Whom the organization's scripts may act as: its admins, the longest there
+ * first, the platform's admin last. Not one who holds a temporary password:
+ * every endpoint refuses them until they replace it. An organization never
+ * loses its last admin (api/_orgs.js), so there is one as long as it exists.
+ */
+const adminsOf = (orgId) => sql`
+  select id, username, org_role from users
+  where org_id = ${orgId} and (org_role = 'admin' or is_admin) and not coalesce(must_change_password, false)
+  order by coalesce(is_admin, false), created_at, id
+`;
+
+/** Of those: the author, while they still may; otherwise the one who stands in for the organization. */
+function actorAmong(admins, authorId) {
+  const author = authorId ? admins.find((a) => a.id === authorId) : null;
+  if (author) return { id: author.id, username: author.username, forOrg: false };
+  const heir = admins.find((a) => a.org_role === 'admin');
+  return heir ? { id: heir.id, username: heir.username, forOrg: true } : null;
 }
+
+/** The person a job acts as now: { id, username, forOrg }, or null while the organization has no admin who can sign in. */
+export const actorOf = async (authorId, orgId) => actorAmong(await adminsOf(orgId), authorId);
+
+const NO_ACTOR = 'No admin of the organization can act for it right now: they hold a temporary password. It runs again, by itself, once one of them signs in and replaces it.';
 
 /* ─────────────────── as people see them ─────────────────── */
 
@@ -67,19 +86,20 @@ function shapeRun(r, { full = false } = {}) {
   return {
     id: r.id, jobId: r.job_id, source: r.source, status: r.status,
     startedAt: iso(r.started_at), finishedAt: iso(r.finished_at), scheduledFor: iso(r.scheduled_for),
-    startedBy: r.started_by_name || null, runAs: r.run_as_name || null, calls: r.calls || 0,
+    startedBy: r.started_by_name || null, runAs: r.run_as_name || null, forOrg: !!r.for_org, calls: r.calls || 0,
     error: full ? r.error || '' : str(r.error).slice(0, 400),
     ...(full ? { output: r.output || '', result: r.result || '' } : {}),
   };
 }
 
-function shapeJob(row, { code = false } = {}) {
+function shapeJob(row, admins, { code = false } = {}) {
+  const actor = actorAmong(admins, row.run_as);
   return {
     id: row.id, name: row.name, description: row.description || '',
     ...(code ? { code: row.code || '' } : {}),
     packages: Array.isArray(row.packages) ? row.packages : [],
     schedule: row.schedule || null, enabled: !!row.enabled, nextRunAt: row.enabled ? iso(row.next_run_at) : null,
-    runAs: row.run_as_name || null, updatedBy: row.updated_by_name || null,
+    runAs: actor ? actor.username : null, forOrg: !!actor && actor.forOrg, updatedBy: row.updated_by_name || null,
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
     lastRun: row.last_run_id ? {
       id: row.last_run_id, status: row.last_status, source: row.last_source, startedAt: iso(row.last_started_at), finishedAt: iso(row.last_finished_at), error: str(row.last_error).slice(0, 400),
@@ -88,11 +108,10 @@ function shapeJob(row, { code = false } = {}) {
 }
 
 const jobRows = (orgId, id = null) => sql`
-  select j.*, a.username as run_as_name, u.username as updated_by_name,
+  select j.*, u.username as updated_by_name,
          l.id as last_run_id, l.status as last_status, l.source as last_source, l.started_at as last_started_at,
          l.finished_at as last_finished_at, l.error as last_error
   from cron_jobs j
-  left join users a on a.id = j.run_as
   left join users u on u.id = j.updated_by
   left join lateral (select id, status, source, started_at, finished_at, error from cron_runs r where r.job_id = j.id order by r.started_at desc limit 1) l on true
   where j.org_id = ${orgId} and (${id}::text is null or j.id = ${id})
@@ -100,7 +119,8 @@ const jobRows = (orgId, id = null) => sql`
 `;
 
 export async function listCronJobs(orgId) {
-  return (await jobRows(orgId)).map((r) => shapeJob(r));
+  const [rows, admins] = await Promise.all([jobRows(orgId), adminsOf(orgId)]);
+  return rows.map((r) => shapeJob(r, admins));
 }
 
 /** One job with its script and its latest runs (without what they printed: getCronRun). */
@@ -109,12 +129,12 @@ export async function getCronJob(orgId, id, { runs = 50 } = {}) {
   const [row] = await jobRows(orgId, id);
   if (!row) throw fail('No such cron job.', 404, 'NOT_FOUND');
   const list = await sql`
-    select r.id, r.job_id, r.source, r.status, r.started_at, r.finished_at, r.scheduled_for, r.calls, r.error,
+    select r.id, r.job_id, r.source, r.status, r.started_at, r.finished_at, r.scheduled_for, r.calls, r.error, r.for_org,
            s.username as started_by_name, a.username as run_as_name
     from cron_runs r left join users s on s.id = r.started_by left join users a on a.id = r.run_as
     where r.job_id = ${row.id} order by r.started_at desc limit ${Math.min(200, Math.max(1, Number(runs) || 50))}
   `;
-  return { job: shapeJob(row, { code: true }), runs: list.map((r) => shapeRun(r)) };
+  return { job: shapeJob(row, await adminsOf(orgId), { code: true }), runs: list.map((r) => shapeRun(r)) };
 }
 
 /** One run, with what it printed and returned. */
@@ -178,9 +198,9 @@ export async function saveCronJob(me, input, now = new Date()) {
   }
 
   /* It acts as whoever wrote what it runs. Someone who only moves its schedule
-     lends it nothing, unless the person it acted as no longer can. */
+     lends it nothing. What a script writes for the organization has no author. */
   const wrote = !was || code !== was.code || JSON.stringify(packages) !== JSON.stringify(was.packages || []);
-  const runAs = wrote || !(await actorOf(was.run_as, me.orgId)) ? me.userId : was.run_as;
+  const runAs = !wrote ? was.run_as : me.forOrg ? null : me.userId;
 
   const id = was ? was.id : `job-${crypto.randomUUID()}`;
   if (was) {
@@ -216,13 +236,14 @@ export async function deleteCronJob(orgId, id) {
  */
 async function openRun(job, { source, userId = null, scheduledFor = null }) {
   const token = `${TOKEN_PREFIX}${crypto.randomBytes(32).toString('hex')}`;
+  const actor = await actorOf(job.run_as, job.org_id);
   const [run] = await sql`
-    insert into cron_runs (id, job_id, org_id, source, run_as, started_by, scheduled_for, token_hash)
-    values (${`run-${crypto.randomUUID()}`}, ${job.id}, ${job.org_id}, ${source}, ${job.run_as || null}, ${userId}, ${iso(scheduledFor)}, ${hashToken(token)})
+    insert into cron_runs (id, job_id, org_id, source, run_as, for_org, started_by, scheduled_for, token_hash)
+    values (${`run-${crypto.randomUUID()}`}, ${job.id}, ${job.org_id}, ${source}, ${actor ? actor.id : null}, ${!!actor && actor.forOrg}, ${userId}, ${iso(scheduledFor)}, ${hashToken(token)})
     on conflict (job_id) where status = 'running' do nothing
     returning *
   `;
-  return run ? { job, run, token } : null;
+  return run ? { job, run, token, actor } : null;
 }
 
 /** The end of a run: what it printed, returned, or why it failed. Nothing, if someone stopped it meanwhile. Its key is dead either way. */
@@ -245,15 +266,11 @@ function runnerSays(error) {
 }
 
 /** Runs what openRun opened, to its end. Never throws. */
-export async function doRun({ job, run, token }, { host = null, fetch: doFetch } = {}) {
+export async function doRun({ job, run, token, actor }, { host = null, fetch: doFetch } = {}) {
   let hide = [token];
   const close = ({ status, ...said }) => closeRun(run, { status, ...maskVarSecrets(said, hide) }).catch((err) => console.error('[cron jobs] could not close', run.id, err.message));
   try {
-    const actor = await actorOf(job.run_as, job.org_id);
-    if (!actor) {
-      if (run.source === 'schedule') await sql`update cron_jobs set enabled = false, next_run_at = null where id = ${job.id}`;
-      return await close({ status: 'failed', error: `The person this job acts as is no longer an admin of the organization, so it did not run${run.source === 'schedule' ? ' and was switched off' : ''}. Save its script again to have it act as you.` });
-    }
+    if (!actor) return await close({ status: 'failed', error: NO_ACTOR });
     const vars = await orgVarsOf(job.org_id);
     hide = [token, ...vars.secrets];
     const base = publicBase(host);
@@ -330,6 +347,8 @@ export async function openDueJobs(now = new Date()) {
     if (running >= CRON_LIMITS.orgAtOnce) continue;
     try {
       const once = !!job.schedule && job.schedule.mode === 'once';
+      /* A one-off has no other turn to try on, so with no admin to act through it waits, still due. */
+      if (once && !(await actorOf(job.run_as, job.org_id))) continue;
       let next = null;
       if (job.schedule && !once) next = nextRunAfter(job.schedule, job.next_run_at, now, PLATFORM_TZ);
       const [claimed] = await sql`
@@ -364,15 +383,20 @@ export async function pruneCronRuns() {
 
 /* ─────────────────── a script calling back ─────────────────── */
 
-/** The run a key belongs to, and the person it acts as; null when the key opens nothing (any more). Counts the call. */
+/**
+ * The run a key belongs to, and the person it acts as; null when the key opens
+ * nothing (any more). Counts the call. A run that began as its author goes on
+ * for the organization when they leave in the middle of it; one that began for
+ * the organization stays so.
+ */
 export async function runOfToken(token) {
   if (!str(token).startsWith(TOKEN_PREFIX)) return null;
   const [run] = await sql`
     update cron_runs set calls = calls + 1
     where token_hash = ${hashToken(str(token))} and status = 'running' and started_at > now() - ${STALE_AFTER}::interval
-    returning id, job_id, org_id, run_as
+    returning id, job_id, org_id, run_as, for_org
   `;
   if (!run) return null;
   const actor = await actorOf(run.run_as, run.org_id);
-  return actor ? { run, actor } : null;
+  return actor ? { run, actor: { ...actor, forOrg: actor.forOrg || !!run.for_org } } : null;
 }

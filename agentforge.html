@@ -12519,7 +12519,7 @@ if leads:
           <P>At a time on the days you pick, every so many minutes, hours or days (as often as every minute), once, by a cron line, or only by hand. Times are Israel time, in the script as well (<Code>date.today()</Code>), and it may start up to a minute late. A turn that comes while the last run is still going is skipped, so a job never overlaps itself. A run may take up to 4 minutes; a longer job does part of the work each time, marking what it handled in a table. A run that failed is not tried again until its next turn.</P>
 
           <H3>Whom it acts as</H3>
-          <P>The admin who last wrote its script, with everything they can do. If they leave the organization or stop being its admin, the job stops until another admin saves it. A script cannot start another cron job, or answer a personal agent&rsquo;s card. Inviting people, API tokens, model keys and connecting accounts stay in the browser.</P>
+          <P>The admin who last wrote its script, with everything they can do. If they leave the organization or stop being its admin, the job keeps running on its schedule through another of its admins, for the organization: it then reaches everything of the organization&rsquo;s, but nothing personal of that admin&rsquo;s. A script cannot start another cron job, or answer a personal agent&rsquo;s card. Inviting people, API tokens, model keys and connecting accounts stay in the browser.</P>
           <Warn>Running a script is real: messages go out and rows are written. While you build one, have it print what it would do. Models and AI Agents it asks are charged to the organization, under &ldquo;Cron jobs&rdquo; in the usage.</Warn>
 
           <H3>From an AI (MCP)</H3>
@@ -27361,7 +27361,7 @@ npm run migrate            # run it`}</Block>
           setRuns(d.runs);
           /* Claude (or another admin) changed it meanwhile: shown at once, unless something here is not saved yet. */
           if (cronDef(d.job) !== base.current) { if (dirtyNow.current) setTheirs(d.job); else take(d.job); }
-          else setJob(j => (j ? { ...j, nextRunAt: d.job.nextRunAt, runAs: d.job.runAs } : j));
+          else setJob(j => (j ? { ...j, nextRunAt: d.job.nextRunAt, runAs: d.job.runAs, forOrg: d.job.forOrg } : j));
           setRun(r => { if (r && r.status === 'running') showRun(r.id); return r; });
         } catch (e) { /* the next look may do better */ }
       }, watching ? 1500 : 20000);
@@ -27536,8 +27536,9 @@ npm run migrate            # run it`}</Block>
                 <input dir="ltr" value={draft.packages} onChange={e => set({ packages: e.target.value })} spellCheck={false} placeholder="requests, pandas" style={{ ...monInput, fontFamily: MONO, textAlign: 'left' }} />
               </PsaField>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.55 }}>
-                {job && !job.runAs ? <span style={{ color: 'var(--danger)' }}>{L('The person it acted as is no longer an admin. Change the script or save it to have it act as you.', 'מי שהוא פעל בשמו כבר לא אדמין. שינוי או שמירה של הסקריפט יגרמו לו לפעול בשמך.')}</span>
-                  : job ? L(`It acts as ${job.runAs}, who last wrote the script, with everything they can do.`, `הוא פועל בשם ${job.runAs}, מי שכתב את הסקריפט אחרון, עם כל ההרשאות שלו.`)
+                {job && !job.runAs ? <span style={{ color: 'var(--danger)' }}>{L('No admin of the organization can act for it right now: they have to replace their temporary password first.', 'אף אדמין בארגון לא יכול לפעול בשמו כרגע: קודם צריך להחליף את הסיסמה הזמנית.')}</span>
+                  : job && job.forOrg ? L(`Whoever wrote the script is no longer an admin here. It keeps running for the organization, through ${job.runAs}.`, `מי שכתב את הסקריפט כבר לא אדמין כאן. הוא ממשיך לרוץ בשביל הארגון, דרך ${job.runAs}.`)
+                  : job ? L(`It acts as ${job.runAs}, who last wrote the script. If they leave the organization, it keeps running.`, `הוא פועל בשם ${job.runAs}, מי שכתב את הסקריפט אחרון. גם אם הוא יעזוב את הארגון, הסקריפט ימשיך לרוץ.`)
                   : L('It acts as you, with everything you can do in 8Legs.', 'הוא פועל בשמך, עם כל מה שמותר לך לעשות ב-8Legs.')}
               </div>
             </div>

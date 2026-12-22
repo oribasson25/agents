@@ -23,7 +23,7 @@ export default async function handler(req, res) {
   if (req.method === 'GET') {
     const [row] = await sql`select username, is_admin from users where id = ${user.userId}`;
     if (!row) return res.status(401).json({ error: 'unauthorized' });
-    return res.json({ username: row.username, isAdmin: !!row.is_admin, ...(await sessionInfo(user.userId)) });
+    return res.json({ username: row.username, isAdmin: !!row.is_admin && !user.forOrg, ...(await sessionInfo(user.userId)) });
   }
 
   if (req.method === 'POST') {

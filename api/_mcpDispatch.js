@@ -192,8 +192,13 @@ const stringly = (query = {}) => Object.fromEntries(Object.entries(query)
  * 'psa' (one of their personal agents), 'app' (an app's legs.api) — for the
  * sidebar's dots — or 'cron' (a cron job's script, whose changes are its daily
  * work and leave no dot).
+ *
+ * `forOrg`: the person only stands in for their organization (a cron job whose
+ * author left it, api/_cronJobs.js). What is their own stays theirs: their
+ * personal agents, their conversations with the assistant, their settings, and
+ * the platform admin's reach into other organizations.
  */
-export function platformApi({ userId, req, via = 'mcp' }) {
+export function platformApi({ userId, req, via = 'mcp', forOrg = false }) {
   let minted = null;
   async function token() {
     if (minted) return minted;
@@ -206,6 +211,7 @@ export function platformApi({ userId, req, via = 'mcp' }) {
       tv: Number(row.token_version) || 0,
       exp: Math.floor(Date.now() / 1000) + 300,
       via: 'mcp',
+      ...(forOrg ? { forOrg: true } : {}),
     });
     return minted;
   }
@@ -230,6 +236,9 @@ export function platformApi({ userId, req, via = 'mcp' }) {
     }
     if (via === 'cron' && method === 'POST' && /^\/*cron-jobs(\/|$)/.test(String(path)) && !(body && body.op === 'stop')) {
       return { status: 403, data: { error: 'A script cannot start a cron job. Put what both need in one script, or in an automation both run.' } };
+    }
+    if (forOrg && (/^\/*(psa|assistant-sessions)(\/|$)/.test(String(path)) || (method !== 'GET' && /^\/*(me|settings)(\/|$)/.test(String(path))))) {
+      return { status: 403, data: { error: 'Whoever wrote this script is no longer an admin of the organization, so it runs for the organization: it cannot reach what belongs to one person (personal agents, their conversations with the assistant, their settings).' } };
     }
     const fake = {
       method,

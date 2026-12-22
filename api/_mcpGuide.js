@@ -1026,9 +1026,12 @@ It is there without importing it (\`import legs\` works too).
 
 ## Whom it acts as
 
-The admin who last wrote its script, with everything they can do. If they leave
-the organization or stop being its admin, the job stops until another admin
-saves it. Only admins see, write and run cron jobs. A script cannot start
+The admin who last wrote its script, with everything they can do. It outlives
+them: if they leave the organization or stop being its admin, it keeps running
+on its schedule through another of its admins, for the organization. It then
+reaches everything of the organization's, but nothing personal of that admin's
+(personal agents, their conversations with the assistant, their settings).
+Whoever changes the script next becomes the one it acts as. Only admins see, write and run cron jobs. A script cannot start
 another cron job, or answer a personal agent's card.
 
 ## When it runs
