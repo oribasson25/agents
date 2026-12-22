@@ -4,6 +4,8 @@
   "private": true,
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",
+    "@electric-sql/pglite": "^0.6.4",
+    "@electric-sql/pglite-pgvector": "^0.2.0",
     "@neondatabase/serverless": "^0.9.0",
     "@sparticuz/chromium": "^147.0.0",
     "@vercel/functions": "^3.11.2",

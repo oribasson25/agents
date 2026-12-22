@@ -196,6 +196,11 @@
     },
     "api/cron/analyzer.js": {
       "maxDuration": 300
+    },
+    "api/kb-eval.mjs": {
+      "maxDuration": 60,
+      "memory": 2048,
+      "includeFiles": "node_modules/@electric-sql/**"
     }
   },
   "headers": [
