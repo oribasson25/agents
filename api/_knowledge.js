@@ -214,9 +214,11 @@ function chunkRow(docId, title, c, context = '') {
  * Cuts a document into pieces and indexes their words, in place of what was
  * there. What the model wrote about a piece whose text did not change is kept.
  * The document is searchable once this returns; finishIndex does the rest.
+ * `keepOld` leaves its pieces of before migration 065 where they are: nothing
+ * reads them once this ran, and the code from before it still could.
  * Returns how many pieces it has.
  */
-export async function indexDocument({ docId, agentId, title, content, skillId = null, enrich = false, fresh = false }) {
+export async function indexDocument({ docId, agentId, title, content, skillId = null, enrich = false, fresh = false, keepOld = false }) {
   return withIndex(async () => {
     const pieces = chunkDocument(content);
     const known = fresh ? [] : await sql`select heading, content, context from knowledge_chunks where doc_id = ${docId} and context <> ''`;
@@ -225,7 +227,7 @@ export async function indexDocument({ docId, agentId, title, content, skillId = 
     /* One statement: the old pieces go and the new ones arrive together. Reading `gone` makes the delete run first. */
     await sql`
       with gone as (delete from knowledge_chunks where doc_id = ${docId} returning 1),
-      older as (delete from documents where parent_id = ${docId} returning 1),
+      older as (delete from documents where parent_id = ${docId} and not ${keepOld}::boolean returning 1),
       marked as (
         update documents set index_version = ${INDEX_VERSION}, index_state = 'working', index_enrich = ${enrich}::boolean,
                index_tries = 0, index_next = now() + interval '4 minutes', index_error = null
@@ -449,7 +451,7 @@ export async function runKnowledgeTick({ budgetMs = 240_000, batch = 8, embed, m
     for (const d of docs) {
       if (Date.now() > until) break;
       if (!configs.has(d.user_id)) configs.set(d.user_id, resolveApiConfig(await getUserSettings(d.user_id), null));
-      if (d.index_version === null) { await indexDocument({ docId: d.id, agentId: d.agent_id, skillId: d.skill_id, title: d.title, content: d.content }); done.indexed++; }
+      if (d.index_version === null) { await indexDocument({ docId: d.id, agentId: d.agent_id, skillId: d.skill_id, title: d.title, content: d.content, keepOld: true }); done.indexed++; }
       const r = await finishIndex({ docId: d.id, agentId: d.agent_id, apiConfig: configs.get(d.user_id), budgetMs: Math.max(10_000, until - Date.now()), embed, modelOf, call });
       if (r.ok) done.finished++; else done.failed++;
     }
