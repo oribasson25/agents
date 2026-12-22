@@ -1,6 +1,7 @@
 import { sql } from './_db.js';
 import { drawBranch } from './_branches.js';
 import { resolveAgentApiConfig } from './_settings.js';
+import { keptTools } from './_toolOutcome.js';
 
 /*
  * One AI Agent and another (migrations/061-agent-handoff.sql).
@@ -361,10 +362,14 @@ export async function loadVersion(agentId, { branchId, version = 'live' } = {}) 
 /**
  * Assistant messages for what a turn's chatbots said, each labelled with the
  * chatbot that wrote it when that is not the one the conversation began with
- * (`agent`), for Interactions to show who said what. Empty replies are left out.
+ * (`agent`), for Interactions to show who said what, with the tools each
+ * ran (`tools`, api/_toolOutcome.js keptTools). Empty replies are left out.
  */
 export function replyMessages(replies, entryId) {
   return (Array.isArray(replies) ? replies : [])
     .filter((r) => r && typeof r.text === 'string' && r.text.trim())
-    .map((r) => ({ role: 'assistant', content: r.text, ...(r.agentId && r.agentId !== entryId ? { agent: r.agentId } : {}) }));
+    .map((r) => {
+      const tools = keptTools(r.tools);
+      return { role: 'assistant', content: r.text, ...(r.agentId && r.agentId !== entryId ? { agent: r.agentId } : {}), ...(tools.length ? { tools } : {}) };
+    });
 }

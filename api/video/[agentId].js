@@ -5,6 +5,7 @@ import { getUserSettings, resolveApiConfig } from '../_settings.js';
 import { branchForSession, loadForConversation } from '../_branches.js';
 import { waitUntil } from '@vercel/functions';
 import { appBaseUrl, saveSession } from '../_agentRunner.js';
+import { keptTools } from '../_toolOutcome.js';
 import { rateLimit, clientIp } from '../_throttle.js';
 import { speak, VOICE_DEFAULTS } from '../_voice.js';
 import { voiceTurn } from '../_voiceCall.js';
@@ -225,6 +226,7 @@ async function turn(req, res, call, setup) {
   let caller = null;
   let change = null;
   let answer = null;
+  let ran = [];
   let failed = '';
   const began = Date.now();
   await voiceTurn({
@@ -237,7 +239,7 @@ async function turn(req, res, call, setup) {
       if (ev.t === 'seen') note = ev.note || '';
       if (ev.t === 'caller') caller = ev.caller;
       if (ev.t === 'details') change = ev.details || change;
-      if (ev.t === 'done') { answer = ev.text; change = ev.details || null; }
+      if (ev.t === 'done') { answer = ev.text; change = ev.details || null; ran = keptTools(ev.tools); }
       if (ev.t === 'error') failed = ev.code || 'error';
       if (res.writableEnded) return;
       /* Which tools ran, what they were given and what knowledge was read stay on the server. */
@@ -256,7 +258,7 @@ async function turn(req, res, call, setup) {
   if (heard && answer !== null) {
     const opening = setup.opening ? [{ role: 'assistant', content: setup.opening }] : [];
     const earlier = setup.opening ? history.filter((m, i) => !(i === 0 && m.role === 'assistant')) : history;
-    const messages = [...opening, ...earlier, { role: 'user', content: note ? `${note}\n${heard}` : heard }, { role: 'assistant', content: answer }];
+    const messages = [...opening, ...earlier, { role: 'user', content: note ? `${note}\n${heard}` : heard }, { role: 'assistant', content: answer, ...(ran.length ? { tools: ran } : {}) }];
     const kept = await saveSession(sessionId, call.agentId, messages, 'video', setup.branchId).catch(() => false);
     if (kept) await applyDetails(sessionId, mergeChanges(change, caller ? { set: callerDetails(caller), remove: [] } : null)).catch(() => {});
   }

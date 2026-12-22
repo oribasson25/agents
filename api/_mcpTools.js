@@ -2318,6 +2318,7 @@ function tagLine(t, bots, autos) {
   ].filter(Boolean).join('; ');
   return drop({
     id: t.id, name: t.name, kind: t.kind, enabled: t.enabled,
+    rule: t.kind === 'tool' && t.rule ? `${t.rule.tool === '*' ? 'any tool' : t.rule.tool} ${t.rule.outcome}` : undefined,
     scope: t.appliesTo === 'conversations' && t.agentIds ? 'chatbot\'s own' : 'general',
     applies_to: scope,
     description: t.description || undefined,
@@ -2330,6 +2331,7 @@ function tagLine(t, bots, autos) {
 async function tagBody(ctx, a) {
   return drop({
     name: a.name, description: a.description, kind: a.kind,
+    rule: a.tool !== undefined || a.outcome !== undefined ? { tool: a.tool, outcome: a.outcome } : undefined,
     appliesTo: a.applies_to,
     agentIds: await idsOf(ctx, a.chatbots, findChatbot),
     automationIds: await idsOf(ctx, a.automations, findAutomation),
@@ -2341,18 +2343,20 @@ async function tagBody(ctx, a) {
 
 const TAG_FIELDS = {
   name: S('Short name, in the language the team reads, e.g. "Lead" or "ליד"'),
-  description: S('For an AI tag, the rule the model applies it by, e.g. "The customer asked for a price or a quote". Be specific; say what does not count.'),
-  kind: S('"ai" (put on by the model from the description; the default) or "manual" (only by people)', { enum: ['ai', 'manual'] }),
+  description: S('For an AI tag, the rule the model applies it by, e.g. "The customer asked for a price or a quote". Be specific; say what does not count. Optional for a tool or manual tag.'),
+  kind: S('"ai" (put on by the model from the description; the default), "tool" (put on when a tool of the chatbot failed or succeeded in the conversation: give tool and outcome; no model is asked) or "manual" (only by people)', { enum: ['ai', 'tool', 'manual'] }),
+  tool: S('For a tool tag: the tool it watches, by its name as the chatbot has it (e.g. "table_update_row", "send_email", "automation_run", or one of the chatbot\'s own Python tools), or "*" for any tool'),
+  outcome: S('For a tool tag: "failed" (a run of the tool failed; with "*", any tool failed) or "succeeded" (a run of it succeeded; with "*", tools ran and none failed)', { enum: ['failed', 'succeeded'] }),
   applies_to: S('"conversations" (default), "runs" (automation runs) or "both"', { enum: ['conversations', 'runs', 'both'] }),
   chatbots: Arr(S('A chatbot id or name'), 'Only these chatbots\' conversations: their own tag (one chatbot is the usual). Leave out (or []) for a general tag, on every chatbot.'),
   automations: Arr(S('An automation id or name'), 'Only these automations\' runs. Leave out (or []) for every automation.'),
   opens_issue: Bo('Putting this tag on opens an issue about that conversation or run'),
   issue_severity: S('Severity of the issues it opens: high, medium or low', { enum: ['high', 'medium', 'low'] }),
-  enabled: Bo('false stops the model applying it; the tags already on stay'),
+  enabled: Bo('false stops it being applied; the tags already on stay'),
 };
 
 def('list_tags', 'List tags', R,
-  'The organization\'s tags: what each means, whether it is general (every chatbot) or a chatbot\'s own, whether the model applies it (AI) or only people (manual), what it covers, whether it opens issues, and how many conversations and runs carry it over the last 30 days. With chatbot: only the tags that chatbot\'s conversations are judged by (the general ones and its own).',
+  'The organization\'s tags: what each means, whether it is general (every chatbot) or a chatbot\'s own, whether the model applies it (AI), a tool\'s outcome does (tool: its rule) or only people (manual), what it covers, whether it opens issues, and how many conversations and runs carry it over the last 30 days. With chatbot: only the tags that chatbot\'s conversations are judged by (the general ones and its own).',
   input({ days: I('Count over this many days (default 30)'), chatbot: S('Only the tags this chatbot\'s conversations are judged by: its id or name') }),
   async (ctx, a) => {
     const bot = a.chatbot ? await findChatbot(ctx, a.chatbot) : null;
@@ -2363,11 +2367,14 @@ def('list_tags', 'List tags', R,
   });
 
 def('create_tag', 'Create a tag', W,
-  'Defines a tag: a general one (no chatbots: every chatbot\'s conversations; the organization\'s admin makes it) or a chatbot\'s own (chatbots: [that chatbot]; whoever may edit it makes it). An AI tag is applied by the model to every conversation (or automation run) it covers, judged by its description, about 30 minutes after a conversation goes quiet or once a run finishes, from now on (apply_tag_to_past goes back over earlier ones). Each judgement is one short model call charged to the organization. Read get_platform_guide "monitoring" first.',
+  'Defines a tag: a general one (no chatbots: every chatbot\'s conversations; the organization\'s admin makes it) or a chatbot\'s own (chatbots: [that chatbot]; whoever may edit it makes it). An AI tag is applied by the model to every conversation (or automation run) it covers, judged by its description, about 30 minutes after a conversation goes quiet or once a run finishes, from now on (apply_tag_to_past goes back over earlier ones). Each judgement is one short model call charged to the organization. A tool tag (kind "tool", with tool and outcome) is put on a conversation when that tool failed or succeeded in it, at the same time, with no model call and no cost. Read get_platform_guide "monitoring" first.',
   input(TAG_FIELDS, ['name']),
   async (ctx, a) => {
     const t = await ctx.call('POST', 'tags', { body: await tagBody(ctx, a) });
-    return `Tag "${t.name}" created (${t.kind === 'ai' ? 'applied by the model from its description' : 'applied by people'}). See it in Tags.`;
+    const how = t.kind === 'ai' ? 'applied by the model from its description'
+      : t.kind === 'tool' && t.rule ? `applied when ${t.rule.tool === '*' ? (t.rule.outcome === 'failed' ? 'any tool fails' : 'tools ran and none failed') : `${t.rule.tool} ${t.rule.outcome === 'failed' ? 'fails' : 'succeeds'}`}, with no model call`
+        : 'applied by people';
+    return `Tag "${t.name}" created (${how}). See it in Tags.`;
   });
 
 def('update_tag', 'Change a tag', WI,
@@ -2406,8 +2413,8 @@ def('tag_item', 'Tag a conversation or run', WI,
     return `"${hit.name}" ${a.remove ? 'taken off' : 'put on'} that ${a.conversation_id ? 'conversation' : 'run'}.`;
   });
 
-def('apply_tag_to_past', 'Apply an AI tag to past conversations', W,
-  'An AI tag judges conversations and runs from when it was made. This goes back over the last N days. Without confirm it only says how many it would read and roughly what that costs; tell the person and ask before calling again with confirm: true — every item read is a model call charged to the organization.',
+def('apply_tag_to_past', 'Apply an AI or tool tag to past conversations', W,
+  'An AI or tool tag judges conversations and runs from when it was made. This goes back over the last N days. Without confirm it only says how many it would read and roughly what that costs; for an AI tag tell the person and ask before calling again with confirm: true — every item read is a model call charged to the organization. A tool tag costs nothing (no model call).',
   input({ tag: TAG, days: I('How far back, 1–90 (default 30)'), confirm: Bo('true to do it; otherwise only the count and the estimate') }, ['tag']),
   async (ctx, a) => {
     const hit = await findTag(ctx, a.tag);

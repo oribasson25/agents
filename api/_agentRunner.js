@@ -16,6 +16,7 @@ import { orgVarsForAgent, withPromptVars, toolEnv, maskVarSecrets } from './_org
 import { variablesBlock } from './_convVars.js';
 import { DETAIL_TOOL, detailsOn, detailsBlock, detailCollector } from './_sessionMeta.js';
 import { HANDOFF_TOOL, CONSULT_TOOL, handoffToolDef, consultToolDef, pickTarget } from './_handoff.js';
+import { failure, isFailure, tableOutcome, automationOutcome, keptTools, withEarlierTools } from './_toolOutcome.js';
 
 /* This runs server-side with no logged-in user, so it proves it is the
    platform to the scraper with the internal secret instead of a session
@@ -244,6 +245,12 @@ export async function saveSession(sessionId, agentId, allMessages, source = 'wid
   if (!sessionId) return false;
   if (!validSessionId(sessionId)) return false;
   try {
+    /* The page sends earlier answers without the tools they ran: those are kept from what was stored. */
+    const answers = (Array.isArray(allMessages) ? allMessages : []).filter((m) => m && m.role === 'assistant');
+    if (answers.length > 1 && answers.some((m) => !m.tools)) {
+      const [had] = await sql`select messages from chat_sessions where id = ${sessionId} and agent_id = ${agentId} and source = ${source}`;
+      if (had) allMessages = withEarlierTools(allMessages, had.messages);
+    }
     const rows = await sql`
       insert into chat_sessions (id, agent_id, source, messages, branch_id, started_at, updated_at)
       values (${sessionId}, ${agentId}, ${source}, ${JSON.stringify(allMessages)}, ${branchId}, now(), now())
@@ -371,12 +378,12 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId, kv = null)
   if (toolName.startsWith('table_')) {
     try {
       const [owner] = await sql`select user_id from agents where id = ${agentId}`;
-      return await runAgentTableTool({
+      return tableOutcome(await runAgentTableTool({
         toolName, inputs, agent, ownerId: owner && owner.user_id, writtenBy: agentId,
-      });
+      }));
     } catch (err) {
       await logError({ agentId, source: 'tool', message: `${toolName}: ${err.message}`, context: { tool: toolName } });
-      return `The table tool failed: ${err.message}`;
+      return failure(`The table tool failed: ${err.message}`);
     }
   }
 
@@ -385,19 +392,19 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId, kv = null)
       const [owner] = await sql`select user_id from agents where id = ${agentId}`;
       let host = null;
       try { host = new URL(baseUrl).host; } catch { /* no address to run code steps from */ }
-      return await runAgentAutomationTool({ toolName, inputs, agent, ownerId: owner && owner.user_id, agentId, host });
+      return automationOutcome(await runAgentAutomationTool({ toolName, inputs, agent, ownerId: owner && owner.user_id, agentId, host }));
     } catch (err) {
       await logError({ agentId, source: 'tool', message: `${toolName}: ${err.message}`, context: { tool: toolName } });
-      return `The automation tool failed: ${err.message}`;
+      return failure(`The automation tool failed: ${err.message}`);
     }
   }
 
   if (toolName === 'send_email') {
-    if (!agent.emailEnabled) return 'The send_email tool is disabled for this agent.';
+    if (!agent.emailEnabled) return failure('The send_email tool is disabled for this agent.');
     /* The address comes from the model, which a stranger talks to: a line
        break in it would add headers (Bcc:) to the message. */
     const to = emailRecipients(inputs.to);
-    if (!to) return 'Error: "to" must be one or more plain email addresses, separated by commas.';
+    if (!to) return failure('Error: "to" must be one or more plain email addresses, separated by commas.');
     try {
       const { message } = await sendGmail({
         agentId,
@@ -409,7 +416,7 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId, kv = null)
     } catch (err) {
       console.error(`[send_email] agentId=${agentId} ${err.code || 'ERROR'}:`, err.message);
       await logError({ agentId, source: 'tool', message: `send_email: ${err.message}`, context: { tool: 'send_email', code: err.code || null, to: inputs.to || null } });
-      return `Error: ${err.message}`;
+      return failure(`Error: ${err.message}`);
     }
   }
 
@@ -420,7 +427,7 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId, kv = null)
       ? predefinedUrls
       : (inputs.url ? [inputs.url] : []);
 
-    if (urls.length === 0) return 'No URL provided';
+    if (urls.length === 0) return failure('No URL provided');
 
     const results = await Promise.allSettled(
       urls.map(url =>
@@ -432,17 +439,17 @@ async function executeTool(toolName, inputs, agent, baseUrl, agentId, kv = null)
       )
     );
 
-    return results.map((r, i) => {
-      const d = r.status === 'fulfilled' ? r.value : { error: r.reason?.message };
-      return `=== ${urls[i]} ===\n${d.error ? 'Error: ' + d.error : (d.title ? 'Title: ' + d.title + '\n' : '') + (d.text || '')}`;
-    }).join('\n\n');
+    const pages = results.map((r) => (r.status === 'fulfilled' ? r.value : { error: r.reason?.message }) || {});
+    const text = pages.map((d, i) => `=== ${urls[i]} ===\n${d.error ? 'Error: ' + d.error : (d.title ? 'Title: ' + d.title + '\n' : '') + (d.text || '')}`).join('\n\n');
+    /* Failed when no page could be read. */
+    return pages.every((d) => d.error) ? failure(text) : text;
   }
 
   const tool = (agent.tools || []).find(t => t.name === toolName);
-  if (!tool) return `Unknown tool: ${toolName}`;
+  if (!tool) return failure(`Unknown tool: ${toolName}`);
 
   const data = await runPythonTool(tool, inputs, { agentId, baseUrl, kv });
-  return data.error !== undefined ? data.error : data.result;
+  return data.error !== undefined ? failure(data.error) : data.result;
 }
 
 /**
@@ -616,8 +623,9 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
       let inputs = {};
       try { inputs = JSON.parse(tc.function.arguments || '{}'); } catch { /* a model that wrote broken JSON gets an empty call */ }
       const name = tc.function.name;
-      const out = String(await runTool(name, inputs));
-      if (name !== DETAIL_TOOL.name) tools.push({ name, input: inputs, result: out.slice(0, 2000) });
+      const raw = await runTool(name, inputs);
+      const out = String(raw);
+      if (name !== DETAIL_TOOL.name) tools.push({ name, input: inputs, result: out.slice(0, 2000), ...(isFailure(raw) ? { failed: true } : {}) });
       return { role: 'tool', tool_call_id: tc.id, content: out };
     }));
 
@@ -920,6 +928,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
       try { inputs = JSON.parse(tc.function.arguments || '{}'); } catch { /* a model that wrote broken JSON gets an empty call */ }
       const name = tc.function.name;
       let result;
+      let failed = false;
       if (name === END_CALL_TOOL.name && hangUp) {
         /* A goodbye said in an earlier round of this answer (before the saves) is not asked for again: it was heard twice on 2026-12-21. */
         result = target
@@ -945,13 +954,15 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
       } else {
         onTool(name, tc.id);
         try {
-          result = ownTools.has(name)
-            ? String(await ownTools.get(name).run(inputs))
-            : String(await executeTool(name, inputs, callAgent, baseUrl, agentId, store));
+          const raw = ownTools.has(name)
+            ? await ownTools.get(name).run(inputs)
+            : await executeTool(name, inputs, callAgent, baseUrl, agentId, store);
+          failed = isFailure(raw);
+          result = String(raw);
         } finally { onToolDone(name, tc.id); }
       }
       report();
-      tools.push({ name, input: inputs, result: result.slice(0, 2000) });
+      tools.push({ name, input: inputs, result: result.slice(0, 2000), ...(failed ? { failed: true } : {}) });
       return { role: 'tool', tool_call_id: tc.id, content: result };
     }));
     if (signal && signal.aborted) return done({ text, safeMessages, tools, aborted: true });

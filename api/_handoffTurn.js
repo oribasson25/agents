@@ -132,7 +132,7 @@ export async function heldTurn({ entry, start = [], sessionId = null, messages, 
   const speakerName = speaker.agent.name || 'AI Agent';
   const own = {
     text: first.text,
-    replies: [{ agentId: speaker.agentId, name: speakerName, text: first.text }],
+    replies: [{ agentId: speaker.agentId, name: speakerName, text: first.text, tools: first.tools }],
     safeMessages: first.safeMessages,
     details: first.details,
     ended: !!first.ended,
@@ -165,7 +165,7 @@ export async function heldTurn({ entry, start = [], sessionId = null, messages, 
     handoff: [],
     consult: await consultFor({ ...next, agent: nextAgent }, { baseUrl, audience, version }),
   });
-  const replies = [...own.replies, { agentId: next.agentId, name: record.toName, text: second.text }];
+  const replies = [...own.replies, { agentId: next.agentId, name: record.toName, text: second.text, tools: second.tools }];
   return {
     text: replies.map((r) => r.text).filter(Boolean).join('\n\n'),
     replies,

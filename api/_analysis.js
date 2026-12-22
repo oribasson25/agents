@@ -249,7 +249,7 @@ export function numberedTranscript(messages, maxChars = ANALYSIS_LIMITS.conversa
     if (!m || !WHO[m.role]) return;
     let body = contentOf(m.content).replace(/\s+\n/g, '\n').trim().slice(0, 4000);
     const tools = Array.isArray(m.tools) ? m.tools.filter((t) => t && t.name) : [];
-    if (tools.length) body += `\n  [tools it ran: ${tools.map((t) => `${t.name}(${clip(t.input, 160)}) → ${clip(t.result, 240)}`).join('; ')}]`;
+    if (tools.length) body += `\n  [tools it ran: ${tools.map((t) => `${t.name}(${clip(t.input, 160)}) → ${t.failed ? 'FAILED: ' : ''}${clip(t.result, 240)}`).join('; ')}]`;
     if (!body) return;
     lines.push(`[${i + 1}] ${WHO[m.role]}: ${body}`);
   });

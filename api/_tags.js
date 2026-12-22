@@ -9,10 +9,12 @@
  * Tags tab. A tag on automation runs is the admin's, like a general one.
  *
  * A tag has a name and a description. An 'ai' tag is put on by a model that
- * reads the conversation (or the run) against the description; a 'manual' tag
- * only ever by a person. Either kind can be added or taken off by hand, and a
- * person's choice wins: a tag they took off stays as a row with state 'off',
- * which the model never overrides.
+ * reads the conversation (or the run) against the description; a 'tool' tag
+ * by the platform, by what one of the chatbot's tools did in the conversation
+ * (`rule`: { tool, outcome }, toolRuleHit), with no model asked and the row's
+ * source 'rule'; a 'manual' tag only ever by a person. Any kind can be added
+ * or taken off by hand, and a person's choice wins: a tag they took off stays
+ * as a row with state 'off', which neither the model nor a rule overrides.
  *
  * When the model reads. A WhatsApp or widget conversation has no end: the
  * customer just stops writing, and may come back next week in the same row.
@@ -22,7 +24,7 @@
  * summary of the conversation as well, charged to the organization like any
  * other call (Team › Usage & limits lists it as "Tagging").
  *
- * Which tags are due for an item: an enabled 'ai' tag whose scope covers it,
+ * Which tags are due for an item: an enabled 'ai' or 'tool' tag whose scope covers it,
  * that has not decided it yet, and where the item has news for it. A row
  * decides: 'on' (applied), 'off' (a person took it off) and, for a run, 'no'
  * (the model judged it does not apply) are final; a conversation's 'no' is
@@ -46,6 +48,7 @@ import { getUserSettings, resolveApiConfig } from './_settings.js';
 import { logError } from './_errorLog.js';
 import { maskSecrets } from './_automationEngine.js';
 import { openIssueFromTag } from './_issues.js';
+import { ranFailed } from './_toolOutcome.js';
 
 export const TAG_LIMITS = {
   perOrg: 200,
@@ -61,7 +64,10 @@ export const TAG_LIMITS = {
 };
 export const QUIET_MINUTES = TAG_LIMITS.quietMinutes;
 export const ITEM_TYPES = ['conversation', 'run'];
-const KINDS = ['ai', 'manual'];
+const KINDS = ['ai', 'manual', 'tool'];
+export const OUTCOMES = ['failed', 'succeeded'];
+/* What '*' (any tool) does not count: the platform's own moves, not work a tool does. */
+const NOT_WORK = new Set(['switch_skill', 'end_conversation', 'end_call']);
 const APPLIES = ['conversations', 'runs', 'both'];
 const SEVERITIES = ['high', 'medium', 'low'];
 
@@ -91,8 +97,12 @@ export function cleanTagInput(input = {}, { partial = false } = {}) {
   }
   if (has('kind')) {
     const kind = i.kind == null ? 'ai' : String(i.kind);
-    if (!KINDS.includes(kind)) throw fail('kind is "ai" (put on by the model, from the description) or "manual" (only by people).', 'BAD_TAG');
+    if (!KINDS.includes(kind)) throw fail('kind is "ai" (put on by the model, from the description), "tool" (put on when a tool failed or succeeded) or "manual" (only by people).', 'BAD_TAG');
     out.kind = kind;
+  }
+  /* A tool tag's rule: which tool, and whether it failed or succeeded. */
+  if (i.rule !== undefined || i.tool !== undefined || i.outcome !== undefined) {
+    out.rule = cleanRule(i.rule !== undefined ? i.rule : { tool: i.tool, outcome: i.outcome });
   }
   if (has('description')) {
     const d = typeof i.description === 'string' ? i.description.trim() : '';
@@ -131,7 +141,63 @@ export function cleanTagInput(input = {}, { partial = false } = {}) {
   if (!partial && kind === 'ai' && !out.description) {
     throw fail('An AI tag needs a description: it is the rule the model applies it by, e.g. "The customer was angry or complained".', 'BAD_TAG');
   }
+  if (!partial) toolTagFits({ kind, rule: out.rule, applies_to: out.applies_to });
   return out;
+}
+
+/** A tool tag's rule as stored: `{ tool, outcome }`, the tool '*' for any of them. Throws a 400. */
+export function cleanRule(rule) {
+  if (rule == null) return null;
+  const r = rule && typeof rule === 'object' ? rule : {};
+  const tool = typeof r.tool === 'string' ? r.tool.trim() : '';
+  if (!tool || (tool !== '*' && !/^[A-Za-z_][\w.-]{0,63}$/.test(tool))) {
+    throw fail('A tool tag names the tool it watches (its name, e.g. "table_update_row"), or "*" for any tool.', 'BAD_TAG');
+  }
+  const outcome = String(r.outcome || '');
+  if (!OUTCOMES.includes(outcome)) throw fail('A tool tag says whether the tool "failed" or "succeeded".', 'BAD_TAG');
+  return { tool, outcome };
+}
+
+/* A tool tag has its rule, and is on conversations only: an automation run has no chatbot tools. */
+function toolTagFits(t) {
+  if (t.kind !== 'tool') return;
+  if (!t.rule) throw fail('A tool tag needs a rule: the tool (or "*" for any) and whether it "failed" or "succeeded".', 'BAD_TAG');
+  if (t.applies_to && t.applies_to !== 'conversations') throw fail('A tool tag is on conversations only (appliesTo "conversations").', 'BAD_TAG');
+}
+
+/* Every tool run of a conversation, as its answers keep them (api/_toolOutcome.js keptTools). */
+function toolRuns(messages) {
+  const out = [];
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (!m || m.role !== 'assistant' || !Array.isArray(m.tools)) continue;
+    for (const t of m.tools) if (t && t.name) out.push(t);
+  }
+  return out;
+}
+
+/**
+ * Whether a tool tag's rule holds for a conversation: `{ reason }`, or null.
+ * A named tool: one of its runs failed, or one succeeded. Any tool ('*'):
+ * a run of any failed, or tools ran and none failed.
+ */
+export function toolRuleHit(rule, messages) {
+  if (!rule || !rule.tool) return null;
+  const runs = toolRuns(messages).filter((t) => (rule.tool === '*' ? !NOT_WORK.has(t.name) : t.name === rule.tool));
+  if (!runs.length) return null;
+  const said = (t) => clip(String(t.result == null ? '' : t.result).replace(/\s+/g, ' ').trim(), 200);
+  const failed = runs.filter(ranFailed);
+  if (rule.outcome === 'failed') {
+    if (!failed.length) return null;
+    const f = failed[0];
+    const more = failed.length > 1 ? ` (${failed.length} failed runs)` : '';
+    return { reason: clip(`${f.name} failed${more}: ${said(f)}`, TAG_LIMITS.reason) };
+  }
+  if (rule.tool === '*') {
+    if (failed.length) return null;
+    return { reason: clip(`Every tool run succeeded: ${[...new Set(runs.map((t) => t.name))].join(', ')}.`, TAG_LIMITS.reason) };
+  }
+  const ok = runs.find((t) => !ranFailed(t));
+  return ok ? { reason: clip(`${ok.name} succeeded: ${said(ok)}`, TAG_LIMITS.reason) } : null;
 }
 
 /** A stored tag as the screens and tools read it. */
@@ -141,6 +207,7 @@ export function shapeTag(r, counts = {}) {
     name: r.name,
     description: r.description,
     kind: r.kind,
+    rule: r.kind === 'tool' && r.rule ? { tool: r.rule.tool, outcome: r.rule.outcome } : null,
     appliesTo: r.applies_to,
     agentIds: r.agent_ids || null,
     automationIds: r.automation_ids || null,
@@ -271,9 +338,9 @@ export async function createTag(user, input) {
   const id = randomUUID();
   try {
     const [row] = await sql`
-      insert into tags (id, org_id, name, description, kind, applies_to, agent_ids, automation_ids,
+      insert into tags (id, org_id, name, description, kind, rule, applies_to, agent_ids, automation_ids,
                         opens_issue, issue_severity, enabled, created_by)
-      values (${id}, ${me.orgId}, ${fields.name}, ${fields.description}, ${fields.kind}, ${fields.applies_to},
+      values (${id}, ${me.orgId}, ${fields.name}, ${fields.description}, ${fields.kind}, ${ruleJson(fields)}::jsonb, ${fields.applies_to},
               ${fields.agent_ids}, ${fields.automation_ids}, ${fields.opens_issue}, ${fields.issue_severity},
               ${fields.enabled}, ${me.userId})
       returning *
@@ -292,22 +359,27 @@ export async function updateTag(user, idOrName, patch) {
   if (!row) throw fail('Tag not found', 'NOT_FOUND', 404);
   const f = await ownScope(me.orgId, cleanTagInput(patch, { partial: true }));
   const next = { ...row, ...f };
+  /* Made a tool tag: on conversations, unless the change says otherwise (and is refused). */
+  if (next.kind === 'tool' && row.kind !== 'tool' && f.applies_to === undefined) next.applies_to = 'conversations';
   await mustManage(me, row, next);
   if (next.kind === 'ai' && !String(next.description || '').trim()) {
     throw fail('An AI tag needs a description: it is the rule the model applies it by.', 'BAD_TAG');
   }
+  toolTagFits(next);
   /* What it covers changed, or it was off and is on again: it judges from now
      on. Going back over earlier conversations is "apply to past", priced first. */
   const sameList = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
+  const sameRule = (a, b) => (!a && !b) || (!!a && !!b && a.tool === b.tool && a.outcome === b.outcome);
   const restart = (next.enabled && !row.enabled)
     || next.kind !== row.kind
+    || (next.kind === 'tool' && !sameRule(next.rule, row.rule))
     || next.applies_to !== row.applies_to
     || !sameList(next.agent_ids, row.agent_ids)
     || !sameList(next.automation_ids, row.automation_ids);
   try {
     const [saved] = await sql`
       update tags set
-        name = ${next.name}, description = ${next.description}, kind = ${next.kind},
+        name = ${next.name}, description = ${next.description}, kind = ${next.kind}, rule = ${ruleJson(next)}::jsonb,
         applies_to = ${next.applies_to}, agent_ids = ${next.agent_ids}, automation_ids = ${next.automation_ids},
         opens_issue = ${next.opens_issue}, issue_severity = ${next.issue_severity}, enabled = ${next.enabled},
         window_from = case when ${restart}::boolean then greatest(window_from, now()) else window_from end,
@@ -322,6 +394,9 @@ export async function updateTag(user, idOrName, patch) {
     throw err;
   }
 }
+
+/* The rule column: a tool tag's own, nothing for any other kind. */
+const ruleJson = (t) => (t.kind === 'tool' && t.rule ? JSON.stringify({ tool: t.rule.tool, outcome: t.rule.outcome }) : null);
 
 export async function deleteTag(user, idOrName) {
   const me = await member(user);
@@ -344,7 +419,7 @@ export async function backfillTag(user, idOrName, { days = 30, dryRun = true } =
   const row = await tagRow(me, idOrName);
   if (!row) throw fail('Tag not found', 'NOT_FOUND', 404);
   await mustManage(me, row);
-  if (row.kind !== 'ai') throw fail('Only an AI tag is applied by the model; a manual tag is put on by people.', 'BAD_TAG');
+  if (row.kind === 'manual') throw fail('A manual tag is put on by people; only an AI or a tool tag is applied to past conversations.', 'BAD_TAG');
   const d = Math.max(1, Math.min(TAG_LIMITS.backfillDays, parseInt(days, 10) || 30));
   const since = new Date(Date.now() - d * 86400000).toISOString();
   const wantsConv = row.applies_to !== 'runs';
@@ -369,7 +444,8 @@ export async function backfillTag(user, idOrName, { days = 30, dryRun = true } =
     `,
   ]);
   const items = conv.n + runs.n;
-  const perCall = avg && avg.calls >= 3 ? Number(avg.usd) || 0 : null;
+  /* A tool tag asks no model: it costs nothing. */
+  const perCall = row.kind === 'tool' ? 0 : avg && avg.calls >= 3 ? Number(avg.usd) || 0 : null;
   const result = {
     tag: row.name, days: d, conversations: conv.n, runs: runs.n,
     estimateUsd: perCall === null ? null : Math.round(items * perCall * 10000) / 10000,
@@ -491,7 +567,7 @@ export function transcriptText(messages, maxChars = TAG_LIMITS.conversationChars
     .map((m) => {
       const who = m.role === 'user' ? 'Customer' : 'Chatbot';
       let body = contentOf(m.content).replace(/\s+\n/g, '\n').trim().slice(0, 2000);
-      const tools = Array.isArray(m.tools) ? m.tools.map((t) => t && t.name).filter(Boolean) : [];
+      const tools = Array.isArray(m.tools) ? m.tools.filter((t) => t && t.name).map((t) => (t.failed ? `${t.name} (failed)` : t.name)) : [];
       if (tools.length) body += `\n  [used: ${tools.join(', ')}]`;
       return `${who}: ${body}`;
     });
@@ -597,7 +673,8 @@ export function dueTags(itemType, item, tags, rows) {
   const at = new Date(item.at).getTime();
   const taggedAt = item.taggedAt ? new Date(item.taggedAt).getTime() : null;
   return tags.filter((t) => {
-    if (t.kind !== 'ai' || !t.enabled) return false;
+    if ((t.kind !== 'ai' && t.kind !== 'tool') || !t.enabled) return false;
+    if (t.kind === 'tool' && itemType !== 'conversation') return false;
     if (itemType === 'conversation' && t.applies_to === 'runs') return false;
     if (itemType === 'run' && t.applies_to === 'conversations') return false;
     if (itemType === 'conversation' && t.agent_ids && !t.agent_ids.includes(item.agentId)) return false;
@@ -649,7 +726,7 @@ async function askModel({ cfg, orgId, prompt, tagCount, fetchImpl }) {
  * person wrote meanwhile is left as it is; a conversation's old 'no' is
  * replaced by the new judgement.
  */
-async function applyDecisions({ itemType, itemId, orgId, agentId = null, automationId = null, tags, decisions }) {
+async function applyDecisions({ itemType, itemId, orgId, agentId = null, automationId = null, tags, decisions, source = 'ai' }) {
   const byId = new Map(tags.map((t) => [t.id, t]));
   const applied = [];
   for (const d of decisions) {
@@ -659,13 +736,13 @@ async function applyDecisions({ itemType, itemId, orgId, agentId = null, automat
     const written = itemType === 'run'
       ? await sql`
           insert into run_tags (tag_id, run_id, org_id, state, source, reason)
-          values (${t.id}, ${itemId}, ${orgId}, ${state}, 'ai', ${reason})
+          values (${t.id}, ${itemId}, ${orgId}, ${state}, ${source}, ${reason})
           on conflict (tag_id, run_id) do nothing returning tag_id`
       : await sql`
           insert into conversation_tags (tag_id, session_id, org_id, state, source, reason)
-          values (${t.id}, ${itemId}, ${orgId}, ${state}, 'ai', ${reason})
-          on conflict (tag_id, session_id) do update set state = excluded.state, reason = excluded.reason, created_at = now()
-            where conversation_tags.state = 'no' and conversation_tags.source = 'ai'
+          values (${t.id}, ${itemId}, ${orgId}, ${state}, ${source}, ${reason})
+          on conflict (tag_id, session_id) do update set state = excluded.state, source = excluded.source, reason = excluded.reason, created_at = now()
+            where conversation_tags.state = 'no' and conversation_tags.source in ('ai', 'rule')
           returning tag_id`;
     /* A person tagged or untagged it while the model was reading: theirs stands. */
     if (!written.length || !d.applies) continue;
@@ -713,7 +790,7 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
     select least(min(window_from), min(armed_from)) as since,
            bool_or(applies_to <> 'runs') as conversations,
            bool_or(applies_to <> 'conversations') as runs
-    from tags where kind = 'ai' and enabled
+    from tags where kind in ('ai', 'tool') and enabled
   `;
   const report = { conversations: 0, runs: 0, tagged: 0, failed: 0 };
   if (!floor || !floor.since) return report;
@@ -731,7 +808,7 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
         and (cs.tag_claimed_until is null or cs.tag_claimed_until < now())
         and exists (
           select 1 from tags t
-          where t.org_id = a.org_id and t.kind = 'ai' and t.enabled and t.applies_to <> 'runs'
+          where t.org_id = a.org_id and t.kind in ('ai', 'tool') and t.enabled and t.applies_to <> 'runs'
             and (t.agent_ids is null or cs.agent_id = any(t.agent_ids))
             and ((cs.updated_at >= t.window_from and (cs.tagged_through is null or cs.tagged_through < cs.updated_at))
               or (cs.updated_at >= t.armed_from and (cs.tagged_at is null or cs.tagged_at < t.armed_at))))
@@ -773,7 +850,7 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
   if (!convs.length && !runs.length) return report;
 
   const orgIds = [...new Set([...convs, ...runs].map((r) => r.org_id))];
-  const allTags = await sql`select * from tags where org_id = any(${orgIds}::text[]) and kind = 'ai' and enabled`;
+  const allTags = await sql`select * from tags where org_id = any(${orgIds}::text[]) and kind in ('ai', 'tool') and enabled`;
   const tagsOf = (orgId) => allTags.filter((t) => t.org_id === orgId);
 
   const work = [
@@ -806,7 +883,7 @@ export async function runTaggingTick({ fetchImpl = fetch, limit = TAG_LIMITS.per
   return report;
 }
 
-/** Reads one conversation or run and writes its tags. Returns whether a model was asked. */
+/** Reads one conversation or run and writes its tags. Returns whether any tag was due. */
 async function tagOne({ itemType, row, tags, fetchImpl }) {
   const rows = new Map((itemType === 'run'
     ? await sql`select tag_id, state from run_tags where run_id = ${row.id}`
@@ -815,9 +892,19 @@ async function tagOne({ itemType, row, tags, fetchImpl }) {
     ? { at: row.finished_at, taggedAt: row.tagged_at, automationId: row.automation_id }
     : { at: row.updated_at, taggedAt: row.tagged_at, news: row.news, agentId: row.agent_id };
   const due = dueTags(itemType, item, tags, rows);
+  /* A tool tag is decided by its rule, here, without a model. */
+  const byRule = due.filter((t) => t.kind === 'tool');
+  if (byRule.length && itemType === 'conversation') {
+    await applyDecisions({ itemType, itemId: row.id, orgId: row.org_id, agentId: row.agent_id || null, tags: byRule, source: 'rule',
+      decisions: byRule.map((t) => {
+        const hit = toolRuleHit(t.rule, row.messages);
+        return { id: t.id, applies: !!hit, reason: hit ? hit.reason : '' };
+      }) });
+  }
+  const byModel = due.filter((t) => t.kind === 'ai');
 
   let summary = '';
-  if (due.length) {
+  if (byModel.length) {
     let body;
     if (itemType === 'run') {
       /* What a step was given and returned can hold the automation's secrets
@@ -832,8 +919,8 @@ async function tagOne({ itemType, row, tags, fetchImpl }) {
       body = transcriptText(row.messages);
     }
     const cfg = await configFor(row.owner_id);
-    for (let i = 0; i < due.length; i += TAGS_PER_CALL) {
-      const batch = due.slice(i, i + TAGS_PER_CALL);
+    for (let i = 0; i < byModel.length; i += TAGS_PER_CALL) {
+      const batch = byModel.slice(i, i + TAGS_PER_CALL);
       const answer = await askModel({ cfg, orgId: row.org_id, prompt: tagPrompt({ itemType, tags: batch, body }), tagCount: batch.length, fetchImpl });
       const parsed = parseTagAnswer(answer, batch.map((t) => t.id));
       if (!parsed) throw fail('The model\'s answer about tags was not the JSON it was asked for.', 'BAD_ANSWER', 502);

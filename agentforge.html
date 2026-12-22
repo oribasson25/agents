@@ -12393,15 +12393,17 @@ await legs.calls.cancel(id);    // not placed if it is not on yet`}</Block>
             <li><strong>An AI Agent&rsquo;s own tags</strong> cover only its conversations (or those of the few agents a tag lists): &ldquo;Test drive booked&rdquo; for a car advisor, &ldquo;Refund promised&rdquo; for a support agent. They are made on the agent&rsquo;s <strong>Tags</strong> tab, by anyone who may edit that agent, and they show on the Tags page too, under the agents&rsquo; own tags.</li>
           </UL>
           <P>A conversation is judged by the general tags and by its agent&rsquo;s own. A tag works at once: it is not part of the agent&rsquo;s draft. A tag&rsquo;s name is unique in the organization, and an organization has at most 200 tags.</P>
-          <H3>Two kinds</H3>
+          <H3>Three kinds</H3>
           <UL>
             <li><strong>Put on by the model</strong> (an AI tag). Its description is the rule: the model reads each conversation and puts the tag on when the description matches. Write it as a rule and say what does not count: &ldquo;The customer asked for a price or a quote. A question about opening hours does not count.&rdquo;</li>
+            <li><strong>Put on by a tool&rsquo;s result</strong> (a tool tag). You pick a tool of the agent (saving a row to a table, sending an email, running an automation, one of its own Python tools) or <strong>any tool</strong>, and whether it <strong>failed</strong> or <strong>succeeded</strong>. The tag lands on every conversation in which it did: &ldquo;Lead not saved&rdquo; when table_update_row failed, &ldquo;Email sent&rdquo; when send_email succeeded. No model is asked, so it costs nothing; its reason names the tool and what it answered. On <strong>any tool</strong>, &ldquo;succeeded&rdquo; means tools ran and none failed. Conversations only.</li>
             <li><strong>Put on by people</strong>. Only by hand, from the panel beside a conversation or a run (or through MCP).</li>
           </UL>
           <H3>When the model reads</H3>
           <P>A WhatsApp or widget conversation has no end — the customer just stops writing — so it is read <strong>half an hour after it goes quiet</strong>, and read again if the customer comes back and it goes quiet again. An automation run is read once it finishes. One short model call judges every tag due on it at once and writes a one-line summary; it is charged to your organization and appears as &ldquo;Tagging&rdquo; in Team › Usage &amp; limits.</P>
-          <P>A new tag judges conversations from the moment it is made. <strong>Apply to past</strong> goes back 7, 30 or 90 days: it first says how many conversations and runs it would read and roughly what that costs, and only then does it.</P>
-          <Tip>A person&rsquo;s choice wins. A tag someone takes off is never put back by the model; a tag someone puts on stays.</Tip>
+          <P>A tool tag is checked at the same moment, from the tools each answer ran, without a model.</P>
+          <P>A new tag judges conversations from the moment it is made. <strong>Apply to past</strong> goes back 7, 30 or 90 days: it first says how many conversations and runs it would read and roughly what that costs (a tool tag: nothing), and only then does it.</P>
+          <Tip>A person&rsquo;s choice wins. A tag someone takes off is never put back by the model or a tool&rsquo;s result; a tag someone puts on stays.</Tip>
           <H3>Scope, and opening issues</H3>
           <P>A tag applies to conversations, to automation runs, or both, of every agent (automation) or only of the ones you choose. Tick <strong>Open an issue whenever it is put on</strong> and it opens an issue, with the severity you pick, the first time it lands on a conversation or a run — a tag &ldquo;Wrong price quoted&rdquo; that opens a high issue is a fixing queue that fills itself.</P>
           <P>Changing what a tag covers, or turning it back on, starts its window again from now, so a change never quietly sends months of conversations to the model.</P>
@@ -21546,7 +21548,7 @@ npm run migrate            # run it`}</Block>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span dir="auto" style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
-                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)', marginInlineStart: 'auto', whiteSpace: 'nowrap' }}>{t.source === 'ai' ? 'AI' : L('by hand', 'ידני')}</span>
+                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)', marginInlineStart: 'auto', whiteSpace: 'nowrap' }}>{t.source === 'ai' ? 'AI' : t.source === 'rule' ? L('tool', 'כלי') : L('by hand', 'ידני')}</span>
                   <button type="button" disabled={busy} onClick={() => setTag(t.id, false)} title={L('Take it off', 'הסרה')}
                     style={{ background: 'transparent', padding: 0, color: 'var(--text-muted)', fontSize: 11, display: 'flex' }}>✕</button>
                 </div>
@@ -22315,6 +22317,23 @@ npm run migrate            # run it`}</Block>
   ];
 
   /** Making or changing a tag. */
+  /* The platform's own tools a chatbot may have, for a tool tag to watch (api/_agentRunner.js executeTool). */
+  const BUILT_IN_TOOLS = ['table_add_row', 'table_update_row', 'table_find', 'table_list', 'send_email', 'automation_run', 'scrape_website', 'transfer_call', 'transfer_to_agent', 'ask_agent'];
+
+  /** What a tool tag watches, in words: "table_update_row failed", "any tool failed". */
+  function toolRuleText(rule) {
+    if (!rule) return '';
+    if (rule.tool === '*') return rule.outcome === 'failed'
+      ? L('Any tool failed', 'כלי כלשהו נכשל')
+      : L('Tools ran and none failed', 'כלים רצו וכולם הצליחו');
+    return rule.outcome === 'failed' ? L(`${rule.tool} failed`, `${rule.tool} נכשל`) : L(`${rule.tool} succeeded`, `${rule.tool} הצליח`);
+  }
+
+  /** Who puts a tag on, in a few words. */
+  const tagKindText = (t) => (t.kind === 'ai' ? L('Put on by the model', 'מוצמדת על ידי המודל')
+    : t.kind === 'tool' ? L('Put on by a tool\'s result', 'מוצמדת לפי תוצאה של כלי')
+      : L('Put on by people', 'מוצמדת על ידי אנשים'));
+
   function TagDialog({ tag, agents, forAgent = null, canGeneral = true, editableAgents = null, onClose, onSaved }) {
     const editing = !!tag;
     /* Not the admin: an AI Agent's own tag, of the agents this person may edit, on conversations only. */
@@ -22329,6 +22348,8 @@ npm run migrate            # run it`}</Block>
     const [opensIssue, setOpensIssue] = useState(tag ? tag.opensIssue : false);
     const [issueSeverity, setIssueSeverity] = useState(tag ? tag.issueSeverity : 'medium');
     const [enabled, setEnabled] = useState(tag ? tag.enabled : true);
+    const [ruleTool, setRuleTool] = useState(tag && tag.rule ? tag.rule.tool : '*');
+    const [ruleOutcome, setRuleOutcome] = useState(tag && tag.rule ? tag.rule.outcome : 'failed');
     const [automations, setAutomations] = useState([]);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -22337,15 +22358,19 @@ npm run migrate            # run it`}</Block>
     async function save() {
       if (!canGeneral && (runs || !agentIds)) { setError(L('You may make tags for the AI Agents you may edit. A general tag, or one on automation runs, is your organization\'s admin\'s.', 'אפשר ליצור תגיות ל-AI Agents שיש לך הרשאת עריכה עליהם. תגית כללית, או תגית על ריצות של אוטומציות, נוצרת על ידי האדמין של הארגון.')); return; }
       if (!conv && !runs) { setError(L('Choose what it applies to: conversations, automation runs or both.', 'צריך לבחור על מה התגית חלה: שיחות, ריצות של אוטומציות או שתיהן.')); return; }
+      if (kind === 'tool' && !String(ruleTool || '').trim()) { setError(L('Choose the tool it watches, or any tool.', 'צריך לבחור את הכלי שהתגית בודקת, או כל כלי.')); return; }
       if ((conv && agentIds && !agentIds.length) || (runs && automationIds && !automationIds.length)) {
         setError(L('Tick at least one in the list, or choose the first option (every one).', 'צריך לסמן לפחות אחד ברשימה, או לבחור באפשרות הראשונה (כולם).'));
         return;
       }
       setBusy(true); setError('');
+      /* A tool tag is on conversations only: an automation run has no chatbot tools. */
+      const onRuns = runs && kind !== 'tool';
       const body = {
         name, kind, description, enabled, opensIssue, issueSeverity,
-        appliesTo: conv && runs ? 'both' : runs ? 'runs' : 'conversations',
-        agentIds: conv ? agentIds : null, automationIds: runs ? automationIds : null,
+        appliesTo: conv && onRuns ? 'both' : onRuns ? 'runs' : 'conversations',
+        agentIds: conv || kind === 'tool' ? agentIds : null, automationIds: onRuns ? automationIds : null,
+        ...(kind === 'tool' ? { rule: { tool: String(ruleTool).trim(), outcome: ruleOutcome } } : {}),
       };
       try {
         const saved = editing ? await apiUpdateTag(tag.id, body) : await apiCreateTag(body);
@@ -22354,6 +22379,11 @@ npm run migrate            # run it`}</Block>
         onClose();
       } catch (e) { setError(e.message); setBusy(false); }
     }
+
+    /* The tools a tool tag may watch: the platform's own, and the covered AI Agents' own Python tools. */
+    const covered = (agents || []).filter((a) => !agentIds || agentIds.includes(a.id));
+    const ownTools = [...new Set(covered.flatMap((a) => (Array.isArray(a.tools) ? a.tools : []).map((t) => t && t.name).filter(Boolean)))];
+    const toolChoices = [...ownTools, ...BUILT_IN_TOOLS.filter((n) => !ownTools.includes(n))];
 
     const scopePicker = (list, chosen, setChosen, allLabel, someLabel, everyOk = true) => (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingInlineStart: 24 }}>
@@ -22382,8 +22412,8 @@ npm run migrate            # run it`}</Block>
 
     return (
       <MonDialog width={600} onClose={onClose} title={editing ? L(`Edit "${tag.name}"`, `עריכת "${tag.name}"`) : L('New tag', 'תגית חדשה')}
-        subtitle={!editing && L('A label for conversations and automation runs. An AI tag is put on by the model, from its description, about half an hour after a conversation goes quiet (or once a run finishes) — from now on.',
-          'תווית לשיחות ולריצות של אוטומציות. תגית AI מוצמדת על ידי המודל, לפי התיאור שלה, כחצי שעה אחרי ששיחה נרגעת (או כשריצה מסתיימת) — מעכשיו והלאה.')}
+        subtitle={!editing && L('A label for conversations and automation runs. The model puts it on by its description, or a tool\'s result does (a tool failed or succeeded), about half an hour after a conversation goes quiet (or once a run finishes) — from now on.',
+          'תווית לשיחות ולריצות של אוטומציות. המודל מצמיד אותה לפי התיאור שלה, או שתוצאה של כלי מצמידה אותה (כלי נכשל או הצליח), כחצי שעה אחרי ששיחה נרגעת (או כשריצה מסתיימת) — מעכשיו והלאה.')}
         footer={<>
           <Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn>
           <Btn variant="primary" onClick={save} disabled={busy}>{busy ? '…' : editing ? L('Save', 'שמירה') : L('Create tag', 'יצירת תגית')}</Btn>
@@ -22403,18 +22433,46 @@ npm run migrate            # run it`}</Block>
         </MonField>
         <MonField label={L('Who puts it on', 'מי מצמיד אותה')}>
           <div style={{ display: 'flex', gap: 6 }}>
-            {[['ai', L('The model, by the description', 'המודל, לפי התיאור')], ['manual', L('Only people', 'רק אנשים')]].map(([k, label]) => (
+            {[['ai', L('The model, by the description', 'המודל, לפי התיאור')], ['tool', L('A tool\'s result', 'תוצאה של כלי')], ['manual', L('Only people', 'רק אנשים')]].map(([k, label]) => (
               <button key={k} type="button" onClick={() => setKind(k)} style={{
-                flex: 1, height: 36, borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600,
+                flex: 1, minHeight: 36, padding: '4px 6px', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600, lineHeight: 1.25,
                 background: kind === k ? 'var(--sel)' : 'var(--bg-card)', color: kind === k ? 'var(--sel-ink)' : 'var(--text-2)', border: `1px solid ${kind === k ? 'var(--sel)' : 'var(--border)'}`,
               }}>{label}</button>
             ))}
           </div>
         </MonField>
+        {kind === 'tool' && (
+          <MonField label={L('When', 'מתי')}
+            hint={L('Read when the conversation goes quiet, with no model call: it costs nothing. "Succeeded" on any tool means tools ran and none failed.',
+              'נבדק כשהשיחה נרגעת, בלי קריאה למודל: זה לא עולה כלום. "הצליח" על כל כלי פירושו שכלים רצו ואף אחד לא נכשל.')}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <select value={ruleTool === '*' || toolChoices.includes(ruleTool) ? ruleTool : '__other'} dir="ltr"
+                onChange={(e) => setRuleTool(e.target.value === '__other' ? '' : e.target.value)}
+                style={{ ...monInput, flex: '1 1 220px', width: 'auto' }}>
+                <option value="*">{L('Any tool', 'כל כלי')}</option>
+                {toolChoices.map((n) => <option key={n} value={n}>{n}</option>)}
+                <option value="__other">{L('Another tool, by its name…', 'כלי אחר, לפי השם…')}</option>
+              </select>
+              {ruleTool !== '*' && !toolChoices.includes(ruleTool) && (
+                <input dir="ltr" value={ruleTool} maxLength={64} onChange={(e) => setRuleTool(e.target.value.replace(/\s+/g, ''))}
+                  placeholder="save_lead" style={{ ...monInput, flex: '1 1 160px', width: 'auto' }} />
+              )}
+              <div style={{ display: 'flex', gap: 6, flex: '1 1 200px' }}>
+                {[['failed', L('Failed', 'נכשל')], ['succeeded', L('Succeeded', 'הצליח')]].map(([k, label]) => (
+                  <button key={k} type="button" onClick={() => setRuleOutcome(k)} style={{
+                    flex: 1, height: 36, borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 600,
+                    background: ruleOutcome === k ? 'var(--sel)' : 'var(--bg-card)', color: ruleOutcome === k ? 'var(--sel-ink)' : 'var(--text-2)', border: `1px solid ${ruleOutcome === k ? 'var(--sel)' : 'var(--border)'}`,
+                  }}>{label}</button>
+                ))}
+              </div>
+            </div>
+          </MonField>
+        )}
         <MonField label={kind === 'ai' ? L('Description — the rule the model applies it by', 'תיאור — הכלל שלפיו המודל מצמיד אותה') : L('Description', 'תיאור')}
           hint={kind === 'ai' && L('Say what counts and what does not. Specific rules tag better than vague ones. Written in any language.', 'כתבו מה נחשב ומה לא. כלל ספציפי מתייג טוב יותר מכלל מעורפל. בכל שפה.')}>
           <textarea dir="auto" rows={4} value={description} onChange={(e) => setDescription(e.target.value)} style={monArea}
-            placeholder={kind === 'ai' ? L('e.g. The customer asked for a price or a quote. A question about opening hours does not count.', 'למשל: הלקוח ביקש מחיר או הצעת מחיר. שאלה על שעות פתיחה לא נחשבת.') : ''} />
+            placeholder={kind === 'ai' ? L('e.g. The customer asked for a price or a quote. A question about opening hours does not count.', 'למשל: הלקוח ביקש מחיר או הצעת מחיר. שאלה על שעות פתיחה לא נחשבת.')
+              : kind === 'tool' ? L('Optional: what it means for the team, e.g. The lead was not saved.', 'לא חובה: מה זה אומר לצוות, למשל: הליד לא נשמר.') : ''} />
         </MonField>
         <MonField label={L('Applies to', 'חלה על')}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -22422,10 +22480,10 @@ npm run migrate            # run it`}</Block>
               <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={conv} onChange={(e) => setConv(e.target.checked)} />{L('Conversations', 'שיחות')}
             </label>
             {conv && scopePicker(pickable.map((a) => ({ id: a.id, name: a.name })), agentIds, setAgentIds, L('Of every AI Agent (a general tag)', 'של כל ה-AI Agents (תגית כללית)'), L('Of these AI Agents only (their own tag)', 'רק של ה-AI Agents האלה (תגית שלהם)'), canGeneral)}
-            {canGeneral && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+            {canGeneral && kind !== 'tool' && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
               <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={runs} onChange={(e) => setRuns(e.target.checked)} />{L('Automation runs', 'ריצות של אוטומציות')}
             </label>}
-            {runs && scopePicker(automations.map((a) => ({ id: a.id, name: a.name })), automationIds, setAutomationIds, L('Of every automation', 'של כל האוטומציות'), L('Of these automations', 'של האוטומציות האלה'))}
+            {runs && kind !== 'tool' && scopePicker(automations.map((a) => ({ id: a.id, name: a.name })), automationIds, setAutomationIds, L('Of every automation', 'של כל האוטומציות'), L('Of these automations', 'של האוטומציות האלה'))}
           </div>
         </MonField>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -22436,7 +22494,7 @@ npm run migrate            # run it`}</Block>
         </div>
         {editing && (
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
-            <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{L('On — the model keeps applying it', 'פעילה — המודל ממשיך להצמיד אותה')}
+            <input type="checkbox" style={{ width: "auto", margin: 0, flex: "none" }} checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{kind === 'manual' ? L('On', 'פעילה') : L('On — it keeps being put on', 'פעילה — ממשיכה להיות מוצמדת')}
           </label>
         )}
         <MonError>{error}</MonError>
@@ -22465,8 +22523,11 @@ npm run migrate            # run it`}</Block>
     const n = quote ? quote.conversations + quote.runs : 0;
     return (
       <MonDialog title={L(`Apply "${tag.name}" to the past`, `הפעלת "${tag.name}" על העבר`)} onClose={onClose}
-        subtitle={L('The model reads earlier conversations and runs that do not have the tag yet. Each one is a short model call, charged to your organization.',
-          'המודל קורא שיחות וריצות קודמות שעוד אין להן את התגית. כל אחת היא קריאה קצרה למודל, בחיוב הארגון.')}
+        subtitle={tag.kind === 'tool'
+          ? L('Earlier conversations that do not have the tag yet are checked by the tool\'s results. No model is asked: it costs nothing.',
+            'שיחות קודמות שעוד אין להן את התגית נבדקות לפי התוצאות של הכלי. אין קריאה למודל: זה לא עולה כלום.')
+          : L('The model reads earlier conversations and runs that do not have the tag yet. Each one is a short model call, charged to your organization.',
+            'המודל קורא שיחות וריצות קודמות שעוד אין להן את התגית. כל אחת היא קריאה קצרה למודל, בחיוב הארגון.')}
         footer={done ? <Btn variant="primary" onClick={onClose}>{L('Done', 'סיום')}</Btn> : <>
           <Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn>
           <Btn variant="primary" onClick={go} disabled={busy || !quote || n === 0}>{busy ? '…' : L(`Tag ${n}`, `תיוג ${n}`)}</Btn>
@@ -22487,7 +22548,7 @@ npm run migrate            # run it`}</Block>
             : n === 0 ? L('Nothing to read: every conversation and run of that time already has it, or there are none.', 'אין מה לקרוא: לכל השיחות והריצות של התקופה כבר יש אותה, או שאין כאלה.')
             : <>
               {L(`${quote.conversations} conversation(s) and ${quote.runs} run(s).`, `${quote.conversations} שיחות ו-${quote.runs} ריצות.`)}{' '}
-              {quote.estimateUsd !== null
+              {tag.kind === 'tool' ? L('Free.', 'בחינם.') : quote.estimateUsd !== null
                 ? L(`About $${quote.estimateUsd}, from what tagging cost this month.`, `בערך $${quote.estimateUsd}, לפי עלות התיוג החודש.`)
                 : L('Each is one short model call.', 'כל אחת היא קריאה קצרה אחת למודל.')}
             </>}
@@ -22509,12 +22570,13 @@ npm run migrate            # run it`}</Block>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div dir="auto" style={{ fontWeight: 700, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              {t.kind === 'ai' ? L('Put on by the model', 'מוצמדת על ידי המודל') : L('Put on by people', 'מוצמדת על ידי אנשים')}
+              {tagKindText(t)}
               {!t.enabled && ` · ${L('off', 'כבויה')}`}
             </div>
           </div>
           {t.opensIssue && <span title={L('Opens an issue', 'פותחת בעיה')} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{iconAt(Icons.flag, 13)}<SeverityLabel value={t.issueSeverity} size={11.5} /></span>}
         </div>
+        {t.kind === 'tool' && t.rule && <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{toolRuleText(t.rule)}</div>}
         {t.description && <div dir="auto" style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.55, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{t.description}</div>}
         {covers && <div style={{ fontSize: 12, color: 'var(--text-muted)' }} dir="auto">{covers}</div>}
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, marginTop: 'auto' }}>
@@ -22524,7 +22586,7 @@ npm run migrate            # run it`}</Block>
         {onEdit && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
             <Btn size="sm" icon={Icons.edit} onClick={onEdit}>{L('Edit', 'עריכה')}</Btn>
-            {t.kind === 'ai' && <Btn size="sm" icon={Icons.clock} onClick={onBackfill}>{L('Apply to past', 'הפעלה על העבר')}</Btn>}
+            {t.kind !== 'manual' && <Btn size="sm" icon={Icons.clock} onClick={onBackfill}>{L('Apply to past', 'הפעלה על העבר')}</Btn>}
             <Btn size="sm" onClick={onToggle}>{t.enabled ? L('Turn off', 'כיבוי') : L('Turn on', 'הפעלה')}</Btn>
             <Btn size="sm" danger icon={Icons.trash} onClick={onRemove} style={{ marginInlineStart: 'auto' }} />
           </div>

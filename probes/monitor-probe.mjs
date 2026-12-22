@@ -11,8 +11,10 @@ import assert from 'node:assert/strict';
 import { seal } from '../api/_connections.js';
 import {
   cleanTagInput, transcriptText, runText, tagPrompt, parseTagAnswer, dueTags, runTaggingTick, TAG_LIMITS, TAGS_PER_CALL, MAX_ATTEMPTS,
-  isAgentTag, mayChangeTag,
+  isAgentTag, mayChangeTag, toolRuleHit, cleanRule,
 } from '../api/_tags.js';
+import { failure, isFailure, tableOutcome, automationOutcome, keptTools, withEarlierTools, ranFailed } from '../api/_toolOutcome.js';
+import { replyMessages } from '../api/_handoff.js';
 import { parseIssueRef, cleanIssueInput, issueKey } from '../api/_issues.js';
 import {
   cleanWidget, cleanSpec, computeWidget, resolveRange, bucketsBetween, bucketOf, localDay, OVERVIEW,
@@ -141,6 +143,79 @@ await check('"apply to past" reaches back only as far as asked, and never re-jud
   assert.deepEqual(ids(dueTags('run', run, [T('r', { applies_to: 'runs' })], new Map([['r', 'no']]))), [], 'a run\'s "no" is final');
 });
 
+/* ── tags put on by what a tool did ── */
+await check('a tool tag names a tool (or any) and failed or succeeded, and is on conversations only', () => {
+  const t = cleanTagInput({ name: 'Lead not saved', kind: 'tool', rule: { tool: 'table_update_row', outcome: 'failed' } });
+  assert.deepEqual(t.rule, { tool: 'table_update_row', outcome: 'failed' });
+  assert.equal(t.description, '', 'a tool tag needs no description');
+  assert.deepEqual(cleanTagInput({ name: 'Any failed', kind: 'tool', tool: '*', outcome: 'failed' }).rule, { tool: '*', outcome: 'failed' }, 'flat tool and outcome, as MCP sends them');
+  throwsCode(() => cleanTagInput({ name: 'x', kind: 'tool' }), 'BAD_TAG');
+  throwsCode(() => cleanTagInput({ name: 'x', kind: 'tool', rule: { tool: 'save lead!', outcome: 'failed' } }), 'BAD_TAG');
+  throwsCode(() => cleanTagInput({ name: 'x', kind: 'tool', rule: { tool: 'save_lead', outcome: 'maybe' } }), 'BAD_TAG');
+  throwsCode(() => cleanTagInput({ name: 'x', kind: 'tool', rule: { tool: 'save_lead', outcome: 'failed' }, appliesTo: 'runs' }), 'BAD_TAG');
+  assert.equal(cleanRule(null), null);
+  const conv = { at: '2026-12-03T10:00:00Z', taggedAt: null, news: true, agentId: 'a1' };
+  assert.deepEqual(ids(dueTags('conversation', conv, [T('tool1', { kind: 'tool', rule: { tool: '*', outcome: 'failed' } })], none)), ['tool1'], 'due like an AI tag');
+  assert.deepEqual(ids(dueTags('run', { at: '2026-12-03T10:00:00Z', taggedAt: null, automationId: 'au1' }, [T('tool1', { kind: 'tool', applies_to: 'both' })], none)), [], 'never on a run');
+});
+
+await check('a tool that fails says so, and reads as its words everywhere else', () => {
+  const f = failure('The table tool failed: boom');
+  assert.equal(String(f), 'The table tool failed: boom');
+  assert.equal(`${f}`, 'The table tool failed: boom');
+  assert.ok(isFailure(f));
+  assert.ok(!isFailure('The table tool failed: boom'), 'a plain string is not marked');
+  assert.ok(isFailure(tableOutcome('Nothing was saved — no field called "nme".')));
+  assert.ok(isFailure(tableOutcome('No table called "Leads2" is enabled here. Available: Leads.')));
+  assert.ok(isFailure(tableOutcome('Row 12 was not found. Find the row with table_find first.')));
+  assert.ok(!isFailure(tableOutcome('Saved row 12.')));
+  assert.ok(!isFailure(tableOutcome('No rows in "Leads" match.')), 'finding nothing is an answer, not a failure');
+  assert.ok(isFailure(automationOutcome('The automation failed: timeout')));
+  assert.ok(isFailure(automationOutcome('"Send quote" is switched off, so it cannot be run.')));
+  assert.ok(!isFailure(automationOutcome('The automation was started.')));
+  assert.ok(ranFailed({ name: 'x', failed: true, result: 'ok' }));
+  assert.ok(ranFailed({ name: 'table_update_row', result: 'Nothing was changed — no field called "x".' }), 'a run stored before runs were marked, by its words');
+  assert.ok(!ranFailed({ name: 'table_update_row', result: 'Updated row 12.' }));
+});
+
+await check('a tool tag is put on by the tool runs the answers kept', () => {
+  const messages = [
+    { role: 'user', content: 'Hi' },
+    { role: 'assistant', content: 'Saving', tools: [{ name: 'switch_skill', result: 'OK' }, { name: 'table_update_row', result: 'Nothing was changed — no field "nme".', failed: true }] },
+    { role: 'user', content: 'ok' },
+    { role: 'assistant', content: 'Saved', tools: [{ name: 'table_update_row', result: 'Updated row 12.' }] },
+  ];
+  assert.match(toolRuleHit({ tool: 'table_update_row', outcome: 'failed' }, messages).reason, /^table_update_row failed: Nothing was changed/);
+  assert.match(toolRuleHit({ tool: 'table_update_row', outcome: 'succeeded' }, messages).reason, /^table_update_row succeeded: Updated row 12/, 'a retry that worked is a success too');
+  assert.equal(toolRuleHit({ tool: 'send_email', outcome: 'failed' }, messages), null, 'a tool that never ran is neither');
+  assert.equal(toolRuleHit({ tool: 'send_email', outcome: 'succeeded' }, messages), null);
+  assert.ok(toolRuleHit({ tool: '*', outcome: 'failed' }, messages), 'any tool failed');
+  assert.equal(toolRuleHit({ tool: '*', outcome: 'succeeded' }, messages), null, '"any tool succeeded" is: tools ran and none failed');
+  const clean = [{ role: 'assistant', content: 'a', tools: [{ name: 'table_add_row', result: 'Added row 3.' }, { name: 'end_call', result: 'OK' }] }];
+  assert.match(toolRuleHit({ tool: '*', outcome: 'succeeded' }, clean).reason, /table_add_row/);
+  assert.doesNotMatch(toolRuleHit({ tool: '*', outcome: 'succeeded' }, clean).reason, /end_call/, 'the platform\'s own moves are not tools at work');
+  assert.equal(toolRuleHit({ tool: '*', outcome: 'succeeded' }, [{ role: 'assistant', content: 'x', tools: [{ name: 'switch_skill', result: 'OK' }] }]), null);
+  assert.ok(toolRuleHit({ tool: '*', outcome: 'failed' }, messages).reason.length <= TAG_LIMITS.reason);
+});
+
+await check('an answer keeps the tools it ran, and a page that sends it back without them does not lose them', () => {
+  const kept = keptTools([{ name: 'table_update_row', input: { row_id: 1, data: 'x'.repeat(2000) }, result: 'y'.repeat(2000), failed: true }, { name: '' }, null]);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].failed, true);
+  assert.ok(kept[0].result.length <= 801);
+  assert.equal(typeof kept[0].input, 'string', 'a long input is kept as the start of it');
+  const said = replyMessages([{ agentId: 'a1', text: 'Saved', tools: [{ name: 'table_add_row', input: {}, result: 'Added' }] }, { agentId: 'a2', text: 'Hi' }], 'a1');
+  assert.deepEqual(said[0].tools, [{ name: 'table_add_row', input: {}, result: 'Added' }]);
+  assert.equal(said[1].tools, undefined, 'no tools, no field');
+  assert.equal(said[1].agent, 'a2');
+  const stored = [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'Saved', tools: [{ name: 't', result: 'r' }] }];
+  const page = [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'Saved' }, { role: 'user', content: 'q2' }, { role: 'assistant', content: 'New', tools: [{ name: 'u', result: 'v' }] }];
+  const merged = withEarlierTools(page, stored);
+  assert.deepEqual(merged[1].tools, [{ name: 't', result: 'r' }]);
+  assert.deepEqual(merged[3].tools, [{ name: 'u', result: 'v' }], 'the new answer keeps its own');
+  assert.equal(withEarlierTools(page, null), page);
+});
+
 /* ── a whole tick, against a database in memory and a model played by fetch ── */
 const db = { written: [], issues: [], changes: [], usage: [], updates: [], released: [], unknown: [] };
 const tick = { conversations: [], runs: [], steps: [], tags: [], existing: [] };
@@ -158,8 +233,8 @@ globalThis.__db = (raw, params) => {
   if (/^select \* from tags where org_id = any/.test(t)) return tick.tags;
   if (/^select tag_id, state from conversation_tags where session_id/.test(t)) return tick.existing.map(([tag_id, state]) => ({ tag_id, state }));
   if (/^select tag_id, state from run_tags where run_id/.test(t)) return [];
-  if (/^insert into conversation_tags/.test(t)) { db.written.push({ tag: params[0], session: params[1], state: params[3], reason: params[4] }); return [{ tag_id: params[0] }]; }
-  if (/^insert into run_tags/.test(t)) { db.written.push({ tag: params[0], run: params[1], state: params[3], reason: params[4] }); return [{ tag_id: params[0] }]; }
+  if (/^insert into conversation_tags/.test(t)) { db.written.push({ tag: params[0], session: params[1], state: params[3], source: params[4], reason: params[5] }); return [{ tag_id: params[0] }]; }
+  if (/^insert into run_tags/.test(t)) { db.written.push({ tag: params[0], run: params[1], state: params[3], source: params[4], reason: params[5] }); return [{ tag_id: params[0] }]; }
   if (/^with picked as \( select r\.id from automation_runs/.test(t)) return tick.runs.splice(0);
   if (/^select step_id, step_type, step_name, status, port, output, error from automation_run_steps/.test(t)) return tick.steps;
   if (/^update automation_runs set tagged_at = now\(\)/.test(t)) { db.updates.push(params); return []; }
@@ -234,6 +309,33 @@ await check('nothing due means no call; a failed call is handed back for later',
 
   tick.tags = [];
   assert.deepEqual(await runTaggingTick({ fetchImpl: fakeFetch }), { conversations: 0, runs: 0, tagged: 0, failed: 0 }, 'no AI tags anywhere: nothing is read');
+});
+
+await check('a tool tag is decided without a model, and opens its issue', async () => {
+  asked.length = 0; db.written = []; db.issues = []; db.updates = [];
+  tick.tags = [T('notsaved', { org_id: 'org-1', name: 'Lead not saved', kind: 'tool', rule: { tool: 'table_update_row', outcome: 'failed' }, opens_issue: true, issue_severity: 'high' }),
+    T('mailed', { org_id: 'org-1', name: 'Email sent', kind: 'tool', rule: { tool: 'send_email', outcome: 'succeeded' } })];
+  tick.existing = [];
+  tick.conversations = [{ ...CONV(), messages: [{ role: 'user', content: 'Save me' },
+    { role: 'assistant', content: 'Saved', tools: [{ name: 'table_update_row', input: {}, result: 'Nothing was changed — no field "nme".', failed: true }] }] }];
+  const report = await runTaggingTick({ fetchImpl: fakeFetch });
+  assert.equal(report.conversations, 1);
+  assert.equal(asked.length, 0, 'no model is asked for tool tags');
+  assert.deepEqual(db.written.map((w) => [w.tag, w.state, w.source]), [['notsaved', 'on', 'rule'], ['mailed', 'no', 'rule']]);
+  assert.match(db.written[0].reason, /table_update_row failed/);
+  assert.equal(db.issues.length, 1, 'its issue is opened');
+  assert.equal(db.updates.length, 1, 'the conversation is marked as read');
+
+  /* With an AI tag beside it: the model is asked about the AI tag alone. */
+  asked.length = 0; db.written = [];
+  tick.tags = [...tick.tags, T('lead2', { org_id: 'org-1', name: 'Lead', description: 'Asked for a price' })];
+  tick.conversations = [{ ...CONV(), messages: [{ role: 'user', content: 'Save me' }, { role: 'assistant', content: 'Saved', tools: [{ name: 'send_email', input: {}, result: 'Sent.' }] }] }];
+  answer = '{"summary":"s","tags":[{"id":"lead2","applies":false}]}';
+  await runTaggingTick({ fetchImpl: fakeFetch });
+  assert.equal(asked.length, 1);
+  assert.doesNotMatch(asked[0].messages[1].content, /notsaved|mailed/, 'tool tags are not put to the model');
+  assert.deepEqual(db.written.map((w) => [w.tag, w.state, w.source]), [['notsaved', 'no', 'rule'], ['mailed', 'on', 'rule'], ['lead2', 'no', 'ai']]);
+  tick.tags = []; tick.existing = [];
 });
 
 await check('many tags are asked in turns, each answer with room for every line', async () => {
@@ -413,6 +515,10 @@ await check('the MCP server can make tags and dashboards, and open and read issu
   assert.ok(GUIDES.monitoring && /groupBy/.test(GUIDES.monitoring.text), 'the monitoring guide documents widgets');
   assert.equal(new Set(MCP_TOOLS.map((t) => t.name)).size, MCP_TOOLS.length, 'no tool name twice');
   for (const p of ['tags', 'tags/t1', 'issues', 'issues/ISS-0012', 'dashboards', 'dashboards/preview']) assert.ok(route(p), p);
+  const create = toolByName.get('create_tag').inputSchema.properties;
+  assert.deepEqual(create.kind.enum, ['ai', 'tool', 'manual'], 'a tool tag can be made over MCP');
+  assert.ok(create.tool && create.outcome, 'with its tool and outcome');
+  assert.match(GUIDES.monitoring.text, /Tool tag/, 'the guide says what a tool tag is');
 });
 
 if (db.unknown.length) console.log('statements the stand-in did not know (answered with no rows):\n  ' + [...new Set(db.unknown)].join('\n  '));

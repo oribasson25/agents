@@ -618,9 +618,9 @@ export class PhoneCall {
         t.calls = (ev.tools || []).map((x) => {
           const run = t.runs.find((r) => r.name === x.name && !used.has(r));
           if (run) used.add(run);
-          return { name: x.name, input: clip(x.input, 2000), result: clip(x.result, 1200), ...(run && run.ms !== undefined ? { ms: run.ms } : {}) };
+          return { name: x.name, input: clip(x.input, 2000), result: clip(x.result, 1200), ...(x.failed ? { failed: true } : {}), ...(run && run.ms !== undefined ? { ms: run.ms } : {}) };
         });
-        t.ran = (ev.tools || []).filter((x) => x && x.name).map((x) => ({ name: x.name, input: shortInput(x.input, 800), result: clip(x.result, 800) }));
+        t.ran = (ev.tools || []).filter((x) => x && x.name).map((x) => ({ name: x.name, input: shortInput(x.input, 800), result: clip(x.result, 800), ...(x.failed ? { failed: true } : {}) }));
         t.knowledge = Array.isArray(ev.knowledge) ? ev.knowledge.slice(0, 12) : [];
         t.ended = !!ev.ended;
         t.transfer = ev.transfer && typeof ev.transfer === 'object' ? ev.transfer : null;

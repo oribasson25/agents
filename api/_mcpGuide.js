@@ -23,7 +23,7 @@ export const SERVER_INSTRUCTIONS = [
   '- Apps: small web pages the platform hosts that talk to the chatbots, tables, automations and models through a `legs` object.',
   '- Conversations (real users, by channel), test conversations, phone numbers and calls, outbound call campaigns (a number calls a list of people and a chatbot talks to each), errors, and model usage with monthly limits.',
   '- Personal agents: the person\'s own group of agents (a chief and a team) with schedules and memory; only they reach it.',
-  '- Tags (labels the model puts on conversations and automation runs by their description), issues (ISS-0001: things to fix, with a severity and a status) and dashboards (widgets over conversations, runs and issues).',
+  '- Tags (labels the model puts on conversations and automation runs by their description, or that a tool failing or succeeding puts on a conversation), issues (ISS-0001: things to fix, with a severity and a status) and dashboards (widgets over conversations, runs and issues).',
   '- Conversation analysis: a chatbot can have each conversation summarized by its own instructions, its success goals judged and a score 0–100 given once the conversation ends (update_chatbot analysis; analyze_conversation, get_analysis_report).',
   '- Recording analyzers: AI Agents that do not chat. The organization\'s systems send them call recordings or transcripts over their own API; each is transcribed with the speakers told apart, summarized, judged by its goals and scored (create_recording_analyzer, analyze_recording, get_recording_analysis).',
   '- 8Legs Studio: presentations, videos and pictures made from words, on models picked for the job, in the organization\'s brand kits and design skills; it reads the chatbots, automations, apps and tables a creation is about.',
@@ -87,7 +87,8 @@ connected you.
   (widget, whatsapp, app…), kept apart from the builder's own test
   conversations.
 - **Tags, issues, dashboards** — tags the model puts on conversations and
-  automation runs by their description; issues (ISS-0001) for what has to be
+  automation runs by their description, or that a tool failing or succeeding
+  puts on a conversation; issues (ISS-0001) for what has to be
   fixed; dashboards that count both. See the \`monitoring\` guide.
 - **Conversation analysis** — a chatbot can analyze each of its conversations
   once it ends: a summary by its own instructions, its success goals judged,
@@ -560,6 +561,16 @@ most 200 tags.
   description matches. One short model call judges every tag due at once and
   also writes a one-line summary of the conversation; it is charged to the
   organization and listed as "Tagging" in Team › Usage & limits.
+- **Tool tag** (\`kind: "tool"\`, with \`tool\` and \`outcome\`): put on a
+  conversation when one of the chatbot's tools failed or succeeded in it —
+  \`tool\` is its name as the chatbot has it (table_add_row,
+  table_update_row, send_email, automation_run, one of its Python tools…) or
+  \`"*"\` for any; \`outcome\` is \`"failed"\` (a run of it failed; with "*",
+  any tool failed) or \`"succeeded"\` (a run of it succeeded; with "*", tools
+  ran and none failed). Judged at the same time as AI tags, with no model call
+  and no cost; its reason names the tool and what it answered. Conversations
+  only. E.g. "Lead not saved": tool table_update_row, outcome failed,
+  opens_issue high.
 - **Manual tag** (\`kind: "manual"\`): only people (and tag_item) put it on.
 - **Write the description as a rule**, specific about what counts and what
   does not: "The customer asked for a price or a quote. A question about
@@ -571,13 +582,13 @@ most 200 tags.
   \`confirm\` to get the count and an estimate, tell the person, and only then
   with \`confirm: true\`.
 - **People win**: a tag a person took off (tag_item remove) is never put back
-  by the model; a tag they put on stays.
+  by the model or a tool rule; a tag they put on stays.
 - **opens_issue**: putting the tag on opens an issue (once per conversation or
   run) with the tag's \`issue_severity\` — e.g. a tag "Wrong price quoted"
   that opens a high issue.
 
 list_conversations and get_automation_runs filter by \`tag\`; get_conversation
-shows each tag with the model's reason.
+shows each tag with its reason (the model's, or the tool's outcome).
 
 ## A link to one conversation
 
