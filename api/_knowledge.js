@@ -469,7 +469,8 @@ export async function runKnowledgeTick({ budgetMs = 240_000, batch = 8, embed, m
 /* A knowledge base up to this many characters is given whole: nothing can be missed in it. */
 export const WHOLE_CHARS = 8000;
 const PASSAGE_CHARS = 5200;   // what the ranking hands over, at most
-const WIDE_CHARS = 7000;      // and with the text around it
+const WIDE_CHARS = 12000;     // and with the text around it
+const WHOLE_DOC_CHARS = 7000; // a document up to this long that the question is about comes whole
 const GROWING = 4;            // how many of the passages are given it
 const OUTLINE_CHARS = 2600;   // the list of what the documents cover
 const POOL = 30;              // how deep each ranking goes before they are fused
@@ -678,7 +679,34 @@ async function widen(passages, { agentId, maxChars }) {
     if (r.gone || !at.has(`${r.doc_id}#${r.idx}`)) continue;
     for (const step of [1, -1]) if (r.from === r.idx || r.to === r.idx || taken.has(`${r.doc_id}#${step > 0 ? r.to + 1 : r.from - 1}`)) grow(r, step);
   }
-  return runs.filter((r) => !r.gone);
+  return wholeDocuments(runs.filter((r) => !r.gone), room);
+}
+
+/**
+ * The document the question is about, whole, when it is short: a policy of two
+ * pages is a rule and its exceptions, and a chatbot that is shown the rule
+ * alone gives half an answer. Which one it is: the best passage's, then those
+ * with two passages or more.
+ */
+async function wholeDocuments(runs, room) {
+  const count = new Map();
+  for (const r of runs) count.set(r.doc_id, (count.get(r.doc_id) || 0) + 1);
+  const wanted = [...count.keys()].filter((id, i) => i === 0 || count.get(id) > 1);
+  if (!wanted.length || room < 200) return runs;
+  const docs = await sql`select id, content, (select max(idx) from knowledge_chunks c where c.doc_id = d.id) as last from documents d where id = any(${wanted}::text[]) and length(content) <= ${WHOLE_DOC_CHARS}`;
+  const out = [...runs];
+  for (const id of wanted) {
+    const doc = docs.find((d) => d.id === id);
+    if (!doc || doc.last === null) continue;
+    const text = withoutKeywords(doc.content).trim();
+    const mine = out.filter((r) => r.doc_id === id);
+    const more = text.length - mine.reduce((n, r) => n + r.content.length, 0);
+    if (more > room) continue;
+    room -= Math.max(0, more);
+    out.splice(out.indexOf(mine[0]), 1, { ...mine[0], heading: '', content: text, from: 0, to: doc.last });
+    for (const r of mine.slice(1)) out.splice(out.indexOf(r), 1);
+  }
+  return out;
 }
 
 /** What the documents cover, in few words: each one's title and headings from it. For a chatbot that searches, so that it knows what there is to look for. */
@@ -734,16 +762,17 @@ const wait = (promise, ms) => {
  * `everything` searches them all, as every channel does. `waitMs` is how long
  * the search by meaning may hold up an answer: past it the words decide (a
  * caller on the phone hears the wait). `whole: false` searches even a small
- * knowledge base (the screen that tries a question). Never throws.
+ * knowledge base (the screen that tries a question). `wide` is how much the
+ * passages may come to with the text around them. Never throws.
  */
-export async function searchKnowledge({ agentId, query, history = [], skillIds = [], everything = true, limit = 7, maxChars = PASSAGE_CHARS, waitMs = 2500, whole = true, cfg = null, meta = {}, embed = embedTexts, outline = true }) {
+export async function searchKnowledge({ agentId, query, history = [], skillIds = [], everything = true, limit = 7, maxChars = PASSAGE_CHARS, waitMs = 2500, whole = true, cfg = null, meta = {}, embed = embedTexts, outline = true, wide = WIDE_CHARS }) {
   const nothing = { mode: 'none', passages: [], documents: 0 };
   const text = String(query || '').trim();
   if (!agentId || !text) return nothing;
   const skills = everything ? [] : (skillIds || []).filter(Boolean);
   try {
     return await withIndex(
-      () => searchIndex({ agentId, text, history, skills, everything, limit, maxChars, waitMs, whole, cfg, meta, embed, outline, nothing }),
+      () => searchIndex({ agentId, text, history, skills, everything, limit, maxChars, waitMs, whole, cfg, meta, embed, outline, wide, nothing }),
       async () => {
         const [has] = await sql`select count(*)::int as n from documents where agent_id = ${agentId} and parent_id is null`;
         if (!has || !has.n) return nothing;
@@ -760,7 +789,7 @@ export async function searchKnowledge({ agentId, query, history = [], skillIds =
 
 const shape = (r) => ({ id: r.id, document_id: r.doc_id, title: r.title, heading: r.heading || '', content: r.content, score: Math.round(Number(r.score) * 10000) / 10000, found: r.found || {}, ...(r.from !== undefined ? { pieces: [r.from, r.to] } : {}) });
 
-async function searchIndex({ agentId, text, history, skills, everything, limit, maxChars, waitMs, whole, cfg, meta, embed, outline, nothing }) {
+async function searchIndex({ agentId, text, history, skills, everything, limit, maxChars, waitMs, whole, cfg, meta, embed, outline, wide, nothing }) {
   const [size] = await sql`
     select count(*)::int as docs, coalesce(sum(length(content)), 0)::int as chars, (count(*) filter (where index_version is null))::int as bare
     from documents
@@ -799,7 +828,7 @@ async function searchIndex({ agentId, text, history, skills, everything, limit, 
     ...(close === late ? [] : close),
     { rows: old, weight: 1, how: 'words' },
   ];
-  const chosen = await widen(choose(fuse(lists), { limit, maxChars }), { agentId, maxChars: maxChars + WIDE_CHARS - PASSAGE_CHARS });
+  const chosen = await widen(choose(fuse(lists), { limit, maxChars }), { agentId, maxChars: Math.max(maxChars, wide) });
   return { mode: 'search', documents: size.docs, passages: chosen.map(shape), ...(topics ? { outline: topics } : {}), ...(close === late ? { late: true } : {}) };
 }
 
@@ -842,6 +871,9 @@ export function askedFor(input) {
   return [...new Set(list.map((q) => String(q || '').trim().slice(0, 500)).filter(Boolean))].slice(0, MAX_QUERIES);
 }
 
+/** Whether one passage holds all of another. */
+const covers = (a, b) => (a.id === b.id && !(a.pieces && b.pieces)) || (a.document_id === b.document_id && (a.pieces && b.pieces ? a.pieces[0] <= b.pieces[0] && a.pieces[1] >= b.pieces[1] : a.content.includes(b.content)));
+
 /**
  * What search_knowledge answers: the passages its queries find, each query's
  * best first in turn, none twice. `base` is what searchKnowledge takes.
@@ -849,13 +881,16 @@ export function askedFor(input) {
 export async function searchAgain(base, input) {
   const queries = askedFor(input);
   if (!queries.length) return { passages: [], text: 'Say what to look for (queries).' };
-  const some = queries.length > 1 ? { limit: 4, maxChars: Math.round(PASSAGE_CHARS * (queries.length > 2 ? 0.6 : 0.75)) } : {};
+  /* Several queries share what one would be given. */
+  const some = queries.length > 1 ? { limit: 4, maxChars: 3200, wide: Math.round((base.wide || WIDE_CHARS) * (queries.length > 2 ? 0.45 : 0.6)) } : {};
   const results = await Promise.all(queries.map((query) => searchKnowledge({ ...base, query, outline: false, ...some })));
   const passages = [];
   for (let i = 0; i < 7; i++) {
     for (const { passages: found } of results) {
       const p = found[i];
-      if (p && !passages.some((x) => x.id === p.id || (x.document_id === p.document_id && x.content.includes(p.content)))) passages.push(p);
+      if (!p || passages.some((x) => covers(x, p))) continue;
+      const at = passages.findIndex((x) => covers(p, x));
+      if (at < 0) passages.push(p); else passages.splice(at, 1, p);
     }
   }
   return {
@@ -883,8 +918,9 @@ export function knowledgeBlock(found, { canSearch = false } = {}) {
         : 'Nothing in this organization\'s documents matched the person\'s last message.',
     'How to use it:',
     '- Facts about the organization (prices, hours, terms, what it offers) come only from here, from your instructions and from your tools. Never guess one, and never fill a gap with what is usual elsewhere.',
-    '- People do not use the documents\' words. Work out which rule covers their situation (an age, a date, a number of people, a reason) and answer for it, with the condition that applies to them. A rule about one thing is not a rule about another: check that a passage is about theirs.',
-    '- Give the whole answer, the bottom line first, then everything there that changes it for this person: each condition and exception that may apply to them, the amount, the deadline, what they have to do. When it depends on something they did not say (was it opened, how big is it), say what holds in each case. Say plainly what is not possible or not accepted. Leave out what is not about them.',
+    '- People do not use the documents\' words. Work out which rule covers their situation (an age, a date, a number of people, a reason) and answer for it, with the condition that applies to them.',
+    '- Answer what was asked, completely and no more: the bottom line first, then each condition, exception, amount and deadline here that applies to their case, and what they have to do. When it depends on something they did not say (was it opened, how big is it), say what holds in each case. Say plainly what is not possible or not accepted. Leave out neighbouring rules and prices they did not ask about.',
+    '- Before each detail, check which product, brand, plan, place or kind of customer it is written about: rules that look alike stand side by side.',
     mode === 'whole'
       ? '- If it is not here, say plainly that you do not have that information, and offer what your instructions say to offer.'
       : `- ${canSearch ? `The passages were found by the person's own words, so the right one may be missing. When they do not answer all of the question, or two rules may apply and you see one, call ${KNOWLEDGE_TOOL.name} before you answer. Only if that finds nothing, ` : 'If the answer is not in the passages, '}say plainly that you do not have that information, and offer what your instructions say to offer.`,

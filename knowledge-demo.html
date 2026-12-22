@@ -2650,7 +2650,7 @@ ${table}
       setLearningAll(false);
     }
     if (open) {
-      return /* @__PURE__ */ React.createElement("div", { dir: uiDir(), style: { maxWidth: 1240 } }, /* @__PURE__ */ React.createElement(
+      return /* @__PURE__ */ React.createElement("div", { dir: uiDir(), style: { maxWidth: 1240, margin: "0 auto" } }, /* @__PURE__ */ React.createElement(
         KbDocument,
         {
           key: open.id,
@@ -2693,7 +2693,7 @@ ${table}
         if (files.length) upload(files, skill && skill !== "__none" ? skill : "");
       }
     };
-    return /* @__PURE__ */ React.createElement("div", { dir: uiDir(), "data-knowledge": true, ...drop, style: { maxWidth: 1240, minHeight: 320, position: "relative" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "flex-start", gap: 14, flexWrap: "wrap" } }, /* @__PURE__ */ React.createElement("div", { style: { flex: "1 1 260px", minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: stacked ? 19 : 21, fontWeight: 800, letterSpacing: "-0.025em" } }, L("Knowledge", "ידע")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: "var(--text-2)", marginTop: 4, lineHeight: 1.55 } }, L("What the AI Agent answers from. A change here is live right away, with no publishing.", "מכאן ה-AI Agent לוקח את התשובות. שינוי כאן נכנס לתוקף מיד, בלי פרסום."))), !readOnly && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { icon: Icons.edit, onClick: () => setAdding("text") }, L("Write", "לכתוב")), /* @__PURE__ */ React.createElement(Btn, { variant: "primary", icon: Icons.plus, onClick: () => setAdding("files") }, L("Add documents", "להוסיף מסמכים")))), /* @__PURE__ */ React.createElement(PageTabs, { value: tab, onChange: setTab, style: { margin: "14px 0 18px" }, items: [
+    return /* @__PURE__ */ React.createElement("div", { dir: uiDir(), "data-knowledge": true, ...drop, style: { maxWidth: 1240, margin: "0 auto", minHeight: 320, position: "relative" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "flex-start", gap: 14, flexWrap: "wrap" } }, /* @__PURE__ */ React.createElement("div", { style: { flex: "1 1 260px", minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: stacked ? 19 : 21, fontWeight: 800, letterSpacing: "-0.025em" } }, L("Knowledge", "ידע")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: "var(--text-2)", marginTop: 4, lineHeight: 1.55 } }, L("What the AI Agent answers from. A change here is live right away, with no publishing.", "מכאן ה-AI Agent לוקח את התשובות. שינוי כאן נכנס לתוקף מיד, בלי פרסום."))), !readOnly && /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8 } }, /* @__PURE__ */ React.createElement(Btn, { icon: Icons.edit, onClick: () => setAdding("text") }, L("Write", "לכתוב")), /* @__PURE__ */ React.createElement(Btn, { variant: "primary", icon: Icons.plus, onClick: () => setAdding("files") }, L("Add documents", "להוסיף מסמכים")))), /* @__PURE__ */ React.createElement(PageTabs, { value: tab, onChange: setTab, style: { margin: "14px 0 18px" }, items: [
       { id: "docs", label: L("Documents", "מסמכים"), count: docs ? own.length : null },
       { id: "sites", label: L("Websites", "אתרים"), count: pages.length || null },
       { id: "try", label: L("Try a question", "לנסות שאלה") }
