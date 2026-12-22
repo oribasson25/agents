@@ -3846,6 +3846,32 @@ def('stop_automation_run', 'Stop a run', D,
     return `Stopped run ${a.run_id}${done && done.status ? ` (${done.status})` : ''}.`;
   });
 
+def('list_approvals', 'Approvals waiting for you', R,
+  'The Approval steps waiting in the app for this person to answer (an Approval step asking "in the app"): the automation, the question, and the values they may change before approving. Answer one with answer_approval.',
+  input({}),
+  async (ctx) => {
+    const d = await ctx.call('GET', 'approvals');
+    const list = (d && d.approvals) || [];
+    if (!list.length) return 'Nothing is waiting for your approval.';
+    return untrusted('approvals waiting', json(list.map((x) => drop({
+      run_id: x.runId, automation: x.automation, test: x.test || undefined, question: x.question, title: x.title || undefined,
+      values: Object.keys(x.fields || {}).length ? x.fields : undefined, waits_until: x.until || undefined,
+    }))));
+  });
+
+def('answer_approval', 'Approve or reject', W,
+  'Answers an Approval step a run waits for (list_approvals gives the run ids): the run goes on at once by "yes" or "no", with the values as given here (only the ones the step offered can change). Only for the person\'s own decision: ask them, and show them the question and the values first.',
+  input({
+    run_id: S('The run\'s id, from list_approvals'),
+    answer: S('"yes" to approve, "no" to reject', { enum: ['yes', 'no'] }),
+    values: Obj('The values to approve, changed: { "reply": "…" }. Leave out to approve them as they are'),
+    note: S('A note to go with the answer'),
+  }, ['run_id', 'answer']),
+  async (ctx, a) => {
+    await ctx.call('POST', 'approvals', { body: { runId: a.run_id, answer: a.answer, fields: a.values || {}, note: a.note || '' } });
+    return a.answer === 'yes' ? 'Approved: the run goes on by "yes".' : 'Rejected: the run goes on by "no".';
+  });
+
 /* ── WhatsApp numbers for automations ── */
 
 def('add_whatsapp_connection', 'Let automations send from a WhatsApp number', W,

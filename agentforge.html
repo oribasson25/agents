@@ -13762,6 +13762,8 @@ npm run migrate            # run it`}</Block>
     appsCall(`/api/automations/${seg(id)}/${action}`, body === undefined ? { method } : { method, body: JSON.stringify(body) }, action.replace('-', ' '));
   const apiGetAutomationRun = (runId) => appsCall(`/api/automation-runs/${seg(runId)}`, {}, 'load the run');
   const apiStopAutomationRun = (runId) => appsCall(`/api/automation-runs/${seg(runId)}`, { method: 'DELETE' }, 'stop the run');
+  const apiApprovals = () => appsCall('/api/approvals', {}, 'load the approvals');
+  const apiAnswerApproval = (body) => appsCall('/api/approvals', { method: 'POST', body: JSON.stringify(body) }, 'answer the approval');
 
   const AUTO_TRIGGER = 'trigger';
   const autoSvg = (d, extra) => (
@@ -13814,7 +13816,7 @@ npm run migrate            # run it`}</Block>
       loop:   { label: L('Loop', 'לולאה'), icon: AutoIcons.loop,
                 note: L('Run steps once for every item in a list', 'הרצת צעדים פעם אחת לכל פריט ברשימה') },
       wait:   { label: L('Wait', 'המתנה'), icon: AutoIcons.wait,
-                note: L('Pause for seconds, hours or days', 'השהיה של שניות, שעות או ימים') },
+                note: L('Pause for a while, until a date (a day before an appointment), or until a table row changes', 'השהיה לזמן מסוים, עד תאריך (יום לפני תור), או עד ששורה בטבלה משתנה') },
       set:    { label: L('Set values', 'קביעת ערכים'), icon: AutoIcons.set,
                 note: L('Name some values for later steps', 'מתן שמות לערכים לצעדים הבאים') },
       call:   { label: L('Run automation', 'הרצת אוטומציה'), icon: AutoIcons.call,
@@ -13830,7 +13832,7 @@ npm run migrate            # run it`}</Block>
       campaign: { label: L('Call campaign', 'קמפיין שיחות'), icon: AutoIcons.people,
                   note: L('An AI Agent calls a whole list, such as an Excel file that came by email, and the run goes on with the report', 'סוכן AI מתקשר לרשימה שלמה, למשל קובץ אקסל שהגיע במייל, והריצה ממשיכה עם הדוח') },
       approval: { label: L('Ask for approval', 'בקשת אישור'), icon: AutoIcons.approval,
-                  note: L('Ask a person yes or no on WhatsApp, and wait for the answer', 'לשאול אדם כן או לא בוואטסאפ, ולחכות לתשובה') },
+                  note: L('Ask yes or no on WhatsApp, by email or in the app, with values to change first, and wait for the answer', 'לשאול כן או לא בוואטסאפ, במייל או באפליקציה, עם ערכים שאפשר לשנות קודם, ולחכות לתשובה') },
       email:    { label: L('Send email', 'שליחת מייל'), icon: AutoIcons.mail,
                   note: L('From a connected Gmail or Microsoft 365 mailbox', 'מתיבת Gmail או Microsoft 365 מחוברת') },
       email_search: { label: L('Find emails', 'חיפוש מיילים'), icon: AutoIcons.search,
@@ -13924,14 +13926,15 @@ npm run migrate            # run it`}</Block>
     if (node.type === 'wa_reply') return ['reply', 'timeout'];
     if (node.type === 'phone_call') return ['answered', 'no_answer'];
     if (node.type === 'loop') return ['each', 'done'];
+    if (node.type === 'wait' && (node.config || {}).mode === 'condition') return ['met', 'timeout'];
     if (node.type === 'output') return [];
     if (node.type === 'switch') return [...((node.config || {}).cases || []).map(c => String(c.id)), 'default'];
     return ['out'];
   };
-  const autoPortLabel = (port) => ({
+  const autoPortLabel = (port, node) => ({
     yes: L('yes', 'כן'), no: L('no', 'לא'), each: L('each item', 'לכל פריט'), done: L('done', 'סיום'),
-    default: L('otherwise', 'אחרת'), timeout: L('no answer', 'אין תשובה'), reply: L('they replied', 'ענו'),
-    answered: L('they talked', 'דיברו'), no_answer: L('not reached', 'לא הושג'),
+    default: L('otherwise', 'אחרת'), timeout: node && node.type === 'wait' ? L('time ran out', 'נגמר הזמן') : L('no answer', 'אין תשובה'), reply: L('they replied', 'ענו'),
+    answered: L('they talked', 'דיברו'), no_answer: L('not reached', 'לא הושג'), met: L('it holds', 'התקיים'),
   }[port] || port);
 
   function autoDefaultConfig(type) {
@@ -13946,7 +13949,7 @@ npm run migrate            # run it`}</Block>
       case 'call': return { automationId: '', fields: [] };
       case 'output': return { fields: [{ key: 'result', value: '' }] };
       case 'whatsapp': return { connection: '', to: '', text: '' };
-      case 'approval': return { connection: '', to: '', text: '', timeoutHours: 24 };
+      case 'approval': return { channel: 'whatsapp', connection: '', to: '', subject: '', text: '', fields: [], timeoutHours: 24 };
       case 'wa_reply': return { connection: '', from: '', amount: 1, unit: 'hours' };
       case 'email': return { connection: '', to: '', cc: '', subject: '', body: '', html: false, attachments: '' };
       case 'email_search': return { connection: '', query: '', limit: 10 };
@@ -13993,11 +13996,15 @@ npm run migrate            # run it`}</Block>
       case 'http': return c.url ? `${c.method || 'GET'} ${cut(String(c.url).replace(/^https?:\/\//, ''), 26)}` : L('No URL yet', 'אין עדיין כתובת');
       case 'code': return cut(String(c.code || '').split('\n').find(l => l.trim() && !l.trim().startsWith('#') && !/^def run/.test(l.trim()) && !/^import |^from /.test(l.trim())) || 'def run(**inputs)').trim();
       case 'set': case 'output': return (c.fields || []).map(f => f.key).filter(Boolean).join(', ') || L('No values yet', 'אין עדיין ערכים');
-      case 'wait': return `${c.amount ?? 0} ${({ seconds: L('seconds', 'שניות'), minutes: L('minutes', 'דקות'), hours: L('hours', 'שעות'), days: L('days', 'ימים') })[c.unit] || ''}`;
+      case 'wait':
+        if (c.mode === 'until') return c.at ? `${L('Until', 'עד')} ${cut(c.at, 24)}${Number(c.offsetAmount) ? ` ${c.offsetDir === 'after' ? '+' : '−'}${c.offsetAmount}${({ minutes: L('m', 'ד׳'), hours: L('h', 'ש׳'), days: L('d', 'י׳') })[c.offsetUnit || 'days'] || ''}` : ''}` : L('No date yet', 'עוד אין תאריך');
+        if (c.mode === 'condition') return c.table ? L('Until the row holds', 'עד שהשורה מתקיימת') : L('No table yet', 'עוד אין טבלה');
+        return `${c.amount ?? 0} ${({ seconds: L('seconds', 'שניות'), minutes: L('minutes', 'דקות'), hours: L('hours', 'שעות'), days: L('days', 'ימים') })[c.unit] || ''}`;
       case 'call': { const t = (others || []).find(a => a.id === c.automationId); return t ? t.name : L('Pick an automation', 'בחר אוטומציה'); }
       case 'whatsapp': return c.to ? `→ ${cut(c.to, 26)}` : L('No recipient yet', 'אין עדיין נמען');
       case 'email': return c.to ? `→ ${cut(c.to, 26)}` : L('No recipient yet', 'אין עדיין נמען');
       case 'wa_reply': return c.from ? `← ${cut(c.from, 26)}` : L('Nobody to wait for yet', 'עוד לא נבחר ממי לחכות');
+      case 'approval': return c.channel === 'app' ? L('In the app', 'באפליקציה') : c.to ? `? ${cut(c.to, 26)}` : L('Nobody to ask yet', 'עוד לא נבחר את מי לשאול');
       case 'phone_call': return c.to ? `→ ${cut(c.to, 26)}` : L('Nobody to call yet', 'עוד לא נבחר למי להתקשר');
       case 'campaign': return c.people ? `→ ${cut(typeof c.people === 'string' ? c.people : JSON.stringify(c.people), 26)}` : L('Nobody to call yet', 'עוד לא נבחר למי להתקשר');
       case 'email_search': return cut(c.query || L('Latest mail', 'מיילים אחרונים'));
@@ -14455,6 +14462,113 @@ npm run migrate            # run it`}</Block>
     ['empty', L('is empty', 'ריק')], ['not_empty', L('is not empty', 'לא ריק')],
   ];
 
+  /* Conditions, as an If has them: all must hold, or any one. */
+  function AutoConditions({ c, set, leftPlaceholder }) {
+        const conditions = Array.isArray(c.conditions) ? c.conditions : [];
+        const setCond = (i, patch) => set({ conditions: conditions.map((x, idx) => (idx === i ? { ...x, ...patch } : x)) });
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {conditions.length > 1 && (
+              <AutoSeg value={c.match === 'any' ? 'any' : 'all'} onChange={match => set({ match })} options={[
+                { id: 'all', label: L('All must hold', 'כולם חייבים להתקיים') }, { id: 'any', label: L('Any one is enough', 'מספיק אחד') }]} />
+            )}
+            {conditions.map((cond, i) => (
+              <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
+                <AutoExpr value={cond.left} onChange={v => setCond(i, { left: v })} placeholder={leftPlaceholder} />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <select value={cond.op || 'eq'} onChange={e => setCond(i, { op: e.target.value })} style={{ flex: '0 0 44%', fontSize: 13 }}>
+                    {AUTO_OPS().map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                  {!['empty', 'not_empty'].includes(cond.op) && <AutoExpr value={cond.right} onChange={v => setCond(i, { right: v })} placeholder={L('value', 'ערך')} />}
+                  {conditions.length > 1 && (
+                    <button onClick={() => set({ conditions: conditions.filter((_, idx) => idx !== i) })} style={{ background: 'transparent', color: 'var(--text-muted)', fontSize: 13, cursor: 'pointer', padding: '0 4px' }}>✕</button>
+                  )}
+                </div>
+              </div>
+            ))}
+            <button onClick={() => set({ conditions: [...conditions, { left: '', op: 'eq', right: '' }] })} style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>
+              + {L('Add a condition', 'הוסף תנאי')}
+            </button>
+          </div>
+        );
+  }
+
+  /** The Wait step: for a while, until a date and time, or until a table row holds. */
+  function AutoWaitSettings({ node, c, set }) {
+    const { tables } = useContext(AutoResContext);
+    const mode = ['until', 'condition'].includes(c.mode) ? c.mode : 'for';
+    const units = (withSeconds) => (
+      <React.Fragment>
+        {withSeconds && <option value="seconds">{L('seconds', 'שניות')}</option>}
+        <option value="minutes">{L('minutes', 'דקות')}</option><option value="hours">{L('hours', 'שעות')}</option><option value="days">{L('days', 'ימים')}</option>
+      </React.Fragment>
+    );
+    const amount = (withSeconds, fallback) => (
+      <div style={{ display: 'flex', gap: 6 }}>
+        <input type="number" min="0" value={c.amount ?? fallback} onChange={e => set({ amount: Number(e.target.value) })} style={{ width: 110, fontSize: 13 }} />
+        <select value={c.unit || (withSeconds ? 'minutes' : 'days')} onChange={e => set({ unit: e.target.value })} style={{ width: 140, fontSize: 13 }}>{units(withSeconds)}</select>
+      </div>
+    );
+    const t = tables.find(x => x.id === c.table);
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <AutoSeg value={mode} onChange={m => set(m === 'condition' ? { mode: m, amount: c.mode === 'condition' ? c.amount : 3, unit: c.mode === 'condition' ? c.unit : 'days', every: c.every ?? 5, match: c.match || 'all', conditions: c.conditions && c.conditions.length ? c.conditions : [{ left: '{{row.Status}}', op: 'eq', right: '' }] } : { mode: m })}
+          options={[{ id: 'for', label: L('For a while', 'זמן מסוים') }, { id: 'until', label: L('Until a date', 'עד תאריך') }, { id: 'condition', label: L('Until a row changes', 'עד ששורה משתנה') }]} />
+        {mode === 'for' && (
+          <AutoField label={L('How long', 'כמה זמן')} hint={L('A long wait does not hold anything up: the run is parked and carries on by itself when the time comes.', 'המתנה ארוכה לא תוקעת כלום: הריצה נשמרת בצד וממשיכה לבד כשמגיע הזמן.')}>
+            {amount(true, 0)}
+          </AutoField>
+        )}
+        {mode === 'until' && (
+          <React.Fragment>
+            <AutoField label={L('Until', 'עד')} hint={L('A date and time, or a reference to one, such as an appointment in a table row. Read as Israel time: 2026-12-24 09:30, or 24/12/2026 09:30.',
+                                                        'תאריך ושעה, או הפניה לאחד כזה, למשל תור בשורה של טבלה. לפי שעון ישראל: 2026-12-24 09:30, או 24/12/2026 09:30.')}>
+              <AutoExpr value={c.at} onChange={v => set({ at: v })} placeholder="{{trigger.row.appointment}}" />
+            </AutoField>
+            <AutoField label={L('Moved by', 'בהזזה של')}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <input type="number" min="0" value={c.offsetAmount ?? 0} onChange={e => set({ offsetAmount: Number(e.target.value) })} style={{ width: 90, fontSize: 13 }} />
+                <select value={c.offsetUnit || 'days'} onChange={e => set({ offsetUnit: e.target.value })} style={{ width: 120, fontSize: 13 }}>{units(false)}</select>
+                <select value={c.offsetDir === 'after' ? 'after' : 'before'} onChange={e => set({ offsetDir: e.target.value })} style={{ width: 120, fontSize: 13 }}>
+                  <option value="before">{L('before', 'לפני')}</option><option value="after">{L('after', 'אחרי')}</option>
+                </select>
+              </div>
+            </AutoField>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              {L(`For example a day before the appointment, to remind them. A time already past goes on at once, with {{${node.id}.late}} true. Up to 400 days ahead.`,
+                 `למשל יום לפני התור, כדי להזכיר. זמן שכבר עבר ממשיך מיד, עם {{${node.id}.late}} שווה true. עד 400 ימים קדימה.`)}
+            </div>
+          </React.Fragment>
+        )}
+        {mode === 'condition' && (
+          <React.Fragment>
+            <AutoField label={L('Which table', 'איזו טבלה')}>
+              <select value={c.table || ''} onChange={e => set({ table: e.target.value })} style={{ fontSize: 13 }}>
+                <option value="">{L('Pick a table…', 'בחרו טבלה…')}</option>
+                {tables.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+            </AutoField>
+            <AutoField label={L('Which row', 'איזו שורה')} hint={L('Its id: in an automation a new row started, {{trigger.rowId}}; after a table step that added it, {{table_1.row.id}}.', 'המזהה שלה: באוטומציה ששורה חדשה הפעילה, {{trigger.rowId}}; אחרי צעד טבלה שהוסיף אותה, {{table_1.row.id}}.')}>
+              <AutoExpr value={c.rowId} onChange={v => set({ rowId: v })} placeholder="{{trigger.rowId}}" />
+            </AutoField>
+            <AutoField label={L('Until', 'עד ש')} hint={L('{{row.<column>}} is the row as it is at each look.', '{{row.<עמודה>}} היא השורה כפי שהיא בכל בדיקה.') + (t ? ` ${L('Columns', 'עמודות')}: ${(t.columns || []).map(col => col.name).join(', ')}` : '')}>
+              <AutoConditions c={c} set={set} leftPlaceholder="{{row.Status}}" />
+            </AutoField>
+            <AutoField label={L('Look every (minutes)', 'לבדוק כל (דקות)')}>
+              <input type="number" min="1" value={c.every ?? 5} onChange={e => set({ every: Number(e.target.value) })} style={{ width: 110, fontSize: 13 }} />
+            </AutoField>
+            <AutoField label={L('Give up after', 'לוותר אחרי')} hint={L('Then the run leaves by "time ran out". At most 30 days.', 'אז הריצה יוצאת דרך "נגמר הזמן". עד 30 ימים.')}>
+              {amount(false, 3)}
+            </AutoField>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              {L(`The row as it was when the condition held is {{${node.id}.row}}.`, `השורה כפי שהייתה כשהתנאי התקיים היא {{${node.id}.row}}.`)}
+            </div>
+          </React.Fragment>
+        )}
+      </div>
+    );
+  }
+
   function AutoStepSettings({ node, onConfig, others, selfId, onTest, testing }) {
     const c = node.config || {};
     const set = (patch) => onConfig({ ...c, ...patch });
@@ -14476,35 +14590,8 @@ npm run migrate            # run it`}</Block>
             </AutoField>
           </div>
         );
-      case 'if': {
-        const conditions = Array.isArray(c.conditions) ? c.conditions : [];
-        const setCond = (i, patch) => set({ conditions: conditions.map((x, idx) => (idx === i ? { ...x, ...patch } : x)) });
-        return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {conditions.length > 1 && (
-              <AutoSeg value={c.match === 'any' ? 'any' : 'all'} onChange={match => set({ match })} options={[
-                { id: 'all', label: L('All must hold', 'כולם חייבים להתקיים') }, { id: 'any', label: L('Any one is enough', 'מספיק אחד') }]} />
-            )}
-            {conditions.map((cond, i) => (
-              <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
-                <AutoExpr value={cond.left} onChange={v => setCond(i, { left: v })} placeholder="{{trigger.body.score}}" />
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <select value={cond.op || 'eq'} onChange={e => setCond(i, { op: e.target.value })} style={{ flex: '0 0 44%', fontSize: 13 }}>
-                    {AUTO_OPS().map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                  </select>
-                  {!['empty', 'not_empty'].includes(cond.op) && <AutoExpr value={cond.right} onChange={v => setCond(i, { right: v })} placeholder={L('value', 'ערך')} />}
-                  {conditions.length > 1 && (
-                    <button onClick={() => set({ conditions: conditions.filter((_, idx) => idx !== i) })} style={{ background: 'transparent', color: 'var(--text-muted)', fontSize: 13, cursor: 'pointer', padding: '0 4px' }}>✕</button>
-                  )}
-                </div>
-              </div>
-            ))}
-            <button onClick={() => set({ conditions: [...conditions, { left: '', op: 'eq', right: '' }] })} style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>
-              + {L('Add a condition', 'הוסף תנאי')}
-            </button>
-          </div>
-        );
-      }
+      case 'if':
+        return <AutoConditions c={c} set={set} leftPlaceholder="{{trigger.body.score}}" />;
       case 'switch': {
         const cases = Array.isArray(c.cases) ? c.cases : [];
         const setCase = (i, patch) => set({ cases: cases.map((x, idx) => (idx === i ? { ...x, ...patch } : x)) });
@@ -14540,17 +14627,7 @@ npm run migrate            # run it`}</Block>
                   'צעדים שמחוברים ל"לכל פריט" רצים פעם לכל פריט וקוראים אותו כ-{{item}} (ואת המיקום שלו כ-{{index}}). עד 500 פריטים.')}>
           <AutoExpr value={c.items} onChange={v => set({ items: v })} placeholder="{{http_1.body.items}}" mono /></AutoField>;
       case 'wait':
-        return (
-          <AutoField label={L('How long', 'כמה זמן')} hint={L('A long wait does not hold anything up: the run is parked and carries on by itself when the time comes.', 'המתנה ארוכה לא תוקעת כלום: הריצה נשמרת בצד וממשיכה לבד כשמגיע הזמן.')}>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <input type="number" min="0" value={c.amount ?? 0} onChange={e => set({ amount: Number(e.target.value) })} style={{ width: 110, fontSize: 13 }} />
-              <select value={c.unit || 'minutes'} onChange={e => set({ unit: e.target.value })} style={{ width: 140, fontSize: 13 }}>
-                <option value="seconds">{L('seconds', 'שניות')}</option><option value="minutes">{L('minutes', 'דקות')}</option>
-                <option value="hours">{L('hours', 'שעות')}</option><option value="days">{L('days', 'ימים')}</option>
-              </select>
-            </div>
-          </AutoField>
-        );
+        return <AutoWaitSettings node={node} c={c} set={set} />;
       case 'call':
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -14838,7 +14915,7 @@ npm run migrate            # run it`}</Block>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                     <AutoStatusChip status={shown.status} />
                     <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{shown.ms} ms</span>
-                    {shown.port && shown.port !== 'out' && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>→ {autoPortLabel(shown.port)}</span>}
+                    {shown.port && shown.port !== 'out' && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>→ {autoPortLabel(shown.port, node)}</span>}
                     {!record && runRecords.length > 1 && (
                       <span style={{ marginInlineStart: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)' }}>
                         <button disabled={pass <= 0} onClick={() => setPass(pass - 1)} style={{ background: 'transparent', cursor: 'pointer', color: 'var(--text-2)' }}>‹</button>
@@ -15494,26 +15571,63 @@ npm run migrate            # run it`}</Block>
     };
     switch (node.type) {
       case 'whatsapp':
-      case 'approval':
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <AutoField label={L('Send from', 'לשלוח מ')}><AutoConnectionSelect value={c.connection} onChange={v => set({ connection: v })} kinds={['whatsapp']} /></AutoField>
-            <AutoField label={node.type === 'approval' ? L('Who decides', 'מי מחליט') : L('To', 'אל')}
-              hint={node.type === 'approval' ? L('One person\'s phone number, with country code.', 'מספר טלפון של אדם אחד, עם קידומת מדינה.')
-                                             : L('A phone number with country code, or a group\'s id.', 'מספר טלפון עם קידומת מדינה, או מזהה של קבוצה.')}>
+            <AutoField label={L('To', 'אל')} hint={L('A phone number with country code, or a group\'s id.', 'מספר טלפון עם קידומת מדינה, או מזהה של קבוצה.')}>
               <AutoExpr value={c.to} onChange={v => set({ to: v })} placeholder="+972 50 000 0000" />
             </AutoField>
-            <AutoField label={node.type === 'approval' ? L('The question', 'השאלה') : L('Message', 'הודעה')}
-              hint={node.type === 'approval' ? L('They answer yes or no (כן / לא). The run waits for the answer and goes on by the matching way out.', 'עונים כן או לא. הריצה ממתינה לתשובה וממשיכה ביציאה המתאימה.') : null}>
-              <AutoExpr multiline rows={4} value={c.text} onChange={v => set({ text: v })} placeholder={node.type === 'approval' ? L('Approve a refund of {{trigger.amount}} to {{trigger.name}}?', 'לאשר החזר של {{trigger.amount}} ל-{{trigger.name}}?') : ''} />
+            <AutoField label={L('Message', 'הודעה')}>
+              <AutoExpr multiline rows={4} value={c.text} onChange={v => set({ text: v })} placeholder="" />
             </AutoField>
-            {node.type === 'approval' && (
-              <AutoField label={L('Give up after (hours)', 'לוותר אחרי (שעות)')} hint={L('With no answer by then, the run leaves by "no answer".', 'בלי תשובה עד אז, הריצה יוצאת דרך "אין תשובה".')}>
-                <input type="number" min="1" max="336" value={c.timeoutHours ?? 24} onChange={e => set({ timeoutHours: Number(e.target.value) })} style={{ width: 110, fontSize: 13 }} />
-              </AutoField>
-            )}
           </div>
         );
+      case 'approval': {
+        const channel = ['email', 'app'].includes(c.channel) ? c.channel : 'whatsapp';
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <AutoField label={L('Ask by', 'לשאול ב')}>
+              <AutoSeg value={channel} onChange={ch => set({ channel: ch, connection: ch === channel ? c.connection : '', to: ch === channel ? c.to : '' })} options={[
+                { id: 'whatsapp', label: 'WhatsApp' }, { id: 'email', label: L('Email', 'מייל') }, { id: 'app', label: L('In the app', 'באפליקציה') }]} />
+            </AutoField>
+            {channel === 'whatsapp' && (
+              <React.Fragment>
+                <AutoField label={L('Send from', 'לשלוח מ')}><AutoConnectionSelect value={c.connection} onChange={v => set({ connection: v })} kinds={['whatsapp']} /></AutoField>
+                <AutoField label={L('Who decides', 'מי מחליט')} hint={L('One person\'s phone number, with country code. They answer yes or no (כן / לא).', 'מספר טלפון של אדם אחד, עם קידומת מדינה. עונים כן או לא.')}>
+                  <AutoExpr value={c.to} onChange={v => set({ to: v })} placeholder="+972 50 000 0000" />
+                </AutoField>
+              </React.Fragment>
+            )}
+            {channel === 'email' && (
+              <React.Fragment>
+                <AutoField label={L('Send from', 'לשלוח מ')}><AutoConnectionSelect value={c.connection} onChange={v => set({ connection: v })} kinds={['gmail', 'microsoft']} /></AutoField>
+                <AutoField label={L('Who decides', 'מי מחליט')} hint={L('An email address. The email has Approve and Reject buttons, which open a page where they confirm (and can change the values below first).', 'כתובת מייל. במייל יש כפתורי אישור ודחייה, שפותחים דף שבו מאשרים (ואפשר קודם לשנות את הערכים שלמטה).')}>
+                  <AutoExpr value={c.to} onChange={v => set({ to: v })} placeholder="manager@example.com" />
+                </AutoField>
+                <AutoField label={L('Subject', 'נושא')}>
+                  <AutoExpr value={c.subject} onChange={v => set({ subject: v })} placeholder={L('Approve the refund for {{trigger.name}}?', 'לאשר את ההחזר ל-{{trigger.name}}?')} />
+                </AutoField>
+              </React.Fragment>
+            )}
+            {channel === 'app' && (
+              <AutoField label={L('Who decides', 'מי מחליט')} hint={L('Empty: anyone who can edit this automation answers it, under Approvals on the Automations screen. Or name people (their usernames), separated by commas.', 'ריק: כל מי שיכול לערוך את האוטומציה עונה, תחת "אישורים" במסך האוטומציות. אפשר גם לציין אנשים (שמות המשתמש שלהם), מופרדים בפסיקים.')}>
+                <AutoExpr value={c.to} onChange={v => set({ to: v })} placeholder={L('Anyone who can edit it', 'כל מי שיכול לערוך')} />
+              </AutoField>
+            )}
+            <AutoField label={L('The question', 'השאלה')} hint={L('The run waits for the answer and goes on by "yes", "no" or "no answer".', 'הריצה ממתינה לתשובה וממשיכה דרך "כן", "לא" או "אין תשובה".')}>
+              <AutoExpr multiline rows={4} value={c.text} onChange={v => set({ text: v })} placeholder={L('Approve a refund of {{trigger.amount}} to {{trigger.name}}?', 'לאשר החזר של {{trigger.amount}} ל-{{trigger.name}}?')} />
+            </AutoField>
+            <AutoField label={L('Values they may change first', 'ערכים שאפשר לשנות לפני שמאשרים')}
+              hint={L(`Optional. Such as the reply to send, or the price. They see each one and can edit it; the steps after read what was approved as {{${node.id}.fields.<name>}}. On WhatsApp the message then has a link to change them.`,
+                      `לא חובה. למשל התשובה שתישלח, או המחיר. רואים כל אחד ואפשר לערוך אותו; הצעדים שאחרי קוראים את מה שאושר כ-{{${node.id}.fields.<שם>}}. בוואטסאפ ההודעה תכלול אז קישור לשינוי.`)}>
+              <AutoRows rows={c.fields} onChange={v => set({ fields: v })} keyPlaceholder={L('name, e.g. reply', 'שם, למשל reply')} valuePlaceholder="{{ai_1.text}}" addLabel={L('Add a value', 'הוסף ערך')} />
+            </AutoField>
+            <AutoField label={L('Give up after (hours)', 'לוותר אחרי (שעות)')} hint={L('With no answer by then, the run leaves by "no answer".', 'בלי תשובה עד אז, הריצה יוצאת דרך "אין תשובה".')}>
+              <input type="number" min="1" max="336" value={c.timeoutHours ?? 24} onChange={e => set({ timeoutHours: Number(e.target.value) })} style={{ width: 110, fontSize: 13 }} />
+            </AutoField>
+          </div>
+        );
+      }
       case 'wa_reply':
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -16174,7 +16288,7 @@ npm run migrate            # run it`}</Block>
                 return (
                   <div key={p} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minHeight: 30 }}>
                     {ports.length > 1 && (
-                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', padding: '2px 9px', borderRadius: 99, background: 'var(--bg-hover)' }}>{autoPortLabel(p)}</span>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', padding: '2px 9px', borderRadius: 99, background: 'var(--bg-hover)' }}>{autoPortLabel(p, n)}</span>
                     )}
                     {next.map(t => (
                       <button key={t.id} onClick={() => onSelect(t.id)} dir="auto"
@@ -16480,7 +16594,7 @@ npm run migrate            # run it`}</Block>
                   </div>
                 ) : ports.map(p => (
                   <div key={p} style={{ height: AUTO_ROW, padding: '0 16px 0 12px', fontSize: 11, fontWeight: 600, color: 'var(--text-2)', textAlign: 'right', lineHeight: `${AUTO_ROW}px`, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {autoPortLabel(p)}
+                    {autoPortLabel(p, node)}
                   </div>
                 ))}
 
@@ -16964,7 +17078,7 @@ npm run migrate            # run it`}</Block>
       else {
         paths.push({ path: s.id });
         const usual = { http: ['status', 'body', 'headers', 'ok'], loop: ['count', 'results'], if: ['result'], switch: ['case'],
-                        approval: ['answer', 'approved', 'text'], wa_reply: ['text', 'replied', 'from', 'name', 'file'], phone_call: ['answered', 'status', 'outcome', 'summary', 'fields', 'transcript', 'note', 'phone', 'attempts', 'duration'], email_search: ['count', 'messages'], agent: ['text'], ai: s.config.json ? [] : ['text'],
+                        approval: ['answer', 'approved', 'text', 'by', 'fields', 'changed'], wait: s.config.mode === 'condition' ? ['met', 'row'] : s.config.mode === 'until' ? ['until', 'late'] : [], wa_reply: ['text', 'replied', 'from', 'name', 'file'], phone_call: ['answered', 'status', 'outcome', 'summary', 'fields', 'transcript', 'note', 'phone', 'attempts', 'duration'], email_search: ['count', 'messages'], agent: ['text'], ai: s.config.json ? [] : ['text'],
                         ocr: ['text', 'name', 'pages', 'method', 'rows', 'columns'],
                         campaign: ['finished', 'status', 'total', 'talked', 'notReached', 'reachRate', 'outcomes', 'people', 'text', 'html', 'file', 'campaignId'],
                         table: (s.config.action || 'find') === 'find' ? ['rows', 'first', 'count', 'total'] : ['row', 'row.id'] }[s.type] || [];
@@ -17387,6 +17501,64 @@ npm run migrate            # run it`}</Block>
     ];
   }
 
+  /** Approvals that runs wait for in the app: the question, the values to change, yes or no. */
+  function AutoApprovals() {
+    const [list, setList] = useState([]);
+    const [edits, setEdits] = useState({});
+    const [busy, setBusy] = useState(null);
+    const [error, setError] = useState('');
+    const load = useCallback(() => apiApprovals().then(d => setList((d && d.approvals) || [])).catch(() => {}), []);
+    useEffect(() => { load(); }, [load]);
+    usePoll(load, 30000);
+    if (!list.length) return null;
+    async function answer(a, yes) {
+      setBusy(a.runId); setError('');
+      try {
+        await apiAnswerApproval({ runId: a.runId, answer: yes ? 'yes' : 'no', fields: { ...a.fields, ...((edits[a.runId] || {}).fields || {}) }, note: (edits[a.runId] || {}).note || '' });
+        setList(l => l.filter(x => x.runId !== a.runId));
+      } catch (err) { setError(err.message); }
+      finally { setBusy(null); }
+    }
+    const edit = (id, patch) => setEdits(e => ({ ...e, [id]: { ...(e[id] || {}), ...patch } }));
+    return (
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+          <span style={tileStyle(26, 8)}>{AutoIcons.approval}</span>
+          <span style={{ fontWeight: 750, fontSize: 15 }}>{L('Waiting for your approval', 'מחכים לאישור שלך')}</span>
+          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)' }}>{list.length}</span>
+        </div>
+        {error && <div dir="auto" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 8 }}>{error}</div>}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(340px,1fr))', gap: 12 }}>
+          {list.map(a => {
+            const mine = edits[a.runId] || {};
+            const keys = Object.keys(a.fields || {});
+            return (
+              <div key={a.runId} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+                  <bdi>{a.automation}</bdi>{a.test ? ` · ${L('test', 'בדיקה')}` : ''}{a.until ? ` · ${L('until', 'עד')} ${autoWhen(a.until)}` : ''}
+                </div>
+                <div dir="auto" style={{ fontSize: 14, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{a.question}</div>
+                {keys.map(k => (
+                  <div key={k}>
+                    <label className="field-label" dir="auto">{k}</label>
+                    <textarea dir="auto" rows={Math.min(10, Math.max(2, String(a.fields[k]).split('\n').length + 1))}
+                      value={(mine.fields || {})[k] ?? a.fields[k]} onChange={e => edit(a.runId, { fields: { ...(mine.fields || {}), [k]: e.target.value } })}
+                      style={{ fontSize: 13, lineHeight: 1.55 }} />
+                  </div>
+                ))}
+                <input dir="auto" value={mine.note || ''} onChange={e => edit(a.runId, { note: e.target.value })} placeholder={L('A note (optional)', 'הערה (לא חובה)')} style={{ fontSize: 13 }} />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <Btn variant="primary" size="sm" disabled={busy === a.runId} onClick={() => answer(a, true)}>{L('Approve', 'לאשר')}</Btn>
+                  <Btn size="sm" disabled={busy === a.runId} onClick={() => answer(a, false)}>{L('Reject', 'לדחות')}</Btn>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
   function NewAutomationDialog({ onCancel, onCreate }) {
     const [name, setName] = useState('');
     const [trigger, setTrigger] = useState('manual');
@@ -17499,6 +17671,7 @@ npm run migrate            # run it`}</Block>
           actions={canCreateNow() ? <Btn variant="primary" icon={Icons.plus} onClick={() => setCreating(true)}>{L('New automation', 'אוטומציה חדשה')}</Btn> : null}
         />
         {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 14 }}>{error}</div>}
+        <AutoApprovals />
 
         {list === null ? (
           <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>

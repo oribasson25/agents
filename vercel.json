@@ -405,6 +405,10 @@
       "destination": "/api/mcp"
     },
     {
+      "source": "/approve/:token",
+      "destination": "/api/approvals?t=:token"
+    },
+    {
       "source": "/video/:agentId",
       "destination": "/api/video/:agentId"
     },

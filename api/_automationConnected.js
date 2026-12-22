@@ -17,8 +17,9 @@ import { getTable, listRows, addRow, updateRow } from './_tables.js';
 import { heldTurn } from './_handoffTurn.js';
 import { getUserSettings, resolveApiConfig, resolveAgentApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText } from './_llm.js';
-import { fieldsToObject, waitSeconds } from './_automationSpec.js';
-import { internalSecret } from './_auth.js';
+import crypto from 'crypto';
+import { fieldsToObject, waitSeconds, APPROVAL_CHANNELS } from './_automationSpec.js';
+import { internalSecret, jwtSecret } from './_auth.js';
 import { safeFetch } from './_netGuard.js';
 import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
 import { givenVariables } from './_convVars.js';
@@ -50,30 +51,106 @@ export function readAnswer(text) {
 }
 
 /**
- * Asks one person a yes/no question on WhatsApp and waits for the answer.
- * The run is parked until they reply (see `onWhatsAppMessage`), or until
- * the time allowed runs out, when it leaves by "timeout".
+ * Asks for a yes or a no and waits for the answer (config.channel):
+ *   whatsapp  one person, who answers by replying (see `onWhatsAppMessage`)
+ *   email     an email with a link to a page where they approve or reject
+ *   app       the app's Approvals, where whoever may edit the automation (or
+ *             the people named in `to`) answers it
+ * `fields` ([{ key, value }]) are values the approver may change before
+ * approving (the email to send, a price): the run goes on with what they
+ * left there, as `fields`, and which they changed, as `changed`. On WhatsApp
+ * the message then carries the page's link too. Without an answer in
+ * `timeoutHours` the run leaves by "timeout".
  */
 async function approval(config, ctx) {
   const now = ctx.now ? ctx.now() : Date.now();
+  const channel = APPROVAL_CHANNELS.includes(config.channel) ? config.channel : 'whatsapp';
   if (ctx.parked) {
-    const got = ctx.parked.answer;
-    if (got) return { output: { answer: got.answer, approved: got.answer === 'yes', text: got.text || '', by: ctx.parked.phone }, port: got.answer };
-    if (now >= ctx.parked.until) return { output: { answer: 'timeout', approved: false, text: '', by: ctx.parked.phone }, port: 'timeout' };
-    return { park: ctx.parked };
+    const parked = ctx.parked;
+    const got = parked.answer;
+    const proposed = parked.fields || {};
+    const by = (got && got.by) || parked.phone || parked.email || '';
+    if (got) {
+      const given = got.fields && typeof got.fields === 'object' ? got.fields : {};
+      const fields = Object.fromEntries(Object.keys(proposed).map((k) => [k, given[k] !== undefined ? given[k] : proposed[k]]));
+      const changed = Object.keys(proposed).filter((k) => String(fields[k] ?? '') !== String(proposed[k] ?? ''));
+      return { output: { answer: got.answer, approved: got.answer === 'yes', text: got.text || '', by, channel: parked.channel || 'whatsapp', fields, changed },
+               port: got.answer };
+    }
+    if (now >= parked.until) {
+      return { output: { answer: 'timeout', approved: false, text: '', by, channel: parked.channel || 'whatsapp', fields: proposed, changed: [] }, port: 'timeout' };
+    }
+    return { park: parked };
   }
-  const conn = await connection(config, ctx, ['whatsapp']);
-  const phone = recipientOf(config.to);
-  if (!phone || phone.includes('@')) throw new Error('an approval is asked of one person, so it needs a phone number with a country code');
-  if (ctx.single) {
-    return { output: { note: 'Testing this step on its own does not send the question. Run the automation to ask it.', to: phone }, port: 'yes' };
+
+  const proposed = {};
+  for (const f of Array.isArray(config.fields) ? config.fields : []) {
+    const key = String((f && f.key) || '').trim();
+    if (key) proposed[key] = f.value === undefined || f.value === null ? '' : (typeof f.value === 'string' ? f.value : JSON.stringify(f.value));
   }
+  const question = String(config.text || '').trim();
   const hours = Math.max(0.1, Math.min(24 * 14, Number(config.timeoutHours) || 24));
-  await enqueue({ numberId: conn.data.numberId, to: phone, source: source(ctx),
-                  text: `${String(config.text || '').trim()}\n\nכן / לא · yes / no` });
   const until = now + hours * 3600 * 1000;
-  return { park: { kind: 'approval', numberId: conn.data.numberId, phone, until },
-           waitingOutput: { asked: phone, waitsUntil: new Date(until).toISOString() } };
+  const nonce = crypto.randomBytes(9).toString('base64url');
+  const link = ctx.runId && ctx.baseUrl ? `${String(ctx.baseUrl).replace(/\/$/, '')}/approve/${approvalToken(ctx.runId, ctx.stepId || '', nonce)}` : '';
+  const common = { kind: 'approval', channel, until, nonce, question: question.slice(0, 4000), fields: proposed,
+                   title: String(config.subject || '').slice(0, 200) };
+
+  if (channel === 'whatsapp') {
+    const conn = await connection(config, ctx, ['whatsapp']);
+    const phone = recipientOf(config.to);
+    if (!phone || phone.includes('@')) throw new Error('an approval on WhatsApp is asked of one person, so it needs a phone number with a country code');
+    if (ctx.single) return { output: { note: 'Testing this step on its own does not send the question. Run the automation to ask it.', to: phone, fields: proposed, changed: [] }, port: 'yes' };
+    const edit = Object.keys(proposed).length && link ? `\n\nלשנות לפני שמאשרים · to change it first:\n${link}` : '';
+    await enqueue({ numberId: conn.data.numberId, to: phone, source: source(ctx), text: `${question}${edit}\n\nכן / לא · yes / no` });
+    return { park: { ...common, numberId: conn.data.numberId, phone },
+             waitingOutput: { asked: phone, channel, waitsUntil: new Date(until).toISOString() } };
+  }
+
+  if (channel === 'email') {
+    const conn = await connection(config, ctx, ['gmail', 'microsoft']);
+    const to = String(config.to || '').trim();
+    if (!to || !to.includes('@')) throw new Error('an approval by email needs the address to ask');
+    if (ctx.single) return { output: { note: 'Testing this step on its own does not send the email. Run the automation to ask.', to, fields: proposed, changed: [] }, port: 'yes' };
+    if (!link) throw new Error('could not make the link to answer by');
+    const subject = String(config.subject || '').trim() || firstLine(question) || 'Approval needed';
+    await sendMail(conn, { to, subject, html: true, body: approvalEmail({ question, fields: proposed, link }) }, { fetchImpl: ctx.fetch });
+    return { park: { ...common, email: to.toLowerCase() },
+             waitingOutput: { asked: to, channel, waitsUntil: new Date(until).toISOString() } };
+  }
+
+  /* In the app: nothing is sent; it waits in Approvals. */
+  const people = String(config.to || '').split(/[,;\n]/).map((x) => x.trim().toLowerCase()).filter(Boolean).slice(0, 20);
+  if (ctx.single) return { output: { note: 'Testing this step on its own does not ask. Run the automation and answer it under Approvals.', fields: proposed, changed: [] }, port: 'yes' };
+  return { park: { ...common, people },
+           waitingOutput: { asked: people.length ? people.join(', ') : 'the automation\'s editors', channel, waitsUntil: new Date(until).toISOString() } };
+}
+
+const firstLine = (text) => String(text || '').split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 120) || '';
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const RTL = /[֐-׿؀-ۿ]/;
+
+/** The email that asks: the question, the values to approve, and the buttons. */
+export function approvalEmail({ question, fields, link }) {
+  const he = RTL.test(question);
+  const dir = he ? 'rtl' : 'ltr';
+  const words = he
+    ? { approve: 'לאשר', reject: 'לדחות', change: 'לבדוק ולשנות לפני שמאשרים', values: 'מה מאשרים' }
+    : { approve: 'Approve', reject: 'Reject', change: 'Review and change it first', values: 'What you approve' };
+  const rows = Object.entries(fields || {}).map(([k, v]) => `<tr><td style="padding:6px 10px;color:#555;vertical-align:top;white-space:nowrap">${esc(k)}</td><td style="padding:6px 10px;white-space:pre-wrap">${esc(v)}</td></tr>`).join('');
+  const btn = (href, text, primary) => `<a href="${esc(href)}" style="display:inline-block;padding:10px 18px;margin:0 6px 8px 0;border-radius:8px;text-decoration:none;font-weight:700;${primary ? 'background:#111;color:#fff' : 'background:#f1f1f1;color:#111'}">${esc(text)}</a>`;
+  return `<div dir="${dir}" style="font-family:Arial,Helvetica,sans-serif;color:#111;font-size:15px;line-height:1.6">`
+    + `<div style="white-space:pre-wrap;margin:0 0 16px">${esc(question)}</div>`
+    + (rows ? `<div style="font-weight:700;margin:0 0 6px">${words.values}</div><table style="border-collapse:collapse;border:1px solid #e5e5e5;margin:0 0 16px">${rows}</table>` : '')
+    + `<div>${btn(`${link}?a=yes`, words.approve, true)}${btn(`${link}?a=no`, words.reject, false)}</div>`
+    + (rows ? `<div style="margin-top:6px"><a href="${esc(link)}" style="color:#111">${words.change}</a></div>` : '')
+    + `</div>`;
+}
+
+/** The token in an approval's link: the run, and a signature only the platform can make. */
+export function approvalToken(runId, stepId, nonce) {
+  const sig = crypto.createHmac('sha256', `8legs-approval:${jwtSecret()}`).update(`${runId}\n${stepId}\n${nonce}`).digest('base64url').slice(0, 32);
+  return `${runId}.${sig}`;
 }
 
 /**
@@ -136,6 +213,12 @@ async function table(config, ctx) {
   if (action === 'find') {
     const { rows, total } = await listRows(t.id, { q: config.q == null ? '' : String(config.q), limit: config.limit || 20 });
     return { output: { table: t.name, total, count: rows.length, rows: rows.map(flat), first: rows.length ? flat(rows[0]) : null }, port: 'out' };
+  }
+  if (action === 'get') {
+    /* One row as it is now (a Wait step watching it). */
+    const [r] = await sql`select id, data from data_table_rows where id = ${String(config.rowId || '')} and table_id = ${t.id}`;
+    if (!r) throw new Error(`there is no row "${config.rowId}" in ${t.name}`);
+    return { output: { table: t.name, row: flat(r) }, port: 'out' };
   }
   const values = fieldsToObject(config.fields, {});
   if (!Object.keys(values).length) throw new Error('has no values to write');

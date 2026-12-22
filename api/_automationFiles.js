@@ -266,12 +266,12 @@ starts that one. Their places on the canvas are in
 | \`if\` | \`match\` (\`all\`/\`any\`), \`conditions: [{ left, op, right }]\` — op: eq, neq, contains, not_contains, starts, ends, gt, gte, lt, lte, empty, not_empty | yes, no | \`result\` |
 | \`switch\` | \`value\`, \`cases: [{ id, value }]\` | each case id, default | \`case\` |
 | \`loop\` | \`items\` — a list | each, done | \`count\`, \`results\` |
-| \`wait\` | \`amount\`, \`unit\` (seconds/minutes/hours/days) | out | |
+| \`wait\` | \`mode\`: \`"for"\` (default) — \`amount\`, \`unit\` (seconds/minutes/hours/days) · \`"until"\` — \`at\` (a date and time, often a reference: \`{{trigger.row.appointment}}\`; Israel time when it has no zone; 2026-12-24 09:30 or 24/12/2026 09:30), \`offsetAmount\`, \`offsetUnit\`, \`offsetDir\` (\`before\`/\`after\`) · \`"condition"\` — \`table\`, \`rowId\`, \`match\` (all/any), \`conditions\` (as an \`if\`'s, reading the row as \`{{row.<column>}}\`), \`every\` (minutes between looks, ≥1), \`amount\` + \`unit\` (give up after, ≤30 days) | out; condition: met, timeout | for: \`waitedSeconds\`; until: \`until\`, \`late\` (the time had passed); condition: \`met\`, \`row\` |
 | \`set\` | \`fields: [{ key, value }]\` | out | the fields |
 | \`call\` | \`automationId\`, \`fields\` — runs another published automation | out | its Output |
 | \`output\` | \`fields\` — what the automation returns | (none) | the fields |
 | \`whatsapp\` | \`connection\`, \`to\` (a phone number with country code, or a group id), \`text\` | out | \`queued\`, \`to\` |
-| \`approval\` | \`connection\`, \`to\`, \`text\`, \`timeoutHours\` — asks a person on WhatsApp and waits for yes or no | yes, no, timeout | \`answer\`, \`text\` |
+| \`approval\` | \`channel\`: \`"whatsapp"\` (default; \`connection\` a WhatsApp one, \`to\` a phone number), \`"email"\` (\`connection\` a mailbox, \`to\` an address, \`subject\`) or \`"app"\` (\`to\`: usernames, comma separated; empty = whoever may edit the automation); \`text\` (the question), \`fields: [{ key, value }]\` (values they may change before approving), \`timeoutHours\` — asks for yes or no and waits | yes, no, timeout | \`answer\`, \`approved\`, \`text\` (their note or reply), \`by\`, \`channel\`, \`fields\` (the values as approved), \`changed\` (which of them they changed) |
 | \`wa_reply\` | \`connection\`, \`from\` (the person's phone number), \`amount\`, \`unit\` (minutes/hours/days) — waits for that person's next WhatsApp message. It sends nothing: put a \`whatsapp\` step before it to ask. | reply, timeout | \`text\`, \`replied\`, \`from\`, \`name\`, \`kind\`; \`file\` when they sent one and the automation has an \`ocr\` step |
 | \`email\` | \`connection\`, \`to\`, \`subject\`, \`body\`, \`cc\`, \`html\` (true: the body is HTML), \`attachments\` (a file \`{ name, mime, data }\` in base64, or a list of them, e.g. a \`campaign\` step's \`{{id.file}}\`; 3 MB in all) | out | \`id\` |
 | \`email_search\` | \`connection\`, \`query\`, \`limit\` | out | \`messages\` (from, subject, text, id, attachments) |
@@ -281,6 +281,22 @@ starts that one. Their places on the canvas are in
 | \`campaign\` | \`agentId\` (the AI Agent that talks), \`people\` (whom to call: a spreadsheet, e.g. \`{{trigger.attachments}}\` of an email with an Excel or CSV file, or rows, e.g. an \`ocr\` step's \`{{id.rows}}\`, or a list of phone numbers), \`phoneColumn\`, \`nameColumn\` (found by themselves when left empty), \`variableColumns: [{ key, value }]\` (the agent's variable ← the column that fills it; a column of the variable's own name fills it anyway), \`from\`, \`table\` (optional: each person is also a row of this table, found by phone or added, and what came of each call is written into it), \`rowValues: [{ key, value }]\` (put in every row it adds), \`name\`, \`kind\` (\`service\`/\`marketing\`; marketing needs \`consent: true\`), \`goal\`, \`opening\`, \`outcomes\`, \`fields: [{ name, description }]\`, \`language\`, \`attempts\` (1–5, default 3), \`retryMinutes\` (default 120), \`maxConcurrent\` (1–10, default 3), \`onlyInHours\` (default true), \`waitDays\` (give up waiting after; default 7) — starts a call campaign and the run waits until it is finished | out | \`finished\`, \`status\`, \`total\`, \`talked\`, \`notReached\`, \`optedOut\`, \`pending\`, \`reachRate\`, \`outcomes\` (outcome → how many), \`people\` (\`name\`, \`phone\`, \`status\`, \`outcome\`, \`summary\`, \`fields\`, \`link\`), \`text\`, \`html\` (the report, for an email), \`file\` (the report as an Excel file, for an email's \`attachments\`), \`campaignId\` |
 | \`ai\` | \`prompt\`, \`json\` (true to get an object back), \`model\` (optional) | out | \`text\`, or the object |
 | \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; a spreadsheet also \`rows\` (objects by column name) and \`columns\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` (not files it reads), \`failed\` (\`name\`, \`error\`), and \`rows\` of every spreadsheet |
+
+A \`wait\` step never holds anything up: a long wait, a wait until a date and a
+wait for a row park the run, which goes on by itself when the time comes (a
+row is looked at every \`every\` minutes). Until a later version, the ones
+that park cannot sit inside a loop.
+
+An \`approval\` step by email sends an email with Approve and Reject buttons;
+they open a page (\`/approve/…\`, good for that one question only) where the
+person confirms, and changes the \`fields\` first if they want. In the app it
+waits under Approvals on the Automations screen (and list_approvals /
+answer_approval over MCP). On WhatsApp the person replies yes or no (כן / לא);
+with \`fields\` the message also carries the page's link. The steps after read
+what was approved as \`{{id.fields.<key>}}\`, so an email drafted by an \`ai\`
+step can be approved, corrected, then sent:
+\`fields: [{ "key": "reply", "value": "{{draft.text}}" }]\`, then a Send email
+with \`body\` \`{{ask.fields.reply}}\`.
 
 A \`phone_call\` step places a real call (a recorded one, kept with the
 agent's conversations) the moment it runs, or at the next calling hour with

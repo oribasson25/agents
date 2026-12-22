@@ -92,12 +92,19 @@ export const STEPS = {
 /* Steps that stop the run until something outside it happens. Like a long
    Wait, they cannot sit inside a loop. */
 export const PARKING = new Set(['approval', 'wa_reply', 'phone_call', 'campaign']);
+/* Where an Approval step asks: WhatsApp (yes/no by reply), an email with a
+   link, or the app (whoever may edit the automation answers it there). */
+export const APPROVAL_CHANNELS = ['whatsapp', 'email', 'app'];
 
 export const LIMITS = {
   steps: 100,
   loopItems: 500,
   waitInlineSeconds: 15,
   waitMaxDays: 30,
+  /* "Wait until" a date: how far ahead it may be. */
+  waitUntilMaxDays: 400,
+  /* "Wait until" a table row holds: the shortest time between looks. */
+  waitCheckMinutes: 1,
   callDepth: 4,
   outputBytes: 1024 * 1024,      /* what one step may hand to the next */
   storedBytes: 200 * 1024,       /* what the run log keeps of it */
@@ -115,6 +122,7 @@ export function portsOf(step) {
     const cases = Array.isArray(step.config && step.config.cases) ? step.config.cases : [];
     return [...cases.map(c => String(c.id)), 'default'];
   }
+  if (step.type === 'wait' && step.config && step.config.mode === 'condition') return ['met', 'timeout'];
   return (STEPS[step.type] || {}).ports || ['out'];
 }
 
@@ -156,7 +164,7 @@ export function defaultConfig(type, isTrigger = false) {
     case 'call': return { automationId: '', fields: [] };
     case 'output': return { fields: [{ key: 'result', value: '' }] };
     case 'whatsapp': return { connection: '', to: '', text: '' };
-    case 'approval': return { connection: '', to: '', text: '', timeoutHours: 24 };
+    case 'approval': return { channel: 'whatsapp', connection: '', to: '', subject: '', text: '', fields: [], timeoutHours: 24 };
     case 'wa_reply': return { connection: '', from: '', amount: 1, unit: 'hours' };
     case 'email': return { connection: '', to: '', cc: '', subject: '', body: '', html: false, attachments: '' };
     case 'email_search': return { connection: '', query: '', limit: 10 };
@@ -440,8 +448,10 @@ export function checkAutomation(input) {
       }
     }
     for (const id of body) {
-      if (byId.get(id).type === 'wait' && waitSeconds(byId.get(id).config) > LIMITS.waitInlineSeconds) {
-        errors.push(`"${label(byId.get(id))}" waits inside a loop. A wait in a loop can be at most ${LIMITS.waitInlineSeconds} seconds.`);
+      if (byId.get(id).type === 'wait' && waitParks(byId.get(id).config)) {
+        errors.push(waitMode(byId.get(id).config) === 'for'
+          ? `"${label(byId.get(id))}" waits inside a loop. A wait in a loop can be at most ${LIMITS.waitInlineSeconds} seconds.`
+          : `"${label(byId.get(id))}" waits until a time or a condition, so it cannot sit inside a loop.`);
       }
       if (PARKING.has(byId.get(id).type)) {
         errors.push(`"${label(byId.get(id))}" waits for a person, so it cannot sit inside a loop.`);
@@ -526,6 +536,89 @@ export function waitSeconds(config) {
   return Math.round(n * unit);
 }
 
+/* ─────────────────── "wait until" ─────────────────── */
+
+/*
+ * A Wait step waits in one of three ways (config.mode):
+ *   for        amount + unit, as it always has (the default)
+ *   until      until a date and time: `at` (often a reference, such as an
+ *              appointment's date in a table row), moved by `offsetAmount`
+ *              `offsetUnit` `offsetDir` ("before"/"after") — a day before the
+ *              appointment. A time already past goes on at once (late: true).
+ *   condition  until a row of a table holds `conditions` (as an If's, where
+ *              {{row.<column>}} is the row as it is now), looked at every
+ *              `every` minutes; by "met" when it holds, by "timeout" after
+ *              amount + unit.
+ */
+export const WAIT_MODES = ['for', 'until', 'condition'];
+export const waitMode = (config) => (WAIT_MODES.includes(config && config.mode) ? config.mode : 'for');
+/** Does a Wait step with these settings park the run (rather than pause in place)? */
+export const waitParks = (config) => waitMode(config) !== 'for' || waitSeconds(config) > LIMITS.waitInlineSeconds;
+
+export const WAIT_ZONE = 'Asia/Jerusalem';
+
+/* How far ahead of UTC a time zone is at an instant, in ms. */
+function zoneOffset(ts, zone) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(ts)).map((p) => [p.type, p.value]));
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour % 24, +parts.minute, +parts.second);
+  return asUtc - Math.floor(ts / 1000) * 1000;
+}
+const realDay = (y, mo, d) => mo >= 1 && mo <= 12 && d >= 1 && new Date(Date.UTC(y, mo - 1, d)).getUTCDate() === d;
+/* A wall-clock time in a zone, as an instant. */
+function zoned(y, mo, d, h, mi, sec, zone) {
+  const guess = Date.UTC(y, mo - 1, d, h, mi, sec);
+  const first = guess - zoneOffset(guess, zone);
+  return guess - zoneOffset(first, zone);
+}
+
+/**
+ * A date and time as a person or a table writes it, as an instant (ms), or
+ * null. ISO with a zone is taken as it is; without one, and day-first dates
+ * (24/12/2026 09:30, 24.12.2026), are Israel time. A date alone is its
+ * midnight. A number is ms since 1970 (or seconds, when it is small).
+ */
+export function parseWhen(value, zone = WAIT_ZONE) {
+  if (value === null || value === undefined || value === '') return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.getTime();
+  if (typeof value === 'number') return Number.isFinite(value) ? (value < 1e11 ? value * 1000 : value) : null;
+  const text = String(value).trim();
+  if (/^\d{9,13}$/.test(text)) return parseWhen(Number(text), zone);
+  const time = (rest) => {
+    const m = String(rest || '').trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    return rest && !m ? null : m ? [Number(m[1]), Number(m[2]), Number(m[3] || 0)] : [0, 0, 0];
+  };
+  let m = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}:\d{2}(?::\d{2})?)(\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+  if (m) {
+    if (m[6]) { const t = Date.parse(text.replace(' ', 'T')); return Number.isNaN(t) ? null : t; }
+    const hm = time(m[4]);
+    if (!hm) return null;
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    if (!realDay(y, mo, d) || hm[0] > 23 || hm[1] > 59) return null;
+    return zoned(y, mo, d, ...hm, zone);
+  }
+  m = text.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})(?:[ ,T]+(\d{1,2}:\d{2}(?::\d{2})?))?$/);
+  if (m) {
+    const hm = time(m[4]);
+    if (!hm) return null;
+    const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    const [d, mo] = [Number(m[1]), Number(m[2])];
+    if (!realDay(y, mo, d) || hm[0] > 23 || hm[1] > 59) return null;
+    return zoned(y, mo, d, ...hm, zone);
+  }
+  const t = Date.parse(text);
+  return Number.isNaN(t) ? null : t;
+}
+
+/** When a "wait until" step's time comes (ms), or null when `at` is not a date. */
+export function waitTarget(config) {
+  const at = parseWhen(config && config.at);
+  if (at === null) return null;
+  const shift = waitSeconds({ amount: config.offsetAmount, unit: config.offsetUnit || 'days' }) * 1000;
+  return config.offsetDir === 'after' ? at + shift : at - shift;
+}
+
 function triggerProblems(trigger) {
   const c = trigger.config || {};
   if (trigger.type === 'schedule') {
@@ -570,16 +663,45 @@ function configProblems(step) {
     }
     case 'loop':
       return String(c.items || '').trim() ? [] : ['needs the list to go over'];
-    case 'wait':
-      return waitSeconds(c) <= LIMITS.waitMaxDays * 86400 ? [] : [`can wait at most ${LIMITS.waitMaxDays} days`];
+    case 'wait': {
+      const mode = waitMode(c);
+      const out = [];
+      if (mode === 'until') {
+        if (!String(c.at ?? '').trim()) out.push('needs the date and time to wait for');
+        const off = Number(c.offsetAmount || 0);
+        if (!Number.isFinite(off) || off < 0) out.push('the time before or after is a number, 0 or more');
+        return out;
+      }
+      if (mode === 'condition') {
+        if (!c.table) out.push('pick the table to look in');
+        if (!String(c.rowId || '').trim()) out.push('needs the row to watch, such as {{trigger.rowId}}');
+        if (!Array.isArray(c.conditions) || !c.conditions.length) out.push('needs at least one condition');
+        if (!(Number(c.every ?? 5) >= LIMITS.waitCheckMinutes)) out.push(`looks at the row at most once a minute`);
+        if (waitSeconds(c) < 60) out.push('needs how long to wait before giving up');
+      }
+      if (waitSeconds(c) > LIMITS.waitMaxDays * 86400) out.push(`can wait at most ${LIMITS.waitMaxDays} days`);
+      return out;
+    }
     case 'call':
       return c.automationId ? [] : ['pick the automation to run'];
-    case 'whatsapp':
-    case 'approval': {
+    case 'whatsapp': {
       const out = [];
       if (!String(c.connection || '').trim()) out.push('pick the WhatsApp connection to send from');
       if (!String(c.to || '').trim()) out.push('needs who to send to');
-      if (!String(c.text || '').trim()) out.push(step.type === 'approval' ? 'needs the question to ask' : 'needs the text to send');
+      if (!String(c.text || '').trim()) out.push('needs the text to send');
+      return out;
+    }
+    case 'approval': {
+      const out = [];
+      const channel = APPROVAL_CHANNELS.includes(c.channel) ? c.channel : 'whatsapp';
+      if (c.channel !== undefined && !APPROVAL_CHANNELS.includes(c.channel)) out.push('the channel is whatsapp, email or app');
+      if (channel === 'whatsapp' && !String(c.connection || '').trim()) out.push('pick the WhatsApp connection to send from');
+      if (channel === 'email' && !String(c.connection || '').trim()) out.push('pick the mailbox to send from');
+      if (channel !== 'app' && !String(c.to || '').trim()) out.push('needs who to ask');
+      if (!String(c.text || '').trim()) out.push('needs the question to ask');
+      const keys = (Array.isArray(c.fields) ? c.fields : []).map((f) => String((f && f.key) || '').trim()).filter(Boolean);
+      if (keys.some((k) => !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(k))) out.push('a field to edit is named with letters, digits and _');
+      if (new Set(keys).size !== keys.length) out.push('two fields to edit share a name');
       return out;
     }
     case 'wa_reply': {

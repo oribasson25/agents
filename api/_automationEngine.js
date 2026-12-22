@@ -57,6 +57,7 @@
  */
 import {
   TRIGGER_ID, LIMITS, PARKING, edgeKey, ownerOf, portsOf, resolve, waitSeconds, isTriggerId, triggerById,
+  waitMode, waitTarget, compare,
 } from './_automationSpec.js';
 import { fillConfig, runStep } from './_automationSteps.js';
 
@@ -289,6 +290,9 @@ export async function advance({ definition, input, state, ctx }) {
   }
 
   async function doWait({ step, st, scope, main, iteration }) {
+    const mode = waitMode(step.config);
+    if (mode === 'until') return waitUntil({ step, scope, main, iteration });
+    if (mode === 'condition') return waitForRow({ step, scope, main, iteration });
     const config = resolve(step.config || {}, scope);
     const seconds = waitSeconds(config);
     const resuming = main && state.wait && state.wait.stepId === step.id;
@@ -307,6 +311,77 @@ export async function advance({ definition, input, state, ctx }) {
     await record(step, { status: 'waiting', input: config, output: { until: new Date(until).toISOString() }, iteration });
     await save(null);
     return { status: 'waiting', resumeAt: until };
+  }
+
+  /* Wait until a date and time (an appointment's, less a day). */
+  async function waitUntil({ step, scope, main, iteration }) {
+    const config = resolve(step.config || {}, scope);
+    const resuming = main && state.wait && state.wait.stepId === step.id;
+    if (resuming) {
+      const until = state.wait.until;
+      if (now() < until) return { status: 'waiting', resumeAt: until };
+      state.wait = null;
+      return { output: { until: new Date(until).toISOString(), late: false }, port: 'out', input: config };
+    }
+    const target = waitTarget(config);
+    if (target === null) {
+      return { failed: true, input: config, error: `waits until "${String(config.at ?? '')}", which is not a date and time it can read (such as 2026-12-24 09:30, or 24/12/2026 09:30, Israel time)` };
+    }
+    if (target - now() > LIMITS.waitUntilMaxDays * 86400 * 1000) {
+      return { failed: true, input: config, error: `waits until ${new Date(target).toISOString()}, more than ${LIMITS.waitUntilMaxDays} days ahead` };
+    }
+    /* Its time has come already: go on, and say so. */
+    if (target <= now() + 1000) return { output: { until: new Date(target).toISOString(), late: target < now() - 60000 }, port: 'out', input: config };
+    if (!main) {
+      return { failed: true, input: config, error: 'waits until a time, so it cannot sit inside a loop' };
+    }
+    state.wait = { stepId: step.id, kind: 'until', until: target };
+    await record(step, { status: 'waiting', input: config, output: { until: new Date(target).toISOString() }, iteration });
+    await save(null);
+    return { status: 'waiting', resumeAt: target };
+  }
+
+  /* Wait until a table row holds its conditions, looking every few minutes. */
+  async function waitForRow({ step, scope, main, iteration }) {
+    const raw = step.config || {};
+    const { conditions: rawConditions, ...rest } = raw;
+    const config = resolve(rest, scope);
+    const resuming = main && state.wait && state.wait.stepId === step.id;
+    const look = async () => {
+      const got = await runStep({ id: step.id, type: 'table' }, { table: config.table, action: 'get', rowId: String(config.rowId ?? '') }, ctx);
+      const row = got.output.row;
+      const conds = resolve(Array.isArray(rawConditions) ? rawConditions : [], { ...scope, row });
+      const results = conds.map((c) => compare(c.left, c.op || 'eq', c.right));
+      const holds = results.length > 0 && (config.match === 'any' ? results.some(Boolean) : results.every(Boolean));
+      return { row, holds };
+    };
+    const everyMs = Math.max(LIMITS.waitCheckMinutes, Number(config.every) || 5) * 60000;
+    try {
+      const seen = await look();
+      const at = new Date(now()).toISOString();
+      if (seen.holds) {
+        if (resuming) state.wait = null;
+        return { output: { met: true, row: seen.row, at }, port: 'met', input: config };
+      }
+      if (resuming) {
+        if (now() >= state.wait.until) {
+          state.wait = null;
+          return { output: { met: false, row: seen.row, at }, port: 'timeout', input: config };
+        }
+        state.wait = { ...state.wait, checkAt: now() + everyMs };
+        await save(null);
+        return { status: 'waiting', resumeAt: Math.min(state.wait.until, state.wait.checkAt) };
+      }
+      if (!main) return { failed: true, input: config, error: 'waits until a row changes, so it cannot sit inside a loop' };
+      const until = now() + Math.max(60, waitSeconds(config)) * 1000;
+      state.wait = { stepId: step.id, kind: 'row', until, checkAt: now() + everyMs };
+      await record(step, { status: 'waiting', input: config, output: { watching: config.rowId, until: new Date(until).toISOString(), row: seen.row }, iteration });
+      await save(null);
+      return { status: 'waiting', resumeAt: Math.min(until, state.wait.checkAt) };
+    } catch (err) {
+      if (err && err.stopped) throw err;
+      return { failed: true, input: config, error: err.message || String(err) };
+    }
   }
 
   /**

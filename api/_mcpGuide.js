@@ -524,6 +524,13 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   "transcript": "…" }\`). For "tell me when a conversation went badly": an
   \`analysis_done\` trigger with \`when: "below"\`, then an email or WhatsApp
   step with \`{{trigger.conversation.link}}\` and \`{{trigger.analysis.summary}}\`.
+- An \`approval\` step asks by WhatsApp, email or in the app (\`channel\`), with
+  \`fields\` the person may change before approving. list_approvals shows the
+  ones waiting in the app for the person you act for; answer_approval answers
+  one, only with their decision.
+- A \`wait\` step waits for a while, until a date (\`mode: "until"\`, a day
+  before an appointment: \`offsetAmount: 1, offsetUnit: "days"\`), or until a
+  table row holds a condition (\`mode: "condition"\`, ways out met / timeout).
 - An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
   (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
   Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים

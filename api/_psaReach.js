@@ -276,6 +276,8 @@ const NEEDS_OK = new Set([
   'reorganize_knowledge', 'add_whatsapp_connection',
   /* A new key stops the one a system uses; a retry is charged again. */
   'make_recording_analyzer_key', 'retry_recording',
+  /* A run goes on, and does what comes after, in the person's name. */
+  'answer_approval',
 ]);
 
 /** Whether a platform tool always waits for the person's OK. (write_table_rows may too: see usePlatform.) */
