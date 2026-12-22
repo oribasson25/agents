@@ -7080,16 +7080,20 @@ async function handler(req, res) {
     if (!ready[v]) ready[v] = boot(v);
     const K = await ready[v];
     let q = String(p.q || "").trim();
+    const began = Date.now();
     if (p.op === "search") {
       const qs = q.split("\n").map((x) => x.trim()).filter(Boolean);
       const text = K.searchAgain ? (await K.searchAgain({ agentId: "a" }, { queries: qs })).text : K.passagesText((await K.searchKnowledge({ agentId: "a", query: qs.join(" ") })).passages);
+      console.log("KB", "search", v, p.i || "", qs.length, (text || "").length, Date.now() - began);
       return res.status(200).json({ text: text || NOTHING });
     }
     const known = data_default.questions.find((x) => String(x.id) === String(p.id));
     if (known) q = known.q;
     const history = [...known && known.history || [], { role: "user", content: q }];
     const found = await K.searchKnowledge({ agentId: "a", query: q, history });
-    return res.status(200).json({ known: !!known, text: K.knowledgeBlock(found, { canSearch: true }) });
+    const block = K.knowledgeBlock(found, { canSearch: true });
+    console.log("KB", "read", v, p.id || "", 1, block.length, Date.now() - began);
+    return res.status(200).json({ known: !!known, text: block });
   } catch (e) {
     return res.status(500).json({ error: String(e.message).slice(0, 300) });
   }
