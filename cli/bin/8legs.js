@@ -525,7 +525,7 @@ commands.run = async () => {
   const mode = flags.live ? 'live' : 'test';
   let started;
   try {
-    started = await api(`/api/automations/${lock.automationId}/run`, { method: 'POST', body: { mode, input } });
+    started = await api(`/api/automations/${lock.automationId}/run`, { method: 'POST', body: { mode, input, ...(typeof flags.trigger === 'string' ? { trigger: flags.trigger } : {}) } });
   } catch (e) {
     if (e instanceof ApiError && e.status === 422) {
       console.log(C.red('The automation cannot run yet:'));
@@ -808,6 +808,7 @@ ${C.bold('8legs')} — edit an agent, an app or an automation in your own editor
   ${C.dim('--force')}            let pull or checkout overwrite local changes
   ${C.dim('--publish')}          with push, in an automation folder: publish as well
   ${C.dim("--input '<json>'")}   with run: what to hand the trigger (or --input-file <path>)
+  ${C.dim('--trigger <id>')}     with run: which trigger starts it, e.g. trigger_2 (default: the manual one, else the first)
   ${C.dim('--verbose')}          with run: also print what each step was given
 `;
 

@@ -13746,6 +13746,10 @@ npm run migrate            # run it`}</Block>
     ai: autoSvg('M9 2v3|M15 2v3|M9 19v3|M15 19v3|M2 9h3|M2 15h3|M19 9h3|M19 15h3', <rect x="5" y="5" width="14" height="14" rx="2" />),
     vars: autoSvg('M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1|M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1'),
     people: autoSvg('M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2|M22 21v-2a4 4 0 0 0-3-3.87|M16 3.13a4 4 0 0 1 0 7.75', <circle cx="9" cy="7" r="4" />),
+    chatDone: autoSvg('M21 12a8 8 0 0 1-11.5 7.2L4 20l1-4.6A8 8 0 1 1 21 12z|M9 12l2 2 4-4'),
+    tag: autoSvg('M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z', <circle cx="7.5" cy="7.5" r="1.5" />),
+    score: autoSvg('M3 3v18h18|M7 15l4-4 3 3 5-6'),
+    issue: autoSvg('M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z|M12 9v4|M12 17h.01'),
     doc: autoSvg('M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z|M14 3v5h5|M9 13h6|M9 17h4'),
     phone: autoSvg('M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z'),
   };
@@ -13809,11 +13813,66 @@ npm run migrate            # run it`}</Block>
                   note: L('Runs when mail arrives in a connected mailbox', 'רצה כשמגיע מייל לתיבה מחוברת') },
       table:    { label: L('New table row', 'שורה חדשה בטבלה'), icon: AutoIcons.table,
                   note: L('Runs when a row is added to one of your Tables', 'רצה כשנוספת שורה לאחת הטבלאות') },
+      /* Things that happen on the platform itself. */
+      conversation_end: { label: L('Conversation ended', 'שיחה הסתיימה'), icon: AutoIcons.chatDone, event: true,
+                  note: L('Runs when a conversation with one of your agents ends: a call hangs up, or a chat goes quiet', 'רצה כששיחה עם אחד הסוכנים מסתיימת: שיחת טלפון נסגרת, או צ׳אט שותק') },
+      tag_added: { label: L('Tag added', 'תגית נוספה'), icon: AutoIcons.tag, event: true,
+                  note: L('Runs when a tag is put on a conversation or a run, by a person, the model or a tool', 'רצה כשתגית נוספת לשיחה או לריצה, על ידי אדם, המודל או כלי') },
+      analysis_done: { label: L('Conversation analyzed', 'שיחה נותחה'), icon: AutoIcons.score, event: true,
+                  note: L('Runs when a conversation gets its analysis score, for example only when the score is low', 'רצה כששיחה מקבלת ציון ניתוח, למשל רק כשהציון נמוך') },
+      campaign_done: { label: L('Call campaign finished', 'קמפיין שיחות הסתיים'), icon: AutoIcons.people, event: true,
+                  note: L('Runs when a call campaign has called everyone, with its full report', 'רצה כשקמפיין שיחות התקשר לכולם, עם הדוח המלא') },
+      issue_opened: { label: L('Issue opened', 'נפתחה תקלה'), icon: AutoIcons.issue, event: true,
+                  note: L('Runs when a new issue is opened, by a person or by a tag', 'רצה כשנפתחת תקלה חדשה, על ידי אדם או על ידי תגית') },
     };
   }
 
+  /* An automation may start in more than one way: its first trigger is
+     `trigger` (id "trigger"), the others are `moreTriggers` (trigger_2 …).
+     A run follows the connections of the one that started it. */
+  const AUTO_MAX_TRIGGERS = 8;
+  const AUTO_ONCE_ONLY = ['manual', 'webhook'];
+  const autoIsTrigger = (id) => /^trigger(_\d{1,2})?$/.test(String(id || ''));
+  const autoTriggers = (def) => [{ ...def.trigger, id: AUTO_TRIGGER }, ...(def.moreTriggers || [])];
+  const autoTriggerOf = (def, id) => autoTriggers(def).find(t => t.id === id) || autoTriggers(def)[0];
+  /* Its triggers as canvas nodes: `kind` is what starts it. */
+  const autoTriggerNodes = (def) => autoTriggers(def).map(t => ({ id: t.id, type: 'trigger', kind: t.type, name: '', config: t.config || {}, position: t.position }));
+  const autoTriggerLabel = (def, id) => {
+    const all = autoTriggers(def);
+    const i = all.findIndex(t => t.id === id);
+    return all.length > 1 ? L(`Trigger ${i + 1}`, `טריגר ${i + 1}`) : L('Trigger', 'טריגר');
+  };
+  function autoPutTrigger(def, id, next) {
+    const { id: _drop, kind: _kind, name: _name, ...t } = next;
+    if (id === AUTO_TRIGGER) return { ...def, trigger: t };
+    return { ...def, moreTriggers: (def.moreTriggers || []).map(x => (x.id === id ? { ...t, id } : x)) };
+  }
+  /* One more trigger, under the lowest one, of the first kind not taken yet. */
+  function autoAddTrigger(def) {
+    const all = autoTriggers(def);
+    const used = new Set(all.map(t => t.id));
+    let n = 2;
+    while (used.has(`trigger_${n}`)) n++;
+    const id = `trigger_${n}`;
+    const taken = new Set(all.map(t => t.type));
+    const type = Object.keys(autoTriggerMeta()).find(k => !taken.has(k)) || 'schedule';
+    const bottom = Math.max(...all.map(t => t.position.y));
+    const position = { x: all[0].position.x, y: bottom + 130 };
+    return { def: { ...def, moreTriggers: [...(def.moreTriggers || []), { id, type, config: autoDefaultTrigger(type), position }] }, id };
+  }
+  /* Without one of its triggers. When the first goes, the next takes its place. */
+  function autoRemoveTrigger(def, id) {
+    const more = def.moreTriggers || [];
+    if (id !== AUTO_TRIGGER) return { ...def, moreTriggers: more.filter(t => t.id !== id), edges: def.edges.filter(e => e.from !== id) };
+    if (!more.length) return def;
+    const [next, ...rest] = more;
+    const { id: nextId, ...t } = next;
+    return { ...def, trigger: t, moreTriggers: rest,
+             edges: def.edges.filter(e => e.from !== AUTO_TRIGGER).map(e => (e.from === nextId ? { ...e, from: AUTO_TRIGGER } : e)) };
+  }
+
   const autoPorts = (node) => {
-    if (node.id === AUTO_TRIGGER) return ['out'];
+    if (autoIsTrigger(node.id)) return ['out'];
     if (node.type === 'if') return ['yes', 'no'];
     if (node.type === 'approval') return ['yes', 'no', 'timeout'];
     if (node.type === 'wa_reply') return ['reply', 'timeout'];
@@ -13861,6 +13920,11 @@ npm run migrate            # run it`}</Block>
     if (type === 'table') return { table: '' };
     if (type === 'webhook') return { respond: 'now', secret: '' };
     if (type === 'schedule') return { mode: 'every', every: 1, unit: 'hours', time: '09:00', days: [0, 1, 2, 3, 4, 5, 6], cron: '0 9 * * *' };
+    if (type === 'conversation_end') return { agentIds: [], channels: [], minMessages: 1 };
+    if (type === 'tag_added') return { tagIds: [], items: 'conversation' };
+    if (type === 'analysis_done') return { agentIds: [], when: 'any', score: 60 };
+    if (type === 'campaign_done') return { campaignIds: [], agentIds: [] };
+    if (type === 'issue_opened') return { severities: [] };
     return { fields: [] };
   }
   function autoFreshId(def, type) {
@@ -13871,6 +13935,7 @@ npm run migrate            # run it`}</Block>
   const autoDraft = (a) => ({
     name: a.name || '', description: a.description || '',
     trigger: a.trigger || { type: 'manual', config: { fields: [] }, position: { x: 80, y: 120 } },
+    moreTriggers: a.moreTriggers || [],
     steps: a.steps || [], edges: a.edges || [],
   });
 
@@ -13908,6 +13973,21 @@ npm run migrate            # run it`}</Block>
     if (trigger.type === 'whatsapp') return c.match && c.match !== 'any' && c.text ? `"${c.text}"` : L('Every message', 'כל הודעה');
     if (trigger.type === 'email') return c.query || L('Every new mail', 'כל מייל חדש');
     if (trigger.type === 'table') return L('For every row added', 'לכל שורה שנוספת');
+    const some = (list, one, many) => ((list || []).length ? (list.length === 1 ? one : many(list.length)) : '');
+    if (trigger.type === 'conversation_end') {
+      return some(c.agentIds, L('One agent', 'סוכן אחד'), n => L(`${n} agents`, `${n} סוכנים`)) || L('Any agent', 'כל סוכן');
+    }
+    if (trigger.type === 'tag_added') {
+      return some(c.tagIds, L('One tag', 'תגית אחת'), n => L(`${n} tags`, `${n} תגיות`)) || L('Any tag', 'כל תגית');
+    }
+    if (trigger.type === 'analysis_done') {
+      return ({ below: L(`Score below ${c.score}`, `ציון מתחת ל-${c.score}`), above: L(`Score ${c.score} or more`, `ציון ${c.score} ומעלה`),
+                failed: L('Did not pass', 'לא עברה'), passed: L('Passed', 'עברה') })[c.when] || L('Every analysis', 'כל ניתוח');
+    }
+    if (trigger.type === 'campaign_done') {
+      return some(c.campaignIds, L('One campaign', 'קמפיין אחד'), n => L(`${n} campaigns`, `${n} קמפיינים`)) || L('Any campaign', 'כל קמפיין');
+    }
+    if (trigger.type === 'issue_opened') return (c.severities || []).length ? c.severities.join(', ') : L('Any issue', 'כל תקלה');
     const n = (c.fields || []).filter(f => f.key).length;
     return n ? L(`${n} input field${n === 1 ? '' : 's'}`, `${n} שדות קלט`) : L('No input', 'בלי קלט');
   }
@@ -14444,30 +14524,70 @@ npm run migrate            # run it`}</Block>
     }
   }
 
-  function AutoTriggerSettings({ trigger, onChange, auto }) {
+  /* The kinds of trigger to pick from: from outside first, then the platform's own events.
+     `taken` are kinds another trigger of the automation already is and that may be there once. */
+  function AutoTriggerChoices({ value, onChange, name, taken = [] }) {
     const meta = autoTriggerMeta();
+    const option = ([id, m]) => {
+      const off = taken.includes(id) && value !== id;
+      return (
+        <label key={id} title={off ? L('Another trigger of this automation is already this', 'טריגר אחר של האוטומציה הזאת כבר כזה') : ''} style={{
+          display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', cursor: off ? 'not-allowed' : 'pointer', borderRadius: 'var(--r-md)', opacity: off ? 0.5 : 1,
+          background: 'var(--bg-card)', border: `1px solid ${value === id ? 'rgba(239,159,39,0.5)' : 'var(--border)'}`,
+        }}>
+          <input type="radio" name={name} checked={value === id} disabled={off} style={{ width: 'auto', marginTop: 3 }} onChange={() => onChange(id)} />
+          <span style={{ ...tileStyle(24, 7), marginTop: -2 }}>{m.icon}</span>
+          <div>
+            <div style={{ fontWeight: 650, fontSize: 13 }}>{m.label}</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.5 }}>{m.note}</div>
+          </div>
+        </label>
+      );
+    };
+    const all = Object.entries(meta);
+    const head = (text) => <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--text-muted)', margin: '6px 2px 0' }}>{text}</div>;
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {all.filter(([, m]) => !m.event).map(option)}
+        {head(L('Something on the platform', 'משהו בפלטפורמה'))}
+        {all.filter(([, m]) => m.event).map(option)}
+      </div>
+    );
+  }
+
+  /* A trigger just added opens on the list of kinds; any other shows its own kind and a way to change it. */
+  let autoJustAddedTrigger = null;
+  function AutoTriggerSettings({ trigger, def, onChange, auto }) {
+    const [choosing, setChoosing] = useState(() => autoJustAddedTrigger === trigger.id);
+    const kind = autoTriggerMeta()[trigger.type] || autoTriggerMeta().manual;
     const c = trigger.config || {};
     const set = (patch) => onChange({ ...trigger, config: { ...c, ...patch } });
     const hookUrl = `${window.location.origin}/api/hook/${auto.hookKey}`;
     const days = [L('Sun', 'א׳'), L('Mon', 'ב׳'), L('Tue', 'ג׳'), L('Wed', 'ד׳'), L('Thu', 'ה׳'), L('Fri', 'ו׳'), L('Sat', 'ש׳')];
+    const all = def ? autoTriggers(def) : [trigger];
+    const taken = all.filter(t => t.id !== trigger.id).map(t => t.type).filter(t => AUTO_ONCE_ONLY.includes(t));
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <AutoField label={L('What starts it', 'מה מפעיל אותה')}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {Object.entries(meta).map(([id, m]) => (
-              <label key={id} style={{
-                display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', cursor: 'pointer', borderRadius: 'var(--r-md)',
-                background: 'var(--bg-card)', border: `1px solid ${trigger.type === id ? 'rgba(239,159,39,0.5)' : 'var(--border)'}`,
-              }}>
-                <input type="radio" name="auto-trigger" checked={trigger.type === id} style={{ width: 'auto', marginTop: 3 }}
-                  onChange={() => onChange({ ...trigger, type: id, config: autoDefaultTrigger(id) })} />
-                <div>
-                  <div style={{ fontWeight: 650, fontSize: 13 }}>{m.label}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.5 }}>{m.note}</div>
-                </div>
-              </label>
-            ))}
+        {all.length > 1 && (
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+            {L(`This automation starts in ${all.length} ways. A run follows the connections of the trigger that started it, and {{run.trigger}} says which one it was: "${trigger.id}" for this one.`,
+               `האוטומציה הזאת מתחילה ב-${all.length} דרכים. ריצה הולכת לפי החיבורים של הטריגר שהפעיל אותה, ו-{{run.trigger}} אומר איזה מהם זה היה: "${trigger.id}" עבור הטריגר הזה.`)}
           </div>
+        )}
+        <AutoField label={L('What starts it', 'מה מפעיל אותה')}>
+          {choosing ? (
+            <AutoTriggerChoices value={trigger.type} name={`auto-trigger-${trigger.id}`} taken={taken}
+              onChange={id => { onChange({ ...trigger, type: id, config: id === trigger.type ? c : autoDefaultTrigger(id) }); setChoosing(false); autoJustAddedTrigger = null; }} />
+          ) : (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 'var(--r-md)', background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
+              <span style={{ ...tileStyle(24, 7), marginTop: -2 }}>{kind.icon}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 650, fontSize: 13 }}>{kind.label}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.5 }}>{kind.note}</div>
+              </div>
+              <Btn size="sm" onClick={() => setChoosing(true)}>{L('Change', 'שינוי')}</Btn>
+            </div>
+          )}
         </AutoField>
 
         {trigger.type === 'manual' && (
@@ -14542,6 +14662,7 @@ npm run migrate            # run it`}</Block>
         )}
 
         <AutoConnectedTrigger trigger={trigger} set={set} />
+        <AutoEventTrigger trigger={trigger} set={set} />
       </div>
     );
   }
@@ -14561,8 +14682,10 @@ npm run migrate            # run it`}</Block>
     const [tab, setTab] = useState('settings');
     const [pass, setPass] = useState(0);
     useEffect(() => { setPass(0); }, [node.id, runRecords.length]);
-    const isTrigger = node.id === AUTO_TRIGGER;
-    const meta = isTrigger ? autoTriggerMeta()[def.trigger.type] : autoStepMeta()[node.type];
+    const isTrigger = autoIsTrigger(node.id);
+    const trig = isTrigger ? autoTriggerOf(def, node.id) : null;
+    const several = isTrigger && autoTriggers(def).length > 1;
+    const meta = isTrigger ? autoTriggerMeta()[trig.type] || autoTriggerMeta().manual : autoStepMeta()[node.type];
     const shown = record || runRecords[Math.min(pass, Math.max(0, runRecords.length - 1))] || null;
     useEffect(() => { if (record) setTab('result'); }, [record]);
 
@@ -14574,7 +14697,7 @@ npm run migrate            # run it`}</Block>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', borderBottom: '1px solid var(--border)' }}>
           <span style={tileStyle(30, 9)}>{meta.icon}</span>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.03em' }}>{isTrigger ? L('Trigger', 'טריגר') : meta.label}</div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.03em' }}>{isTrigger ? autoTriggerLabel(def, node.id) : meta.label}</div>
             {isTrigger
               ? <div style={{ fontWeight: 700, fontSize: 14 }}>{meta.label}</div>
               : <input value={node.name || ''} dir="auto" onChange={e => onStep({ ...node, name: e.target.value })} placeholder={L('Name this step', 'שם לצעד')}
@@ -14596,6 +14719,11 @@ npm run migrate            # run it`}</Block>
               {`{{${node.id}}}`}
             </span>
           )}
+          {several && (
+            <span dir="ltr" title={L('{{run.trigger}} is this when this trigger started the run', '{{run.trigger}} הוא זה כשהטריגר הזה הפעיל את הריצה')} style={{ marginInlineStart: 'auto', alignSelf: 'center', fontFamily: MONO, fontSize: 11, color: 'var(--text-muted)' }}>
+              {node.id}
+            </span>
+          )}
         </div>
 
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 14 }}>
@@ -14603,7 +14731,7 @@ npm run migrate            # run it`}</Block>
             <ReadOnlyArea on={viewOnly(auto)}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                 {isTrigger
-                  ? <AutoTriggerSettings trigger={def.trigger} onChange={onTrigger} auto={auto} />
+                  ? <AutoTriggerSettings trigger={trig} def={def} onChange={next => onTrigger(node.id, next)} auto={auto} />
                   : <AutoStepSettings node={node} onConfig={config => onStep({ ...node, config })} others={others} selfId={auto.id} onTest={onTest} testing={testing} />}
 
                 {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'phone_call', 'campaign'].includes(node.type) && (
@@ -14633,6 +14761,14 @@ npm run migrate            # run it`}</Block>
                       </Btn>
                     )}
                     <Btn size="sm" danger icon={Icons.trash} onClick={onDelete}>{L('Delete step', 'מחק צעד')}</Btn>
+                  </div>
+                )}
+                {several && !viewOnly(auto) && (
+                  <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <Btn size="sm" danger icon={Icons.trash} onClick={onDelete}>{L('Delete this trigger', 'מחק את הטריגר הזה')}</Btn>
+                    {node.id === AUTO_TRIGGER && (
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('The next trigger becomes the first.', 'הטריגר הבא יהפוך לראשון.')}</span>
+                    )}
                   </div>
                 )}
               </div>
@@ -15722,6 +15858,164 @@ npm run migrate            # run it`}</Block>
     return null;
   }
 
+  /* Several of a list, as chips; none picked means any of them. */
+  function AutoPickMany({ options, value, onChange, anyLabel }) {
+    const picked = Array.isArray(value) ? value : [];
+    const chip = (on) => ({
+      padding: '6px 11px', borderRadius: 99, fontSize: 12, fontWeight: 600, cursor: 'pointer', maxWidth: '100%',
+      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+      background: on ? 'var(--sel)' : 'var(--bg-input)', color: on ? 'var(--sel-ink)' : 'var(--text-2)',
+    });
+    return (
+      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+        <button onClick={() => onChange([])} style={chip(!picked.length)}>{anyLabel}</button>
+        {options.map(o => {
+          const on = picked.includes(o.id);
+          return (
+            <button key={o.id} dir="auto" onClick={() => onChange(on ? picked.filter(x => x !== o.id) : [...picked, o.id])} style={chip(on)}>{o.label}</button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  /* What a platform event hands its run, for the picker and the test. */
+  const AUTO_CONVERSATION_PATHS = ['conversation.ref', 'conversation.link', 'conversation.channel', 'conversation.agentName', 'conversation.agentId',
+    'conversation.phone', 'conversation.summary', 'conversation.details', 'conversation.messages', 'conversation.customerMessages',
+    'conversation.startedAt', 'conversation.endedAt', 'transcript'];
+  const AUTO_EVENT_PATHS = {
+    conversation_end: AUTO_CONVERSATION_PATHS,
+    tag_added: ['tag.name', 'tag.id', 'itemType', 'by', 'reason', ...AUTO_CONVERSATION_PATHS, 'run.id', 'run.automationId'],
+    analysis_done: ['analysis.score', 'analysis.passed', 'analysis.passScore', 'analysis.summary', 'analysis.goals', ...AUTO_CONVERSATION_PATHS],
+    campaign_done: ['campaign.campaign', 'campaign.campaignId', 'campaign.status', 'campaign.total', 'campaign.talked', 'campaign.notReached',
+      'campaign.reachRate', 'campaign.minutes', 'campaign.outcomes', 'campaign.people', 'campaign.text', 'campaign.html', 'campaign.file'],
+    issue_opened: ['issue.key', 'issue.title', 'issue.description', 'issue.severity', 'issue.status', 'issue.openedBy', ...AUTO_CONVERSATION_PATHS],
+  };
+  function autoEventExample(type) {
+    const now = new Date().toISOString();
+    const conversation = {
+      conversation: { ref: 'C-EXAMPLE', link: '', channel: 'whatsapp', agentId: '', agentName: L('Example agent', 'סוכן לדוגמה'),
+        startedAt: now, endedAt: now, messages: 6, customerMessages: 3, phone: '+972500000000',
+        summary: L('The customer asked about prices and wants a call back.', 'הלקוח שאל על מחירים ומבקש שיחזרו אליו.'), details: {} },
+      transcript: L('Customer: Hi, how much does it cost?\nAgent: It depends on the plan…', 'לקוח: היי, כמה זה עולה?\nסוכן: זה תלוי בתוכנית…'),
+    };
+    switch (type) {
+      case 'conversation_end': return { event: type, ...conversation };
+      case 'tag_added': return { event: type, tag: { id: '', name: L('Complaint', 'תלונה') }, itemType: 'conversation', by: 'ai', reason: '', ...conversation };
+      case 'analysis_done': return { event: type, analysis: { score: 42, passed: false, passScore: 70, summary: conversation.conversation.summary, goals: [] }, ...conversation };
+      case 'campaign_done': return { event: type, campaign: { campaignId: '', campaign: L('Example campaign', 'קמפיין לדוגמה'), status: 'done', finished: true,
+        total: 3, talked: 2, notReached: 1, optedOut: 0, skipped: 0, pending: 0, reachRate: 67, minutes: 4, outcomes: { [L('Interested', 'מעוניין')]: 2 },
+        people: [], text: '', html: '', file: null } };
+      case 'issue_opened': return { event: type, issue: { key: 'ISS-0001', title: L('The agent gave a wrong price', 'הסוכן נתן מחיר שגוי'), description: '',
+        severity: 'high', status: 'open', openedBy: 'user' }, ...conversation };
+      default: return { event: type };
+    }
+  }
+
+  /** The settings of the triggers that are things happening on the platform. */
+  function AutoEventTrigger({ trigger, set }) {
+    const { agents } = useContext(AutoResContext);
+    const { tags } = useOrgTags();
+    const [campaigns, setCampaigns] = useState(null);
+    const c = trigger.config || {};
+    useEffect(() => {
+      if (trigger.type !== 'campaign_done' || campaigns) return;
+      apiCampaigns().then(d => setCampaigns((d && d.campaigns) || [])).catch(() => setCampaigns([]));
+    }, [trigger.type]);
+    const agentOptions = (agents || []).map(a => ({ id: a.id, label: a.name || a.id }));
+    const pickAgents = (
+      <AutoField label={L('Which agents', 'אילו סוכנים')}>
+        <AutoPickMany options={agentOptions} value={c.agentIds} onChange={agentIds => set({ agentIds })} anyLabel={L('Any agent', 'כל סוכן')} />
+      </AutoField>
+    );
+    const reads = (text) => <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>{text}</div>;
+    const convoReads = L('The conversation is {{trigger.conversation}}: its link ({{trigger.conversation.link}}), channel, agent, phone, summary and the details collected, and all that was said is {{trigger.transcript}}.',
+                         'השיחה היא {{trigger.conversation}}: הקישור אליה ({{trigger.conversation.link}}), הערוץ, הסוכן, הטלפון, הסיכום והפרטים שנאספו, וכל מה שנאמר הוא {{trigger.transcript}}.');
+
+    if (trigger.type === 'conversation_end') {
+      return (
+        <React.Fragment>
+          {pickAgents}
+          <AutoField label={L('Which channels', 'אילו ערוצים')}>
+            <AutoPickMany options={ANALYSIS_CHANNELS.map(([id, name]) => ({ id, label: name() }))} value={c.channels} onChange={channels => set({ channels })} anyLabel={L('Any channel', 'כל ערוץ')} />
+          </AutoField>
+          <AutoField label={L('At least this many messages from the customer', 'לפחות כמה הודעות מהלקוח')}
+            hint={L('0 counts conversations where the customer said nothing too.', '0 סופר גם שיחות שבהן הלקוח לא אמר כלום.')}>
+            <input type="number" min="0" value={c.minMessages ?? 1} onChange={e => set({ minMessages: Number(e.target.value) })} style={{ width: 100, fontSize: 13 }} />
+          </AutoField>
+          {reads(L('A phone call ends when it hangs up. A chat ends when the agent ends it, or after 30 minutes of quiet. Test chats do not count.',
+                   'שיחת טלפון מסתיימת כשמנתקים. צ׳אט מסתיים כשהסוכן מסיים אותו, או אחרי 30 דקות של שקט. שיחות בדיקה לא נספרות.'))}
+          {reads(convoReads)}
+        </React.Fragment>
+      );
+    }
+    if (trigger.type === 'tag_added') {
+      return (
+        <React.Fragment>
+          <AutoField label={L('Which tags', 'אילו תגיות')}>
+            <AutoPickMany options={(tags || []).map(t => ({ id: t.id, label: t.name }))} value={c.tagIds} onChange={tagIds => set({ tagIds })} anyLabel={L('Any tag', 'כל תגית')} />
+          </AutoField>
+          <AutoField label={L('Put on', 'שנוספה ל')}>
+            <AutoSeg value={c.items || 'conversation'} onChange={items => set({ items })} options={[
+              { id: 'conversation', label: L('A conversation', 'שיחה') }, { id: 'run', label: L('An automation run', 'ריצת אוטומציה') }, { id: 'any', label: L('Either', 'כל אחד') }]} />
+          </AutoField>
+          {reads(L('Steps read the tag as {{trigger.tag.name}}, who put it as {{trigger.by}} (person, ai or rule) and why as {{trigger.reason}}. A tag on this automation\'s own runs does not start it.',
+                   'הצעדים קוראים את התגית כ-{{trigger.tag.name}}, מי הוסיף אותה כ-{{trigger.by}} (person, ai או rule) ולמה כ-{{trigger.reason}}. תגית על ריצות של האוטומציה עצמה לא מפעילה אותה.'))}
+          {(c.items || 'conversation') !== 'run' && reads(convoReads)}
+        </React.Fragment>
+      );
+    }
+    if (trigger.type === 'analysis_done') {
+      const when = c.when || 'any';
+      return (
+        <React.Fragment>
+          {pickAgents}
+          <AutoField label={L('When', 'מתי')}>
+            <AutoSeg value={when} onChange={w => set({ when: w })} options={[
+              { id: 'any', label: L('Every analysis', 'כל ניתוח') }, { id: 'below', label: L('Score below…', 'ציון מתחת ל…') },
+              { id: 'above', label: L('Score at least…', 'ציון לפחות…') }, { id: 'failed', label: L('Did not pass', 'לא עברה') }, { id: 'passed', label: L('Passed', 'עברה') }]} />
+          </AutoField>
+          {(when === 'below' || when === 'above') && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input type="number" min="0" max="100" value={c.score ?? 60} onChange={e => set({ score: Number(e.target.value) })} style={{ width: 100, fontSize: 13 }} />
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('out of 100', 'מתוך 100')}</span>
+            </div>
+          )}
+          {reads(L('Only agents with conversation analysis switched on are analyzed. Steps read the score as {{trigger.analysis.score}}, its summary as {{trigger.analysis.summary}} and each goal in {{trigger.analysis.goals}}.',
+                   'רק סוכנים שניתוח השיחות שלהם פועל מנותחים. הצעדים קוראים את הציון כ-{{trigger.analysis.score}}, את הסיכום כ-{{trigger.analysis.summary}} ואת כל יעד ב-{{trigger.analysis.goals}}.'))}
+          {reads(convoReads)}
+        </React.Fragment>
+      );
+    }
+    if (trigger.type === 'campaign_done') {
+      return (
+        <React.Fragment>
+          <AutoField label={L('Which campaigns', 'אילו קמפיינים')}>
+            {campaigns === null
+              ? <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Loading…', 'טוען…')}</div>
+              : <AutoPickMany options={campaigns.map(x => ({ id: x.id, label: x.name || x.id }))} value={c.campaignIds} onChange={campaignIds => set({ campaignIds })} anyLabel={L('Any campaign', 'כל קמפיין')} />}
+          </AutoField>
+          {pickAgents}
+          {reads(L('Steps read the report as {{trigger.campaign}}: {{trigger.campaign.talked}} of {{trigger.campaign.total}} talked, each person in {{trigger.campaign.people}}, the report as {{trigger.campaign.text}} or {{trigger.campaign.html}} and as an Excel file in {{trigger.campaign.file}}, for an email attachment.',
+                   'הצעדים קוראים את הדוח כ-{{trigger.campaign}}: {{trigger.campaign.talked}} מתוך {{trigger.campaign.total}} דיברו, כל אדם ב-{{trigger.campaign.people}}, הדוח כ-{{trigger.campaign.text}} או {{trigger.campaign.html}} וכקובץ אקסל ב-{{trigger.campaign.file}}, לצירוף למייל.'))}
+        </React.Fragment>
+      );
+    }
+    if (trigger.type === 'issue_opened') {
+      return (
+        <React.Fragment>
+          <AutoField label={L('Which severity', 'איזו חומרה')}>
+            <AutoPickMany options={[{ id: 'high', label: L('High', 'גבוהה') }, { id: 'medium', label: L('Medium', 'בינונית') }, { id: 'low', label: L('Low', 'נמוכה') }]}
+              value={c.severities} onChange={severities => set({ severities })} anyLabel={L('Any', 'כל חומרה')} />
+          </AutoField>
+          {reads(L('Steps read it as {{trigger.issue.key}}, {{trigger.issue.title}}, {{trigger.issue.description}} and {{trigger.issue.severity}}. When it is about a conversation, that is {{trigger.conversation}}.',
+                   'הצעדים קוראים אותה כ-{{trigger.issue.key}}, {{trigger.issue.title}}, {{trigger.issue.description}} ו-{{trigger.issue.severity}}. כשהיא על שיחה, השיחה היא {{trigger.conversation}}.'))}
+        </React.Fragment>
+      );
+    }
+    return null;
+  }
+
 
   /* ── the canvas ── */
 
@@ -15738,7 +16032,7 @@ npm run migrate            # run it`}</Block>
      same arrangement the server gives steps that arrive without a position. */
   function autoTidy(def) {
     const origin = def.trigger.position;
-    const depth = { [AUTO_TRIGGER]: 0 };
+    const depth = Object.fromEntries(autoTriggers(def).map(t => [t.id, 0]));
     for (let pass = 0; pass <= def.steps.length; pass++) {
       let moved = false;
       for (const e of def.edges) {
@@ -15756,7 +16050,9 @@ npm run migrate            # run it`}</Block>
       ids.sort((a, b) => rank(a) - rank(b));
       ids.forEach((id, row) => { place[id] = { x: origin.x + Number(c) * 326, y: Math.round(origin.y + (row - (ids.length - 1) / 2) * 118) }; });
     }
-    return { ...def, steps: def.steps.map(s => (place[s.id] ? { ...s, position: place[s.id] } : s)) };
+    /* The other triggers stand under the first, in their order. */
+    const more = (def.moreTriggers || []).map((t, i) => ({ ...t, position: { x: origin.x, y: origin.y + (i + 1) * 118 } }));
+    return { ...def, ...(more.length ? { moreTriggers: more } : {}), steps: def.steps.map(s => (place[s.id] ? { ...s, position: place[s.id] } : s)) };
   }
 
   /**
@@ -15772,12 +16068,13 @@ npm run migrate            # run it`}</Block>
    * step. The + under a step, or under each of an If's answers, adds the next
    * step there — the same thing a click on that port's + does on the canvas.
    */
-  function AutoStepList({ def, others, selected, onSelect, marks, readOnly, onAskStep }) {
+  function AutoStepList({ def, others, selected, onSelect, marks, readOnly, onAskStep, onAddTrigger }) {
     const stepMeta = autoStepMeta(), trigMeta = autoTriggerMeta();
-    const trigger = { id: AUTO_TRIGGER, type: 'trigger', config: def.trigger.config, position: def.trigger.position };
-    const byId = Object.fromEntries([trigger, ...def.steps].map(n => [n.id, n]));
+    const triggers = autoTriggerNodes(def);
+    const trigger = triggers[0];
+    const byId = Object.fromEntries([...triggers, ...def.steps].map(n => [n.id, n]));
     const portOf = (e) => e.port || autoPorts(byId[e.from] || trigger)[0] || 'out';
-    const order = [], seen = new Set([AUTO_TRIGGER]), queue = [AUTO_TRIGGER];
+    const order = [], seen = new Set(triggers.map(t => t.id)), queue = triggers.map(t => t.id);
     while (queue.length) {
       const id = queue.shift();
       order.push(byId[id]);
@@ -15789,15 +16086,16 @@ npm run migrate            # run it`}</Block>
     }
     const loose = def.steps.filter(s => !seen.has(s.id));
     const markColor = (m) => (!m ? null : m.status === 'failed' ? 'var(--danger)' : m.status === 'waiting' ? 'var(--warning)' : 'var(--success)');
-    const name = (n) => (n.id === AUTO_TRIGGER ? (trigMeta[def.trigger.type] || {}).label : (n.name || (stepMeta[n.type] || {}).label || n.id));
+    const name = (n) => (autoIsTrigger(n.id) ? (trigMeta[n.kind] || {}).label : (n.name || (stepMeta[n.type] || {}).label || n.id));
+    const stepNumber = (i) => i - triggers.length + 1;
 
     const card = (n, i) => {
-      const isTrigger = n.id === AUTO_TRIGGER;
-      const meta = isTrigger ? trigMeta[def.trigger.type] : (stepMeta[n.type] || {});
+      const isTrigger = autoIsTrigger(n.id);
+      const meta = isTrigger ? (trigMeta[n.kind] || {}) : (stepMeta[n.type] || {});
       const ports = autoPorts(n);
       const mark = marks[n.id];
       const on = selected === n.id;
-      const summary = isTrigger ? autoTriggerSummary(def.trigger) : autoSummary(n, others);
+      const summary = isTrigger ? autoTriggerSummary({ type: n.kind, config: n.config }) : autoSummary(n, others);
       return (
         <div key={n.id} data-auto-row={n.id} style={{ position: 'relative' }}>
           <button onClick={() => onSelect(n.id)} style={{
@@ -15809,7 +16107,7 @@ npm run migrate            # run it`}</Block>
             <span style={tileStyle(34, 10)}>{meta.icon}</span>
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ display: 'block', fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
-                {isTrigger ? L('Trigger', 'טריגר') : `${i}. ${meta.label || ''}`}
+                {isTrigger ? autoTriggerLabel(def, n.id) : `${stepNumber(i)}. ${meta.label || ''}`}
               </span>
               <span dir="auto" style={{ display: 'block', fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 }}>{name(n)}</span>
               {summary && (
@@ -15870,11 +16168,16 @@ npm run migrate            # run it`}</Block>
             {L('Tap ＋ Step under the trigger to add the first step.', 'הקישו ＋ צעד מתחת לטריגר כדי להוסיף את הצעד הראשון.')}
           </div>
         )}
+        {!readOnly && triggers.length < AUTO_MAX_TRIGGERS && (
+          <button onClick={onAddTrigger} style={{ alignSelf: 'center', height: 34, padding: '0 14px', borderRadius: 99, fontSize: 13, fontWeight: 700, color: 'var(--text-2)', background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
+            ＋ {L('Another trigger', 'טריגר נוסף')}
+          </button>
+        )}
       </div>
     );
   }
 
-  function AutoCanvas({ def, others, selected, onSelect, onChange, marks, readOnly, onAskStep }) {
+  function AutoCanvas({ def, others, selected, onSelect, onChange, marks, readOnly, onAskStep, onAddTrigger }) {
     const boxRef = useRef(null);
     const [view, setView] = useState({ x: 40, y: 30, k: 1 });
     const viewRef = useRef(view);
@@ -15885,7 +16188,7 @@ npm run migrate            # run it`}</Block>
     const stepMeta = autoStepMeta();
     const trigMeta = autoTriggerMeta();
 
-    const nodes = [{ id: AUTO_TRIGGER, type: 'trigger', name: '', config: def.trigger.config, position: def.trigger.position }, ...def.steps];
+    const nodes = [...autoTriggerNodes(def), ...def.steps];
     const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
 
     /* Where the pointer is, in the box's own pixels — whatever zoom the page
@@ -15901,7 +16204,7 @@ npm run migrate            # run it`}</Block>
                                            w.y >= n.position.y - 4 && w.y <= n.position.y + autoHeight(n) + 4);
 
     function moveNode(id, pos) {
-      if (id === AUTO_TRIGGER) onChange({ ...def, trigger: { ...def.trigger, position: pos } });
+      if (autoIsTrigger(id)) onChange(autoPutTrigger(def, id, { ...autoTriggerOf(def, id), position: pos }));
       else onChange({ ...def, steps: def.steps.map(s => (s.id === id ? { ...s, position: pos } : s)) });
     }
 
@@ -15966,7 +16269,7 @@ npm run migrate            # run it`}</Block>
         if (readOnly) return;
         if (!d.moved) { onAskStep({ from: d.from, port: d.port }); return; }     /* a click on a port: add a step there */
         const target = nodeAt(world(local(e)));
-        if (!target || target.id === AUTO_TRIGGER || target.id === d.from) return;
+        if (!target || autoIsTrigger(target.id) || target.id === d.from) return;
         if (def.edges.some(x => x.from === d.from && x.port === d.port && x.to === target.id)) return;
         onChange({ ...def, edges: [...def.edges, { from: d.from, port: d.port, to: target.id }] });
       }
@@ -16093,12 +16396,12 @@ npm run migrate            # run it`}</Block>
           ))}
 
           {nodes.map(node => {
-            const isTrigger = node.id === AUTO_TRIGGER;
-            const meta = isTrigger ? trigMeta[def.trigger.type] : stepMeta[node.type];
+            const isTrigger = autoIsTrigger(node.id);
+            const meta = (isTrigger ? trigMeta[node.kind] : stepMeta[node.type]) || trigMeta.manual;
             const ports = autoPorts(node);
             const on = selected === node.id;
             const mark = marks[node.id];
-            const summary = isTrigger ? autoTriggerSummary(def.trigger) : autoSummary(node, others);
+            const summary = isTrigger ? autoTriggerSummary({ type: node.kind, config: node.config }) : autoSummary(node, others);
             return (
               <div key={node.id} data-auto-node={node.id}
                 onPointerDown={e => down(e, { kind: 'node', id: node.id, origin: node.position })}
@@ -16115,7 +16418,7 @@ npm run migrate            # run it`}</Block>
                       {isTrigger ? meta.label : (node.name || meta.label)}
                     </div>
                     <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--text-muted)', lineHeight: 1.2 }}>
-                      {isTrigger ? L('Trigger', 'טריגר') : meta.label}
+                      {isTrigger ? autoTriggerLabel(def, node.id) : meta.label}
                     </div>
                   </div>
                   {mark && (
@@ -16162,7 +16465,15 @@ npm run migrate            # run it`}</Block>
 
         {!readOnly && (
           <div onPointerDown={e => e.stopPropagation()} style={{ position: 'absolute', left: 14, top: 14 }}>
-            <Btn variant="primary" size="sm" icon={Icons.plus} onClick={() => onAskStep({})}>{L('Add step', 'הוסף צעד')}</Btn>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <Btn variant="primary" size="sm" icon={Icons.plus} onClick={() => onAskStep({})}>{L('Add step', 'הוסף צעד')}</Btn>
+              {autoTriggers(def).length < AUTO_MAX_TRIGGERS && (
+                <Btn size="sm" icon={Icons.plus} onClick={onAddTrigger}
+                  title={L('Start this automation in one more way: each trigger leads on to steps of its own, or to the same ones', 'להתחיל את האוטומציה בדרך נוספת: כל טריגר מוביל לצעדים משלו, או לאותם צעדים')}>
+                  {L('Add trigger', 'הוסף טריגר')}
+                </Btn>
+              )}
+            </div>
           </div>
         )}
         {def.steps.length === 0 && (
@@ -16227,7 +16538,7 @@ npm run migrate            # run it`}</Block>
   function autoMarks(run) {
     const marks = {};
     if (!run) return marks;
-    marks[AUTO_TRIGGER] = { status: 'done', port: 'out', count: 1 };
+    marks[run.trigger || AUTO_TRIGGER] = { status: 'done', port: 'out', count: 1 };
     for (const r of autoRecords(run)) {
       const prev = marks[r.id];
       marks[r.id] = { status: prev && prev.status === 'failed' ? 'failed' : r.status, port: r.port, error: r.error,
@@ -16486,16 +16797,22 @@ npm run migrate            # run it`}</Block>
   /* ── one automation ── */
 
   /* What a test starts from, before the person edits it. */
-  function autoTestSeed(def, samples) {
-    const seen = samples && samples[AUTO_TRIGGER];
-    if (def.trigger.type === 'webhook') {
-      return seen && typeof seen === 'object' && seen.body !== undefined && seen.body !== null ? seen.body : { name: 'Dana', email: 'dana@example.com' };
+  function autoTestSeed(def, samples, triggerId = AUTO_TRIGGER) {
+    const t = autoTriggerOf(def, triggerId);
+    const c = t.config || {};
+    /* What this trigger last handed in; the first one's sample is whatever started the last run. */
+    const own = samples && samples[t.id];
+    const seen = own && typeof own === 'object' && (t.id !== AUTO_TRIGGER || autoTriggers(def).length === 1 || !own.event || own.event === t.type) ? own : null;
+    if (t.type === 'webhook') {
+      return seen && seen.body !== undefined && seen.body !== null ? seen.body : { name: 'Dana', email: 'dana@example.com' };
     }
-    if (def.trigger.type === 'whatsapp') return seen && typeof seen === 'object' ? seen : { from: '972500000000', name: 'Dana', text: def.trigger.config.text || 'hello' };
-    if (def.trigger.type === 'email') return seen && typeof seen === 'object' ? seen : { from: 'dana@example.com', fromName: 'Dana', subject: 'Order 1042', text: 'Where is my order?' };
-    if (def.trigger.type === 'table') return seen && typeof seen === 'object' ? seen : { rowId: 'example', row: { id: 'example' } };
+    if (t.type === 'whatsapp') return seen && !seen.event ? seen : { from: '972500000000', name: 'Dana', text: c.text || 'hello' };
+    if (t.type === 'email') return seen && !seen.event ? seen : { from: 'dana@example.com', fromName: 'Dana', subject: 'Order 1042', text: 'Where is my order?' };
+    if (t.type === 'table') return seen && !seen.event ? seen : { rowId: 'example', row: { id: 'example' } };
+    if (t.type === 'schedule') return { scheduledFor: new Date().toISOString(), firedAt: new Date().toISOString() };
+    if (autoTriggerMeta()[t.type] && autoTriggerMeta()[t.type].event) return seen && seen.event === t.type ? seen : autoEventExample(t.type);
     const out = {};
-    for (const f of (def.trigger.config.fields || [])) {
+    for (const f of (c.fields || [])) {
       if (!f.key) continue;
       let v = f.value;
       if (typeof v === 'string' && v.trim()) { try { v = JSON.parse(v); } catch { /* plain text */ } }
@@ -16505,18 +16822,32 @@ npm run migrate            # run it`}</Block>
   }
 
   function AutoTestDialog({ def, samples, busy, error, onCancel, onRun }) {
-    const [text, setText] = useState(() => JSON.stringify(autoTestSeed(def, samples), null, 2));
+    const triggers = autoTriggers(def);
+    const [which, setWhich] = useState(AUTO_TRIGGER);
+    const [text, setText] = useState(() => JSON.stringify(autoTestSeed(def, samples, AUTO_TRIGGER), null, 2));
     let parsed, bad = '';
     try { parsed = JSON.parse(text || 'null'); } catch (err) { bad = err.message; }
-    const hook = def.trigger.type === 'webhook';
+    const trig = autoTriggerOf(def, which);
+    const hook = trig.type === 'webhook';
+    const trigMeta = autoTriggerMeta();
+    const pick = (id) => { setWhich(id); setText(JSON.stringify(autoTestSeed(def, samples, id), null, 2)); };
     return (
       <div className="m-scrim" onClick={onCancel} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
         <div className="m-dialog fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{ width: 'min(600px, 100%)', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)' }}>
           <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', fontWeight: 800, fontSize: 16 }}>{L('Test the draft', 'בדיקת הטיוטה')}</div>
           <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {triggers.length > 1 && (
+              <div>
+                <label className="field-label">{L('Start it as', 'להפעיל אותה כ')}</label>
+                <select value={which} onChange={e => pick(e.target.value)} style={{ fontSize: 13 }}>
+                  {triggers.map((t, i) => <option key={t.id} value={t.id}>{`${i + 1}. ${(trigMeta[t.type] || {}).label || t.type}`}</option>)}
+                </select>
+              </div>
+            )}
             <label className="field-label">{hook ? L('The request body to send (JSON)', 'גוף הבקשה לשליחה (JSON)')
               : ({ whatsapp: L('The message to pretend arrived (JSON)', 'ההודעה שכאילו הגיעה (JSON)'), email: L('The email to pretend arrived (JSON)', 'המייל שכאילו הגיע (JSON)'),
-                   table: L('The row to pretend was added (JSON)', 'השורה שכאילו נוספה (JSON)') })[def.trigger.type] || L('Input (JSON)', 'קלט (JSON)')}</label>
+                   table: L('The row to pretend was added (JSON)', 'השורה שכאילו נוספה (JSON)') })[trig.type]
+                || ((trigMeta[trig.type] || {}).event ? L('What the event hands in (JSON), an example to edit', 'מה שהאירוע מעביר (JSON), דוגמה לעריכה') : L('Input (JSON)', 'קלט (JSON)'))}</label>
             <textarea autoFocus rows={9} dir="ltr" value={text} onChange={e => setText(e.target.value)} style={{ fontFamily: MONO, fontSize: 12, lineHeight: 1.6 }} />
             {bad && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{L('This is not valid JSON: ', 'זה לא JSON תקין: ')}{bad}</div>}
             <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
@@ -16528,7 +16859,7 @@ npm run migrate            # run it`}</Block>
           <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border)', background: 'var(--bg-panel)', display: 'flex', justifyContent: 'flex-end', gap: 10, borderRadius: '0 0 var(--r-xl) var(--r-xl)' }}>
             <Btn onClick={onCancel}>{L('Cancel', 'ביטול')}</Btn>
             <Btn variant="primary" icon={Icons.play} disabled={!!bad || busy}
-              onClick={() => onRun(hook ? { method: 'POST', query: {}, headers: { 'content-type': 'application/json' }, body: parsed } : (parsed ?? {}))}>
+              onClick={() => onRun(hook ? { method: 'POST', query: {}, headers: { 'content-type': 'application/json' }, body: parsed } : (parsed ?? {}), which)}>
               {busy ? L('Running…', 'רץ…') : L('Run test', 'הרץ בדיקה')}
             </Btn>
           </div>
@@ -16545,19 +16876,30 @@ npm run migrate            # run it`}</Block>
     const seen = (id) => samples && samples[id] !== undefined;
     const meta = autoStepMeta();
 
+    /* What the triggers hand in: what a test showed, else the usual fields of
+       each kind. With several triggers, the fields of every one of them. */
     const trig = [];
+    const usualOf = (t) => {
+      const c = t.config || {};
+      if (t.type === 'webhook') return ['body', 'query', 'headers', 'method'].map(k => ({ path: `trigger.${k}` }));
+      if (t.type === 'schedule') return ['scheduledFor', 'firedAt'].map(k => ({ path: `trigger.${k}` }));
+      if (t.type === 'whatsapp') return ['text', 'from', 'name', 'kind', 'file'].map(k => ({ path: `trigger.${k}` }));
+      if (t.type === 'email') return ['from', 'fromName', 'subject', 'text', 'date', 'id', 'attachments'].map(k => ({ path: `trigger.${k}` }));
+      if (t.type === 'table') return ['row', 'rowId'].map(k => ({ path: `trigger.${k}` }));
+      if (AUTO_EVENT_PATHS[t.type]) return AUTO_EVENT_PATHS[t.type].map(k => ({ path: `trigger.${k}` }));
+      return (c.fields || []).filter(f => f.key).map(f => ({ path: `trigger.${f.key}`, sample: f.value }));
+    };
+    const triggers = autoTriggers(def);
     if (seen(AUTO_TRIGGER) && samples[AUTO_TRIGGER] !== null) autoPaths(samples[AUTO_TRIGGER], 'trigger', trig, 0);
-    else if (def.trigger.type === 'webhook') ['body', 'query', 'headers', 'method'].forEach(k => trig.push({ path: `trigger.${k}` }));
-    else if (def.trigger.type === 'schedule') ['scheduledFor', 'firedAt'].forEach(k => trig.push({ path: `trigger.${k}` }));
-    else if (def.trigger.type === 'whatsapp') ['text', 'from', 'name', 'kind', 'file'].forEach(k => trig.push({ path: `trigger.${k}` }));
-    else if (def.trigger.type === 'email') ['from', 'fromName', 'subject', 'text', 'date', 'id', 'attachments'].forEach(k => trig.push({ path: `trigger.${k}` }));
-    else if (def.trigger.type === 'table') ['row', 'rowId'].forEach(k => trig.push({ path: `trigger.${k}` }));
-    else (def.trigger.config.fields || []).filter(f => f.key).forEach(f => trig.push({ path: `trigger.${f.key}`, sample: f.value }));
+    for (const t of (trig.length && triggers.length === 1 ? [] : triggers)) {
+      for (const p of usualOf(t)) if (!trig.some(x => x.path === p.path)) trig.push(p);
+    }
+    if (triggers.length > 1) trig.push({ path: 'run.trigger', sample: AUTO_TRIGGER }, { path: 'run.triggerType', sample: def.trigger.type });
     if (trig.length) groups.push({ id: AUTO_TRIGGER, label: L('Trigger', 'טריגר'), seen: seen(AUTO_TRIGGER), paths: trig });
 
     /* Everything that leads to the selected step; with nothing selected, every step. */
     let before = null;
-    if (selected && selected !== AUTO_TRIGGER) {
+    if (selected && !autoIsTrigger(selected)) {
       before = new Set();
       const queue = [selected];
       while (queue.length) {
@@ -16689,13 +17031,13 @@ npm run migrate            # run it`}</Block>
       timer.current = setTimeout(flush, 700);
     }
 
-    const node = selected === AUTO_TRIGGER
-      ? { id: AUTO_TRIGGER, type: 'trigger', config: def.trigger.config, position: def.trigger.position }
+    const node = autoIsTrigger(selected)
+      ? autoTriggerNodes(def).find(t => t.id === selected) || null
       : def.steps.find(s => s.id === selected) || null;
 
     function addStep(type) {
       const id = autoFreshId(def, type);
-      const all = [{ id: AUTO_TRIGGER, type: 'trigger', config: def.trigger.config, position: def.trigger.position }, ...def.steps];
+      const all = [...autoTriggerNodes(def), ...def.steps];
       const from = ask && ask.from ? all.find(n => n.id === ask.from) : null;
       let position;
       if (from) {
@@ -16714,18 +17056,24 @@ npm run migrate            # run it`}</Block>
       setAsk(null); setSelected(id);
     }
     function removeStep(id) {
-      update({ ...def, steps: def.steps.filter(s => s.id !== id), edges: def.edges.filter(e => e.from !== id && e.to !== id) });
+      if (autoIsTrigger(id)) update(autoRemoveTrigger(def, id));
+      else update({ ...def, steps: def.steps.filter(s => s.id !== id), edges: def.edges.filter(e => e.from !== id && e.to !== id) });
       setSelected(null);
+    }
+    function addTrigger() {
+      const made = autoAddTrigger(def);
+      autoJustAddedTrigger = made.id;
+      update(made.def); setSelected(made.id);
     }
 
     async function refreshSamples() {
       try { const fresh = await apiGetAutomation(autoId); if (fresh.samples) setSamples(fresh.samples); setAuto(a => ({ ...a, nextRunAt: fresh.nextRunAt })); } catch {}
     }
-    async function runTest(input) {
+    async function runTest(input, triggerId) {
       setRunning(true); setError('');
       try {
         await settle();
-        const started = await apiAutomationAction(autoId, 'run', { mode: 'test', input });
+        const started = await apiAutomationAction(autoId, 'run', { mode: 'test', input, ...(triggerId ? { trigger: triggerId } : {}) });
         const full = await apiGetAutomationRun(started.runId);
         setRun(full); setRunOpen(full.status === 'failed'); setStepTest({}); setTestOpen(false); setTab('canvas');
         const failed = (full.steps || []).find(s => s.status === 'failed');
@@ -16735,9 +17083,11 @@ npm run migrate            # run it`}</Block>
       finally { setRunning(false); }
     }
     function pressTest() {
-      const needsInput = ['webhook', 'whatsapp', 'email', 'table'].includes(def.trigger.type) || (def.trigger.type === 'manual' && (def.trigger.config.fields || []).some(f => f.key));
+      const needsInput = autoTriggers(def).length > 1 || ['webhook', 'whatsapp', 'email', 'table'].includes(def.trigger.type)
+        || !!(autoTriggerMeta()[def.trigger.type] || {}).event
+        || (def.trigger.type === 'manual' && (def.trigger.config.fields || []).some(f => f.key));
       if (needsInput) { setError(''); setTestOpen(true); return; }
-      runTest(def.trigger.type === 'schedule' ? { scheduledFor: new Date().toISOString(), firedAt: new Date().toISOString() } : {});
+      runTest(def.trigger.type === 'schedule' ? { scheduledFor: new Date().toISOString(), firedAt: new Date().toISOString() } : {}, AUTO_TRIGGER);
     }
     async function testOne(stepId) {
       setTesting(stepId); setError('');
@@ -16765,7 +17115,7 @@ npm run migrate            # run it`}</Block>
     const marks = autoMarks(run);
     for (const [id, r] of Object.entries(stepTest)) marks[id] = { status: r.status, port: r.port, error: r.error, count: 1 };
     const runRecords = selected ? autoRecords(run).filter(r => r.id === selected && r.status !== 'waiting') : [];
-    const triggerRecord = selected === AUTO_TRIGGER && run ? [{ id: AUTO_TRIGGER, status: 'done', port: 'out', output: run.input, ms: 0 }] : [];
+    const triggerRecord = autoIsTrigger(selected) && run && selected === (run.trigger || AUTO_TRIGGER) ? [{ id: selected, status: 'done', port: 'out', output: run.input, ms: 0 }] : [];
     const problems = issues.errors.length + issues.warnings.length;
     const live = auto.published && auto.enabled;
     const saveLabel = { saved: L('Saved', 'נשמר'), dirty: L('Saving…', 'שומר…'), saving: L('Saving…', 'שומר…'), stale: L('Changed elsewhere', 'השתנה במקום אחר'), error: L('Not saved', 'לא נשמר') }[saving];
@@ -16878,8 +17228,8 @@ npm run migrate            # run it`}</Block>
                     </div>
                   )}
                   {phone && phoneView === 'list'
-                    ? <AutoStepList def={def} others={others} selected={selected} onSelect={setSelected} marks={marks} readOnly={readOnly} onAskStep={setAsk} />
-                    : <AutoCanvas def={def} others={others} selected={selected} onSelect={setSelected} onChange={update} marks={marks} readOnly={readOnly} onAskStep={setAsk} />}
+                    ? <AutoStepList def={def} others={others} selected={selected} onSelect={setSelected} marks={marks} readOnly={readOnly} onAskStep={setAsk} onAddTrigger={addTrigger} />
+                    : <AutoCanvas def={def} others={others} selected={selected} onSelect={setSelected} onChange={update} marks={marks} readOnly={readOnly} onAskStep={setAsk} onAddTrigger={addTrigger} />}
                   {run && (
                     <div dir={uiDir()} style={{ borderTop: '1px solid var(--border)', background: 'var(--bg-card)', maxHeight: runOpen ? '42%' : 44, display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '0 14px', height: 44, flexShrink: 0, cursor: 'pointer' }} onClick={() => setRunOpen(!runOpen)}>
@@ -16899,11 +17249,11 @@ npm run migrate            # run it`}</Block>
                 <AutoDrawer key={node.id} node={node} def={def} auto={auto} others={others} full={phone}
                   wide={wide || phone} onWide={() => setWide(!wide)} onClose={() => setSelected(null)}
                   onStep={next => update({ ...def, steps: def.steps.map(s => (s.id === next.id ? next : s)) })}
-                  onTrigger={trigger => update({ ...def, trigger })}
+                  onTrigger={(id, trigger) => update(autoPutTrigger(def, id, trigger))}
                   onDelete={() => removeStep(node.id)}
                   onTest={() => testOne(node.id)} testing={testing === node.id}
                   record={stepTest[node.id] || null} sample={samples[node.id]}
-                  runRecords={selected === AUTO_TRIGGER ? triggerRecord : runRecords} />)}
+                  runRecords={autoIsTrigger(selected) ? triggerRecord : runRecords} />)}
             </div>
           </AutoVarsContext.Provider>
           </AutoResContext.Provider>
@@ -17124,6 +17474,7 @@ npm run migrate            # run it`}</Block>
                     : a.published ? <StatusPill tone="neutral">{L('Off', 'כבויה')}</StatusPill>
                     : <StatusPill tone="draft">{L('Draft', 'טיוטה')}</StatusPill>}
                   facts={<>
+                    {a.triggers > 1 && <span>{countOf(a.triggers, ['trigger', 'triggers'], ['טריגר', 'טריגרים'])}</span>}
                     <span>{countOf(a.steps, ['step', 'steps'], ['צעד', 'צעדים'])}</span>
                     {a.lastRunAt && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>{L('Last run', 'ריצה אחרונה')} {timeAgo(a.lastRunAt)} <AutoStatusChip status={a.lastStatus} /></span>}
                     {a.nextRunAt && live && <span>{L('Next', 'הבאה')} {autoWhen(a.nextRunAt)}</span>}

@@ -689,10 +689,19 @@ export async function tick({ baseUrl, now = Date.now(), budgetMs = 60000 } = {})
       select count(*) filter (where status = 'pending')::int as pending, count(*) filter (where status = 'calling')::int as calling
       from call_campaign_targets where campaign_id = ${c.id}`;
     if (!pending && !calling) {
-      await sql`update call_campaigns set status = 'done', finished_at = now(), updated_at = now() where id = ${c.id} and status = 'running'`;
+      const [finished] = await sql`update call_campaigns set status = 'done', finished_at = now(), updated_at = now() where id = ${c.id} and status = 'running' returning id`;
       /* An automation that started it is waiting for this: it goes on with the report. */
       await wakeCampaignRun(c);
       report.done++;
+      /* And the automations listening for finished campaigns hear of it (api/_automationEvents.js, loaded only now). */
+      if (finished) {
+        await import('./_automationEvents.js').then((m) => m.emitEvent({
+          orgId: c.org_id, type: 'campaign_done',
+          skipAutomationId: (c.settings && c.settings.run && c.settings.run.automationId) || null,
+          ev: { campaignId: c.id, agentId: c.agent_id },
+          input: async () => ({ campaign: await campaignReport(c.org_id, c.id, { baseUrl: m.eventBase() }) }),
+        })).catch(() => {});
+      }
       continue;
     }
     const s = cleanSettings({}, c.settings);

@@ -1,6 +1,7 @@
 import { workerAuthorized } from '../_waControl.js';
 import { fireDueSchedules, dueRuns, workRun, pruneRuns, WORK_BUDGET_MS } from '../_automations.js';
 import { pollEmailTriggers } from '../_automationTriggers.js';
+import { announceEndedConversations } from '../_automationEvents.js';
 import { pruneOutbox } from '../_waOutbox.js';
 
 /* This function's maxDuration (vercel.json) and what is kept back from it. */
@@ -44,12 +45,15 @@ export default async function handler(req, res) {
   const mail = pollEmailTriggers({ budgetMs: Math.max(10000, Math.min(120000, left() - 60000)) })
     .catch((err) => { console.error('[automations] mail', err.message); return 0; });
 
-  const [worked, mailStarted] = await Promise.all([working, mail]);
+  /* Conversations that ended, for automations started by "Conversation ended". */
+  const ended = announceEndedConversations().catch((err) => { console.error('[automations] ended conversations', err.message); return 0; });
+
+  const [worked, mailStarted, endedStarted] = await Promise.all([working, mail, ended]);
 
   /* Once an hour, by the minute this tick started (not the one it ended in). */
   if (new Date(started).getUTCMinutes() === 0) {
     await pruneRuns().catch(() => {});
     await pruneOutbox().catch(() => {});
   }
-  return res.json({ fired: fired.length, mail: mailStarted, worked });
+  return res.json({ fired: fired.length, mail: mailStarted, ended: endedStarted, worked });
 }

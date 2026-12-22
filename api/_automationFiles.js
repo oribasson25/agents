@@ -21,7 +21,7 @@
  * or its webhook address: those belong to the platform, not to the folder.
  */
 import { json, parseJson } from './_agentFiles.js';
-import { checkAutomation, portsOf, TRIGGER_ID, STEPS, TRIGGERS } from './_automationSpec.js';
+import { checkAutomation, portsOf, TRIGGER_ID, STEPS, TRIGGERS, isTriggerId } from './_automationSpec.js';
 
 /* Files the platform writes into the folder; an automation cannot have its own. */
 const GENERATED = new Set(['AGENTS.md', 'CLAUDE.md', '.gitignore']);
@@ -32,6 +32,7 @@ const CODE = /^steps\/([a-z][a-z0-9_]{0,39})\.py$/;
 export function automationToFiles(def, id) {
   const files = {};
   const layout = { [TRIGGER_ID]: def.trigger.position };
+  for (const t of def.moreTriggers || []) layout[t.id] = t.position;
   const steps = [];
   for (const s of def.steps || []) {
     layout[s.id] = s.position;
@@ -53,6 +54,7 @@ export function automationToFiles(def, id) {
     name: def.name || '',
     description: def.description || '',
     trigger: { type: def.trigger.type, config: def.trigger.config || {} },
+    ...((def.moreTriggers || []).length ? { moreTriggers: def.moreTriggers.map((t) => ({ id: t.id, type: t.type, config: t.config || {} })) } : {}),
     steps,
     /* "out" is the port almost every connection leaves by; it goes unsaid. */
     edges: (def.edges || []).map(e => (e.port && e.port !== 'out' ? { from: e.from, port: e.port, to: e.to } : { from: e.from, to: e.to })),
@@ -94,6 +96,13 @@ export function filesToAutomation(files, existing = {}) {
 
   const trigger = config.trigger && typeof config.trigger === 'object' ? config.trigger : {};
   if (!TRIGGERS[trigger.type]) errors.push(`automation.json: trigger.type must be one of ${Object.keys(TRIGGERS).join(', ')}`);
+  if (config.moreTriggers !== undefined && !Array.isArray(config.moreTriggers)) errors.push('automation.json: moreTriggers must be a list');
+  const moreTriggers = (Array.isArray(config.moreTriggers) ? config.moreTriggers : []).map((t, i) => {
+    if (!t || typeof t !== 'object') { errors.push(`automation.json: moreTriggers[${i}] must be an object`); return null; }
+    if (!TRIGGERS[t.type]) errors.push(`automation.json: moreTriggers[${i}].type must be one of ${Object.keys(TRIGGERS).join(', ')}`);
+    return { id: t.id, type: t.type, config: t.config, position: layout[t.id] };
+  }).filter(Boolean);
+  const triggerIds = new Set([TRIGGER_ID, ...moreTriggers.map((t) => t.id).filter(isTriggerId)]);
 
   if (config.steps !== undefined && !Array.isArray(config.steps)) errors.push('automation.json: steps must be a list');
   const list = Array.isArray(config.steps) ? config.steps : [];
@@ -130,10 +139,10 @@ export function filesToAutomation(files, existing = {}) {
   const edges = [];
   (Array.isArray(config.edges) ? config.edges : []).forEach((e, i) => {
     const edge = { from: String((e && e.from) || ''), port: String((e && e.port) || 'out'), to: String((e && e.to) || '') };
-    const from = edge.from === TRIGGER_ID ? { id: TRIGGER_ID } : byId.get(edge.from);
+    const from = triggerIds.has(edge.from) ? { id: edge.from } : byId.get(edge.from);
     if (!from) { errors.push(`automation.json: edges[${i}] leaves "${edge.from}", which is not a step`); return; }
     if (!byId.has(edge.to)) { errors.push(`automation.json: edges[${i}] leads to "${edge.to}", which is not a step`); return; }
-    if (STEPS[from.type] || from.id === TRIGGER_ID) {
+    if (STEPS[from.type] || triggerIds.has(from.id)) {
       const ports = portsOf(from);
       if (!ports.includes(edge.port)) {
         errors.push(`automation.json: edges[${i}] leaves "${edge.from}" by "${edge.port}"; it has ${ports.length ? ports.map(p => `"${p}"`).join(', ') : 'no way out'}`);
@@ -147,6 +156,7 @@ export function filesToAutomation(files, existing = {}) {
     name: config.name || existing.name || '',
     description: config.description || '',
     trigger: { type: trigger.type, config: trigger.config, position: layout[TRIGGER_ID] },
+    moreTriggers,
     steps, edges,
   });
   for (const problem of structural) if (!errors.includes(problem)) errors.push(problem);
@@ -213,6 +223,39 @@ step by it, so renaming one means updating every \`{{id.…}}\` that reads it.
 | \`whatsapp\` | \`connection\`: a WhatsApp connection's name; \`match\`: \`"any"\`, \`"contains"\` or \`"starts"\` + \`text\`; \`from\`: phone numbers to listen to (empty = everyone); \`alsoChatbot\`: true to let the number's agent answer too | \`{{trigger.from}}\`, \`.name\`, \`.text\`, \`.kind\`; \`.file\` — the photo or document sent, when the automation has an \`ocr\` step |
 | \`email\` | \`connection\`: a Gmail or Microsoft 365 connection's name; \`query\`: only mail matching this search | \`{{trigger.from}}\`, \`.subject\`, \`.text\`, \`.id\`, \`.attachments\` |
 | \`table\` | \`table\`: a Table's id — fires for each row added to it | \`{{trigger.row.<column>}}\`, \`{{trigger.rowId}}\` |
+| \`conversation_end\` | \`agentIds\` (empty = any agent), \`channels\` (\`phone\`, \`whatsapp\`, \`widget\`, \`app\`; empty = any), \`minMessages\` (the fewest customer messages; default 1) — a conversation with one of the organization's agents ended: a call hung up, the agent ended the chat, or 30 minutes of quiet. Test chats do not count. | \`{{trigger.conversation}}\` (\`ref\`, \`link\`, \`channel\`, \`agentId\`, \`agentName\`, \`phone\`, \`summary\`, \`details\`, \`messages\`, \`customerMessages\`, \`startedAt\`, \`endedAt\`), \`{{trigger.transcript}}\` |
+| \`tag_added\` | \`tagIds\` (empty = any tag), \`items\`: \`"conversation"\` (default), \`"run"\` or \`"any"\` — a tag was put on, by a person, the model or a tool's outcome. A tag on the automation's own runs does not start it. | \`{{trigger.tag.name}}\`, \`.tag.id\`, \`.itemType\`, \`.by\` (person / ai / rule), \`.reason\`; the conversation as for \`conversation_end\`, or \`{{trigger.run.id}}\`, \`.run.automationId\` |
+| \`analysis_done\` | \`agentIds\`, \`when\`: \`"any"\`, \`"below"\` / \`"above"\` (with \`score\` 0–100; above means at least), \`"failed"\` or \`"passed"\` — a conversation was analyzed (the agent's conversation analysis is on) | \`{{trigger.analysis.score}}\`, \`.analysis.passed\`, \`.analysis.passScore\`, \`.analysis.summary\`, \`.analysis.goals\`; the conversation |
+| \`campaign_done\` | \`campaignIds\`, \`agentIds\` (empty = any) — a call campaign called everyone it was going to. A campaign the automation's own \`campaign\` step started does not start it. | \`{{trigger.campaign}}\`: the same report a \`campaign\` step returns (\`total\`, \`talked\`, \`people\`, \`text\`, \`html\`, \`file\` …) |
+| \`issue_opened\` | \`severities\` (\`high\`, \`medium\`, \`low\`; empty = any) — an issue was opened, by a person or by a tag | \`{{trigger.issue.key}}\`, \`.issue.title\`, \`.issue.description\`, \`.issue.severity\`, \`.issue.status\`, \`.issue.openedBy\`; the conversation, when it is about one |
+
+Every platform event also hands in \`{{trigger.event}}\`, its type. A
+conversation is never named by its id (it can hold a phone number): use
+\`ref\` and \`link\`. An automation hears only of events after it was
+published, and only while it is switched on.
+
+#### More than one trigger
+
+An automation may start in up to 8 ways. The first trigger is \`trigger\`;
+the others go in \`moreTriggers\`, each with an id of its own
+(\`trigger_2\`, \`trigger_3\` …) and its own \`type\` and \`config\`:
+
+\`\`\`json
+"moreTriggers": [
+  { "id": "trigger_2", "type": "schedule", "config": { "mode": "daily", "time": "08:00" } }
+]
+\`\`\`
+
+Connect each one like a step (\`{ "from": "trigger_2", "to": "report" }\`); they
+may lead to the same steps or to steps of their own. A run follows only the
+connections of the trigger that started it, so a step that two triggers lead
+to runs once. \`{{trigger.…}}\` is what that trigger handed in, and
+\`{{run.trigger}}\` says which it was (\`{{run.triggerType}}\`: its kind), for
+an \`if\` that tells them apart. One \`manual\` and one \`webhook\` at most; a
+test, \`8legs run\` and another automation's \`call\` start the \`manual\` one
+(the first trigger when there is none); \`8legs run --trigger trigger_2\`
+starts that one. Their places on the canvas are in
+\`layout.json\` under their ids.
 
 ### Steps
 

@@ -56,7 +56,7 @@
  *   sleep(ms), now()             so a probe does not actually wait
  */
 import {
-  TRIGGER_ID, LIMITS, PARKING, edgeKey, ownerOf, portsOf, resolve, waitSeconds,
+  TRIGGER_ID, LIMITS, PARKING, edgeKey, ownerOf, portsOf, resolve, waitSeconds, isTriggerId, triggerById,
 } from './_automationSpec.js';
 import { fillConfig, runStep } from './_automationSteps.js';
 
@@ -130,13 +130,22 @@ export async function advance({ definition, input, state, ctx }) {
   const secrets = ctx.secrets || {};
   const masks = ctx.masks || secrets;
   const edges = def.edges || [];
+  /* Which of its triggers started the run: its connections are the ones that fire. */
+  const fired = triggerById(def, state.trigger || TRIGGER_ID) || { id: TRIGGER_ID, type: (def.trigger || {}).type || 'manual' };
   const base = { trigger: input === undefined ? null : input, secrets, vars: ctx.vars || {},
-                 run: { id: ctx.runId || null, mode: ctx.mode || 'live' } };
+                 run: { id: ctx.runId || null, mode: ctx.mode || 'live', trigger: fired.id, triggerType: fired.type } };
 
-  if (ctx.onSample) ctx.onSample(TRIGGER_ID, input === undefined ? null : input);
+  if (ctx.onSample) {
+    ctx.onSample(TRIGGER_ID, input === undefined ? null : input);
+    if (fired.id !== TRIGGER_ID) ctx.onSample(fired.id, input === undefined ? null : input);
+  }
 
-  /* The trigger has already happened: its connections are fired. */
-  for (const e of edges) if (e.from === TRIGGER_ID && !state.edges[edgeKey(e)]) state.edges[edgeKey(e)] = 'fired';
+  /* The trigger has already happened: its connections are fired, and those
+     of the automation's other triggers are not taken. */
+  for (const e of edges) {
+    if (!isTriggerId(e.from) || state.edges[edgeKey(e)]) continue;
+    state.edges[edgeKey(e)] = e.from === fired.id ? 'fired' : 'dead';
+  }
 
   const settle = (st, step, port) => {
     for (const e of edges) {

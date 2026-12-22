@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { waitUntil } from '@vercel/functions';
 import { sql } from '../_db.js';
 import { byHookKey, startRun, workRun } from '../_automations.js';
+import { triggersOfType } from '../_automationSpec.js';
 import { logError } from '../_errorLog.js';
 
 /**
@@ -75,12 +76,13 @@ export default async function handler(req, res) {
 
   try {
     const row = await byHookKey(req.query.key);
-    const live = row && row.enabled && row.published && row.published.trigger.type === 'webhook';
+    const hook = row && row.published ? triggersOfType(row.published, 'webhook')[0] : null;
+    const live = row && row.enabled && !!hook;
     /* One answer for "no such address" and "not switched on", so the address
        says nothing about what exists. */
     if (!live) return res.status(404).json({ error: 'No automation is listening at this address' });
 
-    const config = row.published.trigger.config || {};
+    const config = hook.config || {};
     if (config.secret) {
       const want = (row.secrets || {})[config.secret];
       if (!want || !same(req.headers['x-hook-secret'], want)) {
@@ -105,7 +107,7 @@ export default async function handler(req, res) {
     /* An automation calling this address from its own HTTP step says how deep its chain is. */
     const depth = Math.max(0, Math.min(99, parseInt(req.headers[CHAIN_HEADER], 10) || 0));
 
-    const runId = await startRun({ row, mode: 'live', source: 'webhook', input, host: req.headers.host, depth });
+    const runId = await startRun({ row, mode: 'live', source: 'webhook', input, host: req.headers.host, depth, triggerId: hook.id });
     if (config.respond === 'wait') {
       const run = await workRun(runId, { host: req.headers.host, budgetMs: WAIT_MS, hardBudgetMs: WAIT_MS + 30 * 1000 });
       if (run && run.status === 'done') return res.status(200).json(run.output ?? { ok: true });

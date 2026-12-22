@@ -329,7 +329,8 @@ export async function startsAutomations(tableId, orgId) {
   const [row] = await sql`
     select 1 as x from automations
     where enabled and org_id = ${orgId}
-      and published->'trigger'->>'type' = 'table' and published->'trigger'->'config'->>'table' = ${tableId}
+      and jsonb_path_exists(jsonb_build_array(published->'trigger') || coalesce(published->'moreTriggers', '[]'::jsonb),
+                            '$[*] ? (@.type == "table" && @.config.table == $t)', jsonb_build_object('t', ${tableId}::text))
     limit 1
   `;
   return !!row;

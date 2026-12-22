@@ -11,6 +11,7 @@
  */
 import { sql } from './_db.js';
 import { startRun, workRun } from './_automations.js';
+import { triggersOfType } from './_automationSpec.js';
 
 export const AUTOMATION_TOOLS = [
   { name: 'automation_list',
@@ -41,7 +42,7 @@ export async function automationsForAgent(agent, ownerId) {
 
 const describe = (row) => {
   const def = row.published || row.data || {};
-  const trigger = def.trigger || {};
+  const trigger = triggersOfType(def, 'manual')[0] || def.trigger || {};
   const fields = trigger.type === 'manual' ? ((trigger.config || {}).fields || []).filter(f => f.key) : [];
   return {
     name: def.name || '',

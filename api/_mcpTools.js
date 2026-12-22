@@ -1728,10 +1728,11 @@ def('get_automation', 'Read an automation', R,
     return json(drop({
       id: full.id, name: full.name, description: full.description || undefined,
       trigger: { type: full.trigger && full.trigger.type, config: full.trigger && full.trigger.config },
+      more_triggers: (full.moreTriggers || []).length ? full.moreTriggers.map(({ position, ...t }) => t) : undefined,
       steps: (full.steps || []).map(({ position, ...st }) => st),
       edges: full.edges,
       state: stateOf(full), unpublished_changes: (full.published && full.unpublished) || undefined,
-      webhook_url: full.trigger && full.trigger.type === 'webhook' && full.hookKey ? `${ctx.baseUrl}/api/hook/${full.hookKey}` : undefined,
+      webhook_url: full.hookKey && [full.trigger, ...(full.moreTriggers || [])].some((t) => t && t.type === 'webhook') ? `${ctx.baseUrl}/api/hook/${full.hookKey}` : undefined,
       next_run: full.nextRunAt || undefined,
       secrets: full.secretNames,
       to_fix: full.errors && full.errors.length ? full.errors : undefined,
@@ -1746,20 +1747,22 @@ def('save_automation', 'Create or change an automation', W,
   input({
     name: S('The automation\'s name. An existing one with this name has its draft replaced.'),
     description: S('One sentence: what it is for'),
-    trigger: Obj('{ type, config } — manual, webhook, schedule, whatsapp, email or table'),
+    trigger: Obj('{ type, config } — manual, webhook, schedule, whatsapp, email, table, or a platform event: conversation_end, tag_added, analysis_done, campaign_done, issue_opened'),
+    moreTriggers: Arr(Obj('{ id: "trigger_2", type, config } — more ways the automation starts; edges leave them like a step'), 'Optional: more triggers (at most 7)'),
     steps: Arr(Obj('{ id, type, name, config } — a code step\'s Python goes in config.code'), 'The steps'),
-    edges: Arr(Obj('{ from, to, port } — from is "trigger" or a step id'), 'How the steps connect'),
+    edges: Arr(Obj('{ from, to, port } — from is "trigger", another trigger\'s id, or a step id'), 'How the steps connect'),
   }, ['name', 'trigger', 'steps', 'edges']),
   async (ctx, a) => {
     const all = await automationsOf(ctx);
     const hit = all.find(x => x.id === a.name) || all.find(x => lower(x.name) === lower(a.name));
     const old = hit ? await ctx.call('GET', `automations/${seg(hit.id)}`) : null;
     /* A step that keeps its id keeps its place on the canvas; a new one is placed by the platform. */
-    const places = Object.fromEntries(((old && old.steps) || []).map(st => [st.id, st.position]));
+    const places = Object.fromEntries([...((old && old.steps) || []), ...((old && old.moreTriggers) || [])].map(st => [st.id, st.position]));
     const data = {
       name: old ? old.name : String(a.name),
       description: a.description !== undefined ? String(a.description) : (old ? old.description || '' : ''),
       trigger: { ...(a.trigger || {}), position: old && old.trigger ? old.trigger.position : undefined },
+      moreTriggers: (Array.isArray(a.moreTriggers) ? a.moreTriggers : []).map(t => ({ ...t, position: places[t && t.id] })),
       steps: (Array.isArray(a.steps) ? a.steps : []).map(st => ({ ...st, position: places[st && st.id] })),
       edges: Array.isArray(a.edges) ? a.edges : [],
     };
@@ -1790,14 +1793,17 @@ def('test_automation', 'Run an automation\'s draft', OUT,
   'Runs an automation\'s draft once, for real — requests are sent, messages and emails go out, rows are written — and returns what every step did. Ask the person before running one that contacts people.',
   input({
     automation: AUTOMATION,
-    input: Obj('What the trigger hands in: for a webhook the request body; whatsapp { from, name, text }; email { from, subject, text }; table { row: {...} }; manual the fields'),
+    input: Obj('What the trigger hands in: for a webhook the request body; whatsapp { from, name, text }; email { from, subject, text }; table { row: {...} }; manual the fields; an event what it hands in (see the guide)'),
+    trigger: S('Which trigger the test run starts by, when it has several: "trigger", "trigger_2" …'),
   }, ['automation']),
   async (ctx, a) => {
     const hit = await findAutomation(ctx, a.automation);
     const full = await ctx.call('GET', `automations/${seg(hit.id)}`);
     let payload = a.input && typeof a.input === 'object' ? a.input : {};
-    if (full.trigger && full.trigger.type === 'webhook' && payload.body === undefined) payload = { method: 'POST', query: {}, headers: {}, body: payload };
-    const started = await ctx.call('POST', `automations/${seg(hit.id)}/run`, { body: { mode: 'test', input: payload } });
+    const by = [full.trigger && { id: 'trigger', ...full.trigger }, ...(full.moreTriggers || [])].filter(Boolean)
+      .find((t) => t.id === (a.trigger || 'trigger')) || full.trigger;
+    if (by && by.type === 'webhook' && payload.body === undefined) payload = { method: 'POST', query: {}, headers: {}, body: payload };
+    const started = await ctx.call('POST', `automations/${seg(hit.id)}/run`, { body: { mode: 'test', input: payload, trigger: a.trigger || undefined } });
     const run = await ctx.call('GET', `automation-runs/${seg(started.runId)}`);
     return untrusted(`test run of ${hit.name}`, runReport(run));
   });

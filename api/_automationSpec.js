@@ -27,7 +27,44 @@ export const TRIGGERS = {
   whatsapp: { label: 'WhatsApp message' },
   email:    { label: 'New email' },
   table:    { label: 'New table row' },
+  /* Things that happen on the platform itself (api/_automationEvents.js). */
+  conversation_end: { label: 'Conversation ended', event: true },
+  tag_added:        { label: 'Tag added', event: true },
+  analysis_done:    { label: 'Conversation analyzed', event: true },
+  campaign_done:    { label: 'Call campaign finished', event: true },
+  issue_opened:     { label: 'Issue opened', event: true },
 };
+export const EVENT_TRIGGERS = Object.keys(TRIGGERS).filter((t) => TRIGGERS[t].event);
+
+/*
+ * An automation may start in more than one way. Its first trigger is
+ * `trigger` (id "trigger"); any others are `moreTriggers`, each with an id of
+ * its own ("trigger_2", "trigger_3" …) and connections out of it like any
+ * step's. A run follows the connections of the trigger that started it, and
+ * {{trigger.…}} is what that trigger handed in; {{run.trigger}} says which
+ * one it was ({{run.triggerType}} its kind).
+ */
+export const MAX_TRIGGERS = 8;
+export const isTriggerId = (id) => /^trigger(_\d{1,2})?$/.test(String(id || ''));
+/* A trigger that may appear once: it has one address, or one Run button. */
+const ONCE_ONLY = new Set(['webhook', 'manual']);
+
+/** Every trigger of a definition, the first one first: [{ id, type, config, position }]. */
+export function triggersOf(def) {
+  if (!def) return [];
+  const first = def.trigger ? [{ id: TRIGGER_ID, type: def.trigger.type, config: def.trigger.config || {}, position: def.trigger.position }] : [];
+  const more = Array.isArray(def.moreTriggers) ? def.moreTriggers.filter((t) => t && isTriggerId(t.id) && t.id !== TRIGGER_ID) : [];
+  return [...first, ...more.map((t) => ({ id: t.id, type: t.type, config: t.config || {}, position: t.position }))];
+}
+
+/** The definition's trigger with this id (the first one when the id is not one of them). */
+export function triggerById(def, id) {
+  const all = triggersOf(def);
+  return all.find((t) => t.id === id) || all[0] || null;
+}
+
+/** Its triggers of one kind. */
+export const triggersOfType = (def, type) => triggersOf(def).filter((t) => t.type === type);
 
 export const STEPS = {
   code:   { label: 'Code',           ports: ['out'] },
@@ -73,7 +110,7 @@ const RESERVED = new Set([TRIGGER_ID, 'secrets', 'vars', 'item', 'index', 'now',
 
 export function portsOf(step) {
   if (!step) return ['out'];
-  if (step.id === TRIGGER_ID) return ['out'];
+  if (isTriggerId(step.id)) return ['out'];
   if (step.type === 'switch') {
     const cases = Array.isArray(step.config && step.config.cases) ? step.config.cases : [];
     return [...cases.map(c => String(c.id)), 'default'];
@@ -100,6 +137,11 @@ export function defaultConfig(type, isTrigger = false) {
     if (type === 'whatsapp') return { connection: '', match: 'any', text: '', from: '', alsoChatbot: false };
     if (type === 'email') return { connection: '', query: '' };
     if (type === 'table') return { table: '' };
+    if (type === 'conversation_end') return { agentIds: [], channels: [], minMessages: 1 };
+    if (type === 'tag_added') return { tagIds: [], items: 'conversation' };
+    if (type === 'analysis_done') return { agentIds: [], when: 'any', score: 60 };
+    if (type === 'campaign_done') return { campaignIds: [], agentIds: [] };
+    if (type === 'issue_opened') return { severities: [] };
     return {};
   }
   switch (type) {
@@ -311,12 +353,33 @@ export function checkAutomation(input) {
   if (!name) errors.push('The automation needs a name');
 
   const t = src.trigger && typeof src.trigger === 'object' ? src.trigger : {};
-  if (!TRIGGERS[t.type]) errors.push(`Unknown trigger "${t.type || ''}" — use manual, webhook or schedule`);
+  if (!TRIGGERS[t.type]) errors.push(`Unknown trigger "${t.type || ''}" — use one of ${Object.keys(TRIGGERS).join(', ')}`);
   const trigger = {
     type: TRIGGERS[t.type] ? t.type : 'manual',
     config: t.config && typeof t.config === 'object' ? t.config : {},
     position: position(t.position, 80, 120),
   };
+  const moreTriggers = [];
+  const triggerIds = new Set([TRIGGER_ID]);
+  const extra = Array.isArray(src.moreTriggers) ? src.moreTriggers : [];
+  if (extra.length + 1 > MAX_TRIGGERS) errors.push(`An automation has at most ${MAX_TRIGGERS} triggers`);
+  extra.slice(0, MAX_TRIGGERS - 1).forEach((x, i) => {
+    const id = String((x && x.id) || '');
+    if (!isTriggerId(id) || id === TRIGGER_ID) { errors.push(`Trigger ${i + 2}: its id must be trigger_2, trigger_3 and so on`); return; }
+    if (triggerIds.has(id)) { errors.push(`Two triggers are called "${id}"`); return; }
+    if (!TRIGGERS[x.type]) { errors.push(`${id}: unknown trigger "${x.type || ''}"`); return; }
+    triggerIds.add(id);
+    moreTriggers.push({
+      id, type: x.type,
+      config: x.config && typeof x.config === 'object' ? x.config : {},
+      position: position(x.position, 80, 260 + i * 140),
+    });
+  });
+  for (const type of ONCE_ONLY) {
+    if ([trigger, ...moreTriggers].filter((x) => x.type === type).length > 1) {
+      errors.push(`An automation can have one ${TRIGGERS[type].label} trigger`);
+    }
+  }
 
   const steps = [];
   const seen = new Set();
@@ -325,7 +388,7 @@ export function checkAutomation(input) {
   list.slice(0, LIMITS.steps).forEach((s, i) => {
     const id = String((s && s.id) || '');
     if (!ID.test(id)) { errors.push(`Step ${i + 1}: the id "${id}" must be lowercase letters, digits and _`); return; }
-    if (RESERVED.has(id)) { errors.push(`Step ${i + 1}: "${id}" is a reserved name`); return; }
+    if (RESERVED.has(id) || isTriggerId(id)) { errors.push(`Step ${i + 1}: "${id}" is a reserved name`); return; }
     if (seen.has(id)) { errors.push(`Two steps are called "${id}"`); return; }
     if (!STEPS[s.type]) { errors.push(`${id}: unknown step type "${s.type || ''}"`); return; }
     seen.add(id);
@@ -344,7 +407,7 @@ export function checkAutomation(input) {
   const edgeSeen = new Set();
   for (const e of Array.isArray(src.edges) ? src.edges : []) {
     const edge = { from: String((e && e.from) || ''), port: String((e && e.port) || 'out'), to: String((e && e.to) || '') };
-    const from = edge.from === TRIGGER_ID ? { id: TRIGGER_ID } : byId.get(edge.from);
+    const from = triggerIds.has(edge.from) ? { id: edge.from } : byId.get(edge.from);
     if (!from || !byId.has(edge.to)) continue;                       /* an edge to a deleted step */
     if (!portsOf(from).includes(edge.port)) continue;                /* an edge from a deleted case */
     if (edge.from === edge.to || edgeSeen.has(edgeKey(edge))) continue;
@@ -352,7 +415,7 @@ export function checkAutomation(input) {
     edges.push(edge);
   }
 
-  const def = { name, description: String(src.description || '').slice(0, 400), trigger, steps, edges };
+  const def = { name, description: String(src.description || '').slice(0, 400), trigger, ...(moreTriggers.length ? { moreTriggers } : {}), steps, edges };
 
   /* Steps written by hand or by a program come without a place on the canvas. */
   const unplaced = new Set(list.filter(s => s && !validPosition(s.position)).map(s => String(s.id)));
@@ -361,7 +424,7 @@ export function checkAutomation(input) {
     for (const s of steps) if (unplaced.has(s.id) && placed[s.id]) s.position = placed[s.id];
   }
 
-  if (hasCycle([TRIGGER_ID, ...steps.map(s => s.id)], edges)) {
+  if (hasCycle([...triggerIds, ...steps.map(s => s.id)], edges)) {
     errors.push('The steps connect in a circle. To repeat steps, use a Loop.');
     return { automation: def, errors, warnings, structural: errors };
   }
@@ -398,6 +461,10 @@ export function checkAutomation(input) {
     for (const problem of configProblems(s)) incomplete.push(`${label(s)}: ${problem}`);
   }
   for (const problem of triggerProblems(trigger)) incomplete.push(`Trigger: ${problem}`);
+  moreTriggers.forEach((x, i) => {
+    for (const problem of triggerProblems(x)) incomplete.push(`Trigger ${i + 2}: ${problem}`);
+    if (!edges.some((e) => e.from === x.id)) warnings.push(`Trigger ${i + 2} leads nowhere, so a run it starts does nothing`);
+  });
 
   /* `structural` is what is wrong with the shape; the rest of `errors` is
      settings not filled in yet. A draft may be saved with the second kind. */
@@ -421,7 +488,7 @@ export function layout(def, { colWidth = 326, rowHeight = 118 } = {}) {
   const origin = def.trigger.position || { x: 80, y: 120 };
   const steps = def.steps || [];
   const edges = def.edges || [];
-  const depth = { [TRIGGER_ID]: 0 };
+  const depth = Object.fromEntries(triggersOf(def).map((t) => [t.id, 0]));
   /* Longest path from the trigger; the graph has no circles, so this settles. */
   for (let pass = 0; pass <= steps.length; pass++) {
     let moved = false;
@@ -476,6 +543,13 @@ function triggerProblems(trigger) {
     if (trigger.type === 'whatsapp' && c.match && c.match !== 'any' && !String(c.text || '').trim()) return ['say which text to look for'];
   }
   if (trigger.type === 'table' && !c.table) return ['pick the table to watch'];
+  if (trigger.type === 'analysis_done' && c.when && c.when !== 'any') {
+    const n = Number(c.score);
+    if (!Number.isFinite(n) || n < 0 || n > 100) return ['the score to compare with is from 0 to 100'];
+  }
+  if (trigger.type === 'conversation_end' && c.minMessages !== undefined && !(Number(c.minMessages) >= 0)) {
+    return ['the fewest messages is a number, 0 or more'];
+  }
   return [];
 }
 

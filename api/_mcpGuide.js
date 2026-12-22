@@ -19,7 +19,7 @@ export const SERVER_INSTRUCTIONS = [
   '- Shared tools: Python tools the organization keeps once and every chatbot of it has (live at once, no draft).',
   '- Global variables: values the organization\'s admin sets once (an API key, a phone number) that every chatbot and automation can use; a secret one is never shown again.',
   '- Tables: rows the organization keeps (leads, orders, prices), shared by its chatbots, apps and automations.',
-  '- Automations: a trigger and steps the platform runs (webhook, schedule, WhatsApp, email, table rows; HTTP, code, AI, approvals…).',
+  '- Automations: triggers and steps the platform runs (webhook, schedule, WhatsApp, email, table rows, and the platform\'s own events: a conversation ended, a tag was added, a conversation was analyzed, a campaign finished, an issue was opened; HTTP, code, AI, approvals…).',
   '- Apps: small web pages the platform hosts that talk to the chatbots, tables, automations and models through a `legs` object.',
   '- Conversations (real users, by channel), test conversations, phone numbers and calls, outbound call campaigns (a number calls a list of people and a chatbot talks to each), errors, and model usage with monthly limits.',
   '- Personal agents: the person\'s own group of agents (a chief and a team) with schedules and memory; only they reach it.',
@@ -57,8 +57,8 @@ connected you.
 - **Table** — rows the organization keeps, shared by its chatbots, apps and
   automations. A chatbot reaches a table only once the table is in its
   \`tables\` list. See the \`tables\` guide.
-- **Automation** — one trigger and a graph of steps the platform runs. Draft,
-  test, publish. See the \`automations\` guide.
+- **Automation** — one or more triggers and a graph of steps the platform
+  runs. Draft, test, publish. See the \`automations\` guide.
 - **App** — a small web interface the platform hosts at its own address, which
   talks to chatbots, tables, automations and models through \`legs\`, and,
   when its app.json allows, to the whole 8Legs API (\`legs.api\`, the same tools
@@ -508,6 +508,18 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   on with the report (\`html\`, \`text\`, \`file\`, the counts). To email it:
   a Send email step with \`html: true\`, \`body\` \`{{id.html}}\` and
   \`attachments\` \`{{id.file}}\`.
+- More than one trigger: \`moreTriggers\` in save_automation (ids \`trigger_2\`,
+  \`trigger_3\` …), each connected by edges from its id. test_automation takes
+  \`trigger\` to say which one starts the test, with \`input\` shaped like
+  what that trigger hands in.
+- Platform event triggers take ids: chatbots from list_chatbots
+  (\`agentIds\`), tags from list_tags (\`tagIds\`), campaigns from
+  list_call_campaigns (\`campaignIds\`). To test one, give test_automation an
+  \`input\` like the event's (e.g. \`{ "event": "analysis_done", "analysis":
+  { "score": 40 }, "conversation": { "ref": "…", "summary": "…" },
+  "transcript": "…" }\`). For "tell me when a conversation went badly": an
+  \`analysis_done\` trigger with \`when: "below"\`, then an email or WhatsApp
+  step with \`{{trigger.conversation.link}}\` and \`{{trigger.analysis.summary}}\`.
 - An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
   (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
   Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים

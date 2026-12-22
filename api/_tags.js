@@ -50,6 +50,23 @@ import { maskSecrets } from './_automationEngine.js';
 import { openIssueFromTag } from './_issues.js';
 import { ranFailed } from './_toolOutcome.js';
 
+/**
+ * A tag went on a conversation or a run: the automations listening for that
+ * hear of it (api/_automationEvents.js, loaded only now). Never throws.
+ */
+function tagEvent({ tag, itemType, itemId, orgId, agentId = null, automationId = null, reason = '', by = 'person' }) {
+  return import('./_automationEvents.js').then((m) => m.emitEvent({
+    orgId, type: 'tag_added', skipAutomationId: itemType === 'run' ? automationId : null,
+    ev: { tagId: tag.id, itemType },
+    input: async () => ({
+      tag: { id: tag.id, name: tag.name },
+      itemType, by, reason: reason || '',
+      ...(itemType === 'conversation' ? (await m.conversationById(itemId)) || {} : { run: { id: itemId, automationId } }),
+      ...(agentId ? { agentId } : {}),
+    }),
+  })).catch(() => []);
+}
+
 export const TAG_LIMITS = {
   perOrg: 200,
   name: 60,
@@ -501,6 +518,11 @@ export async function setItemTag(user, { itemType, itemId, tag, on = true, via =
   const row = await tagRow(me, tag);
   if (!row || row.org_id !== item.orgId) throw fail('Tag not found', 'NOT_FOUND', 404);
   const state = on ? 'on' : 'off';
+  const [before] = on
+    ? (item.type === 'conversation'
+      ? await sql`select state from conversation_tags where tag_id = ${row.id} and session_id = ${item.id}`
+      : await sql`select state from run_tags where tag_id = ${row.id} and run_id = ${item.id}`)
+    : [];
   if (item.type === 'conversation') {
     await sql`
       insert into conversation_tags (tag_id, session_id, org_id, state, source, via, added_by)
@@ -519,6 +541,10 @@ export async function setItemTag(user, { itemType, itemId, tag, on = true, via =
         reason = case when run_tags.state = excluded.state then run_tags.reason else '' end,
         created_at = now()
     `;
+  }
+  if (on && !(before && before.state === 'on')) {
+    await tagEvent({ tag: row, itemType: item.type, itemId: item.id, orgId: item.orgId, agentId: item.agentId || null,
+                     automationId: item.automationId || null, by: 'person' });
   }
   let issue = null;
   if (on && row.opens_issue) {
@@ -747,6 +773,7 @@ async function applyDecisions({ itemType, itemId, orgId, agentId = null, automat
     /* A person tagged or untagged it while the model was reading: theirs stands. */
     if (!written.length || !d.applies) continue;
     applied.push(t.name);
+    await tagEvent({ tag: t, itemType, itemId, orgId, agentId, automationId, reason: d.reason, by: source === 'rule' ? 'rule' : 'ai' });
     if (t.opens_issue) {
       await openIssueFromTag({ tag: t, itemType, itemId, agentId, automationId, reason: d.reason }).catch((err) => {
         console.error('[tags] could not open an issue:', err.message);

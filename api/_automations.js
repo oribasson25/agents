@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 import { sql } from './_db.js';
 import { agentVersion } from './_agentFiles.js';
 import { accessTo, allows, member, visible, ReadOnlyError } from './_access.js';
-import { checkAutomation, blankAutomation, LIMITS, TRIGGER_ID } from './_automationSpec.js';
+import { checkAutomation, blankAutomation, LIMITS, TRIGGER_ID, triggersOf, triggersOfType } from './_automationSpec.js';
 import { advance, freshState, clip, maskSecrets } from './_automationEngine.js';
 import { fillConfig, runStep } from './_automationSteps.js';
 import { nextRun, nextRunAfter } from './_schedule.js';
@@ -102,6 +102,7 @@ export async function listAutomations(user) {
     name: r.data.name || '',
     description: r.data.description || '',
     trigger: (r.data.trigger || {}).type || 'manual',
+    triggers: 1 + (Array.isArray(r.data.moreTriggers) ? r.data.moreTriggers.length : 0),
     steps: (r.data.steps || []).length,
     stepTypes: [...new Set((r.data.steps || []).map(s => s.type))],
     enabled: !!r.enabled,
@@ -183,17 +184,35 @@ async function recordVersion({ automationId, user, data, source, commitSha = nul
 
 const freshTriggerState = () => ({ since: new Date().toISOString() });
 
-/** When a published automation's schedule fires next; null if it has none or is off. */
-function scheduleFor(def, enabled, after = new Date()) {
-  if (!enabled || !def || !def.trigger || def.trigger.type !== 'schedule') return null;
-  try { return nextRun(def.trigger.config, after); } catch { return null; }
+/**
+ * When each of a published automation's schedules fires next:
+ * `{ next, schedules: { triggerId: ISO } }` — `next` the soonest (null if it
+ * has none or is off). An automation with one schedule keeps only `next`.
+ */
+function schedulesFor(def, enabled, after = new Date()) {
+  const out = { next: null, schedules: {} };
+  if (!enabled || !def) return out;
+  for (const t of triggersOfType(def, 'schedule')) {
+    let at = null;
+    try { at = nextRun(t.config, after); } catch { at = null; }
+    if (!at) continue;
+    out.schedules[t.id] = new Date(at).toISOString();
+    if (!out.next || new Date(at) < new Date(out.next)) out.next = at;
+  }
+  return out;
 }
 
-/** The connections a definition names (its trigger's and its steps'). */
+/** What a polling trigger starts from, and when each schedule fires next. */
+function freshTriggerStateFor(def, enabled) {
+  const { next, schedules } = schedulesFor(def, enabled);
+  return { next, state: { ...freshTriggerState(), ...(Object.keys(schedules).length > 1 ? { schedules } : {}) } };
+}
+
+/** The connections a definition names (its triggers' and its steps'). */
 function connectionsNamed(def) {
   const names = new Set();
   const add = (v) => { const n = typeof v === 'string' ? v.trim() : ''; if (n && !n.includes('{{')) names.add(n); };
-  if (def && def.trigger && def.trigger.config) add(def.trigger.config.connection);
+  for (const t of triggersOf(def)) add(t.config && t.config.connection);
   for (const step of (def && def.steps) || []) add(step.config && step.config.connection);
   return [...names];
 }
@@ -236,13 +255,13 @@ export async function publish({ id, user, source = 'ui', commitSha, message }) {
   if (changed) made = await recordVersion({ automationId: loaded.row.id, user, data: def, source, commitSha, message });
   /* The first publish switches it on: publishing is how an automation goes live. */
   const enabled = loaded.row.published ? loaded.row.enabled : true;
-  const next = scheduleFor(def, enabled);
+  const { next, state: triggerState } = freshTriggerStateFor(def, enabled);
   /* A polling trigger starts from now: publishing must not fire for mail
      that arrived while the automation was a draft. */
   const [row] = await sql`
     update automations
     set published = ${JSON.stringify(def)}::jsonb, enabled = ${enabled}, next_run_at = ${next},
-        trigger_state = ${JSON.stringify(freshTriggerState())}::jsonb,
+        trigger_state = ${JSON.stringify(triggerState)}::jsonb,
         published_by = coalesce(${publisherOf(user)}, published_by, user_id),
         active_version_id = coalesce(${made ? made.id : null}, active_version_id), updated_at = now()
     where id = ${loaded.row.id} returning *
@@ -254,10 +273,10 @@ export async function setEnabled({ id, user, enabled }) {
   const loaded = await loadAutomation({ id, user, need: 'edit' });
   if (!loaded) return null;
   if (enabled && !loaded.row.published) throw fail('Publish the automation before switching it on.', 'NOT_PUBLISHED', 409);
-  const next = scheduleFor(loaded.row.published, !!enabled);
+  const { next, state: triggerState } = freshTriggerStateFor(loaded.row.published, !!enabled);
   const [row] = await sql`
     update automations set enabled = ${!!enabled}, next_run_at = ${next},
-           trigger_state = ${JSON.stringify(freshTriggerState())}::jsonb, updated_at = now()
+           trigger_state = ${JSON.stringify(triggerState)}::jsonb, updated_at = now()
     where id = ${loaded.row.id} returning *
   `;
   return shape(row, loaded.access);
@@ -284,13 +303,13 @@ export async function activateVersion({ id, user, versionId }) {
   `;
   if (!v) throw fail('No such version', 'NO_VERSION', 404);
   await assertConnectionsUsable(v.data, loaded.row.org_id, user);
-  const next = scheduleFor(v.data, loaded.row.enabled);
+  const { next, state: triggerState } = freshTriggerStateFor(v.data, loaded.row.enabled);
   const [row] = await sql`
     update automations
     set data = ${JSON.stringify(v.data)}::jsonb, published = ${JSON.stringify(v.data)}::jsonb,
         published_by = coalesce(${publisherOf(user)}, published_by, user_id),
         active_version_id = ${v.id}, next_run_at = ${next},
-        trigger_state = ${JSON.stringify(freshTriggerState())}::jsonb, updated_at = now()
+        trigger_state = ${JSON.stringify(triggerState)}::jsonb, updated_at = now()
     where id = ${loaded.row.id} returning *
   `;
   return { automation: shape(row, loaded.access), versionNumber: v.number };
@@ -359,11 +378,12 @@ const rememberHost = (host) => (host && host !== process.env.VERCEL_URL ? host :
  * each other — through a table, a chatbot, a Run automation step or their
  * own webhook — cannot go round forever.
  */
-export async function startRun({ row, mode = 'live', source = 'manual', input = null, userId = null, host = null, depth = 0, parentRunId = null }) {
+export async function startRun({ row, mode = 'live', source = 'manual', input = null, userId = null, host = null, depth = 0, parentRunId = null, triggerId = null }) {
   const draft = mode === 'test';
   const { automation: def, errors } = checkAutomation(draft ? row.data : row.published);
   if (!draft && !row.published) throw fail('This automation has not been published yet.', 'NOT_PUBLISHED', 409);
   if (errors.length) throw Object.assign(fail(errors[0], 'INVALID', 422), { errors });
+  const fired = pickTrigger(def, triggerId, source);
   const scope = runScope.getStore();
   const deep = Math.max(Math.max(0, Math.floor(Number(depth) || 0)), scope ? scope.depth + 1 : 0);
   if (deep > LIMITS.callDepth) {
@@ -374,10 +394,25 @@ export async function startRun({ row, mode = 'live', source = 'manual', input = 
   await sql`
     insert into automation_runs (id, automation_id, org_id, mode, source, status, definition, input, state, resume_at, host, started_by, depth, parent_run_id)
     values (${id}, ${row.id}, ${row.org_id}, ${mode}, ${source}, 'queued', ${JSON.stringify(def)}::jsonb,
-            ${JSON.stringify(input === undefined ? null : input)}::jsonb, ${JSON.stringify(freshState())}::jsonb,
+            ${JSON.stringify(input === undefined ? null : input)}::jsonb, ${JSON.stringify(fired === TRIGGER_ID ? freshState() : { ...freshState(), trigger: fired })}::jsonb,
             now(), ${rememberHost(host)}, ${userId}, ${deep}, ${parent})
   `;
   return id;
+}
+
+/**
+ * Which trigger a run starts by: the one asked for when the automation has it;
+ * otherwise, for a run a person, a chatbot, an app or another automation
+ * starts, its Manual trigger when it has one; else its first.
+ */
+export function pickTrigger(def, triggerId, source = 'manual') {
+  const all = triggersOf(def);
+  if (triggerId && all.some((t) => t.id === triggerId)) return triggerId;
+  if (['manual', 'call', 'agent', 'app'].includes(source)) {
+    const manual = all.find((t) => t.type === 'manual');
+    if (manual) return manual.id;
+  }
+  return TRIGGER_ID;
 }
 
 /**
@@ -634,7 +669,8 @@ export async function listRuns({ id, user, limit = 50, mode = null, tagId = null
 /** One run with every step it took, if the caller may see its automation. */
 export async function getRun({ runId, user }) {
   const [run] = await sql`
-    select id, automation_id, mode, source, status, input, output, error, started_at, finished_at, resume_at, definition
+    select id, automation_id, mode, source, status, input, output, error, started_at, finished_at, resume_at, definition,
+           coalesce(state->>'trigger', 'trigger') as trigger
     from automation_runs where id = ${runId}
   `;
   if (!run) return null;
@@ -694,21 +730,37 @@ export async function fireDueSchedules(now = new Date()) {
   const started = [];
   await eachLimited(due || [], 10, async (row) => {
     const scheduledFor = row.next_run_at;
-    const trigger = (row.published && row.published.trigger) || {};
-    let next = null;
-    try { next = trigger.type === 'schedule' ? nextRunAfter(trigger.config, scheduledFor, now) : null; } catch { next = null; }
+    const schedules = triggersOfType(row.published, 'schedule');
+    /* Several schedules: each keeps its own next time in trigger_state, and
+       the automation's next_run_at is the soonest of them. */
+    const kept = (row.trigger_state && row.trigger_state.schedules) || {};
+    const firing = [];
+    const times = {};
+    for (const t of schedules) {
+      const at = schedules.length > 1 && kept[t.id] ? new Date(kept[t.id]) : new Date(scheduledFor);
+      let next = at;
+      if (at <= now) {
+        firing.push({ id: t.id, at });
+        try { next = nextRunAfter(t.config, at, now); } catch { next = null; }
+      }
+      if (next) times[t.id] = new Date(next).toISOString();
+    }
+    const soonest = Object.values(times).sort()[0] || null;
+    const nextState = { ...(row.trigger_state || {}), ...(schedules.length > 1 ? { schedules: times } : {}) };
     const [claimed] = await sql`
-      update automations set next_run_at = ${next}
+      update automations set next_run_at = ${soonest ? new Date(soonest) : null}, trigger_state = ${JSON.stringify(nextState)}::jsonb
       where id = ${row.id} and next_run_at = ${scheduledFor} returning id
     `;
     if (!claimed) return;
-    try {
-      started.push(await startRun({
-        row, mode: 'live', source: 'schedule', host: row.last_host || null,
-        input: { scheduledFor: new Date(scheduledFor).toISOString(), firedAt: now.toISOString() },
-      }));
-    } catch (err) {
-      console.error(`[automations] schedule for ${row.id} did not start:`, err.message);
+    for (const f of firing) {
+      try {
+        started.push(await startRun({
+          row, mode: 'live', source: 'schedule', host: row.last_host || null, triggerId: f.id,
+          input: { scheduledFor: new Date(f.at).toISOString(), firedAt: now.toISOString() },
+        }));
+      } catch (err) {
+        console.error(`[automations] schedule for ${row.id} did not start:`, err.message);
+      }
     }
   });
   return started;
