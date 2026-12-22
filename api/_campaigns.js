@@ -1485,13 +1485,19 @@ export async function campaignReport(orgId, id, { baseUrl = '' } = {}) {
       stat(W.minutes, Math.round(seconds / 60)),
     ].join('')}</tr></table>`,
     ...(outcomeLine ? [`<p style="margin:0 0 14px"><b>${escapeHtml(W.outcomes)}:</b> ${escapeHtml(outcomeLine)}</p>`] : []),
-    `<table style="border-collapse:collapse;width:100%;font-size:13px"><tr>${[W.name, W.phone, W.statusCol, W.outcome, W.summary, ...fieldNames, W.conversation].map(th).join('')}</tr>`,
-    ...listed.map((p) => `<tr>${[
-      td(escapeHtml(p.name || W.noName), 'white-space:nowrap'), td(`<span dir="ltr">${escapeHtml(p.phone)}</span>`, 'white-space:nowrap'),
-      td(escapeHtml(p.statusText), 'white-space:nowrap'), td(escapeHtml(p.outcome), 'min-width:80px'), td(escapeHtml(p.summary), 'min-width:260px'),
-      ...fieldNames.map((f) => td(escapeHtml(p.fields[f] || ''), 'min-width:90px')),
-      td(p.link ? `<a href="${escapeHtml(p.link)}">${escapeHtml(W.conversation)}</a>` : '', 'white-space:nowrap'),
-    ].join('')}</tr>`),
+    `<table style="border-collapse:collapse;width:100%;font-size:13px"><tr>${[W.name, W.phone, W.statusCol, W.outcome, ...fieldNames, W.conversation].map(th).join('')}</tr>`,
+    /* The summary on a line of its own under each person, across the table: it reads at any width. */
+    ...listed.map((p) => {
+      const under = p.summary ? 'border-bottom:none;' : '';
+      return `<tr>${[
+        td(escapeHtml(p.name || W.noName), `${under}white-space:nowrap;font-weight:600`), td(`<span dir="ltr">${escapeHtml(p.phone)}</span>`, `${under}white-space:nowrap`),
+        td(escapeHtml(p.statusText), `${under}white-space:nowrap`), td(escapeHtml(p.outcome), under),
+        ...fieldNames.map((f) => td(escapeHtml(p.fields[f] || ''), under)),
+        td(p.link ? `<a href="${escapeHtml(p.link)}">${escapeHtml(W.conversation)}</a>` : '', `${under}white-space:nowrap`),
+      ].join('')}</tr>${p.summary
+        ? `<tr><td colspan="${5 + fieldNames.length}" style="text-align:${align};padding:0 8px 10px;border-bottom:1px solid #eee;color:#444;line-height:1.5">${escapeHtml(p.summary)}</td></tr>`
+        : ''}`;
+    }),
     '</table>',
     ...(people.length > listed.length ? [`<p style="color:#666">${escapeHtml(W.more(people.length - listed.length))}</p>`] : []),
     '</div>',
