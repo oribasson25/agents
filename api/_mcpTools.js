@@ -1223,6 +1223,8 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
     if (!message) throw new ToolError('Say what to send.');
 
     let history = [];
+    /* What is stored already, stored again as it was: with the skills and the tools of its earlier answers. */
+    let earlier = [];
     /* The conversation's details (api/_sessionMeta.js): the chatbot sees them and keeps more, as on every channel. */
     let known = {};
     let conversationId = a.conversation_id ? String(a.conversation_id) : `mcp_${newId()}`;
@@ -1231,8 +1233,8 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
       if (!session || session.agent_id !== bot.id || session.source !== 'test') {
         throw new ToolError('That conversation_id is not a test conversation with this chatbot. Leave it out to start one.');
       }
-      history = (session.messages || []).filter(m => m.role === 'user' || m.role === 'assistant')
-        .map(m => ({ role: m.role, content: String(m.content || ''), ...(m.agent ? { agent: m.agent } : {}) }));
+      earlier = (session.messages || []).filter(m => m.role === 'user' || m.role === 'assistant');
+      history = earlier.map(m => ({ role: m.role, content: String(m.content || ''), ...(m.agent ? { agent: m.agent } : {}) }));
       if (session.meta && typeof session.meta === 'object') known = session.meta;
     }
     const messages = [...history, { role: 'user', content: message }];
@@ -1254,10 +1256,14 @@ def('test_chatbot', 'Talk to an AI Chatbot', { ...W, openWorldHint: true },
       throw new ToolError(`The chatbot could not answer: ${err.message}`);
     }
     const { details } = turn;
-    const said = replyMessages(turn.replies.map(r => ({ ...r, text: maskSecrets(r.text, r.agentId === bot.id ? agent : turn.holder.agent) })), bot.id);
+    /* Kept with the tools each ran and what they returned, without the chatbot's own secrets. */
+    const said = replyMessages(turn.replies.map((r) => {
+      const by = r.agentId === bot.id ? agent : turn.holder.agent;
+      return { ...r, text: maskSecrets(r.text, by), tools: (r.tools || []).map(t => ({ ...t, result: maskSecrets(t.result, by) })) };
+    }), bot.id);
     const reply = said.length ? said.map(m => m.content).join('\n\n') : '(an empty reply)';
     const stored = await ctx.call('PUT', 'chat-sessions', {
-      body: { id: conversationId, agentId: bot.id, messages: [...messages, ...(said.length ? said : [{ role: 'assistant', content: reply }])] },
+      body: { id: conversationId, agentId: bot.id, messages: [...earlier, { role: 'user', content: message }, ...(said.length ? said : [{ role: 'assistant', content: reply }])] },
     }).then(() => true, () => false);
     if (stored && turn.handoff) await keepHandoff(conversationId, turn.handoff);
     /* What it kept this turn, written once the conversation is stored, and said so the tester sees it. */

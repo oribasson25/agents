@@ -46,22 +46,24 @@ export function ranFailed(t) {
   return SAID_FAILED.test(said) || TABLE_FAILED.test(said) || AUTOMATION_FAILED.test(said);
 }
 
+/* What Postgres refuses in jsonb, which would lose the whole conversation: a NUL, and half an emoji (a text cut in its middle). */
+const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const clip = (v, n) => {
   const s = typeof v === 'string' ? v : JSON.stringify(v === undefined ? null : v) || '';
-  return s.length > n ? `${s.slice(0, n)}…` : s;
+  return (s.length > n ? `${s.slice(0, n)}…` : s).replace(UNSTORABLE, '');
 };
 /* A tool's input as it was, unless it is long: then the start of it, as text. */
 const shortInput = (v, n) => {
   const s = JSON.stringify(v === undefined ? null : v) || '';
-  return s.length > n ? `${s.slice(0, n)}…` : v;
+  return s.length > n ? clip(s, n) : v;
 };
 
-/** The tools an answer ran, as a stored conversation keeps them. */
-export function keptTools(list) {
+/** The tools an answer ran, as a stored conversation keeps them: at most `chars` of what each was given, and of what it gave back. */
+export function keptTools(list, chars = 800) {
   return (Array.isArray(list) ? list : []).filter((t) => t && t.name).slice(0, 30).map((t) => ({
     name: String(t.name),
-    ...(t.input !== undefined ? { input: shortInput(t.input, 800) } : {}),
-    ...(t.result !== undefined ? { result: clip(t.result, 800) } : {}),
+    ...(t.input !== undefined ? { input: shortInput(t.input, chars) } : {}),
+    ...(t.result !== undefined ? { result: clip(t.result, chars) } : {}),
     ...(t.failed ? { failed: true } : {}),
   }));
 }

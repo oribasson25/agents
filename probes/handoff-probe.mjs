@@ -44,6 +44,7 @@ globalThis.__db = (text, params) => {
     return session ? [session] : [];
   }
   if (/update chat_sessions/.test(text)) { writes.push({ text, params }); return [{ id: 's1' }]; }
+  if (/select user_id from agents where id =/.test(text)) return [{ user_id: 'u1' }];
   if (/select id, data, user_id from agents where id =/.test(text)) {
     const a = AGENTS.get(params[0]);
     return a ? [{ id: params[0], data: a, user_id: 'u1' }] : [];
@@ -347,6 +348,42 @@ await check('a test chat\'s handoffs are kept only as a record: cut to size, ids
 await check('a test re-saved without its handoffs (MCP\'s test_chatbot) keeps the log keepHandoff wrote', async () => {
   const src = fs.readFileSync(new URL('../api/chat-sessions.js', import.meta.url), 'utf8');
   assert.match(src, /handoffs\s+= case when \$\{sent\}::boolean then excluded\.handoffs else chat_sessions\.handoffs end/);
+});
+
+await check('test_chatbot stores what its answer\'s tools were given and returned (no secrets), and keeps those of earlier answers', async () => {
+  reset();
+  const { toolByName } = await import('../api/_mcpTools.js');
+  const secret = 'sk-very-secret-1';
+  const bot = { ...agentA, id: A, tools: [{ id: 't1', name: 'lookup', description: 'x', code: 'def run(): pass', parameters: [], envVars: [{ key: 'K', value: secret }] }] };
+  const earlier = [
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: 'hello', skill: 'Greeting', tools: [{ name: 'who', input: { a: 1 }, result: 'ok' }] },
+  ];
+  let put = null;
+  const ctx = {
+    baseUrl: 'http://x',
+    call: async (method, path, opts = {}) => {
+      if (method === 'GET' && path === 'agents') return [bot];
+      if (method === 'GET' && path === `agents/${A}`) return bot;
+      if (method === 'GET' && path === 'chat-sessions') return { session: { id: 'mcp_1', agent_id: A, source: 'test', messages: earlier, meta: {} } };
+      if (method === 'PUT' && path === 'chat-sessions') put = opts.body;
+      return { ok: true };
+    },
+  };
+  scripts = { A: [{ tools: [['lookup', { id: 7 }]] }, { text: 'Found it.' }] };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => (/chat\/completions|\/models/.test(String(url)) ? realFetch(url, opts)
+    : { ok: true, status: 200, json: async () => ({ result: `K=${secret}` }), text: async () => JSON.stringify({ result: `K=${secret}` }) });
+  try { await toolByName.get('test_chatbot').run(ctx, { chatbot: A, message: 'find 7', conversation_id: 'mcp_1' }); } finally { globalThis.fetch = realFetch; }
+  assert.deepEqual(put.messages.slice(0, 2), earlier);
+  assert.deepEqual(put.messages[2], { role: 'user', content: 'find 7' });
+  assert.equal(put.messages[3].content, 'Found it.');
+  assert.equal(put.messages[3].tools[0].name, 'lookup');
+  assert.deepEqual(put.messages[3].tools[0].input, { id: 7 });
+  assert.match(put.messages[3].tools[0].result, /K=••••/);
+  assert.ok(!JSON.stringify(put).includes(secret), JSON.stringify(put.messages[3]));
+  const sent = bodies[0].body.messages;
+  assert.ok(sent.every((m) => m.role === 'system' || (!('tools' in m) && !('skill' in m))), 'the model is sent the words only');
 });
 
 /* ── a phone call: the next chatbot takes it over in its own voice, and speaks first ── */

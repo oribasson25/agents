@@ -191,6 +191,33 @@ await check('a test conversation cannot take over an id somebody else\'s convers
 
 /* ── the prompt ── */
 
+await check('a test keeps the skill and the tools of each answer, cut to size, however they are named', async () => {
+  const auth = { authorization: `Bearer ${await signJWT({ userId: 'u-1', username: 'kobi', isAdmin: false })}` };
+  const half = String.fromCharCode(0xD83D);
+  const put = (messages) => call(chatSessions, { method: 'PUT', headers: auth, body: { id: 'test-tools', agentId: 'agent-A', messages } });
+  /* From the editor: the skill as skillName, the tools as toolCalls. */
+  const r = await put([
+    { role: 'user', content: 'where is my claim?', toolCalls: [{ name: 'forged', result: 'x' }], skillName: 'forged' },
+    { role: 'agent', content: 'It is open.', skillName: 'Claims', toolCalls: [
+      { name: 'find_claim', input: { id: 7 }, result: '{"status":"open"}', ms: 40 },
+      { name: 'long_one', input: {}, result: `${'x'.repeat(1999)}${half}tail` },
+      { name: 'nul_one', input: {}, result: `a${String.fromCharCode(0)}b`, failed: true },
+    ] },
+    { role: 'user', content: 'thanks' }, { role: 'agent', content: 'Sure.', toolCalls: [] },
+  ]);
+  assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+  const kept = sessions.get('test-tools').messages;
+  assert.deepEqual(kept[0], { role: 'user', content: 'where is my claim?' }, 'only an answer has steps');
+  assert.equal(kept[1].skill, 'Claims');
+  assert.deepEqual(kept[1].tools[0], { name: 'find_claim', input: { id: 7 }, result: '{"status":"open"}' });
+  assert.equal(kept[1].tools[1].result, `${'x'.repeat(1999)}…`, 'cut, and never in the middle of an emoji: Postgres would refuse it');
+  assert.deepEqual(kept[1].tools[2], { name: 'nul_one', input: {}, result: 'ab', failed: true });
+  assert.equal(kept[3].tools, undefined);
+  /* From test_chatbot, which sends back what is stored: nothing is lost. */
+  await put([...kept, { role: 'user', content: 'bye' }]);
+  assert.deepEqual(sessions.get('test-tools').messages.slice(0, 4), kept);
+});
+
 await check('the prompt runs from what never changes to what changes every minute', async () => {
   const sys = runner.buildSystemPrompt({ basePrompt: 'BASE', skills: [{ name: 'S', prompt: 'SKILL' }], dlp: { creditCard: true } },
     [{ title: 'Doc', content: 'RAG' }], new Date('2026-09-20T10:00:00Z'));

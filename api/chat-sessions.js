@@ -8,6 +8,10 @@ import { startOf } from './_startTools.js';
 import { changeMeta } from './_sessionMeta.js';
 import { cleanRecords } from './_handoff.js';
 import { analysisOf } from './_analysis.js';
+import { keptTools } from './_toolOutcome.js';
+
+/* How much of what a tool was given and gave back a test keeps: more than a customer's conversation does, since a test is there to be read. */
+const TEST_TOOL_CHARS = 2000;
 
 /** The ids of the agents whose conversations this person may read. */
 async function readableAgentIds(user) {
@@ -280,6 +284,10 @@ async function oneSession(req, res, user) {
  * close, so a shut tab does not lose the run that just revealed the bug.
  * started_at is kept from the first write; updated_at is what gives the
  * conversation its duration.
+ *
+ * An answer comes with the skill it was given under (`skillName`) and the
+ * tools it ran (`toolCalls`), or, as MCP's test_chatbot sends a conversation
+ * back, under the names they are stored by (`skill`, `tools`).
  */
 async function saveTestSession(req, res, user) {
   const { id, agentId, messages, handoffs } = req.body || {};
@@ -295,15 +303,19 @@ async function saveTestSession(req, res, user) {
   // Only the conversation itself is stored — no UI bookkeeping, no typing rows.
   const clean = messages
     .filter(m => m && (m.role === 'user' || m.role === 'agent' || m.role === 'assistant'))
-    .map(m => ({
-      role: m.role === 'agent' ? 'assistant' : m.role,
-      content: typeof m.content === 'string' ? m.content : String(m.content ?? ''),
-      skill: m.skillName || undefined,
-      /* Which chatbot wrote it, once another took the conversation over (api/_handoff.js). */
-      agent: m.role !== 'user' && typeof m.agent === 'string' && /^[\w-]{1,64}$/.test(m.agent) ? m.agent : undefined,
-      tools: Array.isArray(m.toolCalls) && m.toolCalls.length
-        ? m.toolCalls.map(t => ({ name: t.name, input: t.input, result: t.result })) : undefined,
-    }));
+    .map(m => {
+      const said = m.role !== 'user';
+      const skill = said ? str(m.skillName || m.skill) : null;
+      const tools = said ? keptTools(Array.isArray(m.toolCalls) ? m.toolCalls : m.tools, TEST_TOOL_CHARS) : [];
+      return {
+        role: m.role === 'agent' ? 'assistant' : m.role,
+        content: typeof m.content === 'string' ? m.content : String(m.content ?? ''),
+        skill: skill ? skill.slice(0, 200) : undefined,
+        /* Which chatbot wrote it, once another took the conversation over (api/_handoff.js). */
+        agent: said && typeof m.agent === 'string' && /^[\w-]{1,64}$/.test(m.agent) ? m.agent : undefined,
+        tools: tools.length ? tools : undefined,
+      };
+    });
   if (clean.length === 0) return res.status(400).json({ error: 'nothing worth storing' });
 
   /* The id is the browser's to choose, so a conversation already stored
