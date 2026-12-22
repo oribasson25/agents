@@ -995,11 +995,11 @@ def('get_organization', 'Organization: members and usage', R,
   });
 
 def('list_connections', 'List connections', R,
-  'The organization\'s connections — Gmail, Microsoft 365 and WhatsApp numbers — by name. Automations use them by name. Only the organization\'s admin adds them, in 8Legs under Connections.',
+  'The organization\'s connections — Gmail, Microsoft 365, WhatsApp numbers and databases (PostgreSQL, MySQL, SQL Server, for SQL steps) — by name. Automations use them by name. Only the organization\'s admin adds them, in 8Legs under Connections. `problem` is what went wrong the last time it was used or checked.',
   input(),
   async (ctx) => {
     const d = await ctx.call('GET', 'connections');
-    const list = (d.connections || []).map(c => drop({ id: c.id, name: c.name, kind: c.kind, account: c.account, shared: c.shared }));
+    const list = (d.connections || []).map(c => drop({ id: c.id, name: c.name, kind: c.kind, account: c.account, shared: c.shared, problem: c.problem || undefined }));
     const free = (d.numbers || []).filter(n => n.linked && !n.connected).map(n => drop({ number_id: n.id, label: n.label || undefined, phone: n.phone ? `+${n.phone}` : undefined }));
     const extra = free.length ? `\n\nLinked WhatsApp numbers not yet connected for automations (add_whatsapp_connection):\n${json(free)}` : '';
     return (list.length ? json(list) : 'The organization has no connections yet. Its admin adds them in 8Legs under Connections.') + extra;
@@ -3402,14 +3402,20 @@ def('add_do_not_call', 'Never call a number again', WI,
 const findConnection = async (ctx, ref) => pick((await ctx.call('GET', 'connections')).connections || [], ref, 'connection');
 
 def('update_connection', 'Rename or share a connection', W,
-  'Renames one of the organization\'s connections (Gmail, Microsoft 365, WhatsApp), or sets whether everyone who builds automations may use it (shared) or only whoever added it and the admins. The organization\'s admin only.',
-  input({ connection: S('The connection: its name or id'), name: S('A new name'), shared: Bo('true: everyone who builds automations may use it') }, ['connection']),
+  'Renames one of the organization\'s connections (Gmail, Microsoft 365, WhatsApp, database), sets whether everyone who builds automations may use it (shared) or only whoever added it and the admins, or gives a database connection new settings (`database`: only what changes; a password left out stays as it was), after which it is signed in to again. The organization\'s admin only.',
+  input({ connection: S('The connection: its name or id'), name: S('A new name'), shared: Bo('true: everyone who builds automations may use it'),
+          database: Obj('A database connection\'s new settings: { engine, host, port, database, user, password, ssl } or { url }') }, ['connection']),
   async (ctx, a) => {
     const c = await findConnection(ctx, a.connection);
     const done = [];
+    if (a.database !== undefined) {
+      if (c.kind !== 'database') throw new ToolError(`"${c.name}" is not a database connection.`);
+      const out = await ctx.call('PUT', `connections/${seg(c.id)}`, { body: { database: a.database } });
+      done.push(out.check && out.check.ok ? 'given its new settings, and the database answered' : `given its new settings, but signing in did not work: ${(out.check && out.check.error) || 'no answer'}`);
+    }
     if (a.name !== undefined) { await ctx.call('PUT', `connections/${seg(c.id)}`, { body: { name: String(a.name) } }); done.push(`renamed "${a.name}"`); }
     if (a.shared !== undefined) { await ctx.call('PUT', `connections/${seg(c.id)}`, { body: { shared: !!a.shared } }); done.push(a.shared ? 'shared with everyone who builds automations' : 'kept to whoever added it and the admins'); }
-    if (!done.length) return 'Nothing to change: pass name or shared.';
+    if (!done.length) return 'Nothing to change: pass name, shared or database.';
     return `The connection "${c.name}" is ${done.join(' and ')}.`;
   });
 
@@ -3891,6 +3897,37 @@ def('add_whatsapp_connection', 'Let automations send from a WhatsApp number', W,
     if (n.connected) throw new ToolError(`${n.name} is already connected for automations.`);
     await ctx.call('POST', 'connections', { body: drop({ kind: 'whatsapp', numberId: n.id, name: a.name }) });
     return `Automations can now send from ${n.name}${a.name ? ` (as "${a.name}")` : ''}. It is kept to you and the admins: share it with update_connection.`;
+  });
+
+def('add_database_connection', 'Connect a database for SQL steps', W,
+  'For the organization\'s admin: adds a PostgreSQL, MySQL or SQL Server database that automations\' SQL steps (and cron scripts, legs.sql) query, then signs in to it and says whether that worked. The password is kept encrypted and never shown again — but it passes through this conversation, so first suggest the person adds it themselves in 8Legs under Connections › Database; use this tool when they give the details here anyway. The database must accept connections from the internet (8Legs does not reach private addresses); a user that may only read is best when the automations only read. It starts unshared: share it with update_connection.',
+  input({
+    engine: S('"postgres", "mysql" or "mssql" (SQL Server)', { enum: ['postgres', 'mysql', 'mssql'] }),
+    host: S('The server\'s address, e.g. db.example.com'), port: I('Leave out for the usual one (5432, 3306, 1433)'),
+    database: S('The database\'s name'), user: S('The user to sign in as'), password: S('Its password'),
+    ssl: S('"require" (encrypted; the default), "verify" (also checks the certificate) or "off" (a server without encryption)', { enum: ['require', 'verify', 'off'] }),
+    url: S('Instead of the fields: a connection string, postgres://user:password@host:5432/db, mysql://… or sqlserver://…'),
+    name: S('What automations call it; leave out for "<kind> <host>"'),
+  }),
+  async (ctx, a) => {
+    const d = await ctx.call('GET', 'connections');
+    if (!d.canManage) throw new ToolError('Only the organization\'s admin adds connections.');
+    const database = a.url ? drop({ url: a.url, engine: a.engine, ssl: a.ssl }) : drop({ engine: a.engine, host: a.host, port: a.port, database: a.database, user: a.user, password: a.password, ssl: a.ssl });
+    const out = await ctx.call('POST', 'connections', { body: drop({ kind: 'database', name: a.name, database }) });
+    const after = await ctx.call('GET', 'connections');
+    const c = (after.connections || []).find(x => x.id === out.id) || {};
+    const how = out.check && out.check.ok ? 'Signed in: the database answered.' : `It is saved, but signing in did not work: ${(out.check && out.check.error) || 'no answer'}. Fix it with update_connection (database), or check_database_connection once the database lets 8Legs in.`;
+    return `Added the database "${c.name || a.name || ''}" (${c.account || ''}). ${how} SQL steps pick it as their connection. It is kept to you and the admins: share it with update_connection.`;
+  });
+
+def('check_database_connection', 'Check a database connection', R,
+  'Signs in to one of the organization\'s database connections and runs `select 1`: whether SQL steps can reach it now, and if not, why. Changes nothing in the database. The organization\'s admin only.',
+  input({ connection: S('The connection: its name or id') }, ['connection']),
+  async (ctx, a) => {
+    const c = await findConnection(ctx, a.connection);
+    if (c.kind !== 'database') throw new ToolError(`"${c.name}" is not a database connection.`);
+    const out = await ctx.call('POST', `connections/${seg(c.id)}`, { body: { check: true } });
+    return out.ok ? `"${c.name}" answered: SQL steps can use it.` : `"${c.name}" could not be signed in to: ${out.error}`;
   });
 
 /* ── the person's conversations with the 8Legs assistants ── */

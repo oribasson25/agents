@@ -258,6 +258,11 @@ class Legs(types.ModuleType):
             document = _file(document)
         return self._step("ocr", document=document, mode=mode)
 
+    def sql(self, query, params=None, connection="", limit=500, timeout=30):
+        """Runs one query on a connected database (PostgreSQL, MySQL or SQL Server). Values go in params and the query
+        names them :name — never put them into the query's text. Returns {"rows", "first", "count", "rowCount", "columns"}."""
+        return self._step("sql", query=str(query), params=params or {}, connection=connection, limit=int(limit), timeout=timeout)
+
     def run_automation(self, automation, input=None):
         """Runs a published automation and returns {"status", "output", "run_id"}: output is what its Output step gave. Raises LegsError if it failed."""
         return self._call("automation", automation=automation, input=input or {})

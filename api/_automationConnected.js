@@ -23,6 +23,7 @@ import { internalSecret, jwtSecret } from './_auth.js';
 import { safeFetch } from './_netGuard.js';
 import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
 import { givenVariables } from './_convVars.js';
+import { askDatabase, SQL_LIMITS } from './_sqlQuery.js';
 
 /* A cron job's script runs these steps too (api/cron-call.js), as itself. */
 const source = (ctx) => ctx.source || `automation:${ctx.automationId || ''}`;
@@ -543,4 +544,32 @@ async function ocr(config, ctx) {
   return { output, port: 'out' };
 }
 
-export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign };
+/**
+ * One query on a database connection. The query goes as written; each
+ * parameter's value (filled from earlier steps) is sent beside it, so no value
+ * can change what the query does. Run by api/automation-sql.js, the one
+ * function the database drivers are bundled with. Testing the step on its
+ * own runs it inside a transaction that is then undone.
+ */
+async function sqlStep(config, ctx) {
+  const row = await connection(config, ctx, ['database']);
+  const params = {};
+  for (const f of Array.isArray(config.params) ? config.params : []) {
+    const key = String((f && f.key) || '').trim();
+    if (key) params[key] = f.value === undefined ? null : f.value;
+  }
+  const timeout = Math.max(1, Math.min(SQL_LIMITS.timeoutSeconds, Number(config.timeout) || SQL_LIMITS.defaultTimeout));
+  const got = await askDatabase(ctx.baseUrl, {
+    orgId: ctx.orgId, connectionId: row.id, query: String(config.query || ''), params,
+    limit: config.limit, timeoutSeconds: timeout, rollback: !!ctx.single,
+  }, { fetchImpl: ctx.fetch || fetch, ms: within((timeout + 20) * 1000, ctx) });
+  const output = {
+    rows: Array.isArray(got.rows) ? got.rows : [], first: got.first ?? null, count: Number(got.count) || 0,
+    rowCount: got.rowCount ?? null, columns: Array.isArray(got.columns) ? got.columns : [], truncated: !!got.truncated,
+    ...(got.insertId !== undefined ? { insertId: got.insertId } : {}),
+    ...(got.rolledBack ? { note: 'Tested on its own: the query ran and was then undone, so the database is as it was.' } : {}),
+  };
+  return { output, port: 'out' };
+}
+
+export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign, sql: sqlStep };

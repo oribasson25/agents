@@ -12509,6 +12509,7 @@ if leads:
             <li><Code>legs.ai(prompt, json=False, model="")</Code>: a model&rsquo;s answer. <Code>legs.ask("Maya", "…")</Code>: one of your AI Agents answers.</li>
             <li><Code>legs.email(to, subject, body, html=False, cc=None, attachments=None)</Code>, <Code>legs.search_email("from:x newer_than:1d")</Code>, <Code>legs.whatsapp(to, text)</Code>: through what is under <strong>Connections</strong>. When several are connected, say which with <Code>connection="Name"</Code>.</li>
             <li><Code>legs.read_document(link)</Code>: the text of a PDF, scan, photo or Word file, and the rows of a spreadsheet.</li>
+            <li><Code>legs.sql("select * from orders where id = :id", {'{'}"id": 7{'}'})</Code>: one query on a database under <strong>Connections</strong>. Values go in the dict and the query names them <Code>:name</Code>.</li>
             <li><Code>legs.run_automation("Name", {'{…}'})</Code>: runs a published automation and returns its status and output.</li>
             <li><Code>legs.list_conversations(chatbot="Maya")</Code>, <Code>legs.place_call(…)</Code>: any 8Legs tool, by its name. <Code>legs.tools()</Code> lists them all with what they take. <Code>legs.request("GET", "tables")</Code> calls one of the platform&rsquo;s endpoints.</li>
             <li><Code>os.environ["CRM_API_KEY"]</Code>: the organization&rsquo;s global variables. A secret one is hidden in what the run printed.</li>
@@ -13780,6 +13781,7 @@ npm run migrate            # run it`}</Block>
     set: autoSvg('M4 7h16|M4 12h10|M4 17h13'),
     loop: autoSvg('M17 2l4 4-4 4|M3 11V9a3 3 0 0 1 3-3h15|M7 22l-4-4 4-4|M21 13v2a3 3 0 0 1-3 3H3'),
     parallel: autoSvg('M3 4h18|M3 20h18|M8 4v16|M16 4v16'),
+    database: autoSvg('M3 5v14a9 3 0 0 0 18 0V5|M3 12a9 3 0 0 0 18 0', <ellipse cx="12" cy="5" rx="9" ry="3" />),
     wait: autoSvg('M12 7v5l3 2', <circle cx="12" cy="12" r="9" />),
     call: autoSvg('M5 12h14|M13 6l6 6-6 6'),
     output: autoSvg('M5 21V4|M5 4h12l-2 4 2 4H5'),
@@ -13848,6 +13850,8 @@ npm run migrate            # run it`}</Block>
                   note: L('One prompt to the model: classify, summarise, extract', 'פרומפט אחד למודל: סיווג, סיכום, חילוץ') },
       ocr:      { label: L('Read document', 'קריאת מסמך'), icon: AutoIcons.doc,
                   note: L('OCR: the text of a PDF, a scan, a photo or a Word file', 'OCR: הטקסט של PDF, סריקה, צילום או קובץ Word') },
+      sql:      { label: L('SQL query', 'שאילתת SQL'), icon: AutoIcons.database,
+                  note: L('Read or change your own database: PostgreSQL, MySQL or SQL Server', 'קריאה או שינוי במסד הנתונים שלך: PostgreSQL, MySQL או SQL Server') },
     };
   }
   function autoTriggerMeta() {
@@ -13975,6 +13979,7 @@ npm run migrate            # run it`}</Block>
                                 goal: '', opening: '', outcomes: [], fields: [], language: uiLang() === 'en' ? 'en' : 'he', attempts: 3, retryMinutes: 120, maxConcurrent: 3, onlyInHours: true, waitDays: 7 };
       case 'ai': return { prompt: '', json: false, model: '' };
       case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
+      case 'sql': return { connection: '', query: '', params: [], limit: 500, timeout: 30 };
       default: return {};
     }
   }
@@ -14034,6 +14039,7 @@ npm run migrate            # run it`}</Block>
       case 'table': return ({ find: L('Find rows', 'חיפוש שורות'), add: L('Add a row', 'הוספת שורה'), update: L('Update a row', 'עדכון שורה') })[c.action || 'find'];
       case 'agent': case 'ai': return cut(c.message || c.prompt || '');
       case 'ocr': return c.document ? cut(typeof c.document === 'string' ? c.document : JSON.stringify(c.document)) : L('No document yet', 'עוד אין מסמך');
+      case 'sql': return String(c.query || '').trim() ? cut(String(c.query).replace(/\s+/g, ' ').trim()) : L('No query yet', 'עוד אין שאילתה');
       default: return '';
     }
   }
@@ -14217,6 +14223,40 @@ npm run migrate            # run it`}</Block>
   }
 
   /** Rows of key and value, each removable; the last line adds one. */
+  /** The :names a SQL query uses, skipping strings, quoted names, comments and :: casts (as api/_sqlQuery.js does). */
+  function sqlQueryNames(query) {
+    const q = String(query || '');
+    const out = [];
+    let i = 0;
+    while (i < q.length) {
+      const ch = q[i], two = q.slice(i, i + 2);
+      if (ch === "'" || ch === '"' || ch === '`') {
+        let j = i + 1;
+        for (;;) {
+          const k = q.indexOf(ch, j);
+          if (k === -1) { j = q.length; break; }
+          if (q[k + 1] === ch) { j = k + 2; continue; }
+          if (ch === "'" && q[k - 1] === '\\' && q[k - 2] !== '\\') { j = k + 1; continue; }
+          j = k + 1; break;
+        }
+        i = j;
+      } else if (ch === '[') { const k = q.indexOf(']', i + 1); i = k === -1 ? q.length : k + 1; }
+      else if (two === '--') { const k = q.indexOf('\n', i); i = k === -1 ? q.length : k + 1; }
+      else if (two === '/*') { const k = q.indexOf('*/', i + 2); i = k === -1 ? q.length : k + 2; }
+      else if (ch === '$' && /^\$[A-Za-z_]?\w*\$/.test(q.slice(i))) {
+        const tag = q.slice(i).match(/^\$[A-Za-z_]?\w*\$/)[0];
+        const k = q.indexOf(tag, i + tag.length);
+        i = k === -1 ? q.length : k + tag.length;
+      } else if (two === '::') i += 2;
+      else if (ch === ':' && /[A-Za-z_]/.test(q[i + 1] || '') && q[i - 1] !== ':') {
+        const m = q.slice(i + 1).match(/^[A-Za-z_][A-Za-z0-9_]*/)[0];
+        if (!out.includes(m)) out.push(m);
+        i += 1 + m.length;
+      } else i++;
+    }
+    return out;
+  }
+
   function AutoRows({ rows, onChange, keyPlaceholder, valuePlaceholder, toggle, addLabel }) {
     const list = Array.isArray(rows) ? rows : [];
     const set = (i, patch) => onChange(list.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
@@ -14932,7 +14972,7 @@ npm run migrate            # run it`}</Block>
                   ? <AutoTriggerSettings trigger={trig} def={def} onChange={next => onTrigger(node.id, next)} auto={auto} />
                   : <AutoStepSettings node={node} onConfig={config => onStep({ ...node, config })} others={others} selfId={auto.id} onTest={onTest} testing={testing} />}
 
-                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'phone_call', 'campaign'].includes(node.type) && (
+                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'sql', 'phone_call', 'campaign'].includes(node.type) && (
                   <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <AutoField label={L('If this step fails', 'אם הצעד נכשל')}>
                       <AutoSeg value={node.onError === 'continue' ? 'continue' : 'stop'} onChange={onError => onStep({ ...node, onError })} options={[
@@ -15024,11 +15064,15 @@ npm run migrate            # run it`}</Block>
   const apiRenameConnection = (id, name) => appsCall(`/api/connections/${seg(id)}`, { method: 'PUT', body: JSON.stringify({ name }) }, 'rename the connection');
   const apiShareConnection = (id, shared) => appsCall(`/api/connections/${seg(id)}`, { method: 'PUT', body: JSON.stringify({ shared }) }, 'change who may use the connection');
   const apiDeleteConnection = (id) => appsCall(`/api/connections/${seg(id)}`, { method: 'DELETE' }, 'remove the connection');
+  const apiAddDatabaseConnection = (body) => appsCall('/api/connections', { method: 'POST', body: JSON.stringify({ kind: 'database', ...body }) }, 'add the database');
+  const apiUpdateDatabaseConnection = (id, database) => appsCall(`/api/connections/${seg(id)}`, { method: 'PUT', body: JSON.stringify({ database }) }, 'change the database');
+  const apiCheckConnection = (id) => appsCall(`/api/connections/${seg(id)}`, { method: 'POST', body: JSON.stringify({ check: true }) }, 'check the database');
 
   const ConnIcons = {
     gmail: autoSvg('M3 7l9 6 9-6', <rect x="3" y="5" width="18" height="14" rx="2" />),
     microsoft: autoSvg('M3 7l9 6 9-6|M3 5h18v14H3z'),
     whatsapp: autoSvg('M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 21l2.2-5.2A8.5 8.5 0 1 1 21 11.5z'),
+    database: autoSvg('M3 5v14a9 3 0 0 0 18 0V5|M3 12a9 3 0 0 0 18 0', <ellipse cx="12" cy="5" rx="9" ry="3" />),
     phone: autoSvg('M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z'),
   };
 
@@ -15367,7 +15411,88 @@ npm run migrate            # run it`}</Block>
                    note: L('The same, for an Outlook / Microsoft 365 mailbox', 'אותו דבר, לתיבת Outlook / Microsoft 365') },
       whatsapp: { label: L('WhatsApp number', 'מספר וואטסאפ'), icon: ConnIcons.whatsapp,
                   note: L('Send messages from a linked number, ask a person for approval, and start an automation on an incoming message', 'שליחת הודעות ממספר מקושר, בקשת אישור מאדם, והפעלת אוטומציה על הודעה נכנסת') },
+      database: { label: L('Database', 'מסד נתונים'), icon: ConnIcons.database,
+                  note: L('PostgreSQL, MySQL or SQL Server: read and write it from an automation\'s SQL step', 'PostgreSQL, MySQL או SQL Server: קריאה וכתיבה מצעד SQL באוטומציה') },
     };
+  }
+
+  const DB_PORTS = { postgres: 5432, mysql: 3306, mssql: 1433 };
+  const blankDb = () => ({ how: 'fields', engine: 'postgres', host: '', port: '', database: '', user: '', password: '', ssl: 'require', url: '' });
+  /** A database connection's form, filled from what the screen shows of it (never its password). */
+  const dbFromConnection = (c) => {
+    const m = String(c.account || '').match(/^(\w+):\/\/([^@]*)@(.+):(\d+)(?:\/(.*))?$/);
+    return { ...blankDb(), engine: c.engine || (m && m[1]) || 'postgres', user: m ? m[2] : '', host: m ? m[3] : '', port: m ? m[4] : '', database: m && m[5] ? m[5] : '', ssl: c.ssl || 'require' };
+  };
+  /** What the server takes: the fields, or the connection string. */
+  const dbPayload = (d) => (d.how === 'url'
+    ? { url: d.url.trim() }
+    : { engine: d.engine, host: d.host.trim(), port: d.port === '' ? undefined : Number(d.port), database: d.database.trim(), user: d.user.trim(), password: d.password, ssl: d.ssl });
+  const dbReady = (d) => (d.how === 'url' ? !!d.url.trim() : !!(d.host.trim() && d.user.trim()));
+
+  /** The details of a database: what kind, where, who signs in, and how the line is encrypted. */
+  function DatabaseFields({ value, onChange, editing }) {
+    const d = value;
+    const set = (patch) => onChange({ ...d, ...patch });
+    const row = { display: 'flex', gap: 10, flexWrap: 'wrap' };
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {!editing && (
+          <AutoSeg value={d.how} onChange={how => set({ how })} options={[
+            { id: 'fields', label: L('Fill in the details', 'מילוי הפרטים') }, { id: 'url', label: L('Paste a connection string', 'הדבקת connection string') }]} />
+        )}
+        {d.how === 'url' ? (
+          <AutoField label={L('Connection string', 'Connection string')} hint={L('Like postgres://user:password@host:5432/database, mysql://… or sqlserver://…. Add ?sslmode=disable for a server without encryption.', 'למשל postgres://user:password@host:5432/database, mysql://… או sqlserver://…. מוסיפים ?sslmode=disable לשרת בלי הצפנה.')}>
+            <input dir="ltr" value={d.url} onChange={e => set({ url: e.target.value })} autoComplete="off" spellCheck={false} placeholder="postgres://reader:••••@db.example.com:5432/shop" style={{ fontSize: 13, fontFamily: MONO }} />
+          </AutoField>
+        ) : (
+          <React.Fragment>
+            <AutoField label={L('Kind', 'סוג')}>
+              <AutoSeg value={d.engine} onChange={engine => set({ engine })} options={[
+                { id: 'postgres', label: 'PostgreSQL' }, { id: 'mysql', label: 'MySQL' }, { id: 'mssql', label: 'SQL Server' }]} />
+            </AutoField>
+            <div style={row}>
+              <div style={{ flex: '1 1 260px' }}>
+                <AutoField label={L('Host', 'כתובת השרת')}>
+                  <input dir="ltr" value={d.host} onChange={e => set({ host: e.target.value })} autoComplete="off" spellCheck={false} placeholder="db.example.com" style={{ fontSize: 13 }} />
+                </AutoField>
+              </div>
+              <div style={{ flex: '0 0 110px' }}>
+                <AutoField label={L('Port', 'פורט')}>
+                  <input dir="ltr" type="number" value={d.port} onChange={e => set({ port: e.target.value })} placeholder={String(DB_PORTS[d.engine] || '')} style={{ fontSize: 13 }} />
+                </AutoField>
+              </div>
+            </div>
+            <AutoField label={L('Database', 'מסד נתונים')}>
+              <input dir="ltr" value={d.database} onChange={e => set({ database: e.target.value })} autoComplete="off" spellCheck={false} placeholder="shop" style={{ fontSize: 13, maxWidth: 360 }} />
+            </AutoField>
+            <div style={row}>
+              <div style={{ flex: '1 1 200px' }}>
+                <AutoField label={L('User', 'משתמש')}>
+                  <input dir="ltr" value={d.user} onChange={e => set({ user: e.target.value })} autoComplete="off" spellCheck={false} placeholder="automations" style={{ fontSize: 13 }} />
+                </AutoField>
+              </div>
+              <div style={{ flex: '1 1 200px' }}>
+                <AutoField label={L('Password', 'סיסמה')}>
+                  <input dir="ltr" type="password" value={d.password} onChange={e => set({ password: e.target.value })} autoComplete="new-password"
+                    placeholder={editing ? L('unchanged', 'ללא שינוי') : ''} style={{ fontSize: 13 }} />
+                </AutoField>
+              </div>
+            </div>
+            <AutoField label={L('Encryption', 'הצפנה')}
+              hint={d.ssl === 'off' ? L('The password and the data cross the internet in the clear. Only for a server that has no encryption.', 'הסיסמה והנתונים עוברים באינטרנט בלי הצפנה. רק לשרת שאין לו הצפנה.')
+                  : d.ssl === 'verify' ? L('Also checks the server\'s certificate is really its own.', 'בודק גם שהתעודה של השרת באמת שלו.')
+                  : L('Encrypted. A certificate the server made itself is accepted.', 'מוצפן. תעודה שהשרת הנפיק לעצמו מתקבלת.')}>
+              <AutoSeg value={d.ssl} onChange={ssl => set({ ssl })} options={[
+                { id: 'require', label: L('Encrypted', 'מוצפן') }, { id: 'verify', label: L('Encrypted, certificate checked', 'מוצפן, עם בדיקת תעודה') }, { id: 'off', label: L('Not encrypted', 'לא מוצפן') }]} />
+            </AutoField>
+          </React.Fragment>
+        )}
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+          {L('The database has to accept connections from the internet; 8Legs does not reach private addresses. Give it a user that may do only what your automations need, reading only if they only read. The password is kept encrypted and never shown again.',
+             'מסד הנתונים צריך לקבל חיבורים מהאינטרנט; 8Legs לא מתחבר לכתובות פנימיות. כדאי לתת לו משתמש שמותר לו רק מה שהאוטומציות צריכות, קריאה בלבד אם הן רק קוראות. הסיסמה נשמרת מוצפנת ולא מוצגת שוב.')}
+        </div>
+      </div>
+    );
   }
 
   /**
@@ -15384,6 +15509,8 @@ npm run migrate            # run it`}</Block>
     const [busy, setBusy] = useState(false);
     const [confirm, setConfirm] = useState(null);
     const [renaming, setRenaming] = useState(null);
+    const [db, setDb] = useState(blankDb);          /* the database being added */
+    const [dbEdit, setDbEdit] = useState(null);     /* { id, form } of a database whose settings are being changed */
     const [people, setPeople] = useState({});        /* user id → name, for "added by" */
     const kinds = connKinds();
 
@@ -15413,9 +15540,34 @@ npm run migrate            # run it`}</Block>
       }
     }, []);
 
-    function start(kind) { setAdding(kind); setName(''); setNumberId(''); setError(''); setNotice(''); }
+    function start(kind) { setAdding(kind); setName(''); setNumberId(''); setDb(blankDb()); setError(''); setNotice(''); }
+    /* After a database is saved: did signing in to it work? */
+    function sayCheck(check) {
+      if (!check) return;
+      if (check.ok) setNotice(L('Connected: the database answered.', 'מחובר: מסד הנתונים ענה.'));
+      else setError(L(`Saved, but signing in to the database did not work: ${check.error}`, `נשמר, אבל ההתחברות למסד הנתונים לא הצליחה: ${check.error}`));
+    }
+    async function checkDb(c) {
+      setBusy(true); setError(''); setNotice('');
+      try { sayCheck(await apiCheckConnection(c.id)); await load(); }
+      catch (err) { setError(err.message); }
+      finally { setBusy(false); }
+    }
+    async function saveDbEdit() {
+      setBusy(true); setError(''); setNotice('');
+      try { const out = await apiUpdateDatabaseConnection(dbEdit.id, dbPayload(dbEdit.form)); setDbEdit(null); sayCheck(out.check); await load(); }
+      catch (err) { setError(err.message); }
+      finally { setBusy(false); }
+    }
     async function add() {
       setError('');
+      if (adding === 'database') {
+        setBusy(true); setNotice('');
+        try { const out = await apiAddDatabaseConnection({ name: name.trim(), database: dbPayload(db) }); setAdding(null); sayCheck(out.check); await load(); }
+        catch (err) { setError(err.message); }
+        finally { setBusy(false); }
+        return;
+      }
       if (adding === 'whatsapp') {
         setBusy(true);
         try { await apiAddWhatsAppConnection({ numberId, name: name.trim() }); setAdding(null); await load(); }
@@ -15446,7 +15598,7 @@ npm run migrate            # run it`}</Block>
 
         {data.connections.length === 0 ? (
           <EmptyState icon={ConnIcons.gmail} title={L('No connections yet', 'אין עדיין חיבורים')}
-            subtitle={canManage ? L('Connect a mailbox or a WhatsApp number below, then pick it in an automation step.', 'מחברים למטה תיבת מייל או מספר וואטסאפ, ואז בוחרים אותם בצעד של אוטומציה.')
+            subtitle={canManage ? L('Connect a mailbox, a WhatsApp number or a database below, then pick it in an automation step.', 'מחברים למטה תיבת מייל, מספר וואטסאפ או מסד נתונים, ואז בוחרים אותם בצעד של אוטומציה.')
                                 : L('The organization\'s admin adds connections. Once there is one, your automations can use it.', 'אדמין הארגון מוסיף חיבורים. ברגע שיש חיבור, האוטומציות שלך יכולות להשתמש בו.')} />
         ) : (
           <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', overflow: 'hidden', marginBottom: 26 }}>
@@ -15472,7 +15624,7 @@ npm run migrate            # run it`}</Block>
                     ) : (
                       <React.Fragment>
                         <div dir="auto" style={{ fontWeight: 700, fontSize: 14 }}>{c.name}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, overflowWrap: 'anywhere' }}>
                           {k.label} · <span dir="ltr">{c.account}</span>
                           {c.createdBy && <span> · {L('added by', 'נוסף על ידי')} <span dir="auto">{addedBy(c)}</span></span>}
                           {!canManage && c.shared === false && <span> · {L('only you and the admins', 'רק את/ה והאדמינים')}</span>}
@@ -15490,7 +15642,14 @@ npm run migrate            # run it`}</Block>
                         <JvToggle on={c.shared !== false} disabled={busy} label={L('Shared with the organization', 'משותף לכל הארגון')} onChange={v => share(c, v)} />
                         {L('Shared with the organization', 'משותף לכל הארגון')}
                       </span>
-                      {c.problem && c.kind !== 'whatsapp' && (
+                      {c.kind === 'database' && (
+                        <React.Fragment>
+                          <Btn size="sm" disabled={busy} onClick={() => checkDb(c)}
+                            title={L('Sign in to the database again and see that it answers', 'להתחבר שוב למסד הנתונים ולראות שהוא עונה')}>{L('Check', 'בדיקה')}</Btn>
+                          <Btn size="sm" onClick={() => setDbEdit(dbEdit && dbEdit.id === c.id ? null : { id: c.id, form: dbFromConnection(c) })}>{L('Settings', 'הגדרות')}</Btn>
+                        </React.Fragment>
+                      )}
+                      {c.problem && c.kind !== 'whatsapp' && c.kind !== 'database' && (
                         <Btn size="sm" variant="primary" onClick={() => { startOAuth(`/api/connections/connect?${new URLSearchParams({ provider: c.kind, name: c.name })}`).catch(err => setError(err.message)); }}>
                           {L('Connect again', 'חבר מחדש')}
                         </Btn>
@@ -15499,6 +15658,15 @@ npm run migrate            # run it`}</Block>
                         title={L('Automations refer to a connection by its name, so renaming one means updating the steps that use it', 'אוטומציות מפנות לחיבור לפי השם שלו, כך ששינוי שם מחייב לעדכן את הצעדים שמשתמשים בו')}>{L('Rename', 'שנה שם')}</Btn>
                       <Btn size="sm" danger onClick={() => setConfirm(c)}>{L('Remove', 'הסר')}</Btn>
                     </React.Fragment>
+                  )}
+                  {dbEdit && dbEdit.id === c.id && (
+                    <div style={{ flex: '1 1 100%', marginTop: 6, paddingTop: 12, borderTop: '1px dashed var(--border)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <DatabaseFields value={dbEdit.form} onChange={form => setDbEdit({ ...dbEdit, form })} editing />
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <Btn variant="primary" disabled={busy || !dbReady(dbEdit.form)} onClick={saveDbEdit}>{L('Save and check', 'שמירה ובדיקה')}</Btn>
+                        <Btn onClick={() => setDbEdit(null)}>{L('Cancel', 'ביטול')}</Btn>
+                      </div>
+                    </div>
                   )}
                 </div>
               );
@@ -15553,6 +15721,7 @@ npm run migrate            # run it`}</Block>
                     </AutoField>
                   )
                 )}
+                {adding === 'database' && <DatabaseFields value={db} onChange={setDb} />}
                 {(adding !== 'whatsapp' || freeNumbers.length > 0) && (
                   <React.Fragment>
                     <AutoField label={L('Name', 'שם')} hint={L('What automations will call it, e.g. "Sales inbox". Leave empty to use the account itself.', 'כך האוטומציות יקראו לו, למשל "תיבת מכירות". אפשר להשאיר ריק ולהשתמש בשם החשבון.')}>
@@ -15565,8 +15734,10 @@ npm run migrate            # run it`}</Block>
                       </div>
                     )}
                     <div style={{ display: 'flex', gap: 8 }}>
-                      <Btn variant="primary" disabled={busy || (adding === 'whatsapp' && !numberId)} onClick={add}>
-                        {adding === 'whatsapp' ? L('Connect this number', 'חבר את המספר') : L(`Sign in to ${kinds[adding].label}`, `התחברות ל-${kinds[adding].label}`)}
+                      <Btn variant="primary" disabled={busy || (adding === 'whatsapp' && !numberId) || (adding === 'database' && !dbReady(db))} onClick={add}>
+                        {adding === 'whatsapp' ? L('Connect this number', 'חבר את המספר')
+                          : adding === 'database' ? (busy ? L('Signing in…', 'מתחבר…') : L('Save and check', 'שמירה ובדיקה'))
+                          : L(`Sign in to ${kinds[adding].label}`, `התחברות ל-${kinds[adding].label}`)}
                       </Btn>
                       <Btn onClick={() => setAdding(null)}>{L('Cancel', 'ביטול')}</Btn>
                     </div>
@@ -16026,6 +16197,54 @@ npm run migrate            # run it`}</Block>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
               {L(`Later steps read the text as {{${node.id}.text}}, and a spreadsheet's rows as {{${node.id}.rows}} (the first row names the columns). To pull fields out of a document, like an invoice's number and total, add an AI step after this one and tick "Answer as JSON".`,
                  `צעדים מאוחרים קוראים את הטקסט כ-{{${node.id}.text}}, ואת השורות של גיליון כ-{{${node.id}.rows}} (השורה הראשונה היא שמות העמודות). כדי לחלץ שדות ממסמך, כמו מספר חשבונית וסכום, מוסיפים אחריו צעד AI ומסמנים "לענות כ-JSON".`)}
+            </div>
+          </div>
+        );
+      }
+      case 'sql': {
+        const query = String(c.query || '');
+        const rows = Array.isArray(c.params) ? c.params : [];
+        const keys = rows.map(r => String((r && r.key) || '').trim()).filter(Boolean);
+        const missing = sqlQueryNames(query).filter(n => !keys.includes(n));
+        const pasted = /\{\{/.test(query);
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <AutoField label={L('Database', 'מסד נתונים')}>
+              <AutoConnectionSelect value={c.connection} onChange={v => set({ connection: v })} kinds={['database']} />
+            </AutoField>
+            <AutoField label={L('Query', 'שאילתה')}
+              hint={L('One statement. Write :name where a value goes, and give it below; the value is sent beside the query, never pasted into it, so whatever a customer wrote cannot change what the query does.',
+                      'פקודה אחת. כותבים :name איפה שערך צריך להיכנס, ונותנים לו ערך למטה. הערך נשלח לצד השאילתה ולא מודבק לתוכה, כך שמה שלקוח כתב לא יכול לשנות את מה שהשאילתה עושה.')}>
+              <textarea dir="ltr" value={query} onChange={e => set({ query: e.target.value })} rows={7} wrap="off"
+                spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off" data-gramm="false"
+                placeholder={'select id, status, total\nfrom orders\nwhere phone = :phone\norder by created_at desc'}
+                style={{ width: '100%', fontFamily: MONO, fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre', overflowX: 'auto', resize: 'vertical', padding: '10px 12px' }} />
+              {pasted && (
+                <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 5, lineHeight: 1.5 }}>
+                  {L('Values do not go into the query as {{ }}. Write :name instead and give name its value under Parameters.', 'ערכים לא נכנסים לשאילתה כ-{{ }}. כותבים במקום זה :name ונותנים ל-name ערך תחת פרמטרים.')}
+                </div>
+              )}
+            </AutoField>
+            <AutoField label={L('Parameters', 'פרמטרים')} hint={L('Each name is a :name in the query. Its value can come from earlier steps, like {{trigger.from}}.', 'כל שם הוא :name בשאילתה. הערך יכול להגיע מצעדים קודמים, למשל {{trigger.from}}.')}>
+              <AutoRows rows={rows} onChange={v => set({ params: v })} keyPlaceholder="phone" valuePlaceholder="{{trigger.from}}" addLabel={L('Add a parameter', 'הוסף פרמטר')} />
+              {missing.length > 0 && (
+                <button onClick={() => set({ params: [...rows.filter(r => r && (r.key || r.value)), ...missing.map(n => ({ key: n, value: '' }))] })}
+                  style={{ background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer', marginTop: 4, textAlign: 'start' }}>
+                  + {L('Add what the query uses: ', 'הוסף את מה שהשאילתה משתמשת בו: ')}<bdi dir="ltr">{missing.map(n => `:${n}`).join(', ')}</bdi>
+                </button>
+              )}
+            </AutoField>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <AutoField label={L('Rows to hand on, at most', 'כמה שורות להעביר, לכל היותר')}>
+                <input type="number" min={1} max={5000} dir="ltr" value={c.limit ?? 500} onChange={e => set({ limit: e.target.value === '' ? '' : Number(e.target.value) })} style={{ width: 120, fontSize: 13 }} />
+              </AutoField>
+              <AutoField label={L('Wait for the database (seconds)', 'לחכות למסד הנתונים (שניות)')}>
+                <input type="number" min={1} max={120} dir="ltr" value={c.timeout ?? 30} onChange={e => set({ timeout: e.target.value === '' ? '' : Number(e.target.value) })} style={{ width: 120, fontSize: 13 }} />
+              </AutoField>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              {L(`Later steps read the rows as {{${node.id}.rows}}, the first one as {{${node.id}.first}} (a column: {{${node.id}.first.status}}) and how many as {{${node.id}.count}}. An insert, update or delete tells how many rows it changed as {{${node.id}.rowCount}}. Testing this step on its own runs the query and then undoes it.`,
+                 `צעדים מאוחרים קוראים את השורות כ-{{${node.id}.rows}}, את הראשונה כ-{{${node.id}.first}} (עמודה: {{${node.id}.first.status}}) ואת המספר שלהן כ-{{${node.id}.count}}. הוספה, עדכון או מחיקה מחזירים כמה שורות השתנו כ-{{${node.id}.rowCount}}. בדיקה של הצעד לבד מריצה את השאילתה ואז מבטלת אותה.`)}
             </div>
           </div>
         );
@@ -16727,6 +16946,7 @@ npm run migrate            # run it`}</Block>
       [L('Do something', 'לעשות משהו'), ['http', 'code', 'set', 'call']],
       [L('Reach people', 'להגיע לאנשים'), ['whatsapp', 'wa_reply', 'approval', 'phone_call', 'campaign', 'email', 'email_search']],
       [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai', 'ocr']],
+      [L('Your systems', 'המערכות שלך'), ['sql']],
       [L('Decide and repeat', 'להחליט ולחזור'), ['if', 'switch', 'loop', 'parallel', 'wait']],
       [L('Finish', 'לסיים'), ['output']],
     ];
@@ -17174,6 +17394,7 @@ npm run migrate            # run it`}</Block>
         const usual = { http: ['status', 'body', 'headers', 'ok'], loop: ['count', 'results'], parallel: ['branches', 'first', 'finished'], if: ['result'], switch: ['case'],
                         approval: ['answer', 'approved', 'text', 'by', 'fields', 'changed'], wait: s.config.mode === 'condition' ? ['met', 'row'] : s.config.mode === 'until' ? ['until', 'late'] : [], wa_reply: ['text', 'replied', 'from', 'name', 'file'], phone_call: ['answered', 'status', 'outcome', 'summary', 'fields', 'transcript', 'note', 'phone', 'attempts', 'duration'], email_search: ['count', 'messages'], agent: ['text'], ai: s.config.json ? [] : ['text'],
                         ocr: ['text', 'name', 'pages', 'method', 'rows', 'columns'],
+                        sql: ['rows', 'first', 'count', 'rowCount', 'columns', 'truncated'],
                         campaign: ['finished', 'status', 'total', 'talked', 'notReached', 'reachRate', 'outcomes', 'people', 'text', 'html', 'file', 'campaignId'],
                         table: (s.config.action || 'find') === 'find' ? ['rows', 'first', 'count', 'total'] : ['row', 'row.id'] }[s.type] || [];
         usual.forEach(k => paths.push({ path: `${s.id}.${k}` }));
@@ -27292,6 +27513,7 @@ npm run migrate            # run it`}</Block>
     ['legs.ask("Maya", "…")', L('Ask one of your AI Agents', 'שאלה לאחד ה-AI Agents')],
     ['legs.email("dana@example.com", "Subject", "Text")', L('Send an email from a connected mailbox', 'שליחת מייל מתיבה מחוברת')],
     ['legs.whatsapp("+972501234567", "Text")', L('Send a WhatsApp message', 'שליחת הודעת WhatsApp')],
+    ['legs.sql("select * from orders where id = :id", {"id": 7})', L('A query on a connected database', 'שאילתה על מסד נתונים מחובר')],
     ['legs.run_automation("Name", {"key": "value"})', L('Run an automation and get its output', 'הרצת אוטומציה וקבלת התוצאה שלה')],
     ['legs.list_conversations(chatbot="Maya")', L('Any 8Legs tool by its name. legs.tools() lists them', 'כל כלי של 8Legs לפי השם שלו. legs.tools() מחזיר את הרשימה')],
     ['os.environ["CRM_API_KEY"]', L('A global variable of the organization', 'משתנה גלובלי של הארגון')],
@@ -29630,9 +29852,9 @@ npm run migrate            # run it`}</Block>
         'An automation is one trigger and steps connected by edges.',
         'trigger: { type, config }. Types: manual { fields:[{key,value}] } (value is an example) · webhook { respond:"now"|"wait" } · schedule { mode:"every", every, unit:"minutes"|"hours"|"days" } or { mode:"daily", time:"09:00", days:[0-6] } or { mode:"cron", cron } · whatsapp { connection, match:"any"|"starts"|"contains", text } · email { connection, query } · table { table:<table id> } · platform events: conversation_end { agentIds, channels, minMessages } · tag_added { tagIds, items:"conversation"|"run" } · analysis_done { agentIds, when:"any"|"below"|"above"|"failed"|"passed", score } · campaign_done { campaignIds, agentIds } · issue_opened { severities }. Up to 7 more triggers go in moreTriggers:[{ id:"trigger_2", type, config }], each connected by edges from its id; {{run.trigger}} says which one started the run.',
         'steps: [{ id, type, name, config }]. id is lowercase letters, digits and _. Types and their config:',
-        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items, concurrency:1-20 (items at once) } · parallel { branches:[{id,name}] (2-10, each id a way out), wait:"all"|"any" } (runs its branches at the same time; after "done" every branch step\'s result can be used) · wait { amount, unit } or { mode:"until", at:"{{trigger.row.date}}", offsetAmount, offsetUnit, offsetDir:"before"|"after" } or { mode:"condition", table, rowId, conditions, every, amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { channel:"whatsapp"|"email"|"app", connection, to, subject, text, fields:[{key,value}] (values they may change before approving), timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows).',
+        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items, concurrency:1-20 (items at once) } · parallel { branches:[{id,name}] (2-10, each id a way out), wait:"all"|"any" } (runs its branches at the same time; after "done" every branch step\'s result can be used) · wait { amount, unit } or { mode:"until", at:"{{trigger.row.date}}", offsetAmount, offsetUnit, offsetDir:"before"|"after" } or { mode:"condition", table, rowId, conditions, every, amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { channel:"whatsapp"|"email"|"app", connection, to, subject, text, fields:[{key,value}] (values they may change before approving), timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows) · sql { connection:<a database connection\'s name>, query:"select … where phone = :phone" (one statement; values only as :name, never {{ }}), params:[{key:"phone",value:"{{trigger.from}}"}], limit:1-5000, timeout:1-120 } (queries the organization\'s own PostgreSQL, MySQL or SQL Server).',
         'edges: [{ from, to, port }]. from is "trigger" or a step id. port is omitted for most steps; an if leaves by "yes" or "no", an approval by "yes", "no" or "timeout", a wa_reply by "reply" or "timeout", a phone_call by "answered" or "no_answer", a campaign by "out" once it is finished, a switch by a case id or "default", a loop by "each" (run for every item) or "done", a parallel by each branch id or "done", a wait with mode "condition" by "met" or "timeout". Steps that wait (approval, wa_reply, phone_call, campaign, a long wait) may sit inside a loop or a branch: each item or branch then waits by itself.',
-        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved, fields, changed · parallel → branches, first, finished · wa_reply → text, replied, file · phone_call → answered, status (talked|not_reached|opted_out|skipped), outcome, summary, fields, transcript, note, attempts, duration · campaign → finished, total, talked, notReached, reachRate, outcomes, people, text, html (an email body with html:true), file (an email attachment) · ocr → text, pages, rows (a spreadsheet) · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
+        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved, fields, changed · parallel → branches, first, finished · wa_reply → text, replied, file · phone_call → answered, status (talked|not_reached|opted_out|skipped), outcome, summary, fields, transcript, note, attempts, duration · campaign → finished, total, talked, notReached, reachRate, outcomes, people, text, html (an email body with html:true), file (an email attachment) · ocr → text, pages, rows (a spreadsheet) · sql → rows, first, count, columns, rowCount · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
         'Never put a key or password in a step: use {{secrets.NAME}} and tell the user to add the secret in the automation\'s Settings tab. A connection is referred to by its name from list_automations; if the one needed does not exist, say the organization\'s admin adds it under Connections.',
       ].join('\n'),
       input_schema: {
@@ -37858,7 +38080,7 @@ npm run migrate            # run it`}</Block>
         <Row icon={Icons.dashboards} label="Dashboards" mark={marks.dashboards} hint={L('Numbers over conversations, runs and issues', 'מספרים על שיחות, ריצות ובעיות')} onClick={() => onOpen('dashboards')} />
         <Row icon={Icons.flag} label="Issues" mark={marks.issues} hint={L('What somebody has to fix', 'מה שמישהו צריך לתקן')} onClick={() => onOpen('issues')} />
         <Row icon={Icons.tag} label="Tags" mark={marks.tags} hint={L('Labels the model puts on conversations', 'תוויות שהמודל מצמיד לשיחות')} onClick={() => onOpen('tags')} />
-        <Row icon={Icons.connections} label="Connections" mark={marks.connections} hint={L('Mailboxes and WhatsApp numbers your automations use', 'תיבות מייל ומספרי וואטסאפ שהאוטומציות משתמשות בהם')} onClick={() => onOpen('connections')} />
+        <Row icon={Icons.connections} label="Connections" mark={marks.connections} hint={L('Mailboxes, WhatsApp numbers and databases your automations use', 'תיבות מייל, מספרי וואטסאפ ומסדי נתונים שהאוטומציות משתמשות בהם')} onClick={() => onOpen('connections')} />
         <Row icon={Icons.campaigns} label="Call campaigns" hint={L('Your AI Agent calls the people in a table', 'ה-AI Agent מתקשר לאנשים בטבלה')} onClick={() => onOpen('campaigns')} />
         {isOrgAdminNow() && <Row icon={Icons.users} label={teamNavLabel()} mark={marks.team}
           hint={isPersonalNow() ? L('What your models cost, and the limits on them', 'כמה המודלים עולים, והמגבלות עליהם')

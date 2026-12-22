@@ -57,6 +57,9 @@
     "api/scrape_browser.js": {
       "maxDuration": 30
     },
+    "api/automation-sql.js": {
+      "maxDuration": 150
+    },
     "api/llm.js": {
       "maxDuration": 300
     },

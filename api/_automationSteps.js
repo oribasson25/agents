@@ -203,14 +203,14 @@ const RUNNERS = { http, code, if: ifStep, switch: switchStep, set, output, call 
 /* Steps that reach into the organization — its connections, tables, chatbots,
    model key and files — live in their own file, loaded the first time one runs, so
    everything above stays free of the database. */
-const CONNECTED = new Set(['whatsapp', 'approval', 'wa_reply', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'phone_call', 'campaign']);
+const CONNECTED = new Set(['whatsapp', 'approval', 'wa_reply', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'phone_call', 'campaign', 'sql']);
 
 /**
  * A step's settings with every reference filled in from `scope`.
  *
- * Code is the one thing left as written: `{{ }}` is ordinary Python (and
- * common in f-strings), and a step's code reads other steps through its
- * inputs, not by having text pasted into it.
+ * Code is left as written: `{{ }}` is ordinary Python (and common in
+ * f-strings), and a step's code reads other steps through its inputs, not by
+ * having text pasted into it. So is a SQL query, whose values are parameters.
  */
 export function fillConfig(step, scope) {
   const c = step.config || {};
@@ -223,6 +223,12 @@ export function fillConfig(step, scope) {
     if (c.bodyType === 'json') filled.bodyJson = resolveJsonText(body, scope);
     else filled.body = resolve(body, scope);
     return filled;
+  }
+  if (step.type === 'sql') {
+    /* The query is left as written: values reach it only as parameters. */
+    const { query, params, ...rest } = c;
+    return { ...resolve(rest, scope), query: String(query || ''),
+             params: (Array.isArray(params) ? params : []).map(f => ({ key: f.key, value: resolve(f.value, scope) })) };
   }
   if (['set', 'output', 'call', 'table'].includes(step.type)) {
     const { fields, ...rest } = c;

@@ -19,11 +19,14 @@
 import crypto from 'crypto';
 import { sql } from './_db.js';
 import { jwtSecret } from './_auth.js';
+import { databaseSettings, accountOf, askDatabase, ENGINES } from './_sqlQuery.js';
 
 export const KINDS = {
   gmail:     { label: 'Gmail' },
   microsoft: { label: 'Microsoft 365' },
   whatsapp:  { label: 'WhatsApp number' },
+  /* PostgreSQL, MySQL or SQL Server, for SQL steps (api/_sqlQuery.js). */
+  database:  { label: 'Database' },
 };
 
 const fail = (message, code, status = 400) => Object.assign(new Error(message), { code, status });
@@ -179,7 +182,8 @@ const cleanName = (name) => String(name || '').trim().replace(/\s+/g, ' ').slice
 
 const shape = (r) => ({ id: r.id, kind: r.kind, name: r.name, account: r.account, problem: r.problem || null,
                         shared: r.shared !== false, createdBy: r.created_by || null,
-                        createdAt: r.created_at, ...(r.kind === 'whatsapp' ? { numberId: (r.data || {}).numberId } : {}) });
+                        createdAt: r.created_at, ...(r.kind === 'whatsapp' ? { numberId: (r.data || {}).numberId } : {}),
+                        ...(r.kind === 'database' ? { engine: (r.data || {}).engine || null, ssl: (r.data || {}).ssl || null } : {}) });
 
 /**
  * The organization's connections. Given `me`, only the ones that person may
@@ -242,6 +246,64 @@ export async function createWhatsAppConnection({ orgId, userId, name, numberId }
             ${JSON.stringify({ numberId: number.id })}::jsonb, ${userId || null}, false)
   `;
   return id;
+}
+
+/**
+ * A database SQL steps can query. Its settings (the password with them) are
+ * sealed; screens see only `account`, engine://user@host:port/database.
+ */
+export async function createDatabaseConnection({ orgId, userId, name, settings }) {
+  const s = databaseSettings(settings || {});
+  const clean = cleanName(name) || `${ENGINES[s.engine].label} ${s.host}`.slice(0, 60);
+  await nameFree(orgId, clean);
+  const id = crypto.randomUUID();
+  await sql`
+    insert into connections (id, org_id, kind, name, account, data, created_by, shared)
+    values (${id}, ${orgId}, 'database', ${clean}, ${accountOf(s)},
+            ${JSON.stringify({ engine: s.engine, ssl: s.ssl, sealed: seal(s) })}::jsonb, ${userId || null}, false)
+  `;
+  return id;
+}
+
+/** New settings for a database connection; the password stays as it was unless a new one is given. */
+export async function updateDatabaseConnection({ orgId, id, settings }) {
+  const [row] = await sql`select id, kind, data from connections where id = ${id} and org_id = ${orgId}`;
+  if (!row) throw fail('No such connection.', 'NOT_FOUND', 404);
+  if (row.kind !== 'database') throw fail('Only a database connection has these settings.', 'WRONG_KIND');
+  let old = {};
+  try { old = unseal((row.data || {}).sealed); } catch { /* unreadable: the new settings must be whole */ }
+  /* What was given replaces what was there; an empty password means "keep it". */
+  const given = Object.fromEntries(Object.entries(settings || {}).filter(([k, v]) => v !== undefined && v !== null && !(k === 'password' && v === '')));
+  const s = databaseSettings(given.url ? given : { ...old, ...given });
+  await sql`
+    update connections set account = ${accountOf(s)}, data = ${JSON.stringify({ engine: s.engine, ssl: s.ssl, sealed: seal(s) })}::jsonb,
+           problem = null, updated_at = now()
+    where id = ${id} and org_id = ${orgId}
+  `;
+  return { id, account: accountOf(s) };
+}
+
+/** This deployment's address as the request reached it (a browser's request reaches the public one). */
+export function ownBase(req) {
+  const host = String((req.headers && req.headers.host) || '');
+  if (!host) return null;
+  return `${/^(localhost|127\.0\.0\.1)(:|$)/.test(host) ? 'http' : 'https'}://${host}`;
+}
+
+/**
+ * Signs in to a database connection and runs `select 1`. Answers { ok } or
+ * { ok: false, error }, and keeps the error on the connection as its problem.
+ */
+export async function checkDatabaseConnection({ orgId, id, baseUrl, fetchImpl }) {
+  try {
+    await askDatabase(baseUrl, { orgId, connectionId: id, check: true }, { fetchImpl, ms: 30_000 });
+    await sql`update connections set problem = null where id = ${id} and org_id = ${orgId}`;
+    return { ok: true };
+  } catch (err) {
+    const error = String(err.message || err).slice(0, 500);
+    await sql`update connections set problem = ${error} where id = ${id} and org_id = ${orgId}`.catch(() => {});
+    return { ok: false, error };
+  }
 }
 
 export async function renameConnection({ orgId, id, name }) {

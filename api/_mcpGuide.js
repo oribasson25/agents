@@ -540,6 +540,11 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   pass. A loop of approvals over \`{{trigger.rows}}\` with \`concurrency: 5\`
   asks five at a time. get_automation_runs shows the run waiting on the loop,
   and its log every item's steps.
+- A \`sql\` step queries a database under Connections (add_database_connection,
+  list_connections): \`query\` names values \`:name\`, \`params\` gives them
+  (\`[{ key: "phone", value: "{{trigger.from}}" }]\`); never \`{{ }}\` inside the
+  query. It returns \`rows\`, \`first\`, \`count\`, \`rowCount\`. Testing the step
+  alone undoes what it changed; test_automation does not.
 - An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
   (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
   Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים
@@ -1011,6 +1016,7 @@ It is there without importing it (\`import legs\` works too).
 | \`legs.search_email("from:x newer_than:1d", limit=10)\` | Messages in a connected mailbox, with their attachments. |
 | \`legs.whatsapp(to, text)\` | From a connected WhatsApp number, to a phone number with its country code or a group's id. |
 | \`legs.read_document(link_or_path)\` | \`{"text": …}\` of a PDF, scan, photo or Word file; \`"rows"\` too for a spreadsheet. Takes an attachment \`search_email\` found. |
+| \`legs.sql("select * from orders where id = :id", {"id": 7})\` | One query on a database under Connections: \`{"rows", "first", "count", "rowCount", "columns"}\`. Values go in the dict, named \`:name\` in the query. \`connection="Name"\` when there are several. |
 | \`legs.run_automation("Name", {…})\` | Runs a published automation: \`{"status", "output", "run_id"}\`; output is what its Output step gave. |
 | \`legs.request("GET", "tables")\` | One of the platform's own endpoints, for what no tool covers. |
 | \`legs.job\` | \`{"id", "name", "run_id", "source", "scheduled_for"}\` of this run. |

@@ -282,6 +282,7 @@ starts that one. Their places on the canvas are in
 | \`campaign\` | \`agentId\` (the AI Agent that talks), \`people\` (whom to call: a spreadsheet, e.g. \`{{trigger.attachments}}\` of an email with an Excel or CSV file, or rows, e.g. an \`ocr\` step's \`{{id.rows}}\`, or a list of phone numbers), \`phoneColumn\`, \`nameColumn\` (found by themselves when left empty), \`variableColumns: [{ key, value }]\` (the agent's variable ← the column that fills it; a column of the variable's own name fills it anyway), \`from\`, \`table\` (optional: each person is also a row of this table, found by phone or added, and what came of each call is written into it), \`rowValues: [{ key, value }]\` (put in every row it adds), \`name\`, \`kind\` (\`service\`/\`marketing\`; marketing needs \`consent: true\`), \`goal\`, \`opening\`, \`outcomes\`, \`fields: [{ name, description }]\`, \`language\`, \`attempts\` (1–5, default 3), \`retryMinutes\` (default 120), \`maxConcurrent\` (1–10, default 3), \`onlyInHours\` (default true), \`waitDays\` (give up waiting after; default 7) — starts a call campaign and the run waits until it is finished | out | \`finished\`, \`status\`, \`total\`, \`talked\`, \`notReached\`, \`optedOut\`, \`pending\`, \`reachRate\`, \`outcomes\` (outcome → how many), \`people\` (\`name\`, \`phone\`, \`status\`, \`outcome\`, \`summary\`, \`fields\`, \`link\`), \`text\`, \`html\` (the report, for an email), \`file\` (the report as an Excel file, for an email's \`attachments\`), \`campaignId\` |
 | \`ai\` | \`prompt\`, \`json\` (true to get an object back), \`model\` (optional) | out | \`text\`, or the object |
 | \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; a spreadsheet also \`rows\` (objects by column name) and \`columns\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` (not files it reads), \`failed\` (\`name\`, \`error\`), and \`rows\` of every spreadsheet |
+| \`sql\` | \`connection\` (a database connection's name), \`query\` (one statement; a value goes in as \`:name\`, never as \`{{ }}\`), \`params: [{ key, value }]\` (each \`:name\`'s value, e.g. \`{ "key": "phone", "value": "{{trigger.from}}" }\`), \`limit\` (rows handed on, 1–5000, default 500), \`timeout\` (seconds, 1–120, default 30) | out | \`rows\` (objects by column), \`first\`, \`count\`, \`columns\`, \`rowCount\` (rows an insert/update/delete changed), \`truncated\`, \`insertId\` (MySQL) |
 
 A \`wait\` step never holds anything up: a long wait, a wait until a date and a
 wait for a row park the run, which goes on by itself when the time comes (a
@@ -336,6 +337,18 @@ first row names the columns). Put an
 number and total), and a \`table\` step to keep them. A WhatsApp file is kept
 30 days and only for an automation with an \`ocr\` step; an email attachment
 is fetched from the mailbox when it is read.
+
+A \`sql\` step runs one query on a database the organization connected under
+Connections (PostgreSQL, MySQL or SQL Server). Values never go into the
+query's text: the query names them \`:name\` and \`params\` gives each one, so
+whatever a customer wrote cannot change what the query does (\`{{ }}\` in a
+query is refused). \`select * from orders where phone = :phone and status =
+:status\` with \`params\` phone ← \`{{trigger.from}}\` and status ← \`open\`. A
+PostgreSQL cast is still \`::\` (\`:id::int\`). An object or a list is sent as
+JSON text. Testing the step on its own runs the query in a transaction that is
+then undone; a test run of the whole automation changes the database for
+real. A query that changes the database is never run twice when a run is
+picked up again after a crash.
 
 Any step may also carry \`"onError": "continue"\` (the next step reads the
 failure as \`{{id.error}}\`) and \`"retries": 1..3\`.

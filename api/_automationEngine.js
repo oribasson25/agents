@@ -75,6 +75,7 @@ import {
   waitMode, waitTarget, compare, CONTAINERS, branchesOf, branchOfStep, parkedContainers,
 } from './_automationSpec.js';
 import { fillConfig, runStep } from './_automationSteps.js';
+import { isReadOnlyQuery } from './_sqlQuery.js';
 
 const MASK = '••••';
 /* A container waiting for its passes looks again this often, in case the word
@@ -103,6 +104,8 @@ export function changesTheWorld(step, def, owner = ownerOf(def)) {
       return !READ_ONLY_METHODS.has(String(c.method || 'GET').toUpperCase());
     case 'table':
       return (c.action || 'find') !== 'find';
+    case 'sql':
+      return !isReadOnlyQuery(c.query || '');
     case 'loop': case 'parallel':
       return (def.steps || []).some(s => owner[s.id] === step.id && changesTheWorld(s, def, owner));
     default:

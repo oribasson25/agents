@@ -273,7 +273,7 @@ const NEEDS_OK = new Set([
   'duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch',
   'set_whatsapp_enabled', 'set_phone_number', 'update_connection',
   'set_spending_limit', 'set_interface_language',
-  'reorganize_knowledge', 'add_whatsapp_connection',
+  'reorganize_knowledge', 'add_whatsapp_connection', 'add_database_connection',
   /* A new key stops the one a system uses; a retry is charged again. */
   'make_recording_analyzer_key', 'retry_recording',
   /* A run goes on, and does what comes after, in the person's name. */

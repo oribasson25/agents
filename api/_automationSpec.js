@@ -18,6 +18,8 @@
  * "done" (run once after the last).
  */
 
+import { queryNames, SQL_LIMITS } from './_sqlQuery.js';
+
 export const TRIGGER_ID = 'trigger';
 
 export const TRIGGERS = {
@@ -88,6 +90,8 @@ export const STEPS = {
   campaign:     { label: 'Call campaign',   ports: ['out'] },
   ai:           { label: 'AI',              ports: ['out'] },
   ocr:          { label: 'Read document',   ports: ['out'] },
+  /* One query on a database connection (api/_sqlQuery.js). */
+  sql:          { label: 'SQL query',       ports: ['out'] },
 };
 
 /* Steps that stop the run until something outside it happens. Inside a Loop
@@ -186,6 +190,7 @@ export function defaultConfig(type, isTrigger = false) {
                               attempts: 3, retryMinutes: 120, maxConcurrent: 3, onlyInHours: true, waitDays: 7 };
     case 'ai': return { prompt: '', json: false, model: '' };
     case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
+    case 'sql': return { connection: '', query: '', params: [], limit: SQL_LIMITS.defaultRows, timeout: SQL_LIMITS.defaultTimeout };
     default: return {};
   }
 }
@@ -875,6 +880,30 @@ function configProblems(step) {
       const d = c.document;
       if (d === undefined || d === null || (typeof d === 'string' && !d.trim())) out.push('needs the document to read, such as {{trigger.file}}');
       if (c.mode !== undefined && !['auto', 'ai'].includes(c.mode)) out.push('mode is "auto" or "ai"');
+      return out;
+    }
+    case 'sql': {
+      const out = [];
+      if (!String(c.connection || '').trim()) out.push('pick the database connection');
+      const q = String(c.query || '');
+      if (!q.trim()) out.push('needs the query to run');
+      if (q.length > SQL_LIMITS.queryChars) out.push(`the query is longer than ${SQL_LIMITS.queryChars} characters`);
+      if (/\{\{/.test(q)) out.push('puts values in as parameters, never into the query\'s text: write :name in the query and give name its value under Parameters, instead of {{ }}');
+      const params = Array.isArray(c.params) ? c.params : [];
+      const keys = params.map(f => String((f && f.key) || '').trim()).filter(Boolean);
+      if (params.length > SQL_LIMITS.params) out.push(`takes at most ${SQL_LIMITS.params} parameters`);
+      const bad = keys.find(k => !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(k));
+      if (bad) out.push(`the parameter "${bad}" is not a simple name (letters, digits and _, starting with a letter)`);
+      const twice = keys.find((k, i) => keys.indexOf(k) !== i);
+      if (twice) out.push(`has the parameter "${twice}" twice`);
+      if (q.trim() && !/\{\{/.test(q)) {
+        const missing = queryNames(q).filter(n => !keys.includes(n));
+        if (missing.length) out.push(`uses ${missing.map(n => `:${n}`).join(', ')} in the query, which ${missing.length === 1 ? 'is not a parameter' : 'are not parameters'} — add ${missing.length === 1 ? 'it' : 'them'} under Parameters`);
+      }
+      const limit = Number(c.limit ?? SQL_LIMITS.defaultRows);
+      if (!Number.isInteger(limit) || limit < 1 || limit > SQL_LIMITS.rows) out.push(`hands on 1 to ${SQL_LIMITS.rows} rows`);
+      const timeout = Number(c.timeout ?? SQL_LIMITS.defaultTimeout);
+      if (!(timeout >= 1) || timeout > SQL_LIMITS.timeoutSeconds) out.push(`waits 1 to ${SQL_LIMITS.timeoutSeconds} seconds for the database`);
       return out;
     }
     default:
