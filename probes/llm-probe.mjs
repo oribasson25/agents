@@ -440,4 +440,39 @@ await check('pingConfig asks OpenRouter about the platform key', async () => {
   assert.equal(calls[0].headers.Authorization, 'Bearer sk-or-v1-PLATFORM');
 });
 
+await check('a question whose vector is slow to come is sent again beside it, and every try is counted', async () => {
+  const { embedTexts } = await fresh();
+  writes.length = 0;
+  const vec = new Array(1024).fill(0.5);
+  const sent = [];
+  const fetchImpl = (url, opts) => {
+    sent.push({ url, body: JSON.parse(opts.body), signal: opts.signal });
+    if (sent.length === 1) return new Promise((_, no) => opts.signal.addEventListener('abort', () => no(opts.signal.reason)));   // hangs
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ data: [{ index: 0, embedding: vec }], usage: { prompt_tokens: 8, cost: 0.00000008 } }) });
+  };
+  const waiting = [];
+  const out = await embedTexts({ cfg: CFG, texts: ['זה יקר?'], meta: { source: 'knowledge' }, fetchImpl, backups: [20, 5000], later: (p) => waiting.push(p) });
+  assert.equal(out.vectors[0].length, 1024);
+  assert.equal(out.sent, 2);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].signal.aborted, true, 'the one that hung is dropped');
+  assert.deepEqual(sent[0].body.provider, { zdr: true });
+  assert.deepEqual(sent[1].body.provider, { sort: 'latency', zdr: true }, 'data retention stays off on every try');
+  assert.equal(waiting.length, 1, 'the vectors do not wait for the call to be written down');
+  await Promise.all(waiting);
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0].includes(16) && writes[0].includes(0.00000016), 'both tries are counted');
+});
+
+await check('a document\'s vectors are asked for once, and written down before they are returned', async () => {
+  const { embedTexts } = await fresh();
+  writes.length = 0;
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return { ok: true, status: 200, json: async () => ({ data: [{ index: 0, embedding: new Array(1024).fill(0.1) }], usage: { prompt_tokens: 5, cost: 0.00000005 } }) }; };
+  await embedTexts({ cfg: CFG, texts: ['א'], fetchImpl });
+  assert.equal(calls, 1);
+  assert.equal(writes.length, 1);
+  await assert.rejects(() => embedTexts({ cfg: CFG, texts: ['א'], fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }) }), (e) => e.code === 'EMBED_FAILED' && e.status === 503);
+});
+
 console.log(`${process.exitCode ? '✗' : '✓'} llm-probe: ${passed} checks passed`);

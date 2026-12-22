@@ -271,6 +271,11 @@ export async function saveSession(sessionId, agentId, allMessages, source = 'wid
 /* How long an answer may wait for the search by meaning. On a call the person hears the wait. */
 const KNOWLEDGE_WAIT_MS = 2500;
 const KNOWLEDGE_WAIT_CALL_MS = 700;
+/* And when the words found next to nothing, so that without it there is no answer at all. */
+const KNOWLEDGE_WAIT_MORE_MS = 6000;
+const KNOWLEDGE_WAIT_MORE_CALL_MS = 1800;
+/* On a call a slow request gets another beside it sooner. */
+const KNOWLEDGE_BACKUPS_CALL_MS = [250, 550, 1100];
 /* How many times in one answer the chatbot may search its documents itself. */
 const KNOWLEDGE_SEARCHES = 3;
 /* On a call a longer prompt is a longer silence. */
@@ -291,7 +296,7 @@ async function knowledgeFor({ agentId, agent, cfg, messages, lookup = '', call =
   const said = asked && typeof asked.content === 'string' ? asked.content : '';
   const query = [said, String(lookup || '')].map((x) => x.trim()).filter(Boolean).join('\n');
   if (!query) return { found: null, block: '', tool: null, run: null };
-  const base = { agentId, cfg, meta: { public: audience !== 'internal' }, waitMs: call ? KNOWLEDGE_WAIT_CALL_MS : KNOWLEDGE_WAIT_MS, ...(call ? { wide: KNOWLEDGE_CHARS_CALL } : {}) };
+  const base = { agentId, cfg, meta: { public: audience !== 'internal' }, waitMs: call ? KNOWLEDGE_WAIT_CALL_MS : KNOWLEDGE_WAIT_MS, waitMoreMs: call ? KNOWLEDGE_WAIT_MORE_CALL_MS : KNOWLEDGE_WAIT_MORE_MS, ...(call ? { wide: KNOWLEDGE_CHARS_CALL, backups: KNOWLEDGE_BACKUPS_CALL_MS } : {}) };
   const found = await searchKnowledge({ ...base, query, history: messages });
   const canSearch = offersSearch(found, [...(agent.tools || []), ...taken]);
   let searches = 0;
