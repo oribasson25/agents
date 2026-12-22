@@ -847,6 +847,38 @@ probe:automations` checks the first three without a database.
 The HTTP step refuses addresses inside the platform's own network, resolving
 the name and checking each redirect.
 
+## Cron jobs
+
+Python scripts the platform runs on a schedule, or by hand, that reach everything in it. The
+organization's admins only: a script can do what its author can. On the **Cron jobs** screen, and
+through the MCP server (`save_cron_job`, `run_cron_job`, `get_cron_job_run`…; guide topic
+`cron_jobs`), so an AI can write one, run it, read what it printed and put it on its schedule.
+
+```
+api/_cronJobs.js      the jobs and their runs: who may, saving, claiming, running, the run's key
+api/_cronSdk.js       the Python `legs` object a script finds, and the lines that run the script
+api/cron-jobs.js      the screen's (and the MCP tools') endpoint
+api/cron-call.js      what a running script calls: MCP tools, endpoints, email, WhatsApp, models
+api/cron/jobs.js      the clock, every minute
+```
+
+- **A script is code in the tool runner**, with `timeout_seconds` (240) and `logs`. It gets no
+  credential of the platform's: only its run's key (`8legs_run_…`, stored hashed), which works
+  while that run is on and is dead the moment it ends, is stopped, or its person is no longer the
+  admin. Every call it makes goes through the same endpoints as the browser, as that person.
+- **It acts as whoever last wrote its code** (`run_as`). Someone who only moves the schedule lends
+  it nothing. When that person leaves or stops being the admin, the next turn fails with the
+  reason and the job switches off, until another admin saves it.
+- **Once per turn.** A tick claims a job by moving `next_run_at` on; one running run per job is a
+  unique index. A turn that comes while the last run is on is passed over. A run whose function
+  died is closed after 6 minutes. A failed run is not retried.
+- **What is kept**: the last 64 KB it printed and what it returned, with secret global variables
+  and its own key masked; 300 runs a job, for 30 days.
+- A script cannot start a cron job or answer a personal agent's card.
+
+Migration `066` must be applied **before** the code. `npm run probe:cronjobs` runs real scripts on
+the real runner (it needs `python3`).
+
 ## Personal Service Agents Group
 
 One person's private team of AI agents (**Personal agents** in the sidebar; `api/_psa.js`,
@@ -1055,8 +1087,8 @@ customer's site, in the widget's own colours.
 
 `vercel.json` registers two daily crons that re-crawl the configured sites (oldest first, each
 site once per run; refused without `CRON_SECRET`), the every-minute crons for automations,
-WhatsApp, the Personal Service Agents Group's schedules (`/api/cron/psa`) and tagging
-(`/api/cron/tagging`), and raises
+WhatsApp, the Personal Service Agents Group's schedules (`/api/cron/psa`), tagging
+(`/api/cron/tagging`) and the organizations' own cron jobs (`/api/cron/jobs`), and raises
 `maxDuration` for the crawler, the browser scraper and the WhatsApp webhook.
 
 ## Security notes

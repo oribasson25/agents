@@ -2140,6 +2140,7 @@
     const pages = [
       ['home', 'Home', Icons.home], ['studio', '8Legs Studio', StudioIcons.clapper(16)], ['psa', PSA_NAME, Icons.psa], ['agents', 'AI Agents', Icons.agents], orgAdmin && ['jarvis', 'WhatsApp agent', Icons.jarvis],
       ['apps', 'Apps', Icons.apps], ['automations', 'Automations', Icons.automations], ['tables', 'Tables', Icons.rows],
+      orgAdmin && ['cron', 'Cron jobs', iconAt(Icons.clock, 18)],
       ['variables', L('Global variables', 'משתנים גלובליים'), Icons.variables],
       ['connections', 'Connections', Icons.connections], ['campaigns', L('Call campaigns', 'קמפייני שיחות'), Icons.campaigns], ['interactions', 'Interactions', Icons.interactions],
       ['dashboards', 'Dashboards', Icons.dashboards], ['issues', 'Issues', Icons.flag], ['tags', 'Tags', Icons.tag],
@@ -11851,6 +11852,9 @@ function markSvgString(color, size = 30) {
   }
 
   /* ─────────────────── DOCS VIEW ─────────────────── */
+  /* A screen that opens the docs at one page of it leaves the page's id here. */
+  const docsPending = { section: '' };
+  function goToDocs(section) { docsPending.section = section; window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: 'docs' } })); }
   function DocsView({ stacked, initialSection, onReplayTour }) {
     /* initialSection lets something else point at a page — the CLI section
        from Settings, for instance — instead of always opening on the intro.
@@ -11859,7 +11863,7 @@ function markSvgString(color, size = 30) {
        set to. It is one document rather than two, because two would mean one
        of them quietly falling a release behind the other, and a stale manual
        is worse than one in a second language. */
-    const [active, setActive] = useState(initialSection || 'intro');
+    const [active, setActive] = useState(() => { const at = initialSection || docsPending.section || 'intro'; docsPending.section = ''; return at; });
 
     const sections = [
       { id: 'intro',        label: 'What 8Legs.ai is' },
@@ -11881,6 +11885,7 @@ function markSvgString(color, size = 30) {
       { id: 'test',         label: 'Testing & manual tests' },
       { id: 'apps',         label: 'Apps' },
       { id: 'automations',  label: 'Automations' },
+      { id: 'cron',         label: 'Cron jobs' },
       { id: 'connections',  label: 'Connections' },
       { id: 'orgs',         label: 'Organizations & permissions' },
       { id: 'mcp',          label: 'Connecting an AI (MCP)' },
@@ -12479,6 +12484,47 @@ def run(**kwargs):
 
           <H3>From an AI (MCP)</H3>
           <P><Code>list_global_variables</Code>, <Code>set_global_variable</Code> and <Code>delete_global_variable</Code> do the same, with the same rules: only the admin changes them, and a secret&rsquo;s value is never read back.</P>
+        </div>
+      ),
+
+      /* ─────────────── CRON JOBS ─────────────── */
+      cron: (
+        <div dir="ltr">
+          <H2>Cron jobs</H2>
+          <P>A cron job is a Python script the platform runs on a schedule you pick, or when you press <strong>Run now</strong>, that can do everything in 8Legs: read and write Tables, ask your AI Agents and models, send email and WhatsApp messages, run Automations, and use any of the tools an AI has over MCP. They are under <strong>Cron jobs</strong> in the sidebar, for the organization&rsquo;s admins only, because a script reaches everything.</P>
+          <P>Use one when the work is easier to write than to draw: joining tables, a report from several places, syncing with another system. When it is a trigger and a few steps, or has to wait for a person or a phone call, an <strong>Automation</strong> fits better, and a script can run one.</P>
+
+          <H3>The script</H3>
+          <P>It runs from top to bottom. (A script that only defines <Code>run()</Code> or <Code>main()</Code> has it called.) What it prints is kept with every run, and an error is shown with its line. <Code>legs</Code> is there without importing it:</P>
+          <Block>{`from datetime import date, timedelta
+
+yesterday = (date.today() - timedelta(days=1)).isoformat()
+leads = legs.table("Leads").rows(where={"Date": yesterday})
+print(len(leads), "leads")
+if leads:
+    summary = legs.ai(f"Sum up these leads for the sales manager: {leads}")
+    legs.email("manager@example.com", "Yesterday's leads", summary)`}</Block>
+          <UL>
+            <li><Code>legs.table("Leads")</Code>: <Code>.rows(search="", where={'{'}"Status": "new"{'}'}, limit=None)</Code> gives every row as a dict by column name, with its <Code>"_id"</Code>; <Code>.add({'{…}'})</Code>, <Code>.update(row, {'{…}'})</Code>, <Code>.delete(row)</Code>, <Code>.columns</Code>.</li>
+            <li><Code>legs.ai(prompt, json=False, model="")</Code>: a model&rsquo;s answer. <Code>legs.ask("Maya", "…")</Code>: one of your AI Agents answers.</li>
+            <li><Code>legs.email(to, subject, body, html=False, cc=None, attachments=None)</Code>, <Code>legs.search_email("from:x newer_than:1d")</Code>, <Code>legs.whatsapp(to, text)</Code>: through what is under <strong>Connections</strong>. When several are connected, say which with <Code>connection="Name"</Code>.</li>
+            <li><Code>legs.read_document(link)</Code>: the text of a PDF, scan, photo or Word file, and the rows of a spreadsheet.</li>
+            <li><Code>legs.run_automation("Name", {'{…}'})</Code>: runs a published automation and returns its status and output.</li>
+            <li><Code>legs.list_conversations(chatbot="Maya")</Code>, <Code>legs.place_call(…)</Code>: any 8Legs tool, by its name. <Code>legs.tools()</Code> lists them all with what they take. <Code>legs.request("GET", "tables")</Code> calls one of the platform&rsquo;s endpoints.</li>
+            <li><Code>os.environ["CRM_API_KEY"]</Code>: the organization&rsquo;s global variables. A secret one is hidden in what the run printed.</li>
+            <li>Anything refused raises <Code>legs.LegsError</Code>, with the reason in it.</li>
+          </UL>
+
+          <H3>When it runs</H3>
+          <P>At a time on the days you pick, every so many minutes, hours or days (as often as every minute), once, by a cron line, or only by hand. Times are Israel time, in the script as well (<Code>date.today()</Code>), and it may start up to a minute late. A turn that comes while the last run is still going is skipped, so a job never overlaps itself. A run may take up to 4 minutes; a longer job does part of the work each time, marking what it handled in a table. A run that failed is not tried again until its next turn.</P>
+
+          <H3>Whom it acts as</H3>
+          <P>The admin who last wrote its script, with everything they can do. If they leave the organization or stop being its admin, the job stops until another admin saves it. A script cannot start another cron job, or answer a personal agent&rsquo;s card. Inviting people, API tokens, model keys and connecting accounts stay in the browser.</P>
+          <Warn>Running a script is real: messages go out and rows are written. While you build one, have it print what it would do. Models and AI Agents it asks are charged to the organization, under &ldquo;Cron jobs&rdquo; in the usage.</Warn>
+
+          <H3>From an AI (MCP)</H3>
+          <P>Claude, or any AI connected over MCP, can do all of it: <Code>list_cron_jobs</Code>, <Code>get_cron_job</Code>, <Code>save_cron_job</Code>, <Code>run_cron_job</Code>, <Code>get_cron_job_run</Code>, <Code>stop_cron_job_run</Code> and <Code>delete_cron_job</Code>. Say what should happen and when; it writes the script, runs it, reads what it printed and puts it on its schedule.</P>
+          <P>The last 300 runs of each job are kept, for up to 30 days.</P>
         </div>
       ),
 
@@ -21332,37 +21378,88 @@ npm run migrate            # run it`}</Block>
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
+  /* ── when something repeats: the picker, and the schedule it stands for ── */
+
+  /** A schedule as the picker holds it: every kind's fields at once, so switching kinds and back loses nothing. */
+  function whenDraft(schedule) {
+    const s = schedule || {};
+    return {
+      mode: s.mode || 'manual', at: psaLocalInput(s.mode === 'once' ? s.at : null), time: s.time || '08:00', days: Array.isArray(s.days) ? s.days : [],
+      every: s.every || 1, unit: s.unit || 'hours', cron: s.cron || '0 9 * * 0-4',
+    };
+  }
+  /** What the server is sent: null for by hand. Throws on a date the picker holds half of. */
+  function whenOf(d) {
+    if (d.mode === 'manual') return null;
+    if (d.mode === 'once') return { mode: 'once', at: new Date(d.at).toISOString() };
+    if (d.mode === 'daily') return { mode: 'daily', time: d.time, days: d.days };
+    if (d.mode === 'interval') return { mode: 'interval', every: Number(d.every), unit: d.unit };
+    return { mode: 'cron', cron: d.cron };
+  }
+
+  function WhenPicker({ draft, onChange, manual, note }) {
+    const { mode, days } = draft;
+    const set = (patch) => onChange({ ...draft, ...patch });
+    const toggleDay = (d) => set({ days: days.includes(d) ? days.filter(x => x !== d) : [...days, d].sort() });
+    return (
+      <div>
+        <AutoSeg value={mode} onChange={m => set({ mode: m })} options={[
+          { id: 'daily', label: L('At set times', 'בשעות קבועות') },
+          { id: 'once', label: L('Once', 'פעם אחת') },
+          { id: 'interval', label: L('Every…', 'כל…') },
+          { id: 'cron', label: 'Cron' },
+          ...(manual ? [{ id: 'manual', label: L('By hand', 'ידני') }] : []),
+        ]} />
+        {mode !== 'manual' && (
+          <div style={{ marginTop: 10 }}>
+            {mode === 'once' && <input type="datetime-local" value={draft.at} onChange={e => set({ at: e.target.value })} />}
+            {mode === 'daily' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                <input type="time" value={draft.time} onChange={e => set({ time: e.target.value })} style={{ width: 140 }} />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {psaDays().map((name, d) => {
+                    const on = days.includes(d);
+                    return <button key={d} onClick={() => toggleDay(d)} aria-pressed={on} style={{ minWidth: 44, padding: '6px 10px', borderRadius: 999, fontSize: 12.5, fontWeight: 650, background: on ? 'var(--primary)' : 'var(--bg-card)', color: on ? '#0a0a0a' : 'var(--text-2)', border: `1px solid ${on ? 'var(--primary)' : 'var(--border)'}` }}>{name}</button>;
+                  })}
+                </div>
+                {!days.length && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('No day picked: every day.', 'לא נבחר יום: כל יום.')}</div>}
+              </div>
+            )}
+            {mode === 'interval' && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input type="number" min={1} value={draft.every} onChange={e => set({ every: e.target.value })} style={{ width: 90 }} />
+                <select value={draft.unit} onChange={e => set({ unit: e.target.value })} style={{ width: 140 }}>
+                  <option value="minutes">{L('minutes', 'דקות')}</option>
+                  <option value="hours">{L('hours', 'שעות')}</option>
+                  <option value="days">{L('days', 'ימים')}</option>
+                </select>
+              </div>
+            )}
+            {mode === 'cron' && <input value={draft.cron} onChange={e => set({ cron: e.target.value })} dir="ltr" aria-label="Cron" style={{ fontFamily: MONO, textAlign: 'left' }} />}
+          </div>
+        )}
+        {note && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.5 }}>{note}</div>}
+      </div>
+    );
+  }
+
   function PsaTaskDialog({ task, agentId, agents, onClose, onSaved }) {
-    const s = (task && task.schedule) || {};
     const [title, setTitle] = useState(task ? task.title : '');
     const [instructions, setInstructions] = useState(task ? task.instructions : '');
     const [assignee, setAssignee] = useState(task ? task.agentId : agentId || (agents[0] && agents[0].id) || '');
-    const [mode, setMode] = useState(s.mode || 'daily');
-    const [at, setAt] = useState(psaLocalInput(s.mode === 'once' ? s.at : null));
-    const [time, setTime] = useState(s.time || '08:00');
-    const [days, setDays] = useState(Array.isArray(s.days) ? s.days : []);
-    const [every, setEvery] = useState(s.every || 1);
-    const [unit, setUnit] = useState(s.unit || 'hours');
-    const [cron, setCron] = useState(s.cron || '0 9 * * 0-4');
+    const [when, setWhen] = useState(() => whenDraft(task && task.schedule ? task.schedule : { mode: 'daily' }));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    function schedule() {
-      if (mode === 'once') return { mode, at: new Date(at).toISOString() };
-      if (mode === 'daily') return { mode, time, days };
-      if (mode === 'interval') return { mode, every: Number(every), unit };
-      return { mode, cron };
-    }
     async function save() {
       if (busy) return;
       setBusy(true); setError('');
       try {
         let sched;
-        try { sched = schedule(); } catch (e) { throw new Error(L('Pick a date and time.', 'בחרו תאריך ושעה.')); }
+        try { sched = whenOf(when); } catch (e) { throw new Error(L('Pick a date and time.', 'בחרו תאריך ושעה.')); }
         const spec = { title: title.trim(), instructions: instructions.trim(), agentId: assignee, schedule: sched };
         onSaved(task ? await apiPsaTask.save(task.id, spec) : await apiPsaTask.create(spec));
       } catch (err) { setError(err.message); setBusy(false); }
     }
-    const toggleDay = (d) => setDays(prev => (prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d].sort()));
     return (
       <div className="m-scrim" onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
         <div className="m-dialog fade-in" onClick={e => e.stopPropagation()} dir={uiDir()} style={{ width: 'min(600px, 100%)', maxHeight: '92%', display: 'flex', flexDirection: 'column', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-xl)', boxShadow: 'var(--shadow-lg)' }}>
@@ -21378,39 +21475,7 @@ npm run migrate            # run it`}</Block>
               <textarea value={instructions} onChange={e => setInstructions(e.target.value)} dir="auto" rows={4} placeholder={L('e.g. Summarise this week\'s moves in the tech stocks I follow, with sources.', 'למשל סכם את התנועות של השבוע במניות הטכנולוגיה שאני עוקב אחריהן, עם מקורות.')} />
             </PsaField>
             <PsaField label={L('When', 'מתי')}>
-              <AutoSeg value={mode} onChange={setMode} options={[
-                { id: 'daily', label: L('At set times', 'בשעות קבועות') },
-                { id: 'once', label: L('Once', 'פעם אחת') },
-                { id: 'interval', label: L('Every…', 'כל…') },
-                { id: 'cron', label: 'Cron' },
-              ]} />
-              <div style={{ marginTop: 10 }}>
-                {mode === 'once' && <input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} />}
-                {mode === 'daily' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                    <input type="time" value={time} onChange={e => setTime(e.target.value)} style={{ width: 140 }} />
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {psaDays().map((name, d) => {
-                        const on = days.includes(d);
-                        return <button key={d} onClick={() => toggleDay(d)} aria-pressed={on} style={{ minWidth: 44, padding: '6px 10px', borderRadius: 999, fontSize: 12.5, fontWeight: 650, background: on ? 'var(--primary)' : 'var(--bg-card)', color: on ? '#0a0a0a' : 'var(--text-2)', border: `1px solid ${on ? 'var(--primary)' : 'var(--border)'}` }}>{name}</button>;
-                      })}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{days.length ? '' : L('No day picked: every day.', 'לא נבחר יום: כל יום.')}</div>
-                  </div>
-                )}
-                {mode === 'interval' && (
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <input type="number" min={1} value={every} onChange={e => setEvery(e.target.value)} style={{ width: 90 }} />
-                    <select value={unit} onChange={e => setUnit(e.target.value)} style={{ width: 140 }}>
-                      <option value="minutes">{L('minutes', 'דקות')}</option>
-                      <option value="hours">{L('hours', 'שעות')}</option>
-                      <option value="days">{L('days', 'ימים')}</option>
-                    </select>
-                  </div>
-                )}
-                {mode === 'cron' && <input value={cron} onChange={e => setCron(e.target.value)} dir="ltr" style={{ fontFamily: MONO }} />}
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>{L('Times are Israel time, the platform\'s clock. The shortest repeat is every 10 minutes.', 'השעות לפי שעון ישראל, השעון של הפלטפורמה. החזרה הקצרה ביותר היא כל 10 דקות.')}</div>
+              <WhenPicker draft={when} onChange={setWhen} note={L('Times are Israel time, the platform\'s clock. The shortest repeat is every 10 minutes.', 'השעות לפי שעון ישראל, השעון של הפלטפורמה. החזרה הקצרה ביותר היא כל 10 דקות.')} />
             </PsaField>
             {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
           </div>
@@ -26826,6 +26891,419 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /* ─────────────────── CRON JOBS ─────────────────── */
+
+  /*
+   * The organization's cron jobs (api/cron-jobs.js): Python scripts on a
+   * schedule that can do everything in 8Legs through `legs`
+   * (api/_cronSdk.js). A script is live the moment it is saved, so unlike a
+   * draft it is saved by a button, not as it is typed.
+   */
+  const apiCronJobs = {
+    list: () => apiJson('/api/cron-jobs').then(d => (d && d.jobs) || []),
+    get: (id) => apiJson(`/api/cron-jobs?id=${seg(id)}`),
+    run: (id) => apiJson(`/api/cron-jobs?run=${seg(id)}`).then(d => d.run),
+    save: (job) => apiJson('/api/cron-jobs', { method: 'PUT', body: JSON.stringify({ job }) }).then(d => d.job),
+    start: (id) => apiJson('/api/cron-jobs', { method: 'POST', body: JSON.stringify({ op: 'run', id }) }).then(d => d.run),
+    stop: (run) => apiJson('/api/cron-jobs', { method: 'POST', body: JSON.stringify({ op: 'stop', run }) }),
+    remove: (id) => apiJson(`/api/cron-jobs?id=${seg(id)}`, { method: 'DELETE' }),
+  };
+
+  const CRON_STARTER = [
+    '# Runs from top to bottom. What it prints is kept with every run.',
+    '# `legs` is 8Legs: your tables, AI Agents, models, email, WhatsApp and every tool.',
+    '',
+    'for table in legs.list_tables():',
+    '    print(table["name"], "-", table["rows"], "rows")',
+    '',
+  ].join('\n');
+
+  const cronWhen = (job) => (job.schedule ? psaWhen(job.schedule) : L('By hand', 'ידני'));
+  const cronSource = (r) => ({ schedule: L('On schedule', 'לפי התזמון'), mcp: 'MCP', manual: L('By hand', 'ידני') }[r.source] || r.source);
+  function cronTook(r) {
+    if (!r.startedAt || !r.finishedAt) return '';
+    const s = Math.max(0, (new Date(r.finishedAt) - new Date(r.startedAt)) / 1000);
+    return s < 60 ? L(`${s.toFixed(1)} s`, `${s.toFixed(1)} שנ׳`) : L(`${Math.floor(s / 60)} min ${Math.round(s % 60)} s`, `${Math.floor(s / 60)} דק׳ ${Math.round(s % 60)} שנ׳`);
+  }
+
+  /** "MCP · 23 Dec, 08:00 · 0.2 s": each piece keeps its own direction, so Hebrew and English ones do not mix. */
+  const cronDots = (parts) => parts.filter(Boolean).map((p, i) => <React.Fragment key={i}>{i > 0 && ' · '}<bdi>{p}</bdi></React.Fragment>);
+
+  function CronJobsView({ stacked }) {
+    const [list, setList] = useState(null);
+    const [openId, setOpenId] = useState(null);       // a job's id, or 'new'
+    const [error, setError] = useState('');
+    const [query, setQuery] = useState('');
+    const [busy, setBusy] = useState({});
+    const load = useCallback(() => apiCronJobs.list().then(l => { setList(l); setError(''); }).catch(e => { setList(l => l || []); setError(e.message); }), []);
+    useEffect(() => { load(); }, [load]);
+    /* A run is on: look again until it is over. Otherwise once in a while, for the ones the clock starts. */
+    const running = (list || []).some(j => j.lastRun && j.lastRun.status === 'running');
+    useEffect(() => {
+      if (openId) return undefined;
+      const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, running ? 2500 : 30000);
+      return () => clearInterval(t);
+    }, [openId, running, load]);
+
+    if (openId) return <CronJobPage id={openId === 'new' ? null : openId} stacked={stacked} onOpened={setOpenId} onBack={() => { setOpenId(null); load(); }} />;
+
+    const act = async (job, what, fn) => {
+      setBusy(b => ({ ...b, [job.id]: what })); setError('');
+      try { await fn(); await load(); } catch (e) { setError(`${job.name}: ${e.message}`); }
+      setBusy(b => ({ ...b, [job.id]: '' }));
+    };
+    const q = query.trim().toLowerCase();
+    const shown = (list || []).filter(j => !q || `${j.name} ${j.description}`.toLowerCase().includes(q));
+
+    return (
+      <div>
+        <PageHeader title="Cron jobs"
+          subtitle={L('Python scripts that run when you say, and can do everything in 8Legs: read and write tables, ask your AI Agents and models, send email and WhatsApp, run automations. Only admins see them.',
+            'סקריפטים של פייתון שרצים מתי שקובעים, ויכולים לעשות כל דבר ב-8Legs: לקרוא ולכתוב בטבלאות, לשאול את ה-AI Agents והמודלים, לשלוח מיילים ו-WhatsApp, להריץ אוטומציות. רק אדמינים רואים אותם.')}
+          actions={<Btn variant="primary" icon={iconAt(Icons.plus, 14)} onClick={() => setOpenId('new')}>{L('New cron job', 'Cron job חדש')}</Btn>} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <MonError>{error}</MonError>
+          {list === null ? (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 4px' }}>{L('Loading…', 'טוען…')}</div>
+          ) : list.length === 0 ? (!error &&
+            <div style={{ background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)' }}>
+              <EmptyState icon={Icons.clock} title={L('No cron jobs yet', 'עוד אין Cron jobs')}
+                subtitle={L('For example: every morning at 08:00, sum up yesterday\'s leads and email them. Write the script here, or ask Claude to write it over MCP.',
+                  'לדוגמה: כל בוקר ב-08:00, לסכם את הלידים של אתמול ולשלוח במייל. אפשר לכתוב את הסקריפט כאן, או לבקש מ-Claude לכתוב אותו דרך MCP.')} />
+            </div>
+          ) : (
+            <>
+              {list.length > 6 && <SearchField value={query} onChange={setQuery} placeholder={L('Search cron jobs', 'חיפוש Cron jobs')} style={{ flex: '0 0 auto' }} />}
+              <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }}>
+                {shown.length === 0 && <div style={{ padding: '18px 16px', fontSize: 13, color: 'var(--text-muted)' }}>{L('Nothing matches.', 'אין התאמות.')}</div>}
+                {shown.map((j, i) => {
+                  const isRunning = busy[j.id] === 'run' || (j.lastRun && j.lastRun.status === 'running');
+                  return (
+                    <div key={j.id} data-cron-job={j.id} style={{
+                      display: 'grid', alignItems: 'center', gap: stacked ? 10 : 16, padding: '13px 16px', borderTop: i ? '1px solid var(--border)' : 'none',
+                      gridTemplateColumns: stacked ? '1fr' : 'minmax(220px, 1.3fr) minmax(150px, 0.8fr) minmax(170px, 0.9fr) auto',
+                    }}>
+                      <button onClick={() => setOpenId(j.id)} style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0, background: 'transparent', padding: 0, textAlign: 'start', color: 'var(--text)' }}>
+                        <span style={tileStyle(34, 10)}>{iconAt(Icons.clock, 16)}</span>
+                        <span style={{ minWidth: 0 }}>
+                          <span dir="auto" style={{ display: 'block', fontWeight: 650, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{j.name}</span>
+                          {j.description && <span dir="auto" title={j.description} style={{ display: 'block', fontSize: 12.5, color: 'var(--text-2)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{j.description}</span>}
+                        </span>
+                      </button>
+                      <div style={{ minWidth: 0, justifySelf: 'start', paddingInlineStart: stacked ? 45 : 0 }}>
+                        <div dir="auto" style={{ fontSize: 13, fontWeight: 600, color: j.schedule && !j.enabled ? 'var(--text-muted)' : 'var(--text)' }}>{cronWhen(j)}</div>
+                        {j.schedule && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{j.enabled ? (j.nextRunAt ? L(`Next: ${autoWhen(j.nextRunAt)}`, `הבאה: ${autoWhen(j.nextRunAt)}`) : '') : L('Switched off', 'כבוי')}</div>}
+                      </div>
+                      <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingInlineStart: stacked ? 45 : 0 }}>
+                        {j.lastRun ? <>
+                          <AutoStatusChip status={j.lastRun.status} />
+                          <span title={j.lastRun.error || new Date(j.lastRun.startedAt).toLocaleString()} style={{ fontSize: 12, color: 'var(--text-muted)' }}>{timeAgo(j.lastRun.startedAt)}</span>
+                        </> : <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('Has not run yet', 'עוד לא רץ')}</span>}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: stacked ? 'space-between' : 'flex-end', paddingInlineStart: stacked ? 45 : 0 }}>
+                        <Btn size="sm" disabled={isRunning} icon={isRunning ? <PsaSpinner size={11} /> : iconAt(Icons.play, 12)} onClick={() => act(j, 'run', () => apiCronJobs.start(j.id))}>{isRunning ? L('Running', 'רץ') : L('Run now', 'הרצה עכשיו')}</Btn>
+                        {j.schedule
+                          ? <JvToggle on={j.enabled} disabled={busy[j.id] === 'toggle'} label={L(`Schedule of ${j.name}`, `התזמון של ${j.name}`)} onChange={v => act(j, 'toggle', () => apiCronJobs.save({ id: j.id, enabled: v }))} />
+                          : <span style={{ width: 44 }} />}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /** What a script most often asks of `legs`, to copy. The whole of it is in the docs. */
+  const CRON_SNIPPETS = () => [
+    ['legs.table("Leads").rows(where={"Status": "new"})', L('Rows of a table, as dicts by column', 'שורות מטבלה, כמילון לפי עמודה')],
+    ['legs.table("Leads").add({"Name": "Dana"})', L('Add a row. There are .update(row, {…}) and .delete(row) too', 'הוספת שורה. יש גם update ו-delete')],
+    ['legs.ai("Sum this up: …")', L('Ask a model. json=True for data', 'שאלה למודל. עם json=True מקבלים נתונים')],
+    ['legs.ask("Maya", "…")', L('Ask one of your AI Agents', 'שאלה לאחד ה-AI Agents')],
+    ['legs.email("dana@example.com", "Subject", "Text")', L('Send an email from a connected mailbox', 'שליחת מייל מתיבה מחוברת')],
+    ['legs.whatsapp("+972501234567", "Text")', L('Send a WhatsApp message', 'שליחת הודעת WhatsApp')],
+    ['legs.run_automation("Name", {"key": "value"})', L('Run an automation and get its output', 'הרצת אוטומציה וקבלת התוצאה שלה')],
+    ['legs.list_conversations(chatbot="Maya")', L('Any 8Legs tool by its name. legs.tools() lists them', 'כל כלי של 8Legs לפי השם שלו. legs.tools() מחזיר את הרשימה')],
+    ['os.environ["CRM_API_KEY"]', L('A global variable of the organization', 'משתנה גלובלי של הארגון')],
+  ];
+
+  /* What was typed and not saved waits here, so leaving the screen (or a reload) loses nothing. */
+  const cronKeep = {
+    key: (id) => `8legs_cron_draft:${id || 'new'}`,
+    get(id) { try { return JSON.parse(sessionStorage.getItem(this.key(id)) || 'null'); } catch { return null; } },
+    set(id, kept) { try { if (kept) sessionStorage.setItem(this.key(id), JSON.stringify(kept)); else sessionStorage.removeItem(this.key(id)); } catch { /* private mode */ } },
+  };
+  /** What a person or an AI can change in a job, to tell that someone else did. */
+  const cronDef = (j) => JSON.stringify([j.name, j.description, j.code, j.packages || [], j.schedule || null, !!j.enabled]);
+
+  function CronJobPage({ id, stacked, onOpened, onBack }) {
+    const blank = { name: '', description: '', code: CRON_STARTER, packages: '', when: whenDraft({ mode: 'daily' }), enabled: true };
+    const draftOf = (j) => ({ name: j.name, description: j.description, code: j.code, packages: (j.packages || []).join(', '), when: whenDraft(j.schedule), enabled: j.enabled });
+    const [job, setJob] = useState(null);
+    const [draft, setDraft] = useState(() => { const kept = id ? null : cronKeep.get(null); return id ? null : (kept && kept.draft) || blank; });
+    const [theirs, setTheirs] = useState(null);       // the job as someone else left it while this one was being written
+    const [runs, setRuns] = useState([]);
+    const [run, setRun] = useState(null);             // the one shown below the script, in full
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [ask, setAsk] = useState(false);            // delete it?
+    const [help, setHelp] = useState(false);
+    const [copied, setCopied] = useState('');
+    const saved = useRef(JSON.stringify(id ? null : blank));
+    const base = useRef('');                           // the job (cronDef) the draft was started from
+    const rev = useRef(0);                             // a look at the server that began before a save says nothing about it
+    const made = useRef(null);
+    const live = useRef(true);
+    useEffect(() => () => { live.current = false; }, []);
+    const jobId = id || (job && job.id) || null;
+    const dirty = !!draft && JSON.stringify(draft) !== saved.current;
+    const set = (patch) => setDraft(d => ({ ...d, ...patch }));
+
+    const showRun = useCallback((runId) => apiCronJobs.run(runId).then(r => { if (live.current) setRun(r); }).catch(e => { if (live.current) setError(e.message); }), []);
+    const take = (j, kept) => {
+      const d = draftOf(j);
+      saved.current = JSON.stringify(d); base.current = cronDef(j);
+      setJob(j); setDraft(kept ? kept.draft : d);
+      setTheirs(kept && kept.base !== base.current ? j : null);
+    };
+    useEffect(() => {
+      if (!id || made.current === id) return;
+      apiCronJobs.get(id).then(d => { if (!live.current) return; take(d.job, cronKeep.get(id)); setRuns(d.runs); if (d.runs[0]) showRun(d.runs[0].id); }).catch(e => { if (live.current) setError(e.message); });
+    }, [id]);
+    useEffect(() => { if (draft) cronKeep.set(jobId, dirty ? { draft, base: base.current } : null); }, [draft, dirty, jobId]);
+    const discard = () => {
+      if (theirs || job) { take(theirs || job); return; }
+      saved.current = JSON.stringify(blank); setDraft(blank);
+    };
+    const dirtyNow = useRef(false);
+    dirtyNow.current = dirty;
+
+    /* While something runs: its own row and the list, until it is over. */
+    const watching = (run && run.status === 'running') || runs.some(r => r.status === 'running');
+    useEffect(() => {
+      if (!jobId) return undefined;
+      const t = setInterval(async () => {
+        if (document.visibilityState !== 'visible') return;
+        try {
+          const at = rev.current;
+          const d = await apiCronJobs.get(jobId);
+          if (!live.current || at !== rev.current) return;
+          setRuns(d.runs);
+          /* Claude (or another admin) changed it meanwhile: shown at once, unless something here is not saved yet. */
+          if (cronDef(d.job) !== base.current) { if (dirtyNow.current) setTheirs(d.job); else take(d.job); }
+          else setJob(j => (j ? { ...j, nextRunAt: d.job.nextRunAt, runAs: d.job.runAs } : j));
+          setRun(r => { if (r && r.status === 'running') showRun(r.id); return r; });
+        } catch (e) { /* the next look may do better */ }
+      }, watching ? 1500 : 20000);
+      return () => clearInterval(t);
+    }, [jobId, watching, showRun]);
+    /* "Running for 12 s" counts by itself. */
+    const [, beat] = useState(0);
+    useEffect(() => {
+      if (!run || run.status !== 'running') return undefined;
+      const t = setInterval(() => beat(n => n + 1), 1000);
+      return () => clearInterval(t);
+    }, [run && run.status]);
+
+    async function save() {
+      if (!draft.name.trim()) { setError(L('Give it a name first.', 'קודם נותנים לו שם.')); return null; }
+      setBusy(b => b || 'save'); setError('');
+      try {
+        const job = { ...(jobId ? { id: jobId } : {}), name: draft.name, description: draft.description, code: draft.code, packages: draft.packages, enabled: draft.enabled };
+        /* Only a schedule that was touched is sent: a one-off whose time has passed is not checked again for a change to the script. */
+        const before = jobId ? JSON.stringify(JSON.parse(saved.current).when) : '';
+        if (JSON.stringify(draft.when) !== before || theirs) {
+          try { job.schedule = whenOf(draft.when); } catch (e) { throw new Error(L('Pick a date and time.', 'בחרו תאריך ושעה.')); }
+        }
+        const sent = JSON.stringify(draft);
+        rev.current += 1;
+        const j = await apiCronJobs.save(job);
+        rev.current += 1;
+        if (!jobId) cronKeep.set(null, null);
+        if (!live.current) { cronKeep.set(j.id, null); return j; }
+        /* What was typed while it saved stays on screen, still unsaved. */
+        const clean = draftOf(j);
+        saved.current = JSON.stringify(clean); base.current = cronDef(j);
+        setJob(j); setTheirs(null);
+        setDraft(d => (JSON.stringify(d) === sent ? clean : d));
+        if (!id) { made.current = j.id; onOpened(j.id); }
+        setBusy('');
+        return j;
+      } catch (e) { setError(e.message); setBusy(''); return null; }
+    }
+    async function runNow() {
+      if (busy) return;
+      setBusy('run'); setError('');
+      try {
+        const j = dirty || !jobId ? await save() : job;
+        if (!j) return;
+        const r = await apiCronJobs.start(j.id);
+        const row = { ...r, source: 'manual', output: '', result: '', error: '', calls: 0 };
+        setRun(row); setRuns(l => [row, ...l]);
+      } catch (e) { setError(e.message); }
+      setBusy('');
+    }
+    async function stop() {
+      setBusy('stop');
+      try { await apiCronJobs.stop(run.id); } catch (e) { setError(e.message); }
+      await showRun(run.id);
+      setBusy('');
+    }
+    async function remove() {
+      setBusy('delete');
+      try { await apiCronJobs.remove(jobId); cronKeep.set(jobId, null); onBack(); } catch (e) { setError(e.message); setAsk(false); setBusy(''); }
+    }
+
+    const saveRef = useRef(null);
+    saveRef.current = () => { if (dirty && !busy) save(); };
+    useEffect(() => {
+      const f = (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveRef.current(); } };
+      document.addEventListener('keydown', f);
+      return () => document.removeEventListener('keydown', f);
+    }, []);
+
+    const title = (draft && draft.name) || L('New cron job', 'Cron job חדש');
+    const inShell = useMobilePage({ title, onBack });
+    const inCrumbs = useCrumb(title);
+    const backBtn = !inShell && !inCrumbs && <JvBack label="Cron jobs" onClick={onBack} />;
+
+    if (!draft) return <div>{backBtn}<MonError>{error}</MonError>{!error && <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('Loading…', 'טוען…')}</div>}</div>;
+
+    const card = { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)' };
+    const mono = { fontFamily: MONO, fontSize: 12.5, lineHeight: 1.65, whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0, unicodeBidi: 'plaintext' };
+    const isRunning = !!run && run.status === 'running';
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: 1, minHeight: 0 }}>
+        {backBtn}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <span style={tileStyle(40, 12)}>{iconAt(Icons.clock, 19)}</span>
+          <input value={draft.name} onChange={e => set({ name: e.target.value })} dir="auto" maxLength={120} autoFocus={!id && !stacked} aria-label={L('Name', 'שם')}
+            placeholder={L('Name the cron job', 'שם ל-Cron job')}
+            style={{ flex: '1 1 220px', minWidth: 0, fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em', background: 'transparent', border: '1px solid transparent', borderRadius: 'var(--r-sm)', padding: '4px 6px', color: 'var(--text)' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {dirty && <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('Not saved', 'לא נשמר')}</span>}
+            {dirty && !theirs && <Btn onClick={discard} disabled={!!busy}>{L('Discard', 'ביטול השינויים')}</Btn>}
+            {jobId && <Btn danger icon={Icons.trash} title={L('Delete', 'מחיקה')} onClick={() => setAsk(true)} />}
+            <Btn onClick={runNow} disabled={!!busy || isRunning} icon={busy === 'run' || isRunning ? <PsaSpinner size={12} /> : iconAt(Icons.play, 13)}>{dirty ? L('Save and run', 'שמירה והרצה') : L('Run now', 'הרצה עכשיו')}</Btn>
+            <Btn variant="primary" onClick={save} disabled={!!busy || !dirty}>{busy === 'save' ? L('Saving…', 'שומר…') : L('Save', 'שמירה')}</Btn>
+          </div>
+        </div>
+        <MonError>{error}</MonError>
+        {theirs && (
+          <div style={{ ...card, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '10px 14px', fontSize: 13 }}>
+            <span style={{ flex: '1 1 260px', minWidth: 0 }}>{L('This cron job was changed somewhere else while you were writing. Saving replaces that version with yours.', 'ה-Cron job הזה השתנה במקום אחר בזמן שכתבתם. שמירה תחליף את הגרסה ההיא בשלכם.')}</span>
+            <Btn size="sm" onClick={discard}>{L('Take the other version', 'לקחת את הגרסה האחרת')}</Btn>
+          </div>
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'minmax(0, 1fr) 330px', gap: 14, alignItems: 'start' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+            <div style={{ ...card, overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '9px 14px', borderBottom: '1px solid var(--border)' }}>
+                <span style={{ fontSize: 13, fontWeight: 700 }}>{L('Script', 'סקריפט')} <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}>· Python</span></span>
+                <button onClick={() => setHelp(h => !h)} aria-expanded={help} style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)', background: 'transparent', textDecoration: 'underline', textUnderlineOffset: 3 }}>
+                  {help ? L('Hide the examples', 'הסתרת הדוגמאות') : L('What a script can do', 'מה סקריפט יכול לעשות')}
+                </button>
+              </div>
+              {help && (
+                <div style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg-panel)', padding: '6px 14px 10px' }}>
+                  {CRON_SNIPPETS().map(([code, note]) => (
+                    <button key={code} title={L('Copy', 'העתקה')} onClick={() => { navigator.clipboard.writeText(code).then(() => { setCopied(code); setTimeout(() => live.current && setCopied(''), 1200); }).catch(() => {}); }}
+                      style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: stacked ? 2 : 14, width: '100%', padding: '6px 0', background: 'transparent', textAlign: 'start', alignItems: 'baseline', color: 'var(--text)' }}>
+                      <span dir="ltr" style={{ ...mono, textAlign: 'left' }}>{code}</span>
+                      <span dir="auto" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{copied === code ? L('Copied', 'הועתק') : note}</span>
+                    </button>
+                  ))}
+                  <button onClick={() => goToDocs('cron')} style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', background: 'transparent', padding: '6px 0 2px', textDecoration: 'underline', textUnderlineOffset: 3 }}>{L('The whole guide', 'המדריך המלא')}</button>
+                </div>
+              )}
+              <div dir="ltr"><MonacoPythonEditor bare value={draft.code} onChange={code => set({ code })} height={stacked ? 340 : 420} /></div>
+            </div>
+
+            <div style={{ ...card, padding: 0, overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 14px', borderBottom: run ? '1px solid var(--border)' : 'none', minHeight: 46 }}>
+                <span style={{ fontSize: 13, fontWeight: 700 }}>{L('Output', 'פלט')}</span>
+                {run ? <>
+                  <AutoStatusChip status={run.status} />
+                  <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                    {cronDots([cronSource(run), autoWhen(run.startedAt), isRunning ? L(`${Math.max(0, Math.round((Date.now() - new Date(run.startedAt)) / 1000))} s so far`, `כבר ${Math.max(0, Math.round((Date.now() - new Date(run.startedAt)) / 1000))} שנ׳`) : cronTook(run),
+                      run.calls ? countOf(run.calls, ['call to 8Legs', 'calls to 8Legs'], ['קריאה ל-8Legs', 'קריאות ל-8Legs']) : ''])}
+                  </span>
+                  {isRunning && <Btn size="sm" onClick={stop} disabled={busy === 'stop'} style={{ marginInlineStart: 'auto' }}>{L('Stop', 'עצירה')}</Btn>}
+                </> : <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('Run it to see what it prints.', 'מריצים כדי לראות מה הוא מדפיס.')}</span>}
+              </div>
+              {run && (
+                <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 460, overflowY: 'auto' }}>
+                  {isRunning && <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('It is running. What it prints shows here when it is done, up to 4 minutes.', 'הוא רץ. מה שהוא מדפיס יופיע כאן כשיסיים, עד 4 דקות.')}</div>}
+                  {run.error && <pre dir="ltr" style={{ ...mono, color: 'var(--danger)', textAlign: 'left' }}>{run.error}</pre>}
+                  {run.output && <pre dir="ltr" style={{ ...mono, color: 'var(--text)', textAlign: 'left' }}>{run.output}</pre>}
+                  {run.result && <div><div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>{L('Returned', 'הוחזר')}</div><pre dir="ltr" style={{ ...mono, color: 'var(--text)', textAlign: 'left' }}>{run.result}</pre></div>}
+                  {!isRunning && !run.error && !run.output && !run.result && <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{run.status === 'stopped' ? L('It was stopped before it finished.', 'הוא נעצר לפני שסיים.') : L('It printed nothing.', 'הוא לא הדפיס כלום.')}</div>}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+            <div style={{ ...card, padding: '13px 14px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <span style={{ fontSize: 13, fontWeight: 700 }}>{L('When it runs', 'מתי הוא רץ')}</span>
+                {draft.when.mode !== 'manual' && <JvToggle on={draft.enabled} label={L('Schedule', 'תזמון')} onChange={enabled => set({ enabled })} />}
+              </div>
+              <WhenPicker draft={draft.when} onChange={when => set({ when })} manual
+                note={draft.when.mode === 'manual' ? L('Only when someone presses Run now, or Claude runs it over MCP.', 'רק כשלוחצים על הרצה עכשיו, או כש-Claude מריץ אותו דרך MCP.')
+                  : L('Israel time. A turn that comes while the last run is still going is skipped.', 'לפי שעון ישראל. אם ההרצה הקודמת עדיין רצה, מדלגים על התור.')} />
+              {job && !dirty && draft.when.mode !== 'manual' && (
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: job.enabled ? 'var(--text)' : 'var(--text-muted)' }}>{!job.enabled ? L('Switched off', 'כבוי') : job.nextRunAt ? L(`Next: ${autoWhen(job.nextRunAt)}`, `הבאה: ${autoWhen(job.nextRunAt)}`) : ''}</div>
+              )}
+            </div>
+            <div style={{ ...card, padding: '13px 14px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <PsaField label={L('What it does', 'מה הוא עושה')}>
+                <textarea dir="auto" rows={2} maxLength={1000} value={draft.description} onChange={e => set({ description: e.target.value })} style={monArea} placeholder={L('For the people who see it', 'למי שרואה אותו ברשימה')} />
+              </PsaField>
+              <PsaField label={L('Python packages', 'חבילות פייתון')} hint={L('From pip, separated by commas. The standard library is there already.', 'מ-pip, מופרדות בפסיקים. הספרייה הסטנדרטית כבר זמינה.')}>
+                <input dir="ltr" value={draft.packages} onChange={e => set({ packages: e.target.value })} spellCheck={false} placeholder="requests, pandas" style={{ ...monInput, fontFamily: MONO, textAlign: 'left' }} />
+              </PsaField>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.55 }}>
+                {job && !job.runAs ? <span style={{ color: 'var(--danger)' }}>{L('The person it acted as is no longer an admin. Change the script or save it to have it act as you.', 'מי שהוא פעל בשמו כבר לא אדמין. שינוי או שמירה של הסקריפט יגרמו לו לפעול בשמך.')}</span>
+                  : job ? L(`It acts as ${job.runAs}, who last wrote the script, with everything they can do.`, `הוא פועל בשם ${job.runAs}, מי שכתב את הסקריפט אחרון, עם כל ההרשאות שלו.`)
+                  : L('It acts as you, with everything you can do in 8Legs.', 'הוא פועל בשמך, עם כל מה שמותר לך לעשות ב-8Legs.')}
+              </div>
+            </div>
+            {runs.length > 0 && (
+              <div style={{ ...card, overflow: 'hidden' }}>
+                <div style={{ padding: '11px 14px', fontSize: 13, fontWeight: 700, borderBottom: '1px solid var(--border)' }}>{L('Runs', 'הרצות')}</div>
+                <div style={{ maxHeight: 340, overflowY: 'auto' }}>
+                  {runs.map(r => (
+                    <button key={r.id} onClick={() => showRun(r.id)} aria-current={run && run.id === r.id ? 'true' : undefined} style={{
+                      display: 'flex', alignItems: 'center', gap: 9, width: '100%', padding: '9px 14px', textAlign: 'start', borderBottom: '1px solid var(--border)',
+                      background: run && run.id === r.id ? 'var(--bg-hover)' : 'transparent', color: 'var(--text)',
+                    }}>
+                      <AutoStatusChip status={r.status} />
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: 'block', fontSize: 12.5, fontWeight: 600 }}>{autoWhen(r.startedAt)}</span>
+                        <span style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)' }}>{cronDots([cronSource(r), r.source !== 'schedule' && r.startedBy, cronTook(r)])}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {ask && (
+          <ConfirmDialog title={L(`Delete ${job.name}?`, `למחוק את ${job.name}?`)} body={L('Its script and the record of its runs go with it. This cannot be undone. To pause it, switch its schedule off.', 'הסקריפט ותיעוד ההרצות יימחקו איתו. אי אפשר לבטל. כדי להשהות אותו, מכבים את התזמון.')}
+            busy={busy === 'delete'} onConfirm={remove} onCancel={() => setAsk(false)} />
+        )}
+      </div>
+    );
+  }
+
   /* ─────────────────── CALL CAMPAIGNS ─────────────────── */
 
   /*
@@ -30903,7 +31381,7 @@ npm run migrate            # run it`}</Block>
   const apiSectionMarks = () => apiJson('/api/changes').then(d => (d && d.marks) || {});
   const apiSectionSeen = (area) => apiJson('/api/changes', { method: 'POST', body: JSON.stringify({ seen: area }) });
   /* Cleared by opening the section (api/_changes.js CHANGE_AREAS). The group's dot is cleared by reading its answers. */
-  const SEEN_ON_OPEN = ['agents', 'apps', 'automations', 'tables', 'connections', 'settings', 'team'];
+  const SEEN_ON_OPEN = ['agents', 'apps', 'automations', 'tables', 'connections', 'settings', 'team', 'cron'];
   const MARKS_EVERY_MS = 45000;
 
   /** What a section's dot says, or '' when it has none. */
@@ -30998,6 +31476,7 @@ npm run migrate            # run it`}</Block>
       apps:         { label: 'Apps',                            icon: Icons.apps },
       automations:  { label: 'Automations',                     icon: Icons.automations },
       tables:       { label: 'Tables',                          icon: Icons.rows },
+      cron:         { label: 'Cron jobs',                       icon: iconAt(Icons.clock, 18) },
       variables:    { label: 'Global variables',                icon: Icons.variables },
       connections:  { label: 'Connections',                     icon: Icons.connections },
       campaigns:    { label: 'Call campaigns',                  icon: Icons.campaigns },
@@ -31017,7 +31496,7 @@ npm run migrate            # run it`}</Block>
        least, so they sit at the foot. */
     const groups = [
       { id: 'top', items: ['home', 'psa'] },
-      { id: 'build', label: L('Build', 'בנייה'), items: ['agents', 'automations', 'apps', 'tables', 'variables'] },
+      { id: 'build', label: L('Build', 'בנייה'), items: ['agents', 'automations', ...(orgAdmin ? ['cron'] : []), 'apps', 'tables', 'variables'] },
       { id: 'channels', label: L('Channels', 'ערוצים'), items: [...(orgAdmin ? ['jarvis'] : []), 'connections', 'campaigns'] },
       { id: 'monitor', label: L('Monitor', 'בקרה'), items: ['interactions', 'dashboards', 'issues', 'tags'] },
       { id: 'org', label: isPersonalNow() ? L('Account', 'חשבון') : L('Organization', 'ארגון'), items: [...(orgAdmin ? ['team'] : []), ...(platformAdmin ? ['admin'] : [])] },
@@ -37103,6 +37582,7 @@ npm run migrate            # run it`}</Block>
         </div>
         <Row icon={Icons.psa} label={PSA_NAME} mark={marks.psa} hint={L('Your private AI team: a chief and its assistants', 'צוות ה-AI הפרטי שלך: ראש מטה והעוזרים שלו')} onClick={() => onOpen('psa')} />
         <Row icon={Icons.automations} label="Automations" mark={marks.automations} hint={L('Workflows the platform runs for you', 'תהליכים שהפלטפורמה מריצה בשבילך')} onClick={() => onOpen('automations')} />
+        {isOrgAdminNow() && <Row icon={iconAt(Icons.clock, 18)} label="Cron jobs" mark={marks.cron} hint={L('Python scripts on a schedule', 'סקריפטים של פייתון לפי תזמון')} onClick={() => onOpen('cron')} />}
         <Row icon={Icons.apps} label="Apps" mark={marks.apps} hint={L('Your own interfaces, hosted here', 'ממשקים משלך, מתארחים כאן')} onClick={() => onOpen('apps')} />
         <Row icon={Icons.rows} label="Tables" mark={marks.tables} hint={L('Shared rows your AI Agents read and write', 'שורות משותפות שה-AI Agents קוראים וכותבים')} onClick={() => onOpen('tables')} />
         <Row icon={Icons.variables} label="Global variables" hint={L('Keys and values every AI Agent can use', 'מפתחות וערכים שכל ה-AI Agents יכולים להשתמש בהם')} onClick={() => onOpen('variables')} />
@@ -37597,6 +38077,15 @@ npm run migrate            # run it`}</Block>
           <MobileTopBar title="Call campaigns" onBack={() => go('home')} />
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
             <CampaignsView stacked />
+          </div>
+        </div>
+      );
+    } else if (nav === 'cron') {
+      screen = (
+        <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+          <MobileTopBar title={page ? page.title : 'Cron jobs'} onBack={page ? page.onBack : () => go('home')} />
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
+            <CronJobsView stacked />
           </div>
         </div>
       );
@@ -38393,6 +38882,7 @@ npm run migrate            # run it`}</Block>
       agents: ['Workspace', 'AI Agents'],
       tables: ['Workspace', 'Tables'],
       variables: ['Workspace', 'Global variables'],
+      cron: ['Workspace', 'Cron jobs'],
       apps: ['Workspace', 'Apps'],
       automations: ['Workspace', 'Automations'],
       connections: ['Workspace', 'Connections'],
@@ -38505,6 +38995,8 @@ npm run migrate            # run it`}</Block>
             <TablesView agents={state.agents} onChanged={hydrate} />
           ) : nav === 'variables' ? (
             <VariablesView />
+          ) : nav === 'cron' && isOrgAdminNow() ? (
+            <CronJobsView />
           ) : nav === 'campaigns' ? (
             <CampaignsView />
           ) : nav === 'apps' ? (

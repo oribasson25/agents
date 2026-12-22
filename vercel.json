@@ -47,6 +47,10 @@
     {
       "path": "/api/cron/knowledge",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/jobs",
+      "schedule": "* * * * *"
     }
   ],
   "functions": {
@@ -59,16 +63,10 @@
     "api/agents/[id]/crawl.js": {
       "maxDuration": 300
     },
-    "api/cron/crawl-all.js": {
-      "maxDuration": 300
-    },
     "api/whatsapp/webhook.js": {
       "maxDuration": 90
     },
     "api/agents/[id]/documents.js": {
-      "maxDuration": 300
-    },
-    "api/cron/knowledge.js": {
       "maxDuration": 300
     },
     "api/documents/[docId].js": {
@@ -95,9 +93,6 @@
     "api/app-run.js": {
       "maxDuration": 90
     },
-    "api/cron/automations.js": {
-      "maxDuration": 300
-    },
     "api/hook/[key].js": {
       "maxDuration": 300
     },
@@ -114,7 +109,7 @@
       "maxDuration": 30
     },
     "api/run_tool.py": {
-      "maxDuration": 120
+      "maxDuration": 300
     },
     "api/tool-run.js": {
       "maxDuration": 120
@@ -129,9 +124,6 @@
       "maxDuration": 300
     },
     "api/psa/tasks.js": {
-      "maxDuration": 300
-    },
-    "api/cron/psa.js": {
       "maxDuration": 300
     },
     "api/cron/tagging.js": {
@@ -179,12 +171,6 @@
     "api/studio.js": {
       "maxDuration": 300
     },
-    "api/cron/studio.js": {
-      "maxDuration": 300
-    },
-    "api/cron/analysis.js": {
-      "maxDuration": 300
-    },
     "api/analysis.js": {
       "maxDuration": 120
     },
@@ -194,7 +180,10 @@
     "api/analyze/[id].js": {
       "maxDuration": 300
     },
-    "api/cron/analyzer.js": {
+    "api/cron-*.js": {
+      "maxDuration": 300
+    },
+    "api/cron/*.js": {
       "maxDuration": 300
     }
   },

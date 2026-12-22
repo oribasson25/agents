@@ -72,6 +72,7 @@ import assistantSessions from './assistant-sessions.js';
 import studio from './studio.js';
 import analysis from './analysis.js';
 import analyzer from './analyzer.js';
+import cronJobs from './cron-jobs.js';
 
 /** Path pattern → handler. `:name` is a path parameter, as Vercel fills req.query. */
 const ROUTES = [
@@ -87,6 +88,7 @@ const ROUTES = [
   ['chat-sessions', chatSessions],
   ['analysis', analysis],
   ['analyzer', analyzer],
+  ['cron-jobs', cronJobs],
   ['errors', errors],
   ['models', models],
   ['me', me],
@@ -187,7 +189,9 @@ const stringly = (query = {}) => Object.fromEntries(Object.entries(query)
  *   const { status, data } = await api('GET', 'tables');
  *
  * `via` says who is calling for the person — 'mcp' (an outside assistant),
- * 'psa' (one of their personal agents) or 'app' (an app's legs.api) — for the sidebar's dots.
+ * 'psa' (one of their personal agents), 'app' (an app's legs.api) — for the
+ * sidebar's dots — or 'cron' (a cron job's script, whose changes are its daily
+ * work and leave no dot).
  */
 export function platformApi({ userId, req, via = 'mcp' }) {
   let minted = null;
@@ -219,6 +223,14 @@ export function platformApi({ userId, req, via = 'mcp' }) {
     if (via === 'app' && /^\/*psa(\/|$)/.test(String(path))) {
       return { status: 403, data: { error: 'An app cannot reach the personal agents.' } };
     }
+    /* A script reaches its person's own agents, but a card waits for the person
+       themselves; and it starts no cron job, or two could start each other forever. */
+    if (via === 'cron' && /^\/*psa\/[^/]+\/approve(\/|$)/.test(String(path))) {
+      return { status: 403, data: { error: 'A personal agent\'s card waits for the person\'s own answer: a script cannot give it.' } };
+    }
+    if (via === 'cron' && method === 'POST' && /^\/*cron-jobs(\/|$)/.test(String(path)) && !(body && body.op === 'stop')) {
+      return { status: 403, data: { error: 'A script cannot start a cron job. Put what both need in one script, or in an automation both run.' } };
+    }
     const fake = {
       method,
       url: `/api/${path}`,
@@ -244,7 +256,7 @@ export function platformApi({ userId, req, via = 'mcp' }) {
       return { status: 500, data: { error: 'The platform hit an error doing that. Try again, or check get_recent_errors.' } };
     }
     /* A change made here is one the person has not seen on screen: the sidebar marks it (api/_changes.js). */
-    if (method !== 'GET' && res.statusCode < 400) {
+    if (method !== 'GET' && res.statusCode < 400 && via !== 'cron') {
       await noteWrite({ userId, via, method, path, reqBody: fake.body, resBody: res.body });
     }
     return { status: res.statusCode, data: res.body };

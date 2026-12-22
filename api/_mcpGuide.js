@@ -20,6 +20,7 @@ export const SERVER_INSTRUCTIONS = [
   '- Global variables: values the organization\'s admin sets once (an API key, a phone number) that every chatbot and automation can use; a secret one is never shown again.',
   '- Tables: rows the organization keeps (leads, orders, prices), shared by its chatbots, apps and automations.',
   '- Automations: triggers and steps the platform runs (webhook, schedule, WhatsApp, email, table rows, and the platform\'s own events: a conversation ended, a tag was added, a conversation was analyzed, a campaign finished, an issue was opened; HTTP, code, AI, approvals…).',
+  '- Cron jobs: Python scripts the organization\'s admin puts on a schedule (or runs by hand) that can do everything here through a `legs` object: tables, models, email, WhatsApp, chatbots, automations, any of these tools (save_cron_job, run_cron_job).',
   '- Apps: small web pages the platform hosts that talk to the chatbots, tables, automations and models through a `legs` object.',
   '- Conversations (real users, by channel), test conversations, phone numbers and calls, outbound call campaigns (a number calls a list of people and a chatbot talks to each), errors, and model usage with monthly limits.',
   '- Personal agents: the person\'s own group of agents (a chief and a team) with schedules and memory; only they reach it.',
@@ -29,7 +30,7 @@ export const SERVER_INSTRUCTIONS = [
   '- 8Legs Studio: presentations, videos and pictures made from words, on models picked for the job, in the organization\'s brand kits and design skills; it reads the chatbots, automations, apps and tables a creation is about.',
   '',
   'How to work:',
-  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, apps, monitoring for tags, conversation analysis, issues and dashboards, analyzers for recording analyzers, or studio for presentations, videos and pictures) unless you already did in this conversation.',
+  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, cron_jobs, apps, monitoring for tags, conversation analysis, issues and dashboards, analyzers for recording analyzers, or studio for presentations, videos and pictures) unless you already did in this conversation.',
   '- Tools take a name or an id wherever they take a chatbot, table, automation or app.',
   '- Chatbot edits land on a draft. Customers keep talking to the published version until publish_chatbot. test_chatbot talks to the draft. A named branch (create_chatbot_branch) is a second version to try, or to run as an experiment with a share of conversations.',
   '- save_automation saves a draft; test_automation runs it for real (requests are sent, messages go out, rows are written); publish_automation makes it what the trigger fires. Ask the person before running anything that contacts people or spends money, before publishing, and before deleting anything.',
@@ -59,6 +60,9 @@ connected you.
   \`tables\` list. See the \`tables\` guide.
 - **Automation** — one or more triggers and a graph of steps the platform
   runs. Draft, test, publish. See the \`automations\` guide.
+- **Cron job** — a Python script on a schedule, or run by hand, that can do
+  everything here as the admin who wrote it, through a \`legs\` object. See the
+  \`cron_jobs\` guide.
 - **App** — a small web interface the platform hosts at its own address, which
   talks to chatbots, tables, automations and models through \`legs\`, and,
   when its app.json allows, to the whole 8Legs API (\`legs.api\`, the same tools
@@ -949,12 +953,104 @@ analysis is one call on the organization's model, "Conversation analysis".
 Both are charged to the organization: ask the person before analyze_recording.
 `;
 
+const CRON_JOBS = `# Cron jobs
+
+A cron job is a Python script the platform runs on a schedule, or when someone
+runs it, that can do everything in 8Legs. Use one when the work is easier to
+write as code than to draw: joining tables, a report built from several places,
+syncing with another system every hour, cleaning up. When the work is a trigger
+and a few steps, or has to wait for a person or a call, build an automation
+instead (the \`automations\` guide); a script can run one.
+
+## The script
+
+It runs from top to bottom, as a program does. A script that only defines
+\`run()\` or \`main()\` has it called, and what that returns is kept as the run's
+result. What it prints is kept too (the last 64 KB): print what was done, so a
+run can be read later. An exception fails the run and is shown with its line.
+
+\`\`\`python
+# Every morning: yesterday's new leads, summed up and emailed.
+from datetime import date, timedelta
+
+yesterday = (date.today() - timedelta(days=1)).isoformat()
+leads = legs.table("Leads").rows(where={"Date": yesterday})
+print(len(leads), "leads")
+if leads:
+    summary = legs.ai(f"Sum up these leads for the sales manager, in Hebrew: {leads}")
+    legs.email("manager@example.com", "לידים מאתמול", summary)
+\`\`\`
+
+## What \`legs\` can do
+
+It is there without importing it (\`import legs\` works too).
+
+| | |
+|---|---|
+| \`legs.<tool>(**args)\` | Any of these MCP tools by its name, with its arguments: \`legs.list_chatbots()\`, \`legs.place_call(…)\`, \`legs.list_conversations(chatbot="Maya")\`. \`legs.api("tool_name", **args)\` is the same, and \`legs.tools()\` lists them. The answer comes parsed (dicts and lists) when it is JSON, as text otherwise. |
+| \`legs.table("Leads")\` | \`.rows(search="", where={"Status": "new"}, limit=None)\`: every row, as dicts by column name, each with its \`"_id"\`. \`.add({…})\` (or a list of rows), \`.update(row, {"Status": "called"})\`, \`.delete(row)\`, \`.columns\`. |
+| \`legs.ai(prompt, json=False, model="")\` | A model's answer as text, or as the parsed value with \`json=True\`. |
+| \`legs.ask("Maya", "…", variables={})\` | One of the organization's AI Agents answers a message. |
+| \`legs.email(to, subject, body, html=False, cc=None, attachments=None)\` | From a connected mailbox. Attachments: file paths, or \`("report.csv", data)\` pairs, 3 MB together. |
+| \`legs.search_email("from:x newer_than:1d", limit=10)\` | Messages in a connected mailbox, with their attachments. |
+| \`legs.whatsapp(to, text)\` | From a connected WhatsApp number, to a phone number with its country code or a group's id. |
+| \`legs.read_document(link_or_path)\` | \`{"text": …}\` of a PDF, scan, photo or Word file; \`"rows"\` too for a spreadsheet. Takes an attachment \`search_email\` found. |
+| \`legs.run_automation("Name", {…})\` | Runs a published automation: \`{"status", "output", "run_id"}\`; output is what its Output step gave. |
+| \`legs.request("GET", "tables")\` | One of the platform's own endpoints, for what no tool covers. |
+| \`legs.job\` | \`{"id", "name", "run_id", "source", "scheduled_for"}\` of this run. |
+
+- \`connection="Name"\` on email, search_email and whatsapp says which one, when
+  several are connected (list_connections).
+- Anything refused raises \`legs.LegsError\`; \`str(e)\` says why.
+- The organization's global variables are in the environment:
+  \`os.environ["CRM_API_KEY"]\`. Never write a key into a script: a secret global
+  variable is hidden in what the run printed.
+- The internet is open to it (\`urllib\`, or \`requests\` from \`packages\`).
+- Its folder is emptied after each run. Keep what the next run needs in a table.
+
+## Whom it acts as
+
+The admin who last wrote its script, with everything they can do. If they leave
+the organization or stop being its admin, the job stops until another admin
+saves it. Only admins see, write and run cron jobs. A script cannot start
+another cron job, or answer a personal agent's card.
+
+## When it runs
+
+\`when\` in save_cron_job, in Israel time: daily at a time on chosen weekdays,
+every N minutes, hours or days (as often as every minute), a cron line, once,
+or only by hand (\`manual\`). The script's own clock is Israel time too
+(\`date.today()\`). It may start up to a minute late. A turn that comes while the
+last run is still going is skipped, so a job never overlaps itself.
+
+A run may take 4 minutes. For more than that, do part of the work each time
+(mark rows as done in a table) or have an automation do the long part.
+A failed run is not tried again; the next one is the next turn. Write a script
+so that running it twice does no harm: mark what was handled before moving on.
+
+## Building one
+
+1. Read what it works with first (list_tables, read_table, list_connections…).
+2. save_cron_job with \`enabled: false\`.
+3. run_cron_job does it for real: messages go out, rows are written. Ask the
+   person first when it contacts people or spends money, or have the script
+   print what it would do until they are happy with it.
+4. Read the output, fix, run again. Then save_cron_job with \`when\` and
+   \`enabled: true\`.
+5. get_cron_job shows the latest runs; get_cron_job_run what one printed.
+
+Model calls and AI Agents it asks are charged to the organization ("Cron
+jobs" in usage), so a job that runs every minute should call a model only when
+there is something new.
+`;
+
 export const GUIDES = {
   overview: { title: 'The platform', text: OVERVIEW },
   chatbots: { title: 'Building AI Chatbots', text: CHATBOTS },
   tables: { title: 'Tables', text: TABLES },
   automations: { title: 'Automations', text: AUTOMATIONS },
   apps: { title: 'Apps', text: APPS },
+  cron_jobs: { title: 'Cron jobs', text: CRON_JOBS },
   monitoring: { title: 'Tags, conversation analysis, issues and dashboards', text: MONITORING },
   analyzers: { title: 'Recording analyzers', text: ANALYZERS },
   studio: { title: '8Legs Studio', text: STUDIO },

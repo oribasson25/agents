@@ -33,6 +33,7 @@ import { redactAgentSecrets } from './_agentFiles.js';
 import { cleanTransfer, cleanPronunciation, cleanGenderWords, genderWordsOf, PRONUNCIATION_MAX, INTERRUPT, THINKING_SOUNDS, BACKGROUND_LEVELS } from './_voice.js';
 import { cleanVideo, cleanSite } from './_video.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
+import { describeSchedule, localTime } from './_schedule.js';
 import { avatarSvg, markColor } from './_mark.js';
 import { kvKeysOf, KV_KEY_LIMITS } from './_sessionMeta.js';
 import { readAnalysis, checkAnalysis, CHANNELS as ANALYSIS_CHANNELS, PASS_SCORE, SUMMARY_DEFAULT } from './_analysis.js';
@@ -1874,6 +1875,135 @@ def('delete_automation', 'Delete an automation', D,
     const hit = await findAutomation(ctx, a.automation);
     await ctx.call('DELETE', `automations/${seg(hit.id)}`);
     return `Deleted the automation "${hit.name}".`;
+  });
+
+/* ── cron jobs: Python scripts on a schedule ── */
+
+const CRON_JOB = S('The cron job: its id, or its name');
+const cronJobsOf = async (ctx) => (await ctx.call('GET', 'cron-jobs')).jobs || [];
+const findCronJob = async (ctx, ref) => pick(await cronJobsOf(ctx), ref, 'cron job');
+const CRON_ADMIN = 'Only the organization\'s admin may: a script reaches everything in it.';
+const CRON_WAIT_MS = 50 * 1000;
+
+const CRON_WHEN = {
+  type: 'object',
+  description: 'When it runs, in Israel time: { mode: "daily", time: "HH:MM", days: [0-6, Sunday is 0; [] for every day] } | { mode: "interval", every, unit: minutes|hours|days } (as often as every minute) | { mode: "cron", cron: "0 9 * * 1-5" } | { mode: "once", at: ISO time with offset } | { mode: "manual" } for only when someone runs it. Leave out to keep it (a new job without it runs only by hand).',
+  properties: {
+    mode: S('daily, interval, cron, once or manual', { enum: ['daily', 'interval', 'cron', 'once', 'manual'] }),
+    time: S('For daily, HH:MM on a 24-hour clock'), days: Arr({ type: 'integer' }, 'For daily: the weekdays, Sunday is 0; [] for every day'),
+    every: I('For interval'), unit: S('For interval', { enum: ['minutes', 'hours', 'days'] }), cron: S('For cron: five parts, minute hour day month weekday'), at: S('For once: ISO 8601 with the UTC offset'),
+  },
+  required: ['mode'],
+};
+
+const cronWhen = (job) => (job.schedule ? describeSchedule(job.schedule) : 'only when someone runs it');
+const cronTook = (r) => (r.startedAt && r.finishedAt ? `${Math.max(0, Math.round((new Date(r.finishedAt) - new Date(r.startedAt)) / 100) / 10)} s` : undefined);
+
+function cronJobLine(j) {
+  return drop({
+    id: j.id, name: j.name, description: j.description || undefined, when: cronWhen(j), on: j.enabled,
+    next_run: j.nextRunAt ? `${localTime(j.nextRunAt)} (${PLATFORM_TZ})` : undefined,
+    acts_as: j.runAs || '(nobody any more: an admin has to save its script again)',
+    last_run: j.lastRun ? drop({ run_id: j.lastRun.id, status: j.lastRun.status, started: j.lastRun.startedAt, took: cronTook(j.lastRun), error: j.lastRun.error || undefined }) : undefined,
+  });
+}
+
+/** One run in words, with what it printed and returned fenced: a script prints what it read. */
+function cronRunText(run) {
+  const head = {
+    running: 'It is still running.', done: 'It finished.', failed: 'It FAILED.', stopped: 'It was stopped.',
+  }[run.status] || `Status: ${run.status}.`;
+  const facts = json(drop({ run_id: run.id, job: run.jobName, status: run.status, started_by: run.startedBy || run.source, acted_as: run.runAs || undefined, started: run.startedAt, took: cronTook(run), calls_to_8legs: run.calls }));
+  const parts = [run.error ? `Error:\n${run.error}` : '', run.result ? `Returned:\n${run.result}` : '', run.output ? `Printed:\n${run.output}` : ''].filter(Boolean).join('\n\n');
+  return `${head}\n${facts}${parts ? `\n\n${untrusted('what the script printed and returned', parts)}` : run.status === 'done' ? '\n\nIt printed and returned nothing.' : ''}`;
+}
+
+def('list_cron_jobs', 'List the cron jobs', R,
+  `The organization's cron jobs: Python scripts that run on a schedule (or by hand) and can do everything in 8Legs through a \`legs\` object. Each with when it runs, whether it is on, its next and last run. ${CRON_ADMIN}`,
+  input(),
+  async (ctx) => {
+    const list = await cronJobsOf(ctx);
+    return list.length ? json(list.map(cronJobLine)) : 'There are no cron jobs yet. Make one with save_cron_job (read the cron_jobs guide first).';
+  });
+
+def('get_cron_job', 'Read a cron job', R,
+  `One cron job: its Python script, packages, schedule, whom it acts as, and its latest runs. ${CRON_ADMIN}`,
+  input({ cron_job: CRON_JOB, runs: I('How many of its latest runs (default 10, max 50)') }, ['cron_job']),
+  async (ctx, a) => {
+    const found = await findCronJob(ctx, a.cron_job);
+    const { job, runs } = await ctx.call('GET', 'cron-jobs', { query: { id: found.id, runs: clamp(a.runs, 1, 50, 10) } });
+    return `${json({ ...cronJobLine(job), packages: job.packages, changed: job.updatedAt, changed_by: job.updatedBy || undefined })}\n\nIts script:\n\n\`\`\`python\n${job.code}\n\`\`\`\n\n`
+      + (runs.length ? `Its latest runs (get_cron_job_run shows what one printed):\n${json(runs.map(r => drop({ run_id: r.id, status: r.status, started: r.startedAt, took: cronTook(r), by: r.startedBy || r.source, error: r.error || undefined })))}` : 'It has not run yet.');
+  });
+
+def('save_cron_job', 'Create or change a cron job', W,
+  `Creates a cron job (a Python script on a schedule), or changes one (named by cron_job); what you leave out stays as it is. Read the cron_jobs guide before writing a script: it says what \`legs\` can do. The script acts as the person you act for, with everything they can do. A job that is on starts running by itself at its next time, so ask the person first when its script contacts people, spends money or deletes things. To check a new script, save it with enabled false, run_cron_job, read the output, then switch it on. ${CRON_ADMIN}`,
+  input({
+    cron_job: S('To change one: its id or name. Leave out to create one.'),
+    name: S('Its name'),
+    description: S('What it does, in a line or two, for the people who see it'),
+    code: S('The whole Python script. It runs from top to bottom (or its run() or main() is called when nothing calls it). `legs` is there without importing it: legs.table("Leads").rows(), legs.ai("…"), legs.email(…), legs.list_chatbots(), any 8Legs tool by its name. Global variables are in os.environ. What it prints is kept with the run.'),
+    packages: Arr(S('A pip package: requests, pandas==2.2.2'), 'The complete list of pip packages it needs beyond the standard library. [] for none.'),
+    when: CRON_WHEN,
+    enabled: Bo('Whether its schedule is on (a new job is on unless this is false). It can be run by hand either way.'),
+  }),
+  async (ctx, a) => {
+    const was = a.cron_job ? await findCronJob(ctx, a.cron_job) : null;
+    if (!was && (!a.name || !a.code)) throw new ToolError('A new cron job needs a name and its code.');
+    const when = a.when && typeof a.when === 'object' ? a.when : undefined;
+    const job = drop({
+      id: was ? was.id : undefined, name: a.name, description: a.description, code: a.code, packages: a.packages,
+      schedule: when ? (when.mode === 'manual' ? null : when) : undefined,
+      enabled: a.enabled === undefined ? undefined : a.enabled === true,
+    });
+    if (was && Object.keys(job).length === 1) return 'Nothing to change.';
+    const { job: j } = await ctx.call('PUT', 'cron-jobs', { body: { job } });
+    const next = !j.schedule ? 'It runs only when someone runs it (run_cron_job).'
+      : !j.enabled ? `Its schedule (${cronWhen(j)}) is off.`
+        : `It runs ${cronWhen(j)}${j.nextRunAt ? `; next: ${localTime(j.nextRunAt)} (${PLATFORM_TZ})` : ''}.`;
+    return `${was ? 'Changed' : 'Created'} the cron job "${j.name}" (${j.id}). ${next} It acts as ${j.runAs || 'nobody'}. See it under Cron jobs in 8Legs.`;
+  });
+
+def('run_cron_job', 'Run a cron job now', OUT,
+  `Runs a cron job's script now, once, for real (messages go out, rows are written), whether or not its schedule is on; the schedule stays as it is. Waits up to ${CRON_WAIT_MS / 1000} seconds and returns what it printed and returned, or that it is still running (then get_cron_job_run). ${CRON_ADMIN}`,
+  input({ cron_job: CRON_JOB, wait: Bo('false: start it and return at once (default true)') }, ['cron_job']),
+  async (ctx, a) => {
+    const j = await findCronJob(ctx, a.cron_job);
+    const { run } = await ctx.call('POST', 'cron-jobs', { body: { op: 'run', id: j.id } });
+    if (a.wait === false) return `Started "${j.name}". Its run: ${run.id} (get_cron_job_run).`;
+    const until = Date.now() + CRON_WAIT_MS;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, cronPollMs));
+      /* Straight to the endpoint: ctx.call would answer from what it read a moment ago. */
+      const { status, data } = await ctx.api('GET', 'cron-jobs', { query: { run: run.id } });
+      if (status < 400 && data && data.run && data.run.status !== 'running') return `Ran "${j.name}". ${cronRunText(data.run)}`;
+      if (Date.now() >= until) return `"${j.name}" is still running after ${CRON_WAIT_MS / 1000} seconds. Read it later with get_cron_job_run: ${run.id}.`;
+    }
+  });
+let cronPollMs = 1500;
+/** For the probe: how often run_cron_job looks. */
+export const setCronPoll = (ms) => { cronPollMs = ms; };
+
+def('get_cron_job_run', 'Read a cron job\'s run', R,
+  `One run of a cron job: how it ended, what it printed and returned, and the error with its line when it failed. ${CRON_ADMIN}`,
+  input({ run_id: S('The run\'s id (get_cron_job lists them)') }, ['run_id']),
+  async (ctx, a) => cronRunText((await ctx.call('GET', 'cron-jobs', { query: { run: String(a.run_id) } })).run));
+
+def('stop_cron_job_run', 'Stop a cron job\'s run', W,
+  `Stops a run that is still going: its script can no longer reach 8Legs. What it already did stays done. ${CRON_ADMIN}`,
+  input({ run_id: S('The run\'s id') }, ['run_id']),
+  async (ctx, a) => {
+    await ctx.call('POST', 'cron-jobs', { body: { op: 'stop', run: String(a.run_id) } });
+    return 'Stopped it.';
+  });
+
+def('delete_cron_job', 'Delete a cron job', D,
+  `Deletes a cron job with its script and the record of its runs. Cannot be undone: to pause one, save_cron_job with enabled false. Ask the person first, naming it. ${CRON_ADMIN}`,
+  input({ cron_job: CRON_JOB }, ['cron_job']),
+  async (ctx, a) => {
+    const j = await findCronJob(ctx, a.cron_job);
+    await ctx.call('DELETE', 'cron-jobs', { query: { id: j.id } });
+    return `Deleted the cron job "${j.name}".`;
   });
 
 /* ── apps ── */

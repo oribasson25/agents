@@ -1,7 +1,7 @@
 # Tool runner
 
-The Python that customers write for their chatbots' tools and their
-automations' code steps runs here, in a Vercel project of its own that holds
+The Python that customers write for their chatbots' tools, their
+automations' code steps and their cron jobs runs here, in a Vercel project of its own that holds
 no secret of the platform's.
 
 ## Why a separate project
@@ -42,6 +42,11 @@ emergency, `ALLOW_LOCAL_TOOL_RUNNER=1` on the main project lifts that, and is
 logged on every run. Set `TOOL_RUNNER_URL` and `TOOL_RUNNER_SECRET` for
 preview as well as production, or tools are paused on previews.
 
+A cron job's script asks for more than a tool does: `timeout_seconds` (up to
+240, so `maxDuration` is 300 here) and `logs` (what it printed). Its code
+calls the platform back at `/api/cron-call`, so this project has to reach the
+platform's public address.
+
 ## Then rotate everything
 
 Until step 4, any account that could edit a chatbot could run code beside the
@@ -75,8 +80,11 @@ not come from the platform (anything before this change that carried an
 ## What this still does not isolate
 
 Two customers' runs that land on the same warm instance share a machine and a
-user: one could read the other's process environment (its tool variables) or
-tamper with files in `/tmp`. Package folders are fingerprinted and reinstalled
+user. Each process asks the kernel to close its memory and environment to the
+others (`prctl(PR_SET_DUMPABLE, 0)`), which matters most for a cron job: while
+it runs, its memory holds a key that acts as the organization's admin. What is
+left: the variables a run was started with can be read in the moment before it
+closes, and files in `/tmp` can be tampered with. Package folders are fingerprinted and reinstalled
 if anything changes between runs, which catches tampering that happens between
 runs but not during one. Full isolation needs a sandbox per run (Vercel
 Sandbox, Firecracker, E2B).

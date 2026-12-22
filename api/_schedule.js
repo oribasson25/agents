@@ -156,3 +156,96 @@ export function nextRunAfter(config, scheduledFor, now = new Date(), tz = PLATFO
   if (at <= now.getTime()) at += Math.ceil((now.getTime() - at + 1) / period) * period;
   return new Date(at);
 }
+
+/* ─────────────────── a schedule in words ─────────────────── */
+
+const fail = (message, code = 'BAD_INPUT', status = 400) => Object.assign(new Error(message), { code, status });
+
+/**
+ * A schedule as the person or a model described it, checked and in the shape
+ * nextRun reads, with when it first fires: `{ schedule, nextRunAt }`. Throws a
+ * sentence that says what is wrong, which a model can act on. `minMinutes` is
+ * how often it may repeat at most.
+ */
+export function checkSchedule(input, now = new Date(), { minMinutes = 1 } = {}) {
+  const s = input || {};
+  const mode = String(s.mode || '').toLowerCase();
+  if (mode === 'once') {
+    const at = new Date(String(s.at || ''));
+    if (Number.isNaN(at.getTime())) throw fail('"at" must be a date and time in ISO 8601 with the UTC offset, e.g. 2026-11-30T09:00:00+02:00.');
+    if (at.getTime() < now.getTime() - 60 * 1000) throw fail('That time has already passed.');
+    if (at.getTime() > now.getTime() + 366 * 24 * 3600 * 1000) throw fail('A one-off job can be at most a year ahead.');
+    return { schedule: { mode: 'once', at: at.toISOString() }, nextRunAt: at };
+  }
+  if (mode === 'interval') {
+    const every = Math.round(Number(s.every));
+    const unit = ['minutes', 'hours', 'days'].includes(s.unit) ? s.unit : 'hours';
+    if (!Number.isFinite(every) || every < 1) throw fail('"every" must be a whole number of at least 1.');
+    const minutes = every * { minutes: 1, hours: 60, days: 1440 }[unit];
+    if (minutes < minMinutes) throw fail(`A job can repeat at most every ${minMinutes} minutes.`);
+    if (minutes > 366 * 1440) throw fail('A job has to repeat at least once a year.');
+    const schedule = { mode: 'interval', every, unit };
+    return { schedule, nextRunAt: nextRun(schedule, now, PLATFORM_TZ) };
+  }
+  if (mode === 'daily') {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(s.time || '').trim());
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw fail('"time" must be HH:MM on a 24-hour clock, e.g. 08:30.');
+    const time = `${m[1].padStart(2, '0')}:${m[2]}`;
+    const days = [...new Set((Array.isArray(s.days) ? s.days : []).map(Number))].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+    const schedule = { mode: 'daily', time, days: days.length === 7 ? [] : days };
+    return { schedule, nextRunAt: nextRun(schedule, now, PLATFORM_TZ) };
+  }
+  if (mode === 'cron') {
+    const cron = String(s.cron || '').trim();
+    let first;
+    try { first = nextCron(cron, now, PLATFORM_TZ); } catch (err) { throw fail(err.message); }
+    if (!first) throw fail('That cron line never fires within a year.');
+    /* Every gap counts, not only the first: "0-48 * * * *" set at :47 waits
+       twelve minutes once and then fires every minute. */
+    let prev = first;
+    for (let i = 0; minMinutes > 1 && i < 120; i++) {
+      const next = nextCron(cron, prev, PLATFORM_TZ);
+      if (!next) break;
+      if (next.getTime() - prev.getTime() < minMinutes * 60 * 1000) {
+        throw fail(`A job can repeat at most every ${minMinutes} minutes.`);
+      }
+      prev = next;
+    }
+    return { schedule: { mode: 'cron', cron }, nextRunAt: first };
+  }
+  throw fail('"mode" must be once, interval, daily or cron.');
+}
+
+/** What a schedule says, as one comparable string; never throws. */
+export function scheduleKey(input) {
+  const s = input || {};
+  if (s.mode === 'once') { const t = new Date(String(s.at || '')).getTime(); return `once:${Number.isNaN(t) ? String(s.at) : Math.floor(t / 60000)}`; }
+  if (s.mode === 'interval') return `interval:${Math.round(Number(s.every))}:${s.unit || 'hours'}`;
+  if (s.mode === 'daily') {
+    const days = [...new Set((Array.isArray(s.days) ? s.days : []).map(Number))].filter((d) => d >= 0 && d <= 6).sort();
+    const [h, m] = String(s.time || '').split(':');
+    return `daily:${String(h || '').padStart(2, '0')}:${m || ''}:${days.length === 7 ? '' : days.join(',')}`;
+  }
+  if (s.mode === 'cron') return `cron:${String(s.cron || '').trim()}`;
+  return `?:${JSON.stringify(s)}`;
+}
+
+/** A schedule in a few English words, for the model and the activity lines. */
+export function describeSchedule(schedule) {
+  const s = schedule || {};
+  if (s.mode === 'once') return `once, at ${localTime(s.at)}`;
+  if (s.mode === 'interval') return `every ${s.every} ${s.every === 1 ? s.unit.replace(/s$/, '') : s.unit}`;
+  if (s.mode === 'daily') {
+    const days = Array.isArray(s.days) && s.days.length ? s.days.map((d) => WEEKDAYS[d]).join(', ') : 'every day';
+    return `${days} at ${s.time}`;
+  }
+  if (s.mode === 'cron') return `cron "${s.cron}"`;
+  return 'unscheduled';
+}
+
+export function localTime(date, tz = PLATFORM_TZ) {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(new Date(date));
+}

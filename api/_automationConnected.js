@@ -23,7 +23,9 @@ import { safeFetch } from './_netGuard.js';
 import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
 import { givenVariables } from './_convVars.js';
 
-const source = (ctx) => `automation:${ctx.automationId || ''}`;
+/* A cron job's script runs these steps too (api/cron-call.js), as itself. */
+const source = (ctx) => ctx.source || `automation:${ctx.automationId || ''}`;
+const usageOf = (ctx, cfg) => ctx.usage || { orgId: ctx.orgId || cfg.orgId || null, ownerId: ctx.ownerId, source: 'automation', itemType: 'automation', itemId: ctx.automationId || null };
 
 /** The named connection, if the person this run acts for may use it. */
 const connection = (config, ctx, kinds) =>
@@ -164,7 +166,7 @@ async function agent(config, ctx) {
   /* Its Variables fill the chatbot's {{variables}} (api/_convVars.js). */
   const variables = givenVariables(config.variables);
   /* It may ask another chatbot, or pass the question to one, which then answers it (api/_handoffTurn.js). */
-  const turn = await heldTurn({ entry: { agentId: row.id, agent: bot }, messages: [{ role: 'user', content: message }], baseUrl: ctx.baseUrl, audience: 'internal', variables, facts: { channel: 'automation' } });
+  const turn = await heldTurn({ entry: { agentId: row.id, agent: bot }, messages: [{ role: 'user', content: message }], baseUrl: ctx.baseUrl, audience: 'internal', variables, facts: { channel: ctx.channel || 'automation' } });
   const last = turn.replies.filter((r) => r.text && r.text.trim()).pop();
   return { output: { text: turn.handoff && last ? last.text : turn.text, chatbot: turn.handoff ? turn.handoff.toName : row.data.name || '' }, port: 'out' };
 }
@@ -376,7 +378,7 @@ async function ai(config, ctx) {
     ? 'Answer with a single JSON value and nothing else: no explanation, no code fence.'
     : 'Answer directly, with no preamble.';
   const fetchImpl = ctx.fetch || fetch;
-  const meta = { orgId: ctx.orgId || cfg.orgId || null, ownerId: ctx.ownerId, source: 'automation', itemType: 'automation', itemId: ctx.automationId || null };
+  const meta = usageOf(ctx, cfg);
   const { ok, status, data: d } = await llmFetch({
     cfg, meta, fetchImpl,
     body: { max_tokens: 4000, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }] },
@@ -428,7 +430,7 @@ async function textLayer(bytes, name, ctx) {
 async function readWithModel(parts, config, ctx) {
   const cfg = resolveApiConfig(await getUserSettings(ctx.ownerId), { model: config.model });
   if (!configUsable(cfg)) throw new Error(NOT_SET_UP_MESSAGE);
-  const meta = { orgId: ctx.orgId || cfg.orgId || null, ownerId: ctx.ownerId, source: 'automation', itemType: 'automation', itemId: ctx.automationId || null };
+  const meta = usageOf(ctx, cfg);
   const { ok, status, data: d } = await llmFetch({
     cfg, meta, fetchImpl: ctx.fetch || fetch,
     body: { max_tokens: OCR_LIMITS.answerTokens, messages: [{ role: 'user', content: parts }] },
