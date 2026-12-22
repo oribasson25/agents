@@ -337,8 +337,8 @@ await check('a call tells the chatbot it is speaking out loud; its gender reache
   assert.match(him, /masculine forms/);
   const none = runner.buildSystemPrompt({ basePrompt: 'Base.' });
   assert.doesNotMatch(none, /forms/);
-  const withCall = runner.buildSystemPrompt({ basePrompt: 'Base.' }, [{ title: 'Doc', content: 'Fact.' }], new Date(), 'Extra.');
-  assert.match(withCall, /^Base\.\n\nExtra\.\n\n## Relevant Context\n--- Doc\nFact\./, 'the call\'s instructions sit with the prompt, before what was found');
+  const withCall = runner.buildSystemPrompt({ basePrompt: 'Base.' }, '## Knowledge\nFact.', new Date(), 'Extra.');
+  assert.match(withCall, /^Base\.\n\nExtra\.\n\n## Knowledge\nFact\./, 'the call\'s instructions sit with the prompt, before what was found');
 });
 
 await check('a voice turn streams its words across a tool call, with a pause between, on one plain system prompt', async () => {

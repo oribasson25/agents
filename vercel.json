@@ -43,6 +43,10 @@
     {
       "path": "/api/cron/analyzer",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/knowledge",
+      "schedule": "* * * * *"
     }
   ],
   "functions": {
@@ -62,6 +66,9 @@
       "maxDuration": 90
     },
     "api/agents/[id]/documents.js": {
+      "maxDuration": 300
+    },
+    "api/cron/knowledge.js": {
       "maxDuration": 300
     },
     "api/documents/[docId].js": {

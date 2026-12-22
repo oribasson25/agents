@@ -38,7 +38,7 @@
 import { sql } from './_db.js';
 import { seal, unseal } from './_connections.js';
 import { logError } from './_errorLog.js';
-import { providerChat, providerModels, catalogIdOf } from './_providers.js';
+import { providerChat, providerModels, catalogIdOf, OPENAI_BASE } from './_providers.js';
 
 /* Overridable for local testing against a stand-in server; never set in production. */
 export const OPENROUTER_BASE = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
@@ -781,6 +781,78 @@ async function ownKeyFetch({ route, orgId, cfg, body, meta, fetchImpl }) {
   return result;
 }
 
+/* ─────────────────── embeddings (knowledge search) ─────────────────── */
+
+/*
+ * What turns text into vectors for knowledge search (api/_knowledge.js). On
+ * the platform's tokens BGE-M3, an open multilingual model that OpenRouter
+ * serves at $0.01 per million tokens; on an organization's own OpenAI key,
+ * OpenAI's small model, asked for the same number of dimensions. Anthropic
+ * has none, so an organization on its own Claude key searches by words.
+ * Vectors of two models do not compare: each is stored with its model's name.
+ */
+export const EMBED_DIMENSIONS = 1024;
+const EMBED_PLATFORM = String(process.env.KNOWLEDGE_EMBED_MODEL || 'baai/bge-m3').trim();
+const EMBED_OPENAI = 'text-embedding-3-small';
+const EMBED_USD_PER_M = { [EMBED_PLATFORM]: 0.02, [EMBED_OPENAI]: 0.02 };
+
+/** The embedding model an organization's calls reach, or null when they reach none. */
+export async function embedModelOf(orgId) {
+  const route = await orgRoute(orgId);
+  if (route.source === 'openai' && route.key) return EMBED_OPENAI;
+  if (route.source === 'platform' && route.platformEnabled && (await platform()).key) return EMBED_PLATFORM;
+  return null;
+}
+
+/**
+ * Turns texts into vectors, held, settled and counted like any other call.
+ * Returns `{ model, vectors }`, in the order of `texts`, or null when the
+ * organization's calls reach no embedding model. Throws when the call is
+ * refused or fails: the caller searches by words instead.
+ */
+export async function embedTexts({ cfg, texts, meta = {}, signal, fetchImpl = fetch }) {
+  const input = (texts || []).map((t) => String(t || '').slice(0, 24000) || ' ');
+  if (!input.length) return { model: null, vectors: [] };
+  const orgId = await orgFor(cfg, meta);
+  const model = await embedModelOf(orgId);
+  if (!model) return null;
+  const route = await orgRoute(orgId);
+  const own = route.source === 'openai';
+  const p = own ? { ceiling: 0, publicPct: 0, key: '' } : await platform();
+  /* Hebrew runs to about two characters a token. */
+  const guess = input.reduce((n0, t) => n0 + t.length, 0) / 2;
+  const est = round6(Math.max(guess * EMBED_USD_PER_M[model] / 1e6, 0.000001));
+  const hold = await reserve({ p, orgId, meta, est, own });
+
+  let r;
+  let data;
+  try {
+    const request = own ? { model, input, dimensions: EMBED_DIMENSIONS, encoding_format: 'float' } : withZdr({ model, input, encoding_format: 'float' });
+    r = await fetchImpl(own ? `${OPENAI_BASE}/embeddings` : `${OPENROUTER_BASE}/embeddings`, {
+      method: 'POST',
+      headers: own ? { 'Content-Type': 'application/json', Authorization: `Bearer ${route.key}` } : orHeaders(p.key),
+      body: JSON.stringify(request),
+      signal: signal || AbortSignal.timeout(30_000),
+    });
+    data = await r.json().catch(() => ({}));
+  } catch (err) {
+    await release(hold);
+    throw err;
+  }
+  const rows = r.ok && data && !data.error && Array.isArray(data.data) ? data.data : null;
+  const vectors = rows ? input.map((_, i) => (rows.find((x) => x.index === i) || rows[i] || {}).embedding) : null;
+  if (!vectors || vectors.some((v) => !Array.isArray(v) || v.length !== EMBED_DIMENSIONS)) {
+    await release(hold);
+    const said = (data && data.error && (data.error.message || data.error.code)) || (rows ? 'the vectors are not the size asked for' : `HTTP ${r.status}`);
+    throw Object.assign(new Error(`The embedding model answered: ${String(said).slice(0, 300)}`), { code: 'EMBED_FAILED', status: r.status });
+  }
+  const usage = data.usage || {};
+  const tokens = Number(usage.prompt_tokens || usage.total_tokens) || Math.ceil(guess);
+  const cost = !own && money(usage.cost) !== null ? money(usage.cost) : round6(tokens * EMBED_USD_PER_M[model] / 1e6);
+  await recordCall({ orgId, meta, model, usage: { prompt_tokens: tokens }, hold, via: own ? 'openai' : 'openrouter', known: cost, fetchImpl });
+  return { model, vectors };
+}
+
 /* ─────────────────── streamed calls (voice) ─────────────────── */
 
 /**
@@ -1090,12 +1162,13 @@ async function costOf(u, model, fetchImpl) {
  * (`priceId`, the model's id in OpenRouter's catalog), which the item's and
  * the member's limits count.
  */
-async function recordCall({ orgId, meta, model, usage, hold, via = 'openrouter', priceId = null, fetchImpl = fetch }) {
+async function recordCall({ orgId, meta, model, usage, hold, via = 'openrouter', priceId = null, known = null, fetchImpl = fetch }) {
   try {
     const own = via !== 'openrouter';
     const u = chatUsage(usage);
     if (own) u.cost = null;   // a provider's own figure, if any, is not OpenRouter's
-    const cost = await costOf(u, priceId || model, fetchImpl);
+    /* `known`: what an embedding call cost, whose model the catalog of chat models does not price. */
+    const cost = known !== null ? known : await costOf(u, priceId || model, fetchImpl);
     const source = String(meta.source || 'other').slice(0, 40);
     const itemType = meta.itemType ? String(meta.itemType).slice(0, 20) : null;
     const itemId = meta.itemId ? String(meta.itemId).slice(0, 80) : null;

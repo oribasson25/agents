@@ -1,6 +1,6 @@
 import { sql } from './_db.js';
 import { nowBlock, zoneOf } from './_now.js';
-import { searchDocuments } from './_knowledge.js';
+import { searchKnowledge, knowledgeBlock, searchAgain, offersSearch, KNOWLEDGE_TOOL } from './_knowledge.js';
 import { sendGmail } from './_gmail.js';
 import { logError } from './_errorLog.js';
 import { TABLE_TOOLS, runAgentTableTool } from './_tables.js';
@@ -199,7 +199,8 @@ export function startBlock(start) {
  * date, in its own time zone (agent.timezone), whatever else it is told —
  * last, because it changes every minute.
  */
-export function buildSystemPrompt(agent, ragChunks = [], at = new Date(), extra = '') {
+/** `knowledge` is the section api/_knowledge.js knowledgeBlock writes, or passages (`[{ title, content }]`) to write it from. */
+export function buildSystemPrompt(agent, knowledge = '', at = new Date(), extra = '') {
   let system = String(agent.basePrompt || '');
   if (agent.skills && agent.skills.length > 0) {
     system += '\n\n' + agent.skills.map(s =>
@@ -213,9 +214,8 @@ export function buildSystemPrompt(agent, ragChunks = [], at = new Date(), extra 
   if (dlp.creditCard || dlp.israeliId) {
     system += '\n\n[SECURITY NOTICE] Never process, repeat, or store personal identifiable information (PII). If the user provides sensitive data such as credit card numbers or ID numbers, refuse to repeat it and treat it as [MASKED].';
   }
-  if (ragChunks.length > 0) {
-    system += '\n\n## Relevant Context\n' + ragChunks.map(c => `--- ${c.title}\n${c.content}`).join('\n\n');
-  }
+  const known = Array.isArray(knowledge) ? (knowledge.length ? knowledgeBlock({ mode: 'search', passages: knowledge }) : '') : String(knowledge || '');
+  if (known) system += `\n\n${known}`;
   system += `\n\n${nowBlock(at, zoneOf(agent))}`;
   return system.trim();
 }
@@ -268,17 +268,38 @@ export async function saveSession(sessionId, agentId, allMessages, source = 'wid
   }
 }
 
+/* How long an answer may wait for the search by meaning. On a call the person hears the wait. */
+const KNOWLEDGE_WAIT_MS = 2500;
+const KNOWLEDGE_WAIT_CALL_MS = 700;
+/* How many times in one answer the chatbot may search its documents itself. */
+const KNOWLEDGE_SEARCHES = 3;
+/* On a call a longer prompt is a longer silence. */
+const KNOWLEDGE_CHARS_CALL = 7000;
+
 /**
- * Knowledge for the public channels (widget, WhatsApp).
+ * What the chatbot's knowledge says about this turn: `{ found, block, tool,
+ * run(inputs) }`. `block` goes in its prompt; `tool` is search_knowledge, when
+ * its documents hold more than it was handed, and `run` answers it.
  *
- * includeSkills is true here on purpose: buildSystemPrompt below appends every
- * skill's prompt unconditionally, so on these channels all skills are active
- * at once. Restricting retrieval to global documents — which is what this did —
- * meant a document attached to a skill was reachable from the test chat and
- * from nowhere else.
+ * Every skill's documents are searched: buildSystemPrompt appends every
+ * skill's prompt, so on every channel all of them are active at once. The
+ * question goes to a model that turns it into a vector, so it is the masked
+ * conversation (DLP) that is searched with.
  */
-async function retrieveRagChunks(agentId, query) {
-  return searchDocuments({ agentId, query, includeSkills: true, limit: 5 });
+async function knowledgeFor({ agentId, agent, cfg, messages, lookup = '', call = false, audience = 'public', taken = [] }) {
+  const asked = [...messages].reverse().find((m) => m.role === 'user');
+  const said = asked && typeof asked.content === 'string' ? asked.content : '';
+  const query = [said, String(lookup || '')].map((x) => x.trim()).filter(Boolean).join('\n');
+  if (!query) return { found: null, block: '', tool: null, run: null };
+  const base = { agentId, cfg, meta: { public: audience !== 'internal' }, waitMs: call ? KNOWLEDGE_WAIT_CALL_MS : KNOWLEDGE_WAIT_MS, ...(call ? { wide: KNOWLEDGE_CHARS_CALL } : {}) };
+  const found = await searchKnowledge({ ...base, query, history: messages });
+  const canSearch = offersSearch(found, [...(agent.tools || []), ...taken]);
+  let searches = 0;
+  const run = async (inputs) => {
+    if (++searches > KNOWLEDGE_SEARCHES) return 'You have searched enough for this answer. Answer with what you have, or say you do not have the information.';
+    return (await searchAgain(base, inputs)).text;
+  };
+  return { found, block: knowledgeBlock(found, { canSearch }), tool: canSearch ? KNOWLEDGE_TOOL : null, run: canSearch ? run : null };
 }
 
 const EMAIL_TOOL = {
@@ -540,11 +561,11 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
     err.code = 'NO_API_KEY';
     throw err;
   }
-  const ragChunks = lastUserMsg.trim() ? await retrieveRagChunks(agentId, lastUserMsg) : [];
+  const knows = await knowledgeFor({ agentId, agent, cfg, messages: safeMessages, audience });
   /* `store`: the details as this turn changes them (the tool's saves, and what Python tools write to kv); `kept`: it, when the chatbot is given save_conversation_detail. */
   const store = details ? detailCollector(details, agent) : null;
   const kept = store && detailsOn(agent) ? store : null;
-  const systemPrompt = buildSystemPrompt(agent, ragChunks, new Date(), [variablesBlock(variables), startBlock(start), brief, kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n'));
+  const systemPrompt = buildSystemPrompt(agent, knows.block, new Date(), [variablesBlock(variables), startBlock(start), brief, kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n'));
   /* `public`: a stranger set this off (widget, app, WhatsApp), so it counts
      against the organization's share of the platform's budget too. */
   const meta = { orgId: cfg.orgId || null, source: 'agents', itemType: 'agent', itemId: agentId, public: audience !== 'internal' };
@@ -557,6 +578,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
   if (kept) openAITools.push({ type: 'function', function: DETAIL_TOOL });
   if (passTool) openAITools.push(passTool);
   if (askTool) openAITools.push(askTool);
+  if (knows.tool) openAITools.push({ type: 'function', function: knows.tool });
 
   let ended = false;
   /* The handoff asked for in this turn: `{ target, reason, summary }`. */
@@ -569,6 +591,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
       return 'Done. Now say a short goodbye.';
     }
     if (kept && name === DETAIL_TOOL.name) return kept.run(inputs);
+    if (knows.tool && name === KNOWLEDGE_TOOL.name) return knows.run(inputs);
     if (passTool && name === HANDOFF_TOOL) {
       const target = pickTarget(handoff, inputs.to);
       if (!target) return `There is no agent called "${String(inputs.to || '')}". Choose one of: ${handoff.map((t) => `"${t.name}"`).join(', ')}.`;
@@ -808,12 +831,11 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
     throw err;
   }
   /* On a video call, the line about what they showed is searched with what they said (api/_video.js). */
-  const query = [lastUserMsg, String(lookup || '')].map((x) => x.trim()).filter(Boolean).join('\n');
-  const ragChunks = query ? await retrieveRagChunks(agentId, query) : [];
-  const knowledge = [...new Set(ragChunks.map((c) => c.title).filter(Boolean))];
+  const knows = await knowledgeFor({ agentId, agent, cfg, messages: safeMessages, lookup, call: true, audience: meta && meta.public ? 'public' : 'internal', taken: extraTools.map((t) => t.definition) });
+  const knowledge = [...new Set(((knows.found && knows.found.passages) || []).map((c) => c.title).filter(Boolean))];
   const store = details ? detailCollector(details, agent) : null;
   const kept = store && detailsOn(agent) ? store : null;
-  const system = { role: 'system', content: buildSystemPrompt(agent, ragChunks, new Date(), [extraPrompt, variablesBlock(variables), startBlock(start), brief, kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n')) };
+  const system = { role: 'system', content: buildSystemPrompt(agent, knows.block, new Date(), [extraPrompt, variablesBlock(variables), startBlock(start), brief, kept ? detailsBlock(details, agent) : ''].filter(Boolean).join('\n\n')) };
 
   /* The WhatsApp end_conversation tool is not a call's: a call has end_call. */
   const callAgent = { ...agent, canEndConversation: false };
@@ -831,6 +853,10 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
   const ownTools = new Map(extraTools.map((t) => [t.definition.name, t]));
   for (const t of extraTools) openAITools.push({ type: 'function', function: t.definition });
   if (kept) openAITools.push({ type: 'function', function: DETAIL_TOOL });
+  if (knows.tool) {
+    ownTools.set(KNOWLEDGE_TOOL.name, { definition: knows.tool, run: knows.run });
+    openAITools.push({ type: 'function', function: knows.tool });
+  }
 
   const tools = [];
   const done = (out) => ({ ...out, details: store ? store.change() : null });

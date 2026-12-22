@@ -333,7 +333,7 @@ r = await mcp(DANA, 'tools/call', { name: 'no_such_tool', arguments: {} });
 check('an unknown tool is a tool error, not a crash', r.payload.result && r.payload.result.isError);
 
 out = await tool(DANA, 'get_platform_guide', { topic: 'chatbots' });
-check('the chatbot guide says to split prompt, skills, tools and knowledge', /never one long base prompt/i.test(out.text) && /Keywords/.test(out.text));
+check('the chatbot guide says to split prompt, skills, tools and knowledge', /never one long base prompt/i.test(out.text) && /search_knowledge/.test(out.text));
 
 /* ── the dispatcher ─────────────────────────────────────────────────────── */
 

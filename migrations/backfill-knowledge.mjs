@@ -1,29 +1,24 @@
 /**
- * Brings documents stored before the retrieval fix up to date: rebuilds their
- * search chunks and, where the owner has a model configured, runs the rewrite
- * that makes them findable (short sections, resolved references, a bilingual
- * keyword line per section).
+ * Indexes the documents stored before migration 065, now instead of a few a
+ * minute by the cron (api/cron/knowledge.js). Their text is not changed.
  *
- *   node migrations/backfill-knowledge.mjs --dry        # say what would happen
- *   node migrations/backfill-knowledge.mjs --chunk-only # rebuild chunks, no model calls
- *   node migrations/backfill-knowledge.mjs              # rewrite + chunk
- *   node migrations/backfill-knowledge.mjs --agent <id> # just one agent
+ *   node migrations/backfill-knowledge.mjs --dry    # how many are waiting
+ *   node migrations/backfill-knowledge.mjs          # index them
  *
- * Rewriting spends the document owner's own API credits, one call per ~9k
- * characters, so --dry first is worth it. Safe to re-run: a document that has
- * already been rewritten is rewritten again from its stored original, never
- * from the previous rewrite.
+ * Needs DATABASE_URL, and what the cron has for the models: the platform's key
+ * is opened with CONNECTIONS_KEY. Without it documents are indexed by their
+ * words alone, so let the cron do it instead. Safe to stop and run again.
  */
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-if (!process.env.DATABASE_URL) {
-  const envFile = path.join(HERE, '..', '.env');
-  if (fs.existsSync(envFile)) {
-    const m = fs.readFileSync(envFile, 'utf8').match(/DATABASE_URL\s*=\s*"?([^"\n]+)"?/);
-    if (m) process.env.DATABASE_URL = m[1].trim();
+const envFile = path.join(HERE, '..', '.env');
+if (fs.existsSync(envFile)) {
+  for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
+    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/.exec(line);
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
   }
 }
 if (!process.env.DATABASE_URL) {
@@ -32,76 +27,25 @@ if (!process.env.DATABASE_URL) {
 }
 
 const { sql } = await import('../api/_db.js');
-const { rechunk, normalizeDocument, chunkText } = await import('../api/_knowledge.js');
-const { getUserSettings, resolveApiConfig } = await import('../api/_settings.js');
+const { runKnowledgeTick } = await import('../api/_knowledge.js');
 
-const DRY = process.argv.includes('--dry');
-const CHUNK_ONLY = process.argv.includes('--chunk-only');
-const agentArg = process.argv.indexOf('--agent');
-const ONLY_AGENT = agentArg > -1 ? process.argv[agentArg + 1] : null;
+const waiting = async () => (await sql`
+  select count(*)::int as n, coalesce(sum(length(content)), 0)::bigint as chars
+  from documents where parent_id is null and (index_version is null or index_state = 'working')
+`)[0];
 
-const docs = await sql`
-  select d.id, d.agent_id, d.skill_id, d.title, d.content, d.raw_content, d.normalized,
-         d.source_type, a.user_id, a.data->>'name' as agent_name
-  from documents d
-  join agents a on a.id = d.agent_id
-  where d.parent_id is null
-    and (${ONLY_AGENT}::text is null or d.agent_id = ${ONLY_AGENT})
-  order by d.created_at
-`;
-
-console.log(`${docs.length} document(s) to process${DRY ? ' (dry run)' : ''}${CHUNK_ONLY ? ' (chunks only)' : ''}\n`);
-
-const configs = new Map();
-async function configFor(userId) {
-  if (!configs.has(userId)) {
-    const settings = await getUserSettings(userId);
-    configs.set(userId, resolveApiConfig(settings, null));
-  }
-  return configs.get(userId);
+const before = await waiting();
+console.log(`${before.n} document(s) waiting, ${Number(before.chars).toLocaleString()} characters`);
+if (process.argv.includes('--dry') || !before.n) process.exit(0);
+if (!process.env.CONNECTIONS_KEY) {
+  console.error('CONNECTIONS_KEY is not set: the models could not be called. Leave it to the cron, or set it.');
+  process.exit(1);
 }
 
-let rewritten = 0, chunked = 0, skipped = 0;
-
-for (const doc of docs) {
-  const label = `${doc.agent_name || doc.agent_id} · ${doc.title}`;
-  // Crawled pages are chunked but never rewritten: a crawl is many pages, and
-  // that would be many model calls on someone's key without them asking.
-  const eligible = !CHUNK_ONLY && doc.source_type !== 'crawl';
-  const source = doc.raw_content || doc.content;
-
-  if (DRY) {
-    const cfg = eligible ? await configFor(doc.user_id) : null;
-    const canRewrite = eligible && cfg && (cfg.provider === 'ollama' ? cfg.ollamaHost : cfg.apiKey);
-    console.log(`  ${label}
-    ${source.length} chars -> ${chunkText(source).length} chunks${canRewrite ? `, would rewrite with ${cfg.provider} · ${cfg.model}` : ', chunks only'}`);
-    continue;
-  }
-
-  let content = doc.content;
-  if (eligible) {
-    const cfg = await configFor(doc.user_id);
-    const { text, normalized, reason } = await normalizeDocument({
-      title: doc.title, content: source, apiConfig: cfg, agentId: doc.agent_id,
-    });
-    if (normalized) {
-      content = text;
-      await sql`
-        update documents
-        set content = ${text}, raw_content = ${source}, normalized = true, updated_at = now()
-        where id = ${doc.id}
-      `;
-      rewritten++;
-      console.log(`  ✓ rewrote  ${label}  (${source.length} -> ${text.length} chars)`);
-    } else {
-      skipped++;
-      console.log(`  · kept     ${label}  (${reason})`);
-    }
-  }
-
-  const n = await rechunk(doc.id, doc.agent_id, doc.skill_id, doc.title, content);
-  chunked += n;
-  console.log(`    chunks: ${n || 1}`);
+for (let left = before.n; left > 0;) {
+  await runKnowledgeTick({ budgetMs: 120_000 });
+  const now = (await waiting()).n;
+  console.log(`  ${now} left`);
+  if (now >= left) { console.log('The rest are waiting for another try; the cron takes them from here.'); break; }
+  left = now;
 }
-
-if (!DRY) console.log(`\nrewritten ${rewritten}, kept as-is ${skipped}, chunk rows written ${chunked}`);

@@ -1,8 +1,6 @@
-import { sql } from '../../_db.js';
 import { requireSession } from '../../_auth.js';
-import { getUserSettings, resolveApiConfig } from '../../_settings.js';
 import { accessTo, allows, refuse } from '../../_access.js';
-import { storeDocument } from '../../_knowledge.js';
+import { storeDocument, knowledgeConfig, listDocuments, afterwards } from '../../_knowledge.js';
 import { logError } from '../../_errorLog.js';
 
 /** The caller's level on the agent — a document id is not a capability. */
@@ -21,16 +19,8 @@ export default async function handler(req, res) {
   if (req.method !== 'GET' && !allows(level, 'edit')) return refuse(res, level, 'this AI Agent');
 
   if (req.method === 'GET') {
-    // Chunks are a search detail; the list shows documents.
-    const rows = await sql`
-      select id, agent_id, skill_id, title, content, normalized,
-             (raw_content is not null) as has_original,
-             source_type, source_url, created_at,
-             (select count(*)::int from documents c where c.parent_id = documents.id) as chunks
-      from documents
-      where agent_id = ${id} and parent_id is null
-      order by created_at desc
-    `;
+    /* ?list=1: without the texts, for the screen; each is read on its own (/api/documents/:id). */
+    const rows = await listDocuments(id, { brief: req.query.list === '1' });
     return res.json(rows);
   }
 
@@ -45,14 +35,13 @@ export default async function handler(req, res) {
     }
 
     try {
-      // The rewrite runs on the account's own model, so it needs the account's key.
-      const settings = await getUserSettings(user.userId);
-      const apiConfig = resolveApiConfig(settings, null);
+      /* Stored and searchable by its words now. What a model adds (its meaning, and the
+         questions each piece answers) runs on the organization's models, after the answer. */
+      const apiConfig = await knowledgeConfig(id);
 
-      const stored = await storeDocument({
-        docId, agentId: id, skillId, title, content, apiConfig,
-      });
-      return res.status(201).json(stored);
+      const { doc, finish } = await storeDocument({ docId, agentId: id, skillId, title, content, apiConfig });
+      await afterwards(finish());
+      return res.status(201).json(doc);
     } catch (err) {
       if (err.code === 'DOC_CONFLICT') {
         return res.status(409).json({ error: 'A document with this id already exists. Upload it again as a new document.', code: 'DOC_CONFLICT' });
