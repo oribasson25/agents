@@ -96,6 +96,16 @@ export const STEPS = {
   browser:      { label: 'Browser',         ports: ['out'] },
   /* A document from one of the organization's templates: PDF, Word or Excel (api/_docTemplate.js). */
   document:     { label: 'Create document', ports: ['out'] },
+  /* A picture, a presentation or a video made in 8Legs Studio; the run waits for it, parked (api/automation-studio.js). */
+  studio:       { label: 'Studio',          ports: ['out'] },
+};
+
+/* What a Studio step makes, and how long the run waits for it by default (minutes). */
+export const STUDIO_STEP = {
+  kinds: ['image', 'presentation', 'video'],
+  aspects: ['16:9', '9:16', '1:1', '4:5', '4:3', '3:4'],
+  waitMinutes: { image: 10, presentation: 20, video: 30 },
+  maxWaitMinutes: 180,
 };
 
 /* What a Browser step can do, one action after another. */
@@ -113,7 +123,7 @@ const blankText = (v) => v === undefined || v === null || String(v).trim() === '
 /* Steps that stop the run until something outside it happens. Inside a Loop
    or a Parallel, each item or branch then runs as a pass of its own (see
    api/_automationEngine.js). */
-export const PARKING = new Set(['approval', 'wa_reply', 'phone_call', 'campaign']);
+export const PARKING = new Set(['approval', 'wa_reply', 'phone_call', 'campaign', 'studio']);
 /* Where an Approval step asks: WhatsApp (yes/no by reply), an email with a
    link, or the app (whoever may edit the automation answers it there). */
 export const APPROVAL_CHANNELS = ['whatsapp', 'email', 'app'];
@@ -209,6 +219,7 @@ export function defaultConfig(type, isTrigger = false) {
     case 'sql': return { connection: '', query: '', params: [], limit: SQL_LIMITS.defaultRows, timeout: SQL_LIMITS.defaultTimeout };
     case 'browser': return { url: '', actions: [], timeout: BROWSER_LIMITS.defaultTimeout };
     case 'document': return { template: '', fields: [], from: '', fileName: '' };
+    case 'studio': return { kind: 'image', words: '', brandKit: '', model: 'auto', aspect: '', count: 1, slides: 8, seconds: 8, improve: true, waitMinutes: 0 };
     default: return {};
   }
 }
@@ -893,6 +904,19 @@ function configProblems(step) {
     }
     case 'ai':
       return String(c.prompt || '').trim() ? [] : ['needs a prompt'];
+    case 'studio': {
+      const out = [];
+      /* A number written as a {{reference}} is checked when the run gets to it. */
+      const bad = (v, lo, hi) => v !== undefined && v !== null && v !== '' && !/\{\{/.test(String(v)) && !(Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= hi);
+      if (!STUDIO_STEP.kinds.includes(c.kind)) out.push('makes a picture ("image"), a "presentation" or a "video"');
+      if (blankText(c.words)) out.push('needs the words to make it from: what it shows, for whom, in which language');
+      if (c.aspect && !STUDIO_STEP.aspects.includes(c.aspect)) out.push(`aspect is one of ${STUDIO_STEP.aspects.join(', ')}`);
+      if (c.kind === 'image' && bad(c.count, 1, 4)) out.push('makes 1 to 4 pictures');
+      if (c.kind === 'presentation' && bad(c.slides, 3, 25)) out.push('a presentation has 3 to 25 slides');
+      if (c.kind === 'video' && bad(c.seconds, 2, 45)) out.push('a video is 2 to 45 seconds long');
+      if (bad(c.waitMinutes, 0, STUDIO_STEP.maxWaitMinutes)) out.push(`waits at most ${STUDIO_STEP.maxWaitMinutes} minutes for it (0: ${STUDIO_STEP.waitMinutes.image} for a picture, ${STUDIO_STEP.waitMinutes.presentation} for a presentation, ${STUDIO_STEP.waitMinutes.video} for a video)`);
+      return out;
+    }
     case 'ocr': {
       const out = [];
       const d = c.document;

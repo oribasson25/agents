@@ -41,9 +41,9 @@ export function fileAllowed(id, exp, sig, now = Date.now()) {
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 }
 
-/** A signed address for an export (a PowerPoint), for a client that cannot send the sign-in. A day. */
-export function exportUrl(kind, id, now = Date.now()) {
-  const exp = Math.floor(now / 1000) + 24 * 3600;
+/** A signed address for an export (a PowerPoint), for a client that cannot send the sign-in. A day (an automation's Studio step: a week). */
+export function exportUrl(kind, id, now = Date.now(), hours = 24) {
+  const exp = Math.floor(now / 1000) + Math.max(1, Math.min(Number(hours) || 24, 24 * 7)) * 3600;
   const key = `${kind}:${id}`;
   return `/api/studio?${new URLSearchParams({ export: kind, id, exp: String(exp), sig: fileSig(key, exp) })}`;
 }

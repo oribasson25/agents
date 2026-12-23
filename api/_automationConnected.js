@@ -18,7 +18,7 @@ import { heldTurn } from './_handoffTurn.js';
 import { getUserSettings, resolveApiConfig, resolveAgentApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText } from './_llm.js';
 import crypto from 'crypto';
-import { fieldsToObject, waitSeconds, APPROVAL_CHANNELS, BROWSER_LIMITS } from './_automationSpec.js';
+import { fieldsToObject, waitSeconds, APPROVAL_CHANNELS, BROWSER_LIMITS, STUDIO_STEP } from './_automationSpec.js';
 import { internalSecret, jwtSecret } from './_auth.js';
 import { safeFetch } from './_netGuard.js';
 import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
@@ -651,4 +651,93 @@ async function documentStep(config, ctx) {
   };
 }
 
-export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign, sql: sqlStep, browser: browserStep, document: documentStep };
+/* ─────────────────── Studio ─────────────────── */
+
+/* How often a parked Studio step looks again: a picture is made in under a minute, a video in minutes. */
+const STUDIO_CHECK_MS = { image: 20000, presentation: 30000, video: 60000 };
+
+/**
+ * A picture, a presentation or a video made in 8Legs Studio from the step's
+ * words (a weekly post, a deck for each new client), in the organization's
+ * brand kit, as the person the run acts for. api/automation-studio.js plans
+ * it and starts making it; the run waits, parked, and looks again until it is
+ * ready. Media is paid for in 8Legs tokens, so testing this step on its own
+ * only plans it and says what it would cost.
+ */
+async function studioStep(config, ctx) {
+  if (!ctx.baseUrl) throw new Error('the Studio cannot be reached from here');
+  const base = String(ctx.baseUrl).replace(/\/+$/, '');
+  const now = ctx.now ? ctx.now() : Date.now();
+  const who = { orgId: ctx.orgId, userId: ctx.actorId ?? ctx.ownerId ?? null };
+  const page = (id) => `${base}/app#studio/${id}`;
+  const whole = (u) => (typeof u === 'string' && u.startsWith('/') ? base + u : u || null);
+  async function ask(body, ms) {
+    let res;
+    try {
+      res = await (ctx.fetch || fetch)(`${base}/api/automation-studio`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': internalSecret() },
+        body: JSON.stringify({ ...who, ...body }), signal: AbortSignal.timeout(within(ms, ctx)),
+      });
+    } catch (err) {
+      if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw new Error('the Studio did not answer in time');
+      throw err;
+    }
+    const got = await res.json().catch(() => null);
+    if (!got || typeof got !== 'object') throw new Error(`the Studio could not be reached (${res.status})`);
+    if (got.error) throw new Error(String(got.error));
+    return got;
+  }
+
+  if (ctx.parked) {
+    const w = ctx.parked;
+    const got = await ask({ op: 'status', id: w.creationId }, 60000);
+    if (got.status === 'ready') {
+      const file = got.file ? (got.file.link ? { ...got.file, link: whole(got.file.link) } : got.file) : null;
+      return {
+        output: {
+          id: got.id, kind: got.kind, title: got.title, link: page(got.id),
+          ...(got.kind === 'image' ? { image: whole(got.image), images: (got.images || []).map(whole), file, size: got.size || 0 } : {}),
+          ...(got.kind === 'presentation' ? { slides: got.slides || 0, pptx: whole(got.pptx), image: whole(got.image) } : {}),
+          ...(got.kind === 'video' ? { video: whole(got.video), seconds: got.seconds || null, image: whole(got.image) } : {}),
+          costUsd: got.costUsd || 0,
+        },
+        port: 'out',
+      };
+    }
+    if (got.status === 'failed') throw new Error(`the Studio could not make it: ${got.failure || 'it failed'} (${page(w.creationId)})`);
+    if (now >= w.until) throw new Error(`it was not ready after ${Math.round((w.until - w.startedAt) / 60000)} minutes; it may still be made, in the Studio: ${page(w.creationId)}`);
+    return { park: { ...w, checkAt: Math.min(w.until, now + (STUDIO_CHECK_MS[w.studioKind] || 30000)) } };
+  }
+
+  const kind = STUDIO_STEP.kinds.includes(config.kind) ? config.kind : 'image';
+  const words = String(config.words ?? '').trim();
+  if (!words) throw new Error('has no words to make it from');
+  const num = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= lo ? Math.min(n, hi) : d; };
+  const settings = {};
+  if (STUDIO_STEP.aspects.includes(config.aspect)) settings.aspect = config.aspect;
+  if (kind === 'image') settings.count = num(config.count, 1, 4, 1);
+  if (kind === 'presentation') settings.slides = num(config.slides, 3, 25, 8);
+  if (kind === 'video') settings.seconds = num(config.seconds, 2, 45, 8);
+  const got = await ask({
+    op: 'start', kind, words: words.slice(0, 4000), brandKit: String(config.brandKit || '').trim(), model: String(config.model || 'auto'),
+    improve: config.improve !== false, settings, planOnly: !!ctx.single,
+  }, 150000);
+  if (ctx.single) {
+    return {
+      output: {
+        note: 'An example: testing this step on its own only plans it and says what it would cost. Run the automation to make it.',
+        planned: true, id: got.id, kind: got.kind, title: got.title, link: page(got.id), estimate: got.estimate || null,
+        ...(got.mediaReady === false ? { cannotMake: got.mediaWhy || 'pictures and videos are made on 8Legs tokens' } : {}),
+      },
+      port: 'out',
+    };
+  }
+  const minutes = num(config.waitMinutes, 1, STUDIO_STEP.maxWaitMinutes, STUDIO_STEP.waitMinutes[kind]);
+  const until = now + minutes * 60000;
+  return {
+    park: { kind: 'studio', creationId: got.id, studioKind: kind, startedAt: now, until, checkAt: Math.min(until, now + STUDIO_CHECK_MS[kind]) },
+    waitingOutput: { id: got.id, kind, title: got.title, link: page(got.id), estimate: got.estimate || null, waitsUntil: new Date(until).toISOString() },
+  };
+}
+
+export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign, sql: sqlStep, browser: browserStep, document: documentStep, studio: studioStep };

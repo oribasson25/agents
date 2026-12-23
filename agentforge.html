@@ -12815,6 +12815,7 @@ git add -A && git commit -m "…" && git push`}</Block>
             <li><strong>SQL query</strong> — a query on your own Postgres, MySQL or SQL Server database, through a saved connection, with <Code>:name</Code> values sent apart from the query.</li>
             <li><strong>Browser</strong> — opens a site in a real browser, signs in, fills forms, clicks and reads what is on the page. For systems with no API.</li>
             <li><strong>Create document</strong> — a PDF, Word or Excel file from one of your <strong>Document templates</strong>, filled with the run&rsquo;s values. Attach <Code>{'{{id.file}}'}</Code> to an email, or send <Code>{'{{id.link}}'}</Code> on WhatsApp.</li>
+            <li><strong>Studio</strong> — a picture, a presentation or a video made in 8Legs Studio from words, in your brand kit: a weekly post made on its own. The run waits, parked, until it is ready, then hands on <Code>{'{{id.image}}'}</Code>, <Code>{'{{id.file}}'}</Code>, <Code>{'{{id.pptx}}'}</Code> or <Code>{'{{id.video}}'}</Code>. It is paid for in 8Legs tokens; testing the step on its own only plans it and says the price.</li>
           </UL>
 
           <H3>Passing data between steps</H3>
@@ -13817,6 +13818,7 @@ npm run migrate            # run it`}</Block>
     database: autoSvg('M3 5v14a9 3 0 0 0 18 0V5|M3 12a9 3 0 0 0 18 0', <ellipse cx="12" cy="5" rx="9" ry="3" />),
     browser: autoSvg('M3 9h18|M6.5 6.5h.01|M9.5 6.5h.01|M8 14l2 2 4-4', <rect x="3" y="4" width="18" height="16" rx="2" />),
     document: autoSvg('M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z|M14 3v5h5|M12 11v6|M9 14l3 3 3-3'),
+    studio: autoSvg('M3 16l5-5 4 4 3-3 6 6|M14.5 8.5h.01', <rect x="3" y="4" width="18" height="16" rx="2" />),
     wait: autoSvg('M12 7v5l3 2', <circle cx="12" cy="12" r="9" />),
     call: autoSvg('M5 12h14|M13 6l6 6-6 6'),
     output: autoSvg('M5 21V4|M5 4h12l-2 4 2 4H5'),
@@ -13889,6 +13891,8 @@ npm run migrate            # run it`}</Block>
                   note: L('Read or change your own database: PostgreSQL, MySQL or SQL Server', 'קריאה או שינוי במסד הנתונים שלך: PostgreSQL, MySQL או SQL Server') },
       browser:  { label: L('Browser', 'דפדפן'), icon: AutoIcons.browser,
                   note: L('Goes into a site: signs in, fills forms, reads data. For systems with no API', 'נכנס לאתר: מתחבר, ממלא טפסים וקורא נתונים. למערכות בלי API') },
+      studio:   { label: L('Studio', 'סטודיו'), icon: AutoIcons.studio,
+                  note: L('Makes a picture, a presentation or a video in your brand. A weekly post, made on its own', 'יוצר תמונה, מצגת או סרטון במיתוג שלך. פוסט שבועי שנוצר לבד') },
       document: { label: L('Create document', 'יצירת מסמך'), icon: AutoIcons.document,
                   note: L('A PDF, Word or Excel file from your own template: a quote, a contract, a report', 'קובץ PDF, Word או Excel מתבנית משלך: הצעת מחיר, חוזה, דוח') },
     };
@@ -14021,6 +14025,7 @@ npm run migrate            # run it`}</Block>
       case 'sql': return { connection: '', query: '', params: [], limit: 500, timeout: 30 };
       case 'browser': return { url: '', actions: [], timeout: 60 };
       case 'document': return { template: '', fields: [], from: '', fileName: '' };
+      case 'studio': return { kind: 'image', words: '', brandKit: '', model: 'auto', aspect: '', count: 1, slides: 8, seconds: 8, improve: true, waitMinutes: 0 };
       default: return {};
     }
   }
@@ -14083,6 +14088,7 @@ npm run migrate            # run it`}</Block>
       case 'sql': return String(c.query || '').trim() ? cut(String(c.query).replace(/\s+/g, ' ').trim()) : L('No query yet', 'עוד אין שאילתה');
       case 'browser': return c.url ? `${cut(String(c.url).replace(/^https?:\/\//, ''), 30)}${(c.actions || []).length ? ` · ${(c.actions || []).length}` : ''}` : L('No address yet', 'עוד אין כתובת');
       case 'document': return c.template ? cut(String(c.template), 34) : L('No template yet', 'עוד אין תבנית');
+      case 'studio': return c.words ? `${studioKind(c.kind || 'image').label()} · ${cut(String(c.words), 26)}` : L('Nothing to make yet', 'עוד לא נאמר מה ליצור');
       default: return '';
     }
   }
@@ -15015,7 +15021,7 @@ npm run migrate            # run it`}</Block>
                   ? <AutoTriggerSettings trigger={trig} def={def} onChange={next => onTrigger(node.id, next)} auto={auto} />
                   : <AutoStepSettings node={node} onConfig={config => onStep({ ...node, config })} others={others} selfId={auto.id} onTest={onTest} testing={testing} />}
 
-                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'sql', 'browser', 'document', 'phone_call', 'campaign'].includes(node.type) && (
+                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'sql', 'browser', 'document', 'studio', 'phone_call', 'campaign'].includes(node.type) && (
                   <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <AutoField label={L('If this step fails', 'אם הצעד נכשל')}>
                       <AutoSeg value={node.onError === 'continue' ? 'continue' : 'stop'} onChange={onError => onStep({ ...node, onError })} options={[
@@ -15832,6 +15838,86 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /** A Studio step: what to make, from which words, in which brand kit. */
+  function AutoStudioSettings({ node, set }) {
+    const c = node.config || {};
+    const kind = ['image', 'presentation', 'video'].includes(c.kind) ? c.kind : 'image';
+    const [kits, setKits] = useState(null);
+    useEffect(() => {
+      let on = true;
+      studioApi.get({ kits: 1 }).then((d) => { if (on) setKits((d && d.kits) || []); }).catch(() => { if (on) setKits([]); });
+      return () => { on = false; };
+    }, []);
+    const want = String(c.brandKit || '').trim();
+    const known = !want || want.toLowerCase() === 'none' || (kits || []).some((k) => k.name === want || k.id === want);
+    const num = (key, lo, hi) => (e) => { const v = e.target.value; set({ [key]: v === '' ? '' : Math.max(lo, Math.min(hi, Math.round(Number(v)) || lo)) }); };
+    const waits = { image: 10, presentation: 20, video: 30 };
+    const ASPECTS = ['16:9', '9:16', '1:1', '4:5', '4:3', '3:4'];
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ fontSize: 12, color: 'var(--text-2)', lineHeight: 1.65, padding: '10px 12px', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
+          {L('Makes it in 8Legs Studio, where it then is, and the run waits, parked, until it is ready. Pictures and videos are paid for in 8Legs tokens, in a test run too. Testing this step on its own only plans it and says what it would cost.',
+             'יוצר את זה ב-8Legs Studio (ושם זה נשאר), והריצה ממתינה בצד עד שזה מוכן. תמונות וסרטונים משולמים בטוקנים של 8Legs, גם בהרצת בדיקה. בדיקה של הצעד הזה לבד רק מתכננת ואומרת כמה זה יעלה.')}
+        </div>
+        <AutoField label={L('What to make', 'מה ליצור')}>
+          <AutoSeg value={kind} onChange={(v) => set({ kind: v })} options={STUDIO_KINDS.map((k) => ({ id: k.id, label: k.label() })).reverse()} />
+        </AutoField>
+        <AutoField label={L('In words', 'במילים')} hint={L('What it shows, for whom, in which language. Values from earlier steps are welcome, such as this week\'s offer.', 'מה רואים, למי זה, ובאיזו שפה. אפשר ערכים מצעדים קודמים, כמו המבצע של השבוע.')}>
+          <AutoExpr value={c.words} onChange={(v) => set({ words: v })} multiline rows={4}
+            placeholder={kind === 'video' ? L('A 10-second vertical clip for Instagram about {{trigger.body.offer}}, energetic, in Hebrew', 'סרטון אנכי של 10 שניות לאינסטגרם על {{trigger.body.offer}}, אנרגטי, בעברית')
+              : kind === 'presentation' ? L('A short deck for {{trigger.body.client}}: who we are, what we offer them, prices, next steps', 'מצגת קצרה ל-{{trigger.body.client}}: מי אנחנו, מה אנחנו מציעים להם, מחירים, הצעדים הבאים')
+              : L('This week\'s post: {{trigger.body.offer}}, with the words "Only this week" in Hebrew', 'הפוסט של השבוע: {{trigger.body.offer}}, עם המילים "רק השבוע"')} />
+        </AutoField>
+        <AutoField label={L('Brand kit', 'ערכת מיתוג')} hint={L('Its colours, fonts, look and logo. Brand kits are made in the Studio.', 'הצבעים, הגופנים, המראה והלוגו שלה. ערכות מיתוג יוצרים בסטודיו.')}>
+          <select value={want} onChange={(e) => set({ brandKit: e.target.value })} style={{ fontSize: 13 }}>
+            <option value="">{L('The default one', 'ברירת המחדל')}</option>
+            <option value="none">{L('None', 'בלי')}</option>
+            {!known && <option value={want}>{want} {L('(not found)', '(לא נמצאה)')}</option>}
+            {(kits || []).map((k) => <option key={k.id} value={k.name}>{k.name}</option>)}
+          </select>
+        </AutoField>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <AutoField label={L('Shape', 'צורה')}>
+            <select value={c.aspect || ''} onChange={(e) => set({ aspect: e.target.value })} style={{ fontSize: 13, minWidth: 130 }}>
+              <option value="">{L('As the plan says', 'לפי התכנון')}</option>
+              {ASPECTS.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </AutoField>
+          {kind === 'image' && (
+            <AutoField label={L('Pictures', 'תמונות')}>
+              <input type="number" min={1} max={4} value={c.count ?? 1} onChange={num('count', 1, 4)} style={{ width: 80, fontSize: 13 }} />
+            </AutoField>
+          )}
+          {kind === 'presentation' && (
+            <AutoField label={L('Slides', 'שקפים')}>
+              <input type="number" min={3} max={25} value={c.slides ?? 8} onChange={num('slides', 3, 25)} style={{ width: 80, fontSize: 13 }} />
+            </AutoField>
+          )}
+          {kind === 'video' && (
+            <AutoField label={L('Seconds', 'שניות')}>
+              <input type="number" min={2} max={45} value={c.seconds ?? 8} onChange={num('seconds', 2, 45)} style={{ width: 80, fontSize: 13 }} />
+            </AutoField>
+          )}
+          <AutoField label={L('Wait up to (minutes)', 'לחכות עד (דקות)')}>
+            <input type="number" min={0} max={180} value={c.waitMinutes || ''} placeholder={String(waits[kind])} onChange={num('waitMinutes', 0, 180)} style={{ width: 96, fontSize: 13 }} />
+          </AutoField>
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-2)', cursor: 'pointer' }}>
+          <input type="checkbox" checked={c.improve !== false} onChange={(e) => set({ improve: e.target.checked })} style={{ width: 'auto' }} />
+          {L('Let the Studio improve the words first', 'לתת לסטודיו לשפר את המילים קודם')}
+        </label>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+          {kind === 'image' ? L(`Later steps attach the picture as {{${node.id}.file}} (an email's Attachments) and send its address as {{${node.id}.image}}: it opens for a week, for a WhatsApp message.`,
+                                `צעדים מאוחרים מצרפים את התמונה כ-{{${node.id}.file}} (בקבצים המצורפים של מייל) ושולחים את הכתובת שלה כ-{{${node.id}.image}}: היא נפתחת במשך שבוע, להודעת וואטסאפ.`)
+            : kind === 'presentation' ? L(`Later steps send the PowerPoint as {{${node.id}.pptx}} (a link good for a week) and its page in the Studio as {{${node.id}.link}}.`,
+                                          `צעדים מאוחרים שולחים את ה-PowerPoint כ-{{${node.id}.pptx}} (קישור שעובד שבוע) ואת העמוד שלה בסטודיו כ-{{${node.id}.link}}.`)
+            : L(`Later steps send the video as {{${node.id}.video}} (an address good for a week) and its page in the Studio as {{${node.id}.link}}.`,
+                `צעדים מאוחרים שולחים את הסרטון כ-{{${node.id}.video}} (כתובת שעובדת שבוע) ואת העמוד שלו בסטודיו כ-{{${node.id}.link}}.`)}
+        </div>
+      </div>
+    );
+  }
+
   /** A Create document step: which template, and a value for each of its marks. */
   function AutoDocumentSettings({ node, set }) {
     const c = node.config || {};
@@ -16464,6 +16550,8 @@ npm run migrate            # run it`}</Block>
         return <AutoBrowserSettings node={node} set={set} />;
       case 'document':
         return <AutoDocumentSettings node={node} set={set} />;
+      case 'studio':
+        return <AutoStudioSettings node={node} set={set} />;
       default:
         return null;
     }
@@ -17160,7 +17248,7 @@ npm run migrate            # run it`}</Block>
     const groups = [
       [L('Do something', 'לעשות משהו'), ['http', 'code', 'set', 'call']],
       [L('Reach people', 'להגיע לאנשים'), ['whatsapp', 'wa_reply', 'approval', 'phone_call', 'campaign', 'email', 'email_search']],
-      [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai', 'ocr', 'document']],
+      [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai', 'ocr', 'document', 'studio']],
       [L('Your systems', 'המערכות שלך'), ['sql', 'browser']],
       [L('Decide and repeat', 'להחליט ולחזור'), ['if', 'switch', 'loop', 'parallel', 'wait']],
       [L('Finish', 'לסיים'), ['output']],
@@ -17612,6 +17700,7 @@ npm run migrate            # run it`}</Block>
                         sql: ['rows', 'first', 'count', 'rowCount', 'columns', 'truncated'],
                         browser: ['url', 'title', 'text', 'data'],
                         document: ['file', 'link', 'name', 'size'],
+                        studio: ['image', 'file', 'pptx', 'video', 'link', 'title'],
                         campaign: ['finished', 'status', 'total', 'talked', 'notReached', 'reachRate', 'outcomes', 'people', 'text', 'html', 'file', 'campaignId'],
                         table: (s.config.action || 'find') === 'find' ? ['rows', 'first', 'count', 'total'] : ['row', 'row.id'] }[s.type] || [];
         usual.forEach(k => paths.push({ path: `${s.id}.${k}` }));
@@ -30661,7 +30750,7 @@ npm run migrate            # run it`}</Block>
         'An automation is one trigger and steps connected by edges.',
         'trigger: { type, config }. Types: manual { fields:[{key,value}] } (value is an example) · webhook { respond:"now"|"wait" } · schedule { mode:"every", every, unit:"minutes"|"hours"|"days" } or { mode:"daily", time:"09:00", days:[0-6] } or { mode:"cron", cron } · whatsapp { connection, match:"any"|"starts"|"contains", text } · email { connection, query } · table { table:<table id> } · platform events: conversation_end { agentIds, channels, minMessages } · tag_added { tagIds, items:"conversation"|"run" } · analysis_done { agentIds, when:"any"|"below"|"above"|"failed"|"passed", score } · campaign_done { campaignIds, agentIds } · issue_opened { severities }. Up to 7 more triggers go in moreTriggers:[{ id:"trigger_2", type, config }], each connected by edges from its id; {{run.trigger}} says which one started the run.',
         'steps: [{ id, type, name, config }]. id is lowercase letters, digits and _. Types and their config:',
-        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items, concurrency:1-20 (items at once) } · parallel { branches:[{id,name}] (2-10, each id a way out), wait:"all"|"any" } (runs its branches at the same time; after "done" every branch step\'s result can be used) · wait { amount, unit } or { mode:"until", at:"{{trigger.row.date}}", offsetAmount, offsetUnit, offsetDir:"before"|"after" } or { mode:"condition", table, rowId, conditions, every, amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { channel:"whatsapp"|"email"|"app", connection, to, subject, text, fields:[{key,value}] (values they may change before approving), timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows) · sql { connection:<a database connection\'s name>, query:"select … where phone = :phone" (one statement; values only as :name, never {{ }}), params:[{key:"phone",value:"{{trigger.from}}"}], limit:1-5000, timeout:1-120 } (queries the organization\'s own PostgreSQL, MySQL or SQL Server) · browser { url, actions:[{do:"fill",selector:"#user",value:"{{vars.PORTAL_USER}}"},{do:"click",selector:"text=Sign in"},{do:"read",selector:".balance",name:"balance"},{do:"read_table",selector:"table#orders",name:"orders"},{do:"screenshot",name:"shot"}] (also goto{url}, select{selector,value}, check{selector,value}, press{key}, wait{selector|seconds}), timeout:5-120 } (a headless browser goes through a site with no API; passwords only as {{secrets.X}} or {{vars.X}}) · document { template:<a document template\'s name, from Document templates>, fields:[{key,value}] (a value for each {{mark}} of the template; a list such as {{sql_1.rows}} for a {{#items}} section), from:"{{ai_1}}" (optional: an object of values), fileName } (a PDF, Word or Excel file from the organization\'s own template; hands on file, for an email\'s attachments, and link, for 30 days).',
+        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items, concurrency:1-20 (items at once) } · parallel { branches:[{id,name}] (2-10, each id a way out), wait:"all"|"any" } (runs its branches at the same time; after "done" every branch step\'s result can be used) · wait { amount, unit } or { mode:"until", at:"{{trigger.row.date}}", offsetAmount, offsetUnit, offsetDir:"before"|"after" } or { mode:"condition", table, rowId, conditions, every, amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { channel:"whatsapp"|"email"|"app", connection, to, subject, text, fields:[{key,value}] (values they may change before approving), timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows) · sql { connection:<a database connection\'s name>, query:"select … where phone = :phone" (one statement; values only as :name, never {{ }}), params:[{key:"phone",value:"{{trigger.from}}"}], limit:1-5000, timeout:1-120 } (queries the organization\'s own PostgreSQL, MySQL or SQL Server) · browser { url, actions:[{do:"fill",selector:"#user",value:"{{vars.PORTAL_USER}}"},{do:"click",selector:"text=Sign in"},{do:"read",selector:".balance",name:"balance"},{do:"read_table",selector:"table#orders",name:"orders"},{do:"screenshot",name:"shot"}] (also goto{url}, select{selector,value}, check{selector,value}, press{key}, wait{selector|seconds}), timeout:5-120 } (a headless browser goes through a site with no API; passwords only as {{secrets.X}} or {{vars.X}}) · document { template:<a document template\'s name, from Document templates>, fields:[{key,value}] (a value for each {{mark}} of the template; a list such as {{sql_1.rows}} for a {{#items}} section), from:"{{ai_1}}" (optional: an object of values), fileName } (a PDF, Word or Excel file from the organization\'s own template; hands on file, for an email\'s attachments, and link, for 30 days) · studio { kind:"image"|"presentation"|"video", words:"this week\'s post about {{trigger.body.offer}}, in Hebrew", brandKit:<a Studio brand kit\'s name; empty = the default>, aspect:"1:1"|"9:16"|…, count:1-4 (pictures), slides:3-25, seconds:2-45 (video), waitMinutes } (makes it in 8Legs Studio, paid in 8Legs tokens, and the run waits until it is ready; hands on image, images, file (a picture, to attach), pptx, video and link).',
         'edges: [{ from, to, port }]. from is "trigger" or a step id. port is omitted for most steps; an if leaves by "yes" or "no", an approval by "yes", "no" or "timeout", a wa_reply by "reply" or "timeout", a phone_call by "answered" or "no_answer", a campaign by "out" once it is finished, a switch by a case id or "default", a loop by "each" (run for every item) or "done", a parallel by each branch id or "done", a wait with mode "condition" by "met" or "timeout". Steps that wait (approval, wa_reply, phone_call, campaign, a long wait) may sit inside a loop or a branch: each item or branch then waits by itself.',
         'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved, fields, changed · parallel → branches, first, finished · wa_reply → text, replied, file · phone_call → answered, status (talked|not_reached|opted_out|skipped), outcome, summary, fields, transcript, note, attempts, duration · campaign → finished, total, talked, notReached, reachRate, outcomes, people, text, html (an email body with html:true), file (an email attachment) · ocr → text, pages, rows (a spreadsheet) · sql → rows, first, count, columns, rowCount · browser → url, title, text, data.<name> (a table: data.<name>.rows) · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
         'Never put a key or password in a step: use {{secrets.NAME}} and tell the user to add the secret in the automation\'s Settings tab. A connection is referred to by its name from list_automations; if the one needed does not exist, say the organization\'s admin adds it under Connections.',

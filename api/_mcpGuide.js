@@ -555,6 +555,15 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   and \`fields\` giving each of its marks a value (a list for \`{{#items}}\`).
   It hands on \`file\` (attach it: \`attachments: "{{document_1.file}}"\`) and
   \`link\` (30 days, for a WhatsApp message).
+- A \`studio\` step makes a picture, a presentation or a video in 8Legs Studio
+  (a weekly post made on its own): \`kind\` ("image", "presentation",
+  "video"), \`words\` (what it shows, for whom, in which language; references
+  welcome), \`brandKit\` (a brand kit's name; empty: the default one; "none"),
+  \`aspect\`, \`count\` (pictures, 1–4), \`slides\`, \`seconds\`. The run waits,
+  parked, until it is made, then hands on \`image\`, \`images\`, \`file\` (a
+  picture, to attach), \`pptx\`, \`video\` (links for a week) and \`link\` (its
+  page in the Studio). Media costs 8Legs tokens: testing the step on its own
+  only plans it and says the price; ask before running the automation.
 - An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
   (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
   Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים

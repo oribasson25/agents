@@ -65,6 +65,9 @@
       "maxDuration": 150,
       "includeFiles": "fonts/**"
     },
+    "api/automation-studio.js": {
+      "maxDuration": 300
+    },
     "api/automation-document.js": {
       "maxDuration": 90,
       "includeFiles": "fonts/**"
