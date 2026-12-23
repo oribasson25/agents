@@ -12510,6 +12510,7 @@ if leads:
             <li><Code>legs.email(to, subject, body, html=False, cc=None, attachments=None)</Code>, <Code>legs.search_email("from:x newer_than:1d")</Code>, <Code>legs.whatsapp(to, text)</Code>: through what is under <strong>Connections</strong>. When several are connected, say which with <Code>connection="Name"</Code>.</li>
             <li><Code>legs.read_document(link)</Code>: the text of a PDF, scan, photo or Word file, and the rows of a spreadsheet.</li>
             <li><Code>legs.sql("select * from orders where id = :id", {'{'}"id": 7{'}'})</Code>: one query on a database under <strong>Connections</strong>. Values go in the dict and the query names them <Code>:name</Code>.</li>
+            <li><Code>legs.browser(url, [{'{'}"do": "click", "selector": "text=Sign in"{'}'}, …])</Code>: a headless browser goes through a site and returns what it read.</li>
             <li><Code>legs.run_automation("Name", {'{…}'})</Code>: runs a published automation and returns its status and output.</li>
             <li><Code>legs.list_conversations(chatbot="Maya")</Code>, <Code>legs.place_call(…)</Code>: any 8Legs tool, by its name. <Code>legs.tools()</Code> lists them all with what they take. <Code>legs.request("GET", "tables")</Code> calls one of the platform&rsquo;s endpoints.</li>
             <li><Code>os.environ["CRM_API_KEY"]</Code>: the organization&rsquo;s global variables. A secret one is hidden in what the run printed.</li>
@@ -13782,6 +13783,7 @@ npm run migrate            # run it`}</Block>
     loop: autoSvg('M17 2l4 4-4 4|M3 11V9a3 3 0 0 1 3-3h15|M7 22l-4-4 4-4|M21 13v2a3 3 0 0 1-3 3H3'),
     parallel: autoSvg('M3 4h18|M3 20h18|M8 4v16|M16 4v16'),
     database: autoSvg('M3 5v14a9 3 0 0 0 18 0V5|M3 12a9 3 0 0 0 18 0', <ellipse cx="12" cy="5" rx="9" ry="3" />),
+    browser: autoSvg('M3 9h18|M6.5 6.5h.01|M9.5 6.5h.01|M8 14l2 2 4-4', <rect x="3" y="4" width="18" height="16" rx="2" />),
     wait: autoSvg('M12 7v5l3 2', <circle cx="12" cy="12" r="9" />),
     call: autoSvg('M5 12h14|M13 6l6 6-6 6'),
     output: autoSvg('M5 21V4|M5 4h12l-2 4 2 4H5'),
@@ -13852,6 +13854,8 @@ npm run migrate            # run it`}</Block>
                   note: L('OCR: the text of a PDF, a scan, a photo or a Word file', 'OCR: הטקסט של PDF, סריקה, צילום או קובץ Word') },
       sql:      { label: L('SQL query', 'שאילתת SQL'), icon: AutoIcons.database,
                   note: L('Read or change your own database: PostgreSQL, MySQL or SQL Server', 'קריאה או שינוי במסד הנתונים שלך: PostgreSQL, MySQL או SQL Server') },
+      browser:  { label: L('Browser', 'דפדפן'), icon: AutoIcons.browser,
+                  note: L('Goes into a site: signs in, fills forms, reads data. For systems with no API', 'נכנס לאתר: מתחבר, ממלא טפסים וקורא נתונים. למערכות בלי API') },
     };
   }
   function autoTriggerMeta() {
@@ -13980,6 +13984,7 @@ npm run migrate            # run it`}</Block>
       case 'ai': return { prompt: '', json: false, model: '' };
       case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
       case 'sql': return { connection: '', query: '', params: [], limit: 500, timeout: 30 };
+      case 'browser': return { url: '', actions: [], timeout: 60 };
       default: return {};
     }
   }
@@ -14040,6 +14045,7 @@ npm run migrate            # run it`}</Block>
       case 'agent': case 'ai': return cut(c.message || c.prompt || '');
       case 'ocr': return c.document ? cut(typeof c.document === 'string' ? c.document : JSON.stringify(c.document)) : L('No document yet', 'עוד אין מסמך');
       case 'sql': return String(c.query || '').trim() ? cut(String(c.query).replace(/\s+/g, ' ').trim()) : L('No query yet', 'עוד אין שאילתה');
+      case 'browser': return c.url ? `${cut(String(c.url).replace(/^https?:\/\//, ''), 30)}${(c.actions || []).length ? ` · ${(c.actions || []).length}` : ''}` : L('No address yet', 'עוד אין כתובת');
       default: return '';
     }
   }
@@ -14972,7 +14978,7 @@ npm run migrate            # run it`}</Block>
                   ? <AutoTriggerSettings trigger={trig} def={def} onChange={next => onTrigger(node.id, next)} auto={auto} />
                   : <AutoStepSettings node={node} onConfig={config => onStep({ ...node, config })} others={others} selfId={auto.id} onTest={onTest} testing={testing} />}
 
-                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'sql', 'phone_call', 'campaign'].includes(node.type) && (
+                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'sql', 'browser', 'phone_call', 'campaign'].includes(node.type) && (
                   <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <AutoField label={L('If this step fails', 'אם הצעד נכשל')}>
                       <AutoSeg value={node.onError === 'continue' ? 'continue' : 'stop'} onChange={onError => onStep({ ...node, onError })} options={[
@@ -15789,6 +15795,111 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  const BROWSER_DO = () => [
+    ['goto', L('Go to an address', 'מעבר לכתובת')], ['click', L('Click', 'לחיצה')], ['fill', L('Type into a field', 'הקלדה בשדה')],
+    ['select', L('Pick from a list', 'בחירה מרשימה')], ['check', L('Tick a box', 'סימון תיבה')], ['press', L('Press a key', 'הקשה על מקש')],
+    ['wait', L('Wait', 'המתנה')], ['read', L('Read', 'קריאה')], ['read_table', L('Read a table', 'קריאת טבלה')], ['screenshot', L('Screenshot', 'צילום מסך')],
+  ];
+  const BROWSER_NAMED = ['read', 'read_table', 'screenshot'];
+  const BROWSER_SELECTOR = ['click', 'fill', 'select', 'check', 'read', 'read_table'];
+
+  /** A Browser step: the address it opens, then its actions one after another. */
+  function AutoBrowserSettings({ node, set }) {
+    const c = node.config || {};
+    const actions = Array.isArray(c.actions) ? c.actions : [];
+    const put = (list) => set({ actions: list });
+    const change = (i, patch) => put(actions.map((a, k) => (k === i ? { ...a, ...patch } : a)));
+    const move = (i, by) => { const j = i + by; if (j < 0 || j >= actions.length) return; const next = actions.slice(); [next[i], next[j]] = [next[j], next[i]]; put(next); };
+    const freshName = (base) => { let n = 1; while (actions.some(a => a && a.name === `${base}${n}`)) n++; return `${base}${n}`; };
+    const kinds = BROWSER_DO();
+    const small = { fontSize: 12.5, fontFamily: MONO };
+    const iconBtn = { background: 'transparent', color: 'var(--text-muted)', padding: '4px 6px', fontSize: 13, cursor: 'pointer' };
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <AutoField label={L('Open', 'לפתוח')} hint={L('The page it starts on, often the sign-in page.', 'הדף שממנו מתחילים, בדרך כלל דף הכניסה.')}>
+          <AutoExpr value={c.url} onChange={v => set({ url: v })} placeholder="https://portal.example.com/login" mono />
+        </AutoField>
+        <AutoField label={L('Then, in order', 'ואז, לפי הסדר')}
+          hint={L('Point at an element as #id, .class, input[name=email], or text=Sign in (the words on it). A password comes from {{secrets.NAME}} or {{vars.NAME}}, never typed here.',
+                  'מצביעים על אלמנט כ-#id, .class, input[name=email], או text=כניסה (המילים שעליו). סיסמה מגיעה מ-{{secrets.NAME}} או {{vars.NAME}}, אף פעם לא מוקלדת כאן.')}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {actions.map((a, i) => (
+              <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--bg-card)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 700, minWidth: 16 }}>{i + 1}</span>
+                  <select value={a.do || 'click'} onChange={e => {
+                    const d = e.target.value;
+                    const next = { do: d, selector: a.selector || '' };
+                    if (BROWSER_NAMED.includes(d)) next.name = a.name || freshName(d === 'screenshot' ? 'shot' : d === 'read_table' ? 'table' : 'value');
+                    if (d === 'goto') next.url = '';
+                    if (d === 'press') next.key = 'Enter';
+                    if (d === 'wait') next.seconds = a.selector ? undefined : 2;
+                    if (d === 'fill' || d === 'select') next.value = a.value ?? '';
+                    put(actions.map((x, k) => (k === i ? next : x)));
+                  }} style={{ fontSize: 13, flex: 1 }}>
+                    {kinds.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                  <button onClick={() => move(i, -1)} disabled={i === 0} title={L('Earlier', 'מוקדם יותר')} style={iconBtn}>↑</button>
+                  <button onClick={() => move(i, 1)} disabled={i === actions.length - 1} title={L('Later', 'מאוחר יותר')} style={iconBtn}>↓</button>
+                  <button onClick={() => put(actions.filter((_, k) => k !== i))} title={L('Remove', 'הסר')} style={iconBtn}>✕</button>
+                </div>
+                {a.do === 'goto' && <AutoExpr value={a.url} onChange={v => change(i, { url: v })} placeholder="https://portal.example.com/orders" mono />}
+                {(BROWSER_SELECTOR.includes(a.do) || a.do === 'press' || (a.do === 'wait' && !(Number(a.seconds) > 0))) && (
+                  <input dir="ltr" value={a.selector || ''} onChange={e => change(i, { selector: e.target.value })} spellCheck={false}
+                    placeholder={a.do === 'press' ? L('element (optional)', 'אלמנט (לא חובה)') : a.do === 'read_table' ? 'table#orders' : a.do === 'fill' ? 'input[name=email]' : 'text=Sign in'} style={small} />
+                )}
+                {(a.do === 'fill' || a.do === 'select') && (
+                  <AutoExpr value={a.value} onChange={v => change(i, { value: v })} placeholder={a.do === 'select' ? L('the option\'s text', 'הטקסט של האפשרות') : '{{trigger.email}}'} />
+                )}
+                {a.do === 'check' && (
+                  <AutoSeg value={a.value === false ? 'off' : 'on'} onChange={v => change(i, { value: v === 'on' })} options={[
+                    { id: 'on', label: L('Ticked', 'מסומן') }, { id: 'off', label: L('Not ticked', 'לא מסומן') }]} />
+                )}
+                {a.do === 'press' && <input dir="ltr" value={a.key || ''} onChange={e => change(i, { key: e.target.value })} placeholder="Enter" style={small} />}
+                {a.do === 'wait' && (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <AutoSeg value={Number(a.seconds) > 0 ? 'time' : 'element'} onChange={v => change(i, v === 'time' ? { seconds: 2, selector: '' } : { seconds: undefined })} options={[
+                      { id: 'element', label: L('Until an element shows', 'עד שאלמנט מופיע') }, { id: 'time', label: L('Some seconds', 'כמה שניות') }]} />
+                    {Number(a.seconds) > 0 && <input type="number" min={1} max={30} dir="ltr" value={a.seconds} onChange={e => change(i, { seconds: Number(e.target.value) || 1 })} style={{ width: 80, fontSize: 13 }} />}
+                  </div>
+                )}
+                {BROWSER_NAMED.includes(a.do) && (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12, color: 'var(--text-2)' }}>
+                    <span>{L('Keep as', 'לשמור בשם')}</span>
+                    <input dir="ltr" value={a.name || ''} onChange={e => change(i, { name: e.target.value.replace(/[^A-Za-z0-9_]/g, '') })} style={{ ...small, width: 130 }} />
+                    {a.do === 'read' && (
+                      <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={!!a.all} onChange={e => change(i, { all: e.target.checked })} style={{ width: 'auto' }} />
+                        {L('every match, as a list', 'כל ההתאמות, כרשימה')}
+                      </label>
+                    )}
+                    {a.do === 'screenshot' && (
+                      <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={!!a.full} onChange={e => change(i, { full: e.target.checked })} style={{ width: 'auto' }} />
+                        {L('the whole page', 'כל הדף')}
+                      </label>
+                    )}
+                    {a.name && <span dir="ltr" style={{ fontFamily: MONO, color: 'var(--text-muted)' }}>{`{{${node.id}.data.${a.name}}}`}</span>}
+                  </div>
+                )}
+              </div>
+            ))}
+            <button onClick={() => put([...actions, { do: 'click', selector: '' }])} style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, padding: '4px 2px', cursor: 'pointer' }}>
+              + {L('Add an action', 'הוסף פעולה')}
+            </button>
+          </div>
+        </AutoField>
+        <AutoField label={L('Time for all of it (seconds)', 'זמן לכל זה (שניות)')}>
+          <input type="number" min={5} max={120} dir="ltr" value={c.timeout ?? 60} onChange={e => set({ timeout: e.target.value === '' ? '' : Number(e.target.value) })} style={{ width: 120, fontSize: 13 }} />
+        </AutoField>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+          {L(`Later steps read what each action kept as {{${node.id}.data.name}} (a table: .rows; a screenshot is a file an email can attach), and the last page's text as {{${node.id}.text}}. Testing this step on its own does the actions for real: a form it sends is sent.`,
+             `צעדים מאוחרים קוראים את מה שכל פעולה שמרה כ-{{${node.id}.data.name}} (טבלה: .rows; צילום מסך הוא קובץ שאפשר לצרף למייל), ואת הטקסט של הדף האחרון כ-{{${node.id}.text}}. בדיקה של הצעד לבד עושה את הפעולות באמת: טופס שהוא שולח נשלח.`)}
+        </div>
+      </div>
+    );
+  }
+
   /** The step kinds that work through a connection, a table, a chatbot or the model. */
   function AutoConnectedSettings({ node, onConfig }) {
     const { tables, agents, numbers } = useContext(AutoResContext);
@@ -16249,6 +16360,8 @@ npm run migrate            # run it`}</Block>
           </div>
         );
       }
+      case 'browser':
+        return <AutoBrowserSettings node={node} set={set} />;
       default:
         return null;
     }
@@ -16946,7 +17059,7 @@ npm run migrate            # run it`}</Block>
       [L('Do something', 'לעשות משהו'), ['http', 'code', 'set', 'call']],
       [L('Reach people', 'להגיע לאנשים'), ['whatsapp', 'wa_reply', 'approval', 'phone_call', 'campaign', 'email', 'email_search']],
       [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai', 'ocr']],
-      [L('Your systems', 'המערכות שלך'), ['sql']],
+      [L('Your systems', 'המערכות שלך'), ['sql', 'browser']],
       [L('Decide and repeat', 'להחליט ולחזור'), ['if', 'switch', 'loop', 'parallel', 'wait']],
       [L('Finish', 'לסיים'), ['output']],
     ];
@@ -17395,10 +17508,12 @@ npm run migrate            # run it`}</Block>
                         approval: ['answer', 'approved', 'text', 'by', 'fields', 'changed'], wait: s.config.mode === 'condition' ? ['met', 'row'] : s.config.mode === 'until' ? ['until', 'late'] : [], wa_reply: ['text', 'replied', 'from', 'name', 'file'], phone_call: ['answered', 'status', 'outcome', 'summary', 'fields', 'transcript', 'note', 'phone', 'attempts', 'duration'], email_search: ['count', 'messages'], agent: ['text'], ai: s.config.json ? [] : ['text'],
                         ocr: ['text', 'name', 'pages', 'method', 'rows', 'columns'],
                         sql: ['rows', 'first', 'count', 'rowCount', 'columns', 'truncated'],
+                        browser: ['url', 'title', 'text', 'data'],
                         campaign: ['finished', 'status', 'total', 'talked', 'notReached', 'reachRate', 'outcomes', 'people', 'text', 'html', 'file', 'campaignId'],
                         table: (s.config.action || 'find') === 'find' ? ['rows', 'first', 'count', 'total'] : ['row', 'row.id'] }[s.type] || [];
         usual.forEach(k => paths.push({ path: `${s.id}.${k}` }));
         if (s.type === 'set') (s.config.fields || []).filter(f => f.key).forEach(f => paths.push({ path: `${s.id}.${f.key}` }));
+        if (s.type === 'browser') (s.config.actions || []).filter(a => a && a.name && ['read', 'read_table', 'screenshot'].includes(a.do)).forEach(a => paths.push({ path: `${s.id}.data.${a.name}` }));
       }
       groups.push({ id: s.id, label: s.name || `${meta[s.type].label} · ${s.id}`, seen: seen(s.id), paths });
     }
@@ -29852,9 +29967,9 @@ npm run migrate            # run it`}</Block>
         'An automation is one trigger and steps connected by edges.',
         'trigger: { type, config }. Types: manual { fields:[{key,value}] } (value is an example) · webhook { respond:"now"|"wait" } · schedule { mode:"every", every, unit:"minutes"|"hours"|"days" } or { mode:"daily", time:"09:00", days:[0-6] } or { mode:"cron", cron } · whatsapp { connection, match:"any"|"starts"|"contains", text } · email { connection, query } · table { table:<table id> } · platform events: conversation_end { agentIds, channels, minMessages } · tag_added { tagIds, items:"conversation"|"run" } · analysis_done { agentIds, when:"any"|"below"|"above"|"failed"|"passed", score } · campaign_done { campaignIds, agentIds } · issue_opened { severities }. Up to 7 more triggers go in moreTriggers:[{ id:"trigger_2", type, config }], each connected by edges from its id; {{run.trigger}} says which one started the run.',
         'steps: [{ id, type, name, config }]. id is lowercase letters, digits and _. Types and their config:',
-        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items, concurrency:1-20 (items at once) } · parallel { branches:[{id,name}] (2-10, each id a way out), wait:"all"|"any" } (runs its branches at the same time; after "done" every branch step\'s result can be used) · wait { amount, unit } or { mode:"until", at:"{{trigger.row.date}}", offsetAmount, offsetUnit, offsetDir:"before"|"after" } or { mode:"condition", table, rowId, conditions, every, amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { channel:"whatsapp"|"email"|"app", connection, to, subject, text, fields:[{key,value}] (values they may change before approving), timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows) · sql { connection:<a database connection\'s name>, query:"select … where phone = :phone" (one statement; values only as :name, never {{ }}), params:[{key:"phone",value:"{{trigger.from}}"}], limit:1-5000, timeout:1-120 } (queries the organization\'s own PostgreSQL, MySQL or SQL Server).',
+        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items, concurrency:1-20 (items at once) } · parallel { branches:[{id,name}] (2-10, each id a way out), wait:"all"|"any" } (runs its branches at the same time; after "done" every branch step\'s result can be used) · wait { amount, unit } or { mode:"until", at:"{{trigger.row.date}}", offsetAmount, offsetUnit, offsetDir:"before"|"after" } or { mode:"condition", table, rowId, conditions, every, amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { channel:"whatsapp"|"email"|"app", connection, to, subject, text, fields:[{key,value}] (values they may change before approving), timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows) · sql { connection:<a database connection\'s name>, query:"select … where phone = :phone" (one statement; values only as :name, never {{ }}), params:[{key:"phone",value:"{{trigger.from}}"}], limit:1-5000, timeout:1-120 } (queries the organization\'s own PostgreSQL, MySQL or SQL Server) · browser { url, actions:[{do:"fill",selector:"#user",value:"{{vars.PORTAL_USER}}"},{do:"click",selector:"text=Sign in"},{do:"read",selector:".balance",name:"balance"},{do:"read_table",selector:"table#orders",name:"orders"},{do:"screenshot",name:"shot"}] (also goto{url}, select{selector,value}, check{selector,value}, press{key}, wait{selector|seconds}), timeout:5-120 } (a headless browser goes through a site with no API; passwords only as {{secrets.X}} or {{vars.X}}).',
         'edges: [{ from, to, port }]. from is "trigger" or a step id. port is omitted for most steps; an if leaves by "yes" or "no", an approval by "yes", "no" or "timeout", a wa_reply by "reply" or "timeout", a phone_call by "answered" or "no_answer", a campaign by "out" once it is finished, a switch by a case id or "default", a loop by "each" (run for every item) or "done", a parallel by each branch id or "done", a wait with mode "condition" by "met" or "timeout". Steps that wait (approval, wa_reply, phone_call, campaign, a long wait) may sit inside a loop or a branch: each item or branch then waits by itself.',
-        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved, fields, changed · parallel → branches, first, finished · wa_reply → text, replied, file · phone_call → answered, status (talked|not_reached|opted_out|skipped), outcome, summary, fields, transcript, note, attempts, duration · campaign → finished, total, talked, notReached, reachRate, outcomes, people, text, html (an email body with html:true), file (an email attachment) · ocr → text, pages, rows (a spreadsheet) · sql → rows, first, count, columns, rowCount · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
+        'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved, fields, changed · parallel → branches, first, finished · wa_reply → text, replied, file · phone_call → answered, status (talked|not_reached|opted_out|skipped), outcome, summary, fields, transcript, note, attempts, duration · campaign → finished, total, talked, notReached, reachRate, outcomes, people, text, html (an email body with html:true), file (an email attachment) · ocr → text, pages, rows (a spreadsheet) · sql → rows, first, count, columns, rowCount · browser → url, title, text, data.<name> (a table: data.<name>.rows) · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
         'Never put a key or password in a step: use {{secrets.NAME}} and tell the user to add the secret in the automation\'s Settings tab. A connection is referred to by its name from list_automations; if the one needed does not exist, say the organization\'s admin adds it under Connections.',
       ].join('\n'),
       input_schema: {

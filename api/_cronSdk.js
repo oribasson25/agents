@@ -263,6 +263,12 @@ class Legs(types.ModuleType):
         names them :name — never put them into the query's text. Returns {"rows", "first", "count", "rowCount", "columns"}."""
         return self._step("sql", query=str(query), params=params or {}, connection=connection, limit=int(limit), timeout=timeout)
 
+    def browser(self, url, actions=None, timeout=60):
+        """Opens a site in a headless browser and does actions in turn: {"do": "fill", "selector": "#email", "value": "…"},
+        click, select, check, press, wait, goto, read (with "name"), read_table, screenshot. Returns
+        {"url", "title", "text", "data": {name: what was read}}."""
+        return self._step("browser", url=str(url), actions=actions or [], timeout=timeout)
+
     def run_automation(self, automation, input=None):
         """Runs a published automation and returns {"status", "output", "run_id"}: output is what its Output step gave. Raises LegsError if it failed."""
         return self._call("automation", automation=automation, input=input or {})

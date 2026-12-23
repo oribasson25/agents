@@ -72,7 +72,7 @@
  */
 import {
   TRIGGER_ID, LIMITS, PARKING, edgeKey, ownerOf, portsOf, resolve, waitSeconds, isTriggerId, triggerById,
-  waitMode, waitTarget, compare, CONTAINERS, branchesOf, branchOfStep, parkedContainers,
+  waitMode, waitTarget, compare, CONTAINERS, branchesOf, branchOfStep, parkedContainers, BROWSER_ACTS,
 } from './_automationSpec.js';
 import { fillConfig, runStep } from './_automationSteps.js';
 import { isReadOnlyQuery } from './_sqlQuery.js';
@@ -106,6 +106,8 @@ export function changesTheWorld(step, def, owner = ownerOf(def)) {
       return (c.action || 'find') !== 'find';
     case 'sql':
       return !isReadOnlyQuery(c.query || '');
+    case 'browser':
+      return (Array.isArray(c.actions) ? c.actions : []).some(a => a && BROWSER_ACTS.has(a.do));
     case 'loop': case 'parallel':
       return (def.steps || []).some(s => owner[s.id] === step.id && changesTheWorld(s, def, owner));
     default:

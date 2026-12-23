@@ -18,7 +18,7 @@ import { heldTurn } from './_handoffTurn.js';
 import { getUserSettings, resolveApiConfig, resolveAgentApiConfig, configUsable, NOT_SET_UP_MESSAGE } from './_settings.js';
 import { llmFetch, replyText } from './_llm.js';
 import crypto from 'crypto';
-import { fieldsToObject, waitSeconds, APPROVAL_CHANNELS } from './_automationSpec.js';
+import { fieldsToObject, waitSeconds, APPROVAL_CHANNELS, BROWSER_LIMITS } from './_automationSpec.js';
 import { internalSecret, jwtSecret } from './_auth.js';
 import { safeFetch } from './_netGuard.js';
 import { readDocuments, nameFromDisposition, providerReason, OCR_LIMITS } from './_ocr.js';
@@ -572,4 +572,32 @@ async function sqlStep(config, ctx) {
   return { output, port: 'out' };
 }
 
-export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign, sql: sqlStep };
+/**
+ * A headless browser goes through a site: opens the address, then each
+ * action in turn (fill, click, read, a screenshot…). Run by
+ * api/automation-browser.js, the one function Chromium is bundled with.
+ * Values from earlier steps (a password from {{secrets.X}}) are filled in
+ * before it starts, and kept out of what the run shows.
+ */
+async function browserStep(config, ctx) {
+  if (!ctx.baseUrl) throw new Error('the browser cannot be reached from here');
+  const timeout = Math.max(BROWSER_LIMITS.minTimeout, Math.min(BROWSER_LIMITS.timeoutSeconds, Number(config.timeout) || BROWSER_LIMITS.defaultTimeout));
+  let res;
+  try {
+    res = await (ctx.fetch || fetch)(`${String(ctx.baseUrl).replace(/\/+$/, '')}/api/automation-browser`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': internalSecret() },
+      body: JSON.stringify({ url: String(config.url || '').trim(), actions: Array.isArray(config.actions) ? config.actions : [], timeoutSeconds: timeout }),
+      signal: AbortSignal.timeout(within((timeout + 30) * 1000, ctx)),
+    });
+  } catch (err) {
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw new Error('the browser did not finish in time');
+    throw err;
+  }
+  const data = await res.json().catch(() => null);
+  if (!data || typeof data !== 'object') throw new Error(`the browser could not be started (${res.status})`);
+  if (data.error) throw Object.assign(new Error(String(data.error)), { output: data.output || null });
+  return { output: { url: data.url, title: data.title, text: data.text, data: data.data || {}, actions: data.actions || [] }, port: 'out' };
+}
+
+export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign, sql: sqlStep, browser: browserStep };

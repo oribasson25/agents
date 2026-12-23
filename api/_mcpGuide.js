@@ -545,6 +545,11 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   (\`[{ key: "phone", value: "{{trigger.from}}" }]\`); never \`{{ }}\` inside the
   query. It returns \`rows\`, \`first\`, \`count\`, \`rowCount\`. Testing the step
   alone undoes what it changed; test_automation does not.
+- A \`browser\` step goes through a site with no API: \`url\`, then \`actions\`
+  (\`fill\`/\`click\`/\`select\`/\`check\`/\`press\`/\`wait\`/\`goto\`, and
+  \`read\`/\`read_table\`/\`screenshot\` with a \`name\`). Selectors are CSS or
+  \`text=…\`; passwords come from \`{{secrets.X}}\` or \`{{vars.X}}\`. What it
+  read is \`{{id.data.<name>}}\`. Ask before testing one that submits a form.
 - An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
   (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
   Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים
@@ -1017,6 +1022,7 @@ It is there without importing it (\`import legs\` works too).
 | \`legs.whatsapp(to, text)\` | From a connected WhatsApp number, to a phone number with its country code or a group's id. |
 | \`legs.read_document(link_or_path)\` | \`{"text": …}\` of a PDF, scan, photo or Word file; \`"rows"\` too for a spreadsheet. Takes an attachment \`search_email\` found. |
 | \`legs.sql("select * from orders where id = :id", {"id": 7})\` | One query on a database under Connections: \`{"rows", "first", "count", "rowCount", "columns"}\`. Values go in the dict, named \`:name\` in the query. \`connection="Name"\` when there are several. |
+| \`legs.browser(url, [{"do": "fill", "selector": "#user", "value": "…"}, {"do": "click", "selector": "text=Sign in"}, {"do": "read", "selector": ".balance", "name": "balance"}])\` | A headless browser goes through a site: \`{"url", "title", "text", "data"}\`, what each read got under its name in \`data\`. The same actions as an automation's Browser step. |
 | \`legs.run_automation("Name", {…})\` | Runs a published automation: \`{"status", "output", "run_id"}\`; output is what its Output step gave. |
 | \`legs.request("GET", "tables")\` | One of the platform's own endpoints, for what no tool covers. |
 | \`legs.job\` | \`{"id", "name", "run_id", "source", "scheduled_for"}\` of this run. |

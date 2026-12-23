@@ -400,7 +400,7 @@ await check('only api/_sqlRun.js loads a driver, and only api/automation-sql.js 
   const files = fs.readdirSync(`${ROOT}/api`, { recursive: true }).filter(f => /\.(m?js)$/.test(f)).map(String);
   const drivers = files.filter(f => /import\(['"](pg|mysql2\/promise|mssql)['"]\)|from ['"](pg|mysql2|mssql)['"]/.test(fs.readFileSync(`${ROOT}/api/${f}`, 'utf8')));
   assert.deepEqual(drivers, ['_sqlRun.js']);
-  const users = files.filter(f => /_sqlRun\.js/.test(fs.readFileSync(`${ROOT}/api/${f}`, 'utf8')) && f !== '_sqlRun.js' && f !== '_sqlQuery.js');
+  const users = files.filter(f => /(from|import\()\s*['"]\.\/_sqlRun\.js['"]/.test(fs.readFileSync(`${ROOT}/api/${f}`, 'utf8')));
   assert.deepEqual(users, ['automation-sql.js']);
 });
 

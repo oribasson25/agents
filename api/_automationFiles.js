@@ -283,6 +283,7 @@ starts that one. Their places on the canvas are in
 | \`ai\` | \`prompt\`, \`json\` (true to get an object back), \`model\` (optional) | out | \`text\`, or the object |
 | \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; a spreadsheet also \`rows\` (objects by column name) and \`columns\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` (not files it reads), \`failed\` (\`name\`, \`error\`), and \`rows\` of every spreadsheet |
 | \`sql\` | \`connection\` (a database connection's name), \`query\` (one statement; a value goes in as \`:name\`, never as \`{{ }}\`), \`params: [{ key, value }]\` (each \`:name\`'s value, e.g. \`{ "key": "phone", "value": "{{trigger.from}}" }\`), \`limit\` (rows handed on, 1–5000, default 500), \`timeout\` (seconds, 1–120, default 30) | out | \`rows\` (objects by column), \`first\`, \`count\`, \`columns\`, \`rowCount\` (rows an insert/update/delete changed), \`truncated\`, \`insertId\` (MySQL) |
+| \`browser\` | \`url\` (the page it opens first), \`actions: [{ do, … }]\` (at most 50, in order): \`goto\` (\`url\`), \`click\` (\`selector\`), \`fill\` (\`selector\`, \`value\`), \`select\` (\`selector\`, \`value\`: the option's text or value), \`check\` (\`selector\`, \`value\` true/false), \`press\` (\`key\`, optional \`selector\`), \`wait\` (\`selector\` to show, or \`seconds\` ≤ 30), \`read\` (\`selector\`, \`name\`; \`all: true\` for every match, \`attr\` for an attribute), \`read_table\` (\`selector\`, \`name\`), \`screenshot\` (\`name\`, \`full\`); \`timeout\` (seconds for all of it, 5–120, default 60) | out | \`url\`, \`title\`, \`text\` (the last page's), \`data\` (what each read, table and screenshot kept, by its name: a table is \`{ columns, rows }\`, a screenshot a file for an email's \`attachments\`), \`actions\` |
 
 A \`wait\` step never holds anything up: a long wait, a wait until a date and a
 wait for a row park the run, which goes on by itself when the time comes (a
@@ -349,6 +350,18 @@ JSON text. Testing the step on its own runs the query in a transaction that is
 then undone; a test run of the whole automation changes the database for
 real. A query that changes the database is never run twice when a run is
 picked up again after a crash.
+
+A \`browser\` step goes through a site the way a person would, for a system
+with no API: it opens \`url\`, then does \`actions\` in order. A selector is
+CSS (\`#email\`, \`input[name=user]\`, \`button[type=submit]\`) or the words on
+an element (\`text=Sign in\`). A password comes from \`{{secrets.NAME}}\` or
+\`{{vars.NAME}}\` and is kept out of the run's log. Each \`read\`,
+\`read_table\` and \`screenshot\` keeps what it got under its \`name\`:
+\`{{browser_1.data.balance}}\`, \`{{browser_1.data.orders.rows}}\`. It signs in
+for that run only (cookies do not carry over to the next run), loads only
+public addresses, and fails naming the action that did not work ("action 3
+(click text=Sign in) could not find …"). Testing it on its own does the
+actions for real.
 
 Any step may also carry \`"onError": "continue"\` (the next step reads the
 failure as \`{{id.error}}\`) and \`"retries": 1..3\`.

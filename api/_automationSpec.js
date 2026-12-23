@@ -92,7 +92,21 @@ export const STEPS = {
   ocr:          { label: 'Read document',   ports: ['out'] },
   /* One query on a database connection (api/_sqlQuery.js). */
   sql:          { label: 'SQL query',       ports: ['out'] },
+  /* A headless browser goes through a site: signs in, fills, clicks, reads (api/_browserRun.js). */
+  browser:      { label: 'Browser',         ports: ['out'] },
 };
+
+/* What a Browser step can do, one action after another. */
+export const BROWSER_ACTIONS = ['goto', 'click', 'fill', 'select', 'check', 'press', 'wait', 'read', 'read_table', 'screenshot'];
+export const BROWSER_LIMITS = {
+  actions: 50, timeoutSeconds: 120, defaultTimeout: 60, minTimeout: 5,
+  waitSeconds: 30, readItems: 500, tableRows: 1000, textChars: 8000,
+};
+const BROWSER_SELECTOR = new Set(['click', 'fill', 'select', 'check', 'read', 'read_table']);
+const BROWSER_NAMED = new Set(['read', 'read_table', 'screenshot']);
+/* Actions that can send something to the site (a form, a button): the step then changes the world. */
+export const BROWSER_ACTS = new Set(['click', 'fill', 'select', 'check', 'press']);
+const blankText = (v) => v === undefined || v === null || String(v).trim() === '';
 
 /* Steps that stop the run until something outside it happens. Inside a Loop
    or a Parallel, each item or branch then runs as a pass of its own (see
@@ -191,6 +205,7 @@ export function defaultConfig(type, isTrigger = false) {
     case 'ai': return { prompt: '', json: false, model: '' };
     case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
     case 'sql': return { connection: '', query: '', params: [], limit: SQL_LIMITS.defaultRows, timeout: SQL_LIMITS.defaultTimeout };
+    case 'browser': return { url: '', actions: [], timeout: BROWSER_LIMITS.defaultTimeout };
     default: return {};
   }
 }
@@ -904,6 +919,39 @@ function configProblems(step) {
       if (!Number.isInteger(limit) || limit < 1 || limit > SQL_LIMITS.rows) out.push(`hands on 1 to ${SQL_LIMITS.rows} rows`);
       const timeout = Number(c.timeout ?? SQL_LIMITS.defaultTimeout);
       if (!(timeout >= 1) || timeout > SQL_LIMITS.timeoutSeconds) out.push(`waits 1 to ${SQL_LIMITS.timeoutSeconds} seconds for the database`);
+      return out;
+    }
+    case 'browser': {
+      const out = [];
+      const url = String(c.url ?? '').trim();
+      if (!url) out.push('needs the address to open first');
+      else if (!/\{\{/.test(url) && !/^https?:\/\//i.test(url)) out.push('opens an address that starts with https://');
+      const actions = Array.isArray(c.actions) ? c.actions : [];
+      if (c.actions !== undefined && !Array.isArray(c.actions)) out.push('actions is a list');
+      if (actions.length > BROWSER_LIMITS.actions) out.push(`does at most ${BROWSER_LIMITS.actions} actions`);
+      const names = [];
+      actions.slice(0, BROWSER_LIMITS.actions).forEach((a, i) => {
+        const at = `action ${i + 1}`;
+        if (!a || typeof a !== 'object') { out.push(`${at} is not an action`); return; }
+        if (!BROWSER_ACTIONS.includes(a.do)) { out.push(`${at}: "${a.do}" is not one of ${BROWSER_ACTIONS.join(', ')}`); return; }
+        if (BROWSER_SELECTOR.has(a.do) && blankText(a.selector)) out.push(`${at} (${a.do}) needs the element, such as #email, button[type=submit] or text=Sign in`);
+        if ((a.do === 'fill' || a.do === 'select') && a.value === undefined) out.push(`${at} (${a.do}) needs the value to put in`);
+        if (a.do === 'goto' && blankText(a.url)) out.push(`${at} (goto) needs the address`);
+        if (a.do === 'press' && blankText(a.key)) out.push(`${at} (press) needs the key, such as Enter`);
+        if (a.do === 'wait') {
+          const secs = Number(a.seconds);
+          if (blankText(a.selector) && !(secs > 0)) out.push(`${at} (wait) waits for an element, or for some seconds`);
+          if (secs > BROWSER_LIMITS.waitSeconds) out.push(`${at} (wait) waits at most ${BROWSER_LIMITS.waitSeconds} seconds`);
+        }
+        if (BROWSER_NAMED.has(a.do)) {
+          const name = String(a.name || '').trim();
+          if (!/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(name)) out.push(`${at} (${a.do}) needs a simple name for what it gets (letters, digits and _), read later as {{id.data.name}}`);
+          else if (names.includes(name)) out.push(`two actions give "${name}"`);
+          else names.push(name);
+        }
+      });
+      const timeout = Number(c.timeout ?? BROWSER_LIMITS.defaultTimeout);
+      if (!(timeout >= BROWSER_LIMITS.minTimeout) || timeout > BROWSER_LIMITS.timeoutSeconds) out.push(`takes ${BROWSER_LIMITS.minTimeout} to ${BROWSER_LIMITS.timeoutSeconds} seconds in all`);
       return out;
     }
     default:
