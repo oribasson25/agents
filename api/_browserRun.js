@@ -16,7 +16,7 @@
  * can attach.
  */
 import { checkPublicUrl } from './_netGuard.js';
-import { makeGate, guard, settle, INSIDE } from './_browserGuard.js';
+import { makeGate, guard, settle, INSIDE, browserArgs, addFonts } from './_browserGuard.js';
 import { BROWSER_LIMITS, BROWSER_ACTIONS } from './_automationSpec.js';
 
 const fail = (message, extra = {}) => Object.assign(new Error(message), extra);
@@ -24,7 +24,9 @@ const fail = (message, extra = {}) => Object.assign(new Error(message), extra);
 async function launchChromium() {
   const chromium = (await import('@sparticuz/chromium')).default;
   const { chromium: playwright } = await import('playwright-core');
-  return playwright.launch({ args: chromium.args, executablePath: await chromium.executablePath(), headless: chromium.headless });
+  const executablePath = await chromium.executablePath();
+  await addFonts();
+  return playwright.launch({ args: browserArgs(chromium.args), executablePath, headless: chromium.headless });
 }
 
 /** Playwright's error, as one sentence a person can act on. */

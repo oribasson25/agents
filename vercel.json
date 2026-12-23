@@ -55,13 +55,15 @@
   ],
   "functions": {
     "api/scrape_browser.js": {
-      "maxDuration": 30
+      "maxDuration": 30,
+      "includeFiles": "fonts/**"
     },
     "api/automation-sql.js": {
       "maxDuration": 150
     },
     "api/automation-browser.js": {
-      "maxDuration": 150
+      "maxDuration": 150,
+      "includeFiles": "fonts/**"
     },
     "api/llm.js": {
       "maxDuration": 300

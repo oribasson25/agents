@@ -19,7 +19,7 @@ const { internalSecret } = await import(`${ROOT}/api/_auth.js`);
 const { checkAutomation, BROWSER_LIMITS } = await import(`${ROOT}/api/_automationSpec.js`);
 const { changesTheWorld } = await import(`${ROOT}/api/_automationEngine.js`);
 const { CONNECTED_RUNNERS } = await import(`${ROOT}/api/_automationConnected.js`);
-const { onwardPage } = await import(`${ROOT}/api/_browserGuard.js`);
+const { onwardPage, browserArgs } = await import(`${ROOT}/api/_browserGuard.js`);
 const { netGuardTesting } = await import(`${ROOT}/api/_netGuard.js`);
 
 let passed = 0, skipped = 0;
@@ -128,6 +128,20 @@ await check('Chromium is loaded by the browser files alone', () => {
   assert.deepEqual(users, ['automation-browser.js']);
   const vercel = JSON.parse(fs.readFileSync(`${ROOT}/vercel.json`, 'utf8'));
   assert.ok(vercel.functions['api/automation-browser.js'].maxDuration >= BROWSER_LIMITS.timeoutSeconds + 20);
+});
+
+await check('Chromium keeps the same-origin rule, and has a Hebrew font beside it', () => {
+  const args = browserArgs(['--no-sandbox', '--disable-web-security', '--allow-running-insecure-content', '--disable-web-security-x', '--headless']);
+  assert.deepEqual(args, ['--no-sandbox', '--disable-web-security-x', '--headless']);
+  assert.ok(fs.statSync(`${ROOT}/fonts/Heebo.ttf`).size > 50000);
+  assert.ok(fs.existsSync(`${ROOT}/fonts/OFL.txt`), 'the font\'s licence goes with it');
+  const vercel = JSON.parse(fs.readFileSync(`${ROOT}/vercel.json`, 'utf8'));
+  for (const f of ['api/automation-browser.js', 'api/scrape_browser.js']) assert.equal(vercel.functions[f].includeFiles, 'fonts/**', f);
+  for (const f of ['_browserRun.js', 'scrape_browser.js']) {
+    const src = fs.readFileSync(`${ROOT}/api/${f}`, 'utf8');
+    assert.match(src, /browserArgs\(chromium\.args\)/, f);
+    assert.match(src, /await addFonts\(\)/, f);
+  }
 });
 
 /* ─────────────────── a real browser ─────────────────── */

@@ -9,7 +9,7 @@ import chromium from '@sparticuz/chromium';
 import { chromium as playwright } from 'playwright-core';
 import { checkInternalOrAuth } from './_auth.js';
 import { checkPublicUrl } from './_netGuard.js';
-import { makeGate, guard, settle, INSIDE } from './_browserGuard.js';
+import { makeGate, guard, settle, INSIDE, browserArgs, addFonts } from './_browserGuard.js';
 
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
@@ -32,9 +32,11 @@ export default async function handler(req, res) {
   const gate = makeGate();
   let browser;
   try {
+    const executablePath = await chromium.executablePath();
+    await addFonts();
     browser = await playwright.launch({
-      args: chromium.args,
-      executablePath: await chromium.executablePath(),
+      args: browserArgs(chromium.args),
+      executablePath,
       headless: chromium.headless,
     });
 

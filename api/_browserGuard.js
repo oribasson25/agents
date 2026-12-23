@@ -20,7 +20,37 @@
  * Used by api/scrape_browser.js (an agent reads a page) and api/_browserRun.js
  * (an automation's Browser step).
  */
+import { promises as fsp } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkPublicUrl, safeFetch } from './_netGuard.js';
+
+/**
+ * The flags to start the serverless Chromium with. Its own list turns off
+ * the same-origin rule (--disable-web-security) and lets an https page load
+ * http parts; a browser that signs in to one site must not let another site
+ * read its answers, so those two are left out.
+ */
+export const browserArgs = (args) => (Array.isArray(args) ? args : [])
+  .filter((a) => !/^--(disable-web-security|allow-running-insecure-content)(=|$)/.test(String(a)));
+
+/**
+ * The serverless Chromium has one font (Open Sans), with no Hebrew. Heebo
+ * (fonts/, under its licence there) goes where its font list looks
+ * (/tmp/fonts), so Hebrew pages, screenshots and PDFs show letters, not
+ * boxes. Call it after chromium.executablePath(), which makes that folder.
+ */
+export async function addFonts() {
+  if (process.platform !== 'linux') return;
+  try {
+    const dir = join(tmpdir(), 'fonts');
+    await fsp.mkdir(dir, { recursive: true });
+    const to = join(dir, 'Heebo.ttf');
+    try { await fsp.access(to); return; } catch {}
+    await fsp.copyFile(fileURLToPath(new URL('../fonts/Heebo.ttf', import.meta.url)), to);
+  } catch { /* the page still loads; Hebrew shows in its own web fonts only */ }
+}
 
 export const INSIDE = 'That address is inside the platform\'s network and cannot be read.';
 
