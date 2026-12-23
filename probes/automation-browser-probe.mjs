@@ -134,6 +134,10 @@ await check('Chromium keeps the same-origin rule, and has a Hebrew font beside i
   const args = browserArgs(['--no-sandbox', '--disable-web-security', '--allow-running-insecure-content', '--disable-web-security-x', '--headless']);
   assert.deepEqual(args, ['--no-sandbox', '--disable-web-security-x', '--headless']);
   assert.ok(fs.statSync(`${ROOT}/fonts/Heebo.ttf`).size > 50000);
+  /* Vercel builds api/ as CommonJS: import.meta there stops the function from loading at all. */
+  const files = fs.readdirSync(`${ROOT}/api`, { recursive: true }).filter((f) => /\.js$/.test(f)).map(String);
+  assert.deepEqual(files.filter((f) => /\bimport\.meta\b/.test(fs.readFileSync(`${ROOT}/api/${f}`, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ''))), [], 'no import.meta in api/');
+  assert.match(fs.readFileSync(`${ROOT}/api/_browserGuard.js`, 'utf8'), /join\(process\.cwd\(\), 'fonts', 'Heebo\.ttf'\)/);
   assert.ok(fs.existsSync(`${ROOT}/fonts/OFL.txt`), 'the font\'s licence goes with it');
   const vercel = JSON.parse(fs.readFileSync(`${ROOT}/vercel.json`, 'utf8'));
   for (const f of ['api/automation-browser.js', 'api/scrape_browser.js']) assert.equal(vercel.functions[f].includeFiles, 'fonts/**', f);

@@ -23,7 +23,6 @@
 import { promises as fsp } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { checkPublicUrl, safeFetch } from './_netGuard.js';
 
 /**
@@ -40,6 +39,9 @@ export const browserArgs = (args) => (Array.isArray(args) ? args : [])
  * (fonts/, under its licence there) goes where its font list looks
  * (/tmp/fonts), so Hebrew pages, screenshots and PDFs show letters, not
  * boxes. Call it after chromium.executablePath(), which makes that folder.
+ * The font is found from the working folder (the function's root, where
+ * vercel.json's includeFiles puts fonts/): not import.meta, which Vercel's
+ * CommonJS build of this file cannot load.
  */
 export async function addFonts() {
   if (process.platform !== 'linux') return;
@@ -48,7 +50,7 @@ export async function addFonts() {
     await fsp.mkdir(dir, { recursive: true });
     const to = join(dir, 'Heebo.ttf');
     try { await fsp.access(to); return; } catch {}
-    await fsp.copyFile(fileURLToPath(new URL('../fonts/Heebo.ttf', import.meta.url)), to);
+    await fsp.copyFile(join(process.cwd(), 'fonts', 'Heebo.ttf'), to);
   } catch { /* the page still loads; Hebrew shows in its own web fonts only */ }
 }
 
