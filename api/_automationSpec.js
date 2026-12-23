@@ -98,6 +98,8 @@ export const STEPS = {
   document:     { label: 'Create document', ports: ['out'] },
   /* A picture, a presentation or a video made in 8Legs Studio; the run waits for it, parked (api/automation-studio.js). */
   studio:       { label: 'Studio',          ports: ['out'] },
+  /* One tool of one of the organization's MCP servers (api/_mcpServers.js). */
+  mcp:          { label: 'MCP tool',        ports: ['out'] },
 };
 
 /* What a Studio step makes, and how long the run waits for it by default (minutes). */
@@ -219,6 +221,7 @@ export function defaultConfig(type, isTrigger = false) {
     case 'sql': return { connection: '', query: '', params: [], limit: SQL_LIMITS.defaultRows, timeout: SQL_LIMITS.defaultTimeout };
     case 'browser': return { url: '', actions: [], timeout: BROWSER_LIMITS.defaultTimeout };
     case 'document': return { template: '', fields: [], from: '', fileName: '' };
+    case 'mcp': return { server: '', tool: '', arguments: '', timeout: 60, failOnError: true };
     case 'studio': return { kind: 'image', words: '', brandKit: '', model: 'auto', aspect: '', count: 1, slides: 8, seconds: 8, improve: true, waitMinutes: 0 };
     default: return {};
   }
@@ -904,6 +907,19 @@ function configProblems(step) {
     }
     case 'ai':
       return String(c.prompt || '').trim() ? [] : ['needs a prompt'];
+    case 'mcp': {
+      const out = [];
+      if (!String(c.server || '').trim()) out.push('needs one of the organization\'s MCP servers');
+      if (!String(c.tool || '').trim()) out.push('needs the tool to run');
+      if (typeof c.arguments === 'string' && c.arguments.trim()) {
+        try { resolveJsonText(c.arguments, {}); } catch { out.push('its arguments are not JSON: { "name": "value", "other": "{{trigger.body.x}}" }'); }
+      } else if (c.arguments !== undefined && c.arguments !== null && c.arguments !== '' && (typeof c.arguments !== 'object' || Array.isArray(c.arguments))) {
+        out.push('its arguments are an object: { "name": value }');
+      }
+      const t = c.timeout;
+      if (t !== undefined && t !== null && t !== '' && !(Number(t) >= 1 && Number(t) <= 120)) out.push('waits 1 to 120 seconds for the tool');
+      return out;
+    }
     case 'studio': {
       const out = [];
       /* A number written as a {{reference}} is checked when the run gets to it. */

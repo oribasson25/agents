@@ -740,4 +740,36 @@ async function studioStep(config, ctx) {
   };
 }
 
-export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign, sql: sqlStep, browser: browserStep, document: documentStep, studio: studioStep };
+/* ─────────────────── MCP tool ─────────────────── */
+
+/**
+ * One tool of one of the organization's MCP servers (the MCP screen,
+ * api/_mcpServers.js), with the arguments the step gives: a Linear issue
+ * opened, a Notion page read. Later steps read `text` (its words), `data` (its
+ * structured answer, or its words read as JSON) and `isError`. A tool that
+ * answers that it failed fails the step, unless failOnError is false.
+ */
+async function mcpStep(config, ctx) {
+  const server = String(config.server ?? '').trim();
+  if (!server) throw new Error('has no MCP server chosen');
+  const tool = String(config.tool ?? '').trim();
+  if (!tool) throw new Error('has no tool chosen');
+  const args = config.arguments === undefined || config.arguments === null || config.arguments === '' ? {} : config.arguments;
+  if (typeof args !== 'object' || Array.isArray(args)) throw new Error('its arguments are an object: { "name": value }');
+  const { callMcpTool } = await import('./_mcpServers.js');
+  const { resultData } = await import('./_mcpClient.js');
+  const timeoutMs = within(Math.max(1, Math.min(120, Number(config.timeout) || 60)) * 1000, ctx);
+  let got;
+  try {
+    got = await callMcpTool(ctx.orgId, server, tool, args, { timeoutMs, fetch: ctx.fetch, allowPrivate: !!ctx.allowPrivate });
+  } catch (err) {
+    throw new Error(`could not run ${tool}: ${err.message}`);
+  }
+  const output = { server: got.server.name, tool: got.tool, ...resultData(got.result) };
+  if (output.isError && config.failOnError !== false) {
+    throw Object.assign(new Error(`${tool} answered that it failed: ${output.text.slice(0, 300)}`), { output });
+  }
+  return { output, port: 'out' };
+}
+
+export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign, sql: sqlStep, browser: browserStep, document: documentStep, studio: studioStep, mcp: mcpStep };

@@ -512,6 +512,10 @@ db.users[0].must_change_password = false;
     vars: [{ id: 'var-1', name: 'CRM_KEY', secret: true, value: '', hasValue: true, description: 'The CRM' },
            { id: 'var-2', name: 'SUPPORT_PHONE', secret: false, value: '+972-3-555-0100', hasValue: true, description: '' }],
     varPuts: [], varDeleted: [], varsCanEdit: true,
+    mcp: [{ id: 'mcp-1', name: 'Linear', slug: 'linear', url: 'https://mcp.linear.test/mcp', auth: 'headers', headers: [{ key: 'Authorization', set: true }], enabled: true, status: 'ok',
+            tools: [{ name: 'create_issue', modelName: 'linear__create_issue', description: 'Opens an issue', inputSchema: { type: 'object', properties: { title: { type: 'string' } } } },
+                    { name: 'delete_issue', modelName: 'linear__delete_issue', description: 'Deletes one', annotations: { destructiveHint: true } }], info: { transport: 'http' } }],
+    mcpCanEdit: true, mcpPuts: [], mcpPosts: [], mcpDeleted: [],
   };
   const api = async (method, path, opts = {}) => {
     if (method === 'GET' && path === 'agents') return { status: 200, data: [{ ...fake.agent }] };
@@ -534,6 +538,17 @@ db.users[0].must_change_password = false;
       return { status: 200, data: { variable: { id: v.id || 'var-new', ...v } } };
     }
     if (method === 'DELETE' && path === 'org/variables') { fake.varDeleted.push(opts.query.id); return { status: 200, data: { ok: true } }; }
+    if (method === 'GET' && path === 'org/mcp-servers') return { status: 200, data: { servers: fake.mcp, canEdit: fake.mcpCanEdit, canTry: true } };
+    if (method === 'PUT' && path === 'org/mcp-servers') {
+      fake.mcpPuts.push(opts.body.server);
+      return { status: 200, data: { server: { id: opts.body.server.id || 'mcp-new', slug: 'x', status: 'ok', tools: [{ name: 'search' }], headers: [], ...opts.body.server, auth: opts.body.server.auth || 'none' } } };
+    }
+    if (method === 'POST' && path === 'org/mcp-servers') {
+      fake.mcpPosts.push(opts.body);
+      if (opts.body.op === 'call') return { status: 200, data: { tool: opts.body.tool, result: { text: '{"id":"ISS-1"}', data: { id: 'ISS-1' }, isError: false } } };
+      return { status: 200, data: { server: fake.mcp[0] } };
+    }
+    if (method === 'DELETE' && path === 'org/mcp-servers') { fake.mcpDeleted.push(opts.query.id); return { status: 200, data: { ok: true } }; }
     if (method === 'GET' && (path === 'tables' || path === 'automations')) return { status: 200, data: path === 'tables' ? { tables: [] } : [] };
     if (method === 'POST' && path === 'analysis') {
       fake.analyses = [...(fake.analyses || []), opts.body];
@@ -777,6 +792,54 @@ db.users[0].must_change_password = false;
     && M.toolByName.get('delete_global_variable').annotations.destructiveHint === true);
   check('and a personal agent asks before setting one, since it is live at once', platformNeedsApproval(M.toolByName.get('set_global_variable')));
   check('org/variables is routed for MCP', !!route('org/variables'));
+
+  /* MCP servers. */
+  o = await run('list_mcp_servers', {});
+  check('list_mcp_servers lists each server, how it signs in (never a value) and its tools',
+    /"name": "Linear"/.test(o.text) && /create_issue/.test(o.text) && /values never shown/.test(o.text) && /update_chatbot mcp_servers/.test(o.text), o.text);
+  o = await run('get_mcp_server', { server: 'linear' });
+  check('get_mcp_server gives each tool\'s parameters and the name a chatbot calls it by, fenced as the server\'s words',
+    /linear__create_issue/.test(o.text) && /"title"/.test(o.text) && /"destructive": true/.test(o.text) && /MCP server Linear/.test(o.text), o.text);
+  o = await run('save_mcp_server', { name: 'Notion', url: 'https://mcp.notion.test/mcp', auth: 'headers', headers: [{ name: 'Authorization', value: 'Bearer {{vars.NOTION_KEY}}' }] });
+  let mp = fake.mcpPuts[fake.mcpPuts.length - 1];
+  check('save_mcp_server connects a new one with its headers', o.isError === false && mp && !mp.id && mp.url === 'https://mcp.notion.test/mcp' && mp.headers[0].key === 'Authorization' && mp.headers[0].value === 'Bearer {{vars.NOTION_KEY}}' && /Connected: 1 tool/.test(o.text), o.text);
+  o = await run('save_mcp_server', { name: 'Linear', enabled: false });
+  mp = fake.mcpPuts[fake.mcpPuts.length - 1];
+  check('and changes one by its name, leaving out what it was not told', mp.id === 'mcp-1' && mp.enabled === false && mp.url === undefined && mp.headers === undefined, JSON.stringify(mp));
+  o = await run('save_mcp_server', { name: 'Nowhere' });
+  check('a new one without an address is refused before anything is sent', o.isError === true && fake.mcpPuts.length === 2);
+  o = await run('call_mcp_tool', { server: 'Linear', tool: 'create_issue', arguments: { title: 'Broken' } });
+  const mc = fake.mcpPosts[fake.mcpPosts.length - 1];
+  check('call_mcp_tool runs a tool and hands back its answer, fenced', mc.op === 'call' && mc.id === 'mcp-1' && mc.tool === 'create_issue' && mc.arguments.title === 'Broken' && /ISS-1/.test(o.text) && /tool create_issue/.test(o.text), o.text);
+  o = await run('refresh_mcp_server', { server: 'Linear' });
+  check('refresh_mcp_server reads its tools again', fake.mcpPosts[fake.mcpPosts.length - 1].op === 'refresh' && /2 tools/.test(o.text), o.text);
+  o = await run('update_chatbot', { chatbot: 'b1', mcp_servers: [{ server: 'Linear', tools_off: ['linear__delete_issue'] }] });
+  check('update_chatbot gives a chatbot a server, leaving out a tool by either of its names', o.isError === false && JSON.stringify(fake.agent.mcp) === JSON.stringify([{ server: 'mcp-1', off: ['delete_issue'] }]), o.text + JSON.stringify(fake.agent.mcp));
+  o = await run('update_chatbot', { chatbot: 'b1', mcp_servers: [{ server: 'Linear', tools_off: ['nope'] }] });
+  check('and refuses a tool the server does not have', o.isError === true && /no tool called "nope"/.test(o.text), o.text);
+  o = await run('get_chatbot', { chatbot: 'b1' });
+  check('get_chatbot shows the servers it has and the tools it leaves out', /mcp_servers/.test(o.text) && /Linear/.test(o.text) && /delete_issue/.test(o.text), o.text);
+  /* Each MCP request has its own context, whose reads last until it writes: a fresh one for each of these. */
+  const runFresh = async (name, args) => {
+    const c = M.toolContext({ api, user: { userId: 'u1' }, req: { headers: { host: HOST } } });
+    try { return { text: await M.toolByName.get(name).run(c, args), isError: false }; }
+    catch (e) { return { text: e.message, isError: e instanceof M.ToolError ? true : `crash: ${e.stack}` }; }
+  };
+  fake.mcpCanEdit = false;
+  const mcpPuts = fake.mcpPuts.length;
+  o = await runFresh('save_mcp_server', { name: 'X', url: 'https://x.test/mcp' });
+  check('someone who is not the admin may not connect one, and nothing is sent', o.isError === true && /admin/.test(o.text) && fake.mcpPuts.length === mcpPuts, o.isError + ' ' + o.text);
+  o = await runFresh('delete_mcp_server', { server: 'Linear' });
+  check('nor remove one', o.isError === true && !fake.mcpDeleted.length);
+  fake.mcpCanEdit = true;
+  o = await runFresh('delete_mcp_server', { server: 'Linear' });
+  check('delete_mcp_server removes one by its name', o.isError === false && fake.mcpDeleted.includes('mcp-1'), o.isError + ' ' + o.text);
+  check('the MCP server tools are marked: list and get read, save writes, delete destroys, call reaches out',
+    M.toolByName.get('list_mcp_servers').annotations.readOnlyHint === true && M.toolByName.get('get_mcp_server').annotations.readOnlyHint === true
+    && M.toolByName.get('save_mcp_server').annotations.readOnlyHint === false && M.toolByName.get('delete_mcp_server').annotations.destructiveHint === true
+    && M.toolByName.get('call_mcp_tool').annotations.openWorldHint === true);
+  check('and a personal agent asks before saving one, since it is live at once', platformNeedsApproval(M.toolByName.get('save_mcp_server')));
+  check('org/mcp-servers is routed for MCP', !!route('org/mcp-servers'));
 }
 
 /* ── everything else the screens can do, against a fake platform ────────── */

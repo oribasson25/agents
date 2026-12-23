@@ -286,6 +286,7 @@ starts that one. Their places on the canvas are in
 | \`browser\` | \`url\` (the page it opens first), \`actions: [{ do, … }]\` (at most 50, in order): \`goto\` (\`url\`), \`click\` (\`selector\`), \`fill\` (\`selector\`, \`value\`), \`select\` (\`selector\`, \`value\`: the option's text or value), \`check\` (\`selector\`, \`value\` true/false), \`press\` (\`key\`, optional \`selector\`), \`wait\` (\`selector\` to show, or \`seconds\` ≤ 30), \`read\` (\`selector\`, \`name\`; \`all: true\` for every match, \`attr\` for an attribute), \`read_table\` (\`selector\`, \`name\`), \`screenshot\` (\`name\`, \`full\`); \`timeout\` (seconds for all of it, 5–120, default 60) | out | \`url\`, \`title\`, \`text\` (the last page's), \`data\` (what each read, table and screenshot kept, by its name: a table is \`{ columns, rows }\`, a screenshot a file for an email's \`attachments\`), \`actions\` |
 | \`studio\` | \`kind\`: \`image\`, \`presentation\` or \`video\`; \`words\` (what it shows, for whom, in which language: \`"A post for this week's offer: {{trigger.body.offer}}, in Hebrew"\`); \`brandKit\` (a Studio brand kit's name; empty = the default one; \`"none"\`); \`aspect\` (\`16:9\`, \`9:16\`, \`1:1\`, \`4:5\`, \`4:3\`, \`3:4\`; empty = the plan picks); \`count\` (pictures, 1–4); \`slides\` (3–25); \`seconds\` (a video, 2–45); \`model\` (\`auto\`); \`waitMinutes\` (0 = 10 for a picture, 20 for a presentation, 30 for a video; at most 180) | out | \`id\`, \`title\`, \`kind\`, \`link\` (its page in the Studio); a picture: \`image\`, \`images\` (addresses good for a week), \`file\` ({ name, mime, data } to attach); a presentation: \`slides\`, \`pptx\` (the PowerPoint, a week), \`image\`; a video: \`video\`, \`seconds\`, \`image\`; \`costUsd\` |
 | \`document\` | \`template\` (a document template's name, from the Document templates screen), \`fields: [{ key, value }]\` (a value for each mark: \`{ "key": "client_name", "value": "{{trigger.body.name}}" }\`; a list for a \`{{#items}}\` section: \`{ "key": "items", "value": "{{sql_1.rows}}" }\`; \`client.name\` puts a value inside another), \`from\` (optional: an object whose keys are values too, such as \`{{ai_1}}\`; fields win), \`fileName\` (without the extension) | out | \`file\` ({ name, mime, data }: an email step attaches it), \`name\`, \`mime\`, \`size\`, \`link\` (downloads it for 30 days: for a WhatsApp message), \`kind\` (pdf, word or excel) |
+| \`mcp\` | \`server\` (one of the organization's MCP servers, by name), \`tool\` (its name on that server), \`arguments\` (JSON text, references welcome: \`"{\\"title\\": \\"{{trigger.body.subject}}\\"}"\`), \`timeout\` (seconds, 1–120, default 60), \`failOnError\` (default true) | out | \`text\` (what the tool said), \`data\` (its structured answer, or its text read as JSON), \`isError\`, \`content\`, \`server\`, \`tool\` |
 
 A \`wait\` step never holds anything up: a long wait, a wait until a date and a
 wait for a row park the run, which goes on by itself when the time comes (a
@@ -373,6 +374,11 @@ the step gives each mark its value under \`fields\`. Send it on with an email
 step (\`attachments: "{{document_1.file}}"\`) or its \`link\` in a WhatsApp
 message. Templates are made on the Document templates screen (or with
 save_document_template); the step names one.
+
+An \`mcp\` step runs one tool of one of the organization's MCP servers (the MCP
+screen in 8Legs): \`{ "server": "Linear", "tool": "create_issue", "arguments":
+"{\\"title\\": \\"{{trigger.body.subject}}\\"}" }\`. It hands on \`text\`, \`data\` and
+\`isError\`, and acts on the other side for real, in a test too.
 
 A \`studio\` step makes a picture, a presentation or a video in 8Legs Studio
 from its \`words\`, in the organization's brand kit, and the run waits for it

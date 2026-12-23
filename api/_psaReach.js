@@ -265,6 +265,8 @@ const NEEDS_OK = new Set([
   'create_app', 'write_app_files', 'update_app', 'rollback_app',
   'publish_chatbot', 'publish_automation', 'set_automation_enabled', 'set_automation_secrets', 'rollback_automation',
   'save_shared_tool', 'set_global_variable',
+  /* Every chatbot that picked the server gets what it now has, at once. */
+  'save_mcp_server',
   /* A script on a schedule acts as the person with nobody watching. */
   'save_cron_job',
   /* Every automation that uses a template makes its documents from the change at once. */

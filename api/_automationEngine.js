@@ -99,7 +99,8 @@ export function changesTheWorld(step, def, owner = ownerOf(def)) {
   const c = step.config || {};
   switch (step.type) {
     /* A Studio step spends the organization's tokens on pictures and videos: not made twice by a retry. */
-    case 'email': case 'whatsapp': case 'approval': case 'code': case 'call': case 'agent': case 'phone_call': case 'campaign': case 'studio':
+    /* An MCP tool may send, create or charge on the other side, and nothing says whether it is safe to do twice. */
+    case 'email': case 'whatsapp': case 'approval': case 'code': case 'call': case 'agent': case 'phone_call': case 'campaign': case 'studio': case 'mcp':
       return true;
     case 'http':
       return !READ_ONLY_METHODS.has(String(c.method || 'GET').toUpperCase());

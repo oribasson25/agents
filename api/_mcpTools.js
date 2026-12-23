@@ -224,6 +224,14 @@ const CALL_FIELDS = {
   transfer_enabled: Bo('Its transfer_call tool: on phone calls it may pass the call to one of transfer_destinations'),
   transfer_destinations: Arr(DESTINATION_ITEM, 'The complete list of where it may transfer a phone call. It picks one by its description and tells the caller first. If nobody answers or the line is busy, the caller comes back to it.'),
   shared_tools_off: Arr(S('A shared tool\'s name or id'), 'The complete list of the organization\'s shared tools (list_shared_tools) this chatbot does NOT get. [] gives it all of them.'),
+  mcp_servers: Arr({
+    type: 'object',
+    properties: {
+      server: S('One of the organization\'s MCP servers (list_mcp_servers): its name or id'),
+      tools_off: Arr(S('A tool\'s name, as get_mcp_server lists it'), 'Its tools this chatbot does NOT get. Leave out or [] for all of them (and any it adds later).'),
+    },
+    required: ['server'],
+  }, 'The complete list of the organization\'s MCP servers whose tools this chatbot gets. [] for none. Give it only the servers it needs: every tool is one more for the model to choose from.'),
   call_gender: S('On calls it speaks as a woman or a man (in Hebrew it also speaks of itself in that form, in chats too)', { enum: ['female', 'male'] }),
   call_voice: S('The voice it speaks with: a voice id of call_speech_model, from list_voices; "" for that model\'s first voice of call_gender'),
   call_speech_model: S('The text-to-speech model, from list_voices; "" for the platform\'s default'),
@@ -792,6 +800,22 @@ async function applyCallFields(ctx, a, cur, next, touched) {
     if (next.video.enabled && !next.video.restrict) notes.push('Any website can show this video call: set video_only_listed_sites and video_sites to the organization\'s own sites to allow only them.');
     else if (next.video.enabled && !next.video.sites.length) notes.push('Only listed websites may show this video call, and none are listed: it opens only from its own link. Add sites with video_sites.');
   }
+  if (a.mcp_servers !== undefined) {
+    if (!Array.isArray(a.mcp_servers)) throw new ToolError('mcp_servers is a list of { server, tools_off }.');
+    const servers = (await mcpServersOf(ctx)).servers || [];
+    const picked = [];
+    for (const m of a.mcp_servers) {
+      const s = pick(servers, m && typeof m === 'object' ? m.server : m, 'MCP server', (x) => x.name, (x) => [x.slug]);
+      if (picked.some((p) => p.server === s.id)) continue;
+      const off = m && Array.isArray(m.tools_off) ? m.tools_off.map(String) : [];
+      const unknown = off.filter((t) => !(s.tools || []).some((x) => x.name === t || x.modelName === t));
+      if (unknown.length) throw new ToolError(`${s.name} has no tool called ${unknown.map((t) => `"${t}"`).join(', ')}. Its tools: ${(s.tools || []).map((x) => x.name).join(', ') || 'none yet'}.`);
+      picked.push({ server: s.id, off: off.map((t) => ((s.tools || []).find((x) => x.modelName === t) || {}).name || t) });
+      if (s.status !== 'ok') notes.push(`${s.name} does not work right now (${s.problem || s.status}): the chatbot gets its tools once it does.`);
+    }
+    next.mcp = picked;
+    touched.push('MCP servers');
+  }
   if (a.shared_tools_off !== undefined) {
     if (!Array.isArray(a.shared_tools_off)) throw new ToolError('shared_tools_off is a list of shared tool names or ids.');
     const shared = await sharedToolsOf(ctx);
@@ -811,6 +835,7 @@ async function describeChatbot(ctx, data) {
   const transfer = cleanTransfer(voice.transfer);
   const shared = await sharedToolsOf(ctx).catch(() => []);
   const globals = ((await ctx.call('GET', 'org/variables').catch(() => null)) || {}).variables || [];
+  const mcpList = Array.isArray(safe.mcp) && safe.mcp.length ? await mcpServersOf(ctx).catch(() => null) : null;
   const off = new Set(Array.isArray(safe.orgToolsOff) ? safe.orgToolsOff : []);
   const gmail = data.id ? await ctx.call('GET', 'gmail/status', { query: { agentId: data.id } }).catch(() => null) : null;
   const bots = (safe.handoff || safe.consult) ? await chatbots(ctx).catch(() => []) : [];
@@ -906,6 +931,15 @@ async function describeChatbot(ctx, data) {
       };
     })(),
     shared_tools: shared.map(t => ({ name: t.name, on: !off.has(t.id) })),
+    mcp_servers: Array.isArray(safe.mcp) && safe.mcp.length ? (() => {
+      const servers = (mcpList && mcpList.servers) || [];
+      return safe.mcp.map((m) => {
+        const s = servers.find((x) => x.id === m.server);
+        if (!s) return { server: m.server, note: 'not there any more' };
+        const off = new Set(Array.isArray(m.off) ? m.off : []);
+        return drop({ server: s.name, status: s.status === 'ok' ? undefined : s.status, tools: (s.tools || []).filter((t) => !off.has(t.name)).map((t) => t.modelName), tools_off: off.size ? [...off] : undefined });
+      });
+    })() : undefined,
     other_agents: {
       note: 'transfer_to_agent passes the conversation to one of handoff.chatbots, which takes it over with everything known; ask_agent asks one of consult.chatbots a question in the background.',
       handoff: describeLinks(safe.handoff, bots),
@@ -1473,6 +1507,131 @@ def('delete_global_variable', 'Delete a global variable', D,
     const v = pick(d.variables || [], a.variable, 'global variable');
     await ctx.call('DELETE', 'org/variables', { query: { id: v.id } });
     return `Deleted the global variable ${v.name}. No chatbot or automation has it any more.`;
+  });
+
+/* ── the organization's MCP servers (someone else's MCP servers, connected on the MCP screen) ── */
+
+const MCP_SERVER = S('The MCP server: its name or id');
+const MCP_USE = 'Its tools reach: AI Chatbots that pick the server (update_chatbot mcp_servers; the model calls each as <slug>__<tool>), automations (an "mcp" step: { server, tool, arguments }), cron jobs and apps (call_mcp_tool), and this connection (call_mcp_tool).';
+const mcpServersOf = async (ctx) => ctx.call('GET', 'org/mcp-servers');
+
+/** A server as a model reads it. With `full`, each tool's parameters too. */
+function describeMcpServer(s, { full = false } = {}) {
+  return drop({
+    id: s.id,
+    name: s.name,
+    url: s.url,
+    tool_prefix: s.slug,
+    status: s.status === 'ok' ? 'connected' : s.status === 'needs_sign_in' ? 'needs a sign-in (an admin signs in on the MCP screen in 8Legs)' : s.status === 'off' ? 'switched off' : s.status === 'error' ? 'failing' : 'not checked yet',
+    problem: s.problem || undefined,
+    signs_in_with: s.auth === 'headers' ? `a key in headers (${(s.headers || []).map(h => h.key).join(', ')}; values never shown)` : s.auth === 'oauth' ? (s.oauth && s.oauth.signedIn ? `OAuth, signed in${s.oauth.signedInBy ? ` by ${s.oauth.signedInBy}` : ''}` : 'OAuth, not signed in') : 'nothing',
+    transport: s.info && s.info.transport ? (s.info.transport === 'sse' ? 'HTTP+SSE' : 'Streamable HTTP') : undefined,
+    server_says: s.info && s.info.instructions ? clip(s.info.instructions, 1500) : undefined,
+    tools: (s.tools || []).map(t => full
+      ? drop({ name: t.name, chatbots_call_it: t.modelName, description: clip(t.description, 600), parameters: t.inputSchema, read_only: t.annotations && t.annotations.readOnlyHint ? true : undefined, destructive: t.annotations && t.annotations.destructiveHint ? true : undefined })
+      : `${t.name}${t.description ? `: ${clip(t.description, 140)}` : ''}`),
+    checked: s.checkedAt || undefined,
+  });
+}
+
+def('list_mcp_servers', 'List MCP servers', R,
+  `The MCP servers the organization connected (its MCP screen): other companies' or its own MCP servers, reached over HTTP. ${MCP_USE} Gives each one's address, status, how it signs in (never a key or token), and its tools. get_mcp_server gives one server's tools with their parameters. Says whether you may change them (only the organization's admin may).`,
+  input(),
+  async (ctx) => {
+    const d = await mcpServersOf(ctx);
+    const list = d.servers || [];
+    if (!list.length) return `The organization has no MCP servers yet.${d.canEdit ? ' Add one with save_mcp_server, or on the MCP screen in 8Legs.' : ' Its admin adds them on the MCP screen.'}`;
+    return json({ you_can_change_them: !!d.canEdit, how_they_are_used: MCP_USE, servers: list.map(s => describeMcpServer(s)) });
+  });
+
+def('get_mcp_server', 'Read an MCP server', R,
+  'One of the organization\'s MCP servers, with each of its tools: its name, the name an AI Chatbot calls it by, what it does and its parameters (JSON Schema). Read it before call_mcp_tool, before an automation\'s mcp step, and before giving a chatbot the server.',
+  input({ server: MCP_SERVER }, ['server']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    const s = pick(d.servers || [], a.server, 'MCP server', (x) => x.name, (x) => [x.slug]);
+    return untrusted(`MCP server ${s.name}`, describeMcpServer(s, { full: true }));
+  });
+
+def('save_mcp_server', 'Connect or change an MCP server', W,
+  `Connects one of the organization's MCP servers, or changes the one with that name, then connects to it and reads its tools. ${MCP_USE} Only servers with an http(s) address (Streamable HTTP or the older HTTP+SSE); one that runs on a computer (stdio, npx …) cannot be reached. A server that takes an API key takes it in headers ("Authorization: Bearer …"; "{{vars.NAME}}" puts in one of the organization's global variables): when the person has not already given you the key, ask them to type it on the MCP screen in 8Legs, or keep it as a secret global variable and use {{vars.NAME}}. A server that asks people to sign in (OAuth) is signed in to by an admin on the MCP screen, in the browser: save it with auth "oauth", then send them there. Live at once: ask the person first. Only the organization's admin may.`,
+  input({
+    name: S('What people call it ("Linear", "Our CRM"). For an existing server, the one to change.'),
+    url: S('Its address, e.g. https://mcp.linear.app/mcp. Leave out to keep it.'),
+    auth: S('"none": it needs no sign-in; "headers": a key sent in headers; "oauth": an admin signs in to it in the browser. Leave out to keep it.', { enum: ['none', 'headers', 'oauth'] }),
+    headers: Arr({ type: 'object', properties: { name: S('The header, e.g. Authorization'), value: S('Its value, e.g. "Bearer {{vars.LINEAR_KEY}}". Leave out to keep the value it has.') }, required: ['name'] },
+      'With auth "headers": the complete list of headers it is sent. One left out is removed.'),
+    transport: S('"auto" (default: Streamable HTTP, else HTTP+SSE), "http" or "sse"', { enum: ['auto', 'http', 'sse'] }),
+    oauth_client_id: S('With auth "oauth", only when the server lets no app register itself: the client ID its maker gave. "" to stop using one.'),
+    oauth_scope: S('With auth "oauth": the scopes to ask for, space separated. Leave out for what the server offers.'),
+    enabled: Bo('false: no chatbot, automation or script can use it until it is switched on again.'),
+    rename_to: S('A new name for an existing server. The names chatbots call its tools by change with it.'),
+  }, ['name']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    if (!d.canEdit) throw new ToolError('Only the organization\'s admin can change its MCP servers.');
+    const name = String(a.name || '').trim();
+    const was = (d.servers || []).find(s => s.id === name || lower(s.name) === lower(name)) || null;
+    if (!was && !a.url) throw new ToolError('A new MCP server needs its url.');
+    if (a.headers !== undefined && !Array.isArray(a.headers)) throw new ToolError('headers is a list of { name, value }.');
+    const server = drop({
+      id: was ? was.id : undefined,
+      name: a.rename_to !== undefined && String(a.rename_to).trim() ? String(a.rename_to).trim() : (was ? was.name : name),
+      url: a.url !== undefined ? String(a.url) : undefined,
+      auth: a.auth,
+      transport: a.transport,
+      headers: a.headers !== undefined ? a.headers.map(h => ({ key: String((h && (h.name ?? h.key)) || ''), value: h && h.value !== undefined && h.value !== null ? String(h.value) : '' })) : undefined,
+      clientId: a.oauth_client_id,
+      scope: a.oauth_scope,
+      enabled: a.enabled,
+    });
+    const out = await ctx.call('PUT', 'org/mcp-servers', { body: { server } });
+    const s = out.server;
+    const where = `${ctx.baseUrl}/app#mcp`;
+    const said = s.auth === 'oauth' && !(s.oauth && s.oauth.signedIn)
+      ? `Saved. It signs in with OAuth: an admin signs in to it on the MCP screen in 8Legs (${where}), in the browser; its tools are read then.`
+      : s.status === 'ok'
+        ? `Connected: ${s.tools.length} tool${s.tools.length === 1 ? '' : 's'}${s.tools.length ? ` (${s.tools.slice(0, 15).map(t => t.name).join(', ')}${s.tools.length > 15 ? ', …' : ''})` : ''}.`
+        : `Saved, but it does not work yet: ${s.problem || 'it could not be reached'}.`;
+    return `${was ? 'Changed' : 'Added'} the MCP server ${s.name}. ${said} ${MCP_USE}`;
+  });
+
+def('refresh_mcp_server', 'Read an MCP server\'s tools again', WI,
+  'Connects to one of the organization\'s MCP servers again and reads its tools, after it changed or failed. Only the organization\'s admin may.',
+  input({ server: MCP_SERVER }, ['server']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    const s0 = pick(d.servers || [], a.server, 'MCP server', (x) => x.name, (x) => [x.slug]);
+    const s = (await ctx.call('POST', 'org/mcp-servers', { body: { op: 'refresh', id: s0.id } })).server;
+    return s.status === 'ok'
+      ? `${s.name} answered: ${s.tools.length} tool${s.tools.length === 1 ? '' : 's'}.`
+      : `${s.name} does not work: ${s.problem || s.status}.`;
+  });
+
+def('delete_mcp_server', 'Remove an MCP server', D,
+  'Removes one of the organization\'s MCP servers, with its key or sign-in: chatbots lose its tools at once and automation steps that use it fail. Cannot be undone. Ask the person first, naming it. Only the organization\'s admin may.',
+  input({ server: MCP_SERVER }, ['server']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    if (!d.canEdit) throw new ToolError('Only the organization\'s admin can change its MCP servers.');
+    const s = pick(d.servers || [], a.server, 'MCP server', (x) => x.name, (x) => [x.slug]);
+    await ctx.call('DELETE', 'org/mcp-servers', { query: { id: s.id } });
+    return `Removed the MCP server ${s.name}.`;
+  });
+
+def('call_mcp_tool', 'Run an MCP server\'s tool', OUT,
+  'Runs one tool of one of the organization\'s MCP servers with the arguments you give, and returns what it answered: for a cron job or an app that needs a server\'s tool, or to check a tool before a chatbot or an automation uses it. It really runs on the other side, as the organization\'s account there: ask the person before anything that changes or sends something. get_mcp_server says each tool\'s parameters. The organization\'s admin and its editors may.',
+  input({
+    server: MCP_SERVER,
+    tool: S('The tool\'s name (as get_mcp_server lists it)'),
+    arguments: Obj('Its arguments, as its parameters say'),
+  }, ['server', 'tool']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    const s = pick(d.servers || [], a.server, 'MCP server', (x) => x.name, (x) => [x.slug]);
+    const out = await ctx.call('POST', 'org/mcp-servers', { body: { op: 'call', id: s.id, tool: String(a.tool || ''), arguments: a.arguments && typeof a.arguments === 'object' ? a.arguments : {} } });
+    const r = out.result || {};
+    return untrusted(`MCP server ${s.name}, tool ${out.tool || a.tool}${r.isError ? ' (it failed)' : ''}`, r.data !== null && r.data !== undefined ? r.data : r.text);
   });
 
 def('list_test_conversations', 'Read test conversations', R,

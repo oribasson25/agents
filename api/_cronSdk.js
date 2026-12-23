@@ -275,6 +275,14 @@ class Legs(types.ModuleType):
         the link downloads it for 30 days."""
         return self._step("document", template=str(template), values=values or {}, fileName=str(file_name or ""))
 
+    def mcp(self, server, tool, arguments=None, **more):
+        """Runs a tool of one of the organization's MCP servers (the MCP screen in 8Legs): legs.mcp("Linear", "create_issue",
+        title="…", teamId="…"). Returns {"text", "data", "isError", "content", "server", "tool"}: data is the tool's structured
+        answer, or its text read as JSON when it is JSON. Raises LegsError when the tool failed."""
+        args = dict(arguments or {})
+        args.update(more)
+        return self._step("mcp", server=str(server), tool=str(tool), arguments=args)
+
     def run_automation(self, automation, input=None):
         """Runs a published automation and returns {"status", "output", "run_id"}: output is what its Output step gave. Raises LegsError if it failed."""
         return self._call("automation", automation=automation, input=input or {})

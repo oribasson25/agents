@@ -18,6 +18,7 @@ export const SERVER_INSTRUCTIONS = [
   '- AI Chatbots (the product\'s word for agents): base prompt, skills, Python tools, knowledge, tables, automations, and channels (website widget, WhatsApp, voice and phone calls, where they can transfer a call). A chatbot can pass a conversation to another chatbot of the organization, with everything it knew (transfer_to_agent), or ask one in the background (ask_agent).',
   '- Shared tools: Python tools the organization keeps once and every chatbot of it has (live at once, no draft).',
   '- Global variables: values the organization\'s admin sets once (an API key, a phone number) that every chatbot and automation can use; a secret one is never shown again.',
+  '- MCP servers: other companies\' (or the organization\'s own) MCP servers its admin connects on the MCP screen; their tools reach chatbots that pick them (update_chatbot mcp_servers), automations (an mcp step), cron jobs, apps and you (call_mcp_tool). list_mcp_servers, get_mcp_server.',
   '- Tables: rows the organization keeps (leads, orders, prices), shared by its chatbots, apps and automations.',
   '- Automations: triggers and steps the platform runs (webhook, schedule, WhatsApp, email, table rows, and the platform\'s own events: a conversation ended, a tag was added, a conversation was analyzed, a campaign finished, an issue was opened; HTTP, code, AI, approvals…).',
   '- Cron jobs: Python scripts the organization\'s admin puts on a schedule (or runs by hand) that can do everything here through a `legs` object: tables, models, email, WhatsApp, chatbots, automations, any of these tools (save_cron_job, run_cron_job).',
@@ -73,6 +74,14 @@ connected you.
   in Python tools, \`{{vars.NAME}}\` in prompts (visible ones only) and in
   automation steps. A secret one is never shown again, to anyone
   (list_global_variables, set_global_variable, delete_global_variable).
+- **MCP servers** — other companies' MCP servers (Linear, Notion, a CRM's) or
+  the organization's own, connected once on the MCP screen by its admin, with a
+  key in headers or a sign-in (OAuth). Their tools reach chatbots that pick the
+  server (\`mcp_servers\` in update_chatbot), automations (an \`mcp\` step),
+  cron jobs (\`legs.mcp\`), apps and you (call_mcp_tool). Only servers with an
+  http(s) address: one that runs on a computer (stdio) cannot be reached
+  (list_mcp_servers, get_mcp_server, save_mcp_server, refresh_mcp_server,
+  delete_mcp_server).
 - **Connections** — Gmail, Microsoft 365 and WhatsApp numbers, linked once per
   organization by its admin, and used by name in automations. You cannot add
   one; list_connections shows what exists, and its admin can rename, share or
@@ -277,6 +286,17 @@ chatbot at once, so ask the person first. A chatbot can switch some off
 (\`shared_tools_off\` in update_chatbot), and its own tool of the same name wins.
 Put a tool here when several chatbots need the same thing (a CRM lookup, a
 booking system); keep it on the chatbot when only one does.
+
+## MCP servers
+
+A chatbot can use the tools of the organization's MCP servers (list_mcp_servers;
+its admin connects them on the MCP screen): \`mcp_servers: [{ server: "Linear" }]\`
+in update_chatbot gives it every tool of that server, and \`tools_off\` leaves
+some out. The model calls each one \`<prefix>__<tool>\` (get_mcp_server lists
+them), on every channel, and the draft's test chat runs them for real. Give a
+chatbot only the servers it needs, and say in its prompt or a skill when to
+use them; a tool that sends or changes something on the other side does it
+for real. A server that is not connected yet gives nothing until it is.
 
 ## Global variables
 
@@ -564,6 +584,13 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   picture, to attach), \`pptx\`, \`video\` (links for a week) and \`link\` (its
   page in the Studio). Media costs 8Legs tokens: testing the step on its own
   only plans it and says the price; ask before running the automation.
+- An \`mcp\` step runs one tool of one of the organization's MCP servers
+  (list_mcp_servers; get_mcp_server gives each tool's parameters): \`server\`
+  (its name), \`tool\`, \`arguments\` (JSON text, references welcome:
+  \`{"title": "{{trigger.body.subject}}"}\`). It hands on \`text\`, \`data\` (its
+  structured answer, or its text read as JSON) and \`isError\`; a tool that
+  says it failed fails the step unless \`failOnError\` is false. It acts on the
+  other side for real, in a test too.
 - An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
   (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
   Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים
@@ -1039,6 +1066,7 @@ It is there without importing it (\`import legs\` works too).
 | \`legs.browser(url, [{"do": "fill", "selector": "#user", "value": "…"}, {"do": "click", "selector": "text=Sign in"}, {"do": "read", "selector": ".balance", "name": "balance"}])\` | A headless browser goes through a site: \`{"url", "title", "text", "data"}\`, what each read got under its name in \`data\`. The same actions as an automation's Browser step. |
 | \`legs.document("Price quote", {"client_name": "Dana", "items": [{"desc": "Chair", "qty": 2}]})\` | A document from a template under Document templates (PDF, Word or Excel): \`{"file", "name", "size", "link"}\`; \`file\` goes straight into \`legs.email(..., attachments=[doc["file"]])\`, and the link downloads it for 30 days. |
 | \`legs.run_automation("Name", {…})\` | Runs a published automation: \`{"status", "output", "run_id"}\`; output is what its Output step gave. |
+| \`legs.mcp("Linear", "list_issues", {"limit": 5})\` | A tool of one of the organization's MCP servers (list_mcp_servers): \`{"text", "data", "isError", …}\`; \`data\` is its structured answer, or its text read as JSON. |
 | \`legs.request("GET", "tables")\` | One of the platform's own endpoints, for what no tool covers. |
 | \`legs.job\` | \`{"id", "name", "run_id", "source", "scheduled_for"}\` of this run. |
 

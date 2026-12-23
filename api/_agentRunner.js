@@ -12,6 +12,7 @@ import { runToolCode } from './_toolRunner.js';
 import { usesKv, withKv, kvResult } from './_toolKv.js';
 import { transferTool, transferTarget } from './_voice.js';
 import { withOrgTools } from './_orgTools.js';
+import { withMcpTools, runAgentMcpTool } from './_mcpServers.js';
 import { orgVarsForAgent, withPromptVars, toolEnv, maskVarSecrets } from './_orgVars.js';
 import { variablesBlock } from './_convVars.js';
 import { DETAIL_TOOL, detailsOn, detailsBlock, detailCollector } from './_sessionMeta.js';
@@ -379,6 +380,10 @@ function buildOpenAITools(agent) {
   if (agent.canEndConversation) {
     tools.push({ type: 'function', function: { ...END_CONVERSATION_TOOL, parameters: { type: 'object', properties: {} } } });
   }
+  /* The tools of the MCP servers it picked (api/_mcpServers.js withMcpTools). */
+  for (const t of agent.mcpTools || []) {
+    tools.push({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } });
+  }
   return tools;
 }
 
@@ -395,6 +400,14 @@ export function emailRecipients(value) {
 
 async function executeTool(toolName, inputs, agent, baseUrl, agentId, kv = null) {
   if (toolName === 'switch_skill') return 'OK';
+
+  /* One of an MCP server's tools: before the prefixes below, which a server's name may start with. */
+  const mcpTool = (agent.mcpTools || []).find((t) => t.name === toolName);
+  if (mcpTool) {
+    const out = await runAgentMcpTool(mcpTool, inputs, { agentId });
+    if (out.error) await logError({ agentId, source: 'tool', message: out.text, context: { tool: toolName, mcp: mcpTool.serverName } });
+    return out.failed ? failure(out.text) : out.text;
+  }
 
   if (toolName.startsWith('table_')) {
     try {
@@ -546,7 +559,7 @@ export async function runAgentTurn({ agent: own, agentId, messages, baseUrl, aud
   /* The organization's own tools, which every agent of it has unless switched
      off, and its global variables filled into the prompt (api/_orgVars.js),
      then the conversation's own variables (`variables`, api/_convVars.js). */
-  const agent = withPromptVars(await withOrgTools(own, agentId), await orgVarsForAgent(agentId), variables);
+  const agent = withPromptVars(await withMcpTools(await withOrgTools(own, agentId), agentId), await orgVarsForAgent(agentId), variables);
   /* Whatever a channel passes, a turn reads only the person's and the
      agent's own text: a `system` or `tool` message in a stored or sent
      history would be the platform speaking, and it is not. */
@@ -819,7 +832,7 @@ export async function runVoiceTurn({ agent: own, agentId, messages, baseUrl, met
   /* The organization's own tools, which every agent of it has unless switched
      off, and its global variables filled into the prompt (api/_orgVars.js),
      then the call's own variables (`variables`, api/_convVars.js). */
-  const agent = withPromptVars(await withOrgTools(own, agentId), await orgVarsForAgent(agentId), variables);
+  const agent = withPromptVars(await withMcpTools(await withOrgTools(own, agentId), agentId), await orgVarsForAgent(agentId), variables);
   const history = turnHistory(messages);
   const lastUserMsg = [...history].reverse().find(m => m.role === 'user')?.content || '';
   const cfg = agent.apiConfig || {};

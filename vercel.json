@@ -120,6 +120,15 @@
     "api/agents/[id]/automations.js": {
       "maxDuration": 90
     },
+    "api/agents/[id]/mcp.js": {
+      "maxDuration": 90
+    },
+    "api/org/mcp-servers.js": {
+      "maxDuration": 90
+    },
+    "api/org/mcp-oauth.js": {
+      "maxDuration": 60
+    },
     "api/automations/[id]/files.js": {
       "maxDuration": 60
     },

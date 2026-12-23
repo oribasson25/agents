@@ -203,7 +203,7 @@ const RUNNERS = { http, code, if: ifStep, switch: switchStep, set, output, call 
 /* Steps that reach into the organization — its connections, tables, chatbots,
    model key and files — live in their own file, loaded the first time one runs, so
    everything above stays free of the database. */
-const CONNECTED = new Set(['whatsapp', 'approval', 'wa_reply', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'phone_call', 'campaign', 'sql', 'browser', 'document', 'studio']);
+const CONNECTED = new Set(['whatsapp', 'approval', 'wa_reply', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'phone_call', 'campaign', 'sql', 'browser', 'document', 'studio', 'mcp']);
 
 /**
  * A step's settings with every reference filled in from `scope`.
@@ -223,6 +223,11 @@ export function fillConfig(step, scope) {
     if (c.bodyType === 'json') filled.bodyJson = resolveJsonText(body, scope);
     else filled.body = resolve(body, scope);
     return filled;
+  }
+  if (step.type === 'mcp') {
+    /* Arguments typed as JSON: a {{reference}} in them becomes its value, of whatever type it is. */
+    const { arguments: args, ...rest } = c;
+    return { ...resolve(rest, scope), arguments: typeof args === 'string' ? (resolveJsonText(args, scope) ?? {}) : resolve(args ?? {}, scope) };
   }
   if (step.type === 'sql') {
     /* The query is left as written: values reach it only as parameters. */
