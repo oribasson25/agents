@@ -3930,6 +3930,77 @@ def('check_database_connection', 'Check a database connection', R,
     return out.ok ? `"${c.name}" answered: SQL steps can use it.` : `"${c.name}" could not be signed in to: ${out.error}`;
   });
 
+/* ── document templates ── */
+
+const DOC_TEMPLATE = S('The template: its name or id');
+const MARKS = 'Marks: {{name}} for a value ({{client.name}} one inside another); {{#items}} … {{/items}} repeats for each item of a list (in a PDF page: around the row, {{#items}}<tr>…</tr>{{/items}}; in Word and Excel: put the two marks in the first and last cell of a table row and the row repeats; in different paragraphs, the paragraphs repeat), with the item\'s own {{desc}}, {{qty}} inside; {{^items}} … {{/items}} only when the list is empty; {{{logo}}} (PDF only) puts a value in as HTML. In Excel a cell that is one {{name}} and gets a number stays a number, and formulas under repeated rows (=SUM(D5:D5)) grow with them.';
+const templateLine = (t) => drop({ id: t.id, name: t.name, kind: t.kind, description: t.description || undefined, fields: t.fields, file: t.fileName || undefined, size: t.size, changed: t.updatedAt });
+async function findTemplate(ctx, ref) {
+  const { templates = [] } = await ctx.call('GET', 'doc-templates');
+  const key = String(ref || '').trim().toLowerCase();
+  const t = templates.find((x) => x.id === ref) || templates.find((x) => x.name.toLowerCase() === key);
+  if (!t) throw new ToolError(`No document template "${ref}". ${templates.length ? `There are: ${templates.map((x) => x.name).join(', ')}.` : 'There are none yet: make one with save_document_template.'}`);
+  return t;
+}
+
+def('list_document_templates', 'List the document templates', R,
+  'The organization\'s document templates: quotes, contracts, invoices, reports an automation\'s "Create document" step fills with values, as PDF (a page designed in 8Legs), Word or Excel (a file the organization uploaded). Each with the values it asks for.',
+  input(),
+  async (ctx) => {
+    const { templates = [] } = await ctx.call('GET', 'doc-templates');
+    return templates.length ? json(templates.map(templateLine)) : 'There are no document templates yet. Make one with save_document_template.';
+  });
+
+def('get_document_template', 'Read a document template', R,
+  'One document template: the values it asks for and, for a PDF template, its page (HTML). A Word or Excel template\'s file comes back in base64 only with include_file.',
+  input({ template: DOC_TEMPLATE, include_file: Bo('Also the Word or Excel file itself, in base64') }, ['template']),
+  async (ctx, a) => {
+    const found = await findTemplate(ctx, a.template);
+    const { template: t } = await ctx.call('GET', 'doc-templates', { query: { id: found.id } });
+    const head = json(templateLine(t));
+    if (t.kind === 'pdf') return `${head}\n\nIts page:\n\n\`\`\`html\n${t.html}\n\`\`\``;
+    return a.include_file ? `${head}\n\nThe file (${t.fileName}), base64:\n${t.file}` : head;
+  });
+
+def('save_document_template', 'Create or change a document template', W,
+  `Creates a document template, or changes one (named by template); what you leave out stays as it is. kind "pdf": a page you write in HTML (one document with its own <style>, no scripts; @page { size: A4; margin: 16mm } sets the page; <html dir="rtl" lang="he"> for Hebrew; Heebo is installed). kind "word" or "excel": the organization's own .docx or .xlsx with marks typed in it, sent in base64. ${MARKS} A change is live at once for every automation that uses the template, so ask the person first when one is published.`,
+  input({
+    template: S('To change one: its id or name. Leave out to create one.'),
+    name: S('Its name: a step picks the template by it'),
+    kind: S('"pdf", "word" or "excel" (only when creating)', { enum: ['pdf', 'word', 'excel'] }),
+    description: S('What it is for, in a line'),
+    html: S('The whole page, for a PDF template'),
+    file_base64: S('The .docx or .xlsx file in base64, for a Word or Excel template'),
+    file_name: S('The file\'s name, such as quote.docx'),
+  }),
+  async (ctx, a) => {
+    const was = a.template ? await findTemplate(ctx, a.template) : null;
+    if (!was && !a.name) throw new ToolError('A new template needs a name.');
+    const template = drop({ id: was ? was.id : undefined, name: a.name, kind: was ? undefined : a.kind, description: a.description, html: a.html,
+      file: a.file_base64 ? { name: a.file_name || '', data: a.file_base64 } : undefined });
+    const { template: t } = await ctx.call('POST', 'doc-templates', { body: { op: 'save', template } });
+    const asks = (t.fields || []).map((f) => (f.list ? `${f.name}[] (${(f.fields || []).map((x) => x.name).join(', ')})` : f.name)).join(', ');
+    return `${was ? 'Changed' : 'Created'} the ${t.kind === 'pdf' ? 'PDF' : t.kind === 'word' ? 'Word' : 'Excel'} template "${t.name}". It asks for: ${asks || 'nothing (it has no {{marks}})'}. Try it with try_document_template; an automation uses it with a "document" step { template: "${t.name}", fields: [{ key, value }] }.`;
+  });
+
+def('try_document_template', 'Make a document from a template', R,
+  'Makes one document from a template with the values given (or examples of them), to see how it comes out. Answers a link that downloads it for 30 days. Nothing is sent anywhere.',
+  input({ template: DOC_TEMPLATE, values: Obj('The values, by the names the template asks for; a list for a {{#list}}. Left out: examples.'), file_name: S('The file\'s name') }, ['template']),
+  async (ctx, a) => {
+    const t = await findTemplate(ctx, a.template);
+    const out = await ctx.call('POST', 'doc-templates', { body: { op: 'try', id: t.id, data: a.values && typeof a.values === 'object' ? a.values : undefined, fileName: a.file_name, keep: true } });
+    return `Made "${out.name}" (${Math.max(1, Math.round(out.size / 1024))} KB${a.values ? '' : ', with example values'}). Download it: ${out.link}`;
+  });
+
+def('delete_document_template', 'Delete a document template', D,
+  'Deletes a document template. An automation step that uses it fails until it is pointed at another. Cannot be undone: ask the person first, naming it.',
+  input({ template: DOC_TEMPLATE }, ['template']),
+  async (ctx, a) => {
+    const t = await findTemplate(ctx, a.template);
+    await ctx.call('DELETE', 'doc-templates', { query: { id: t.id } });
+    return `Deleted the document template "${t.name}".`;
+  });
+
 /* ── the person's conversations with the 8Legs assistants ── */
 
 def('list_assistant_conversations', 'Conversations with the 8Legs assistant', R,

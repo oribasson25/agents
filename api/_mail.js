@@ -231,6 +231,9 @@ export function mailFiles(value) {
       name = String(x.name || ''); mime = String(x.mime || x.type || ''); data = x.data;
       const m = DATA_URL.exec(data.trim());
       if (m) { mime = mime || m[1]; data = m[3]; }
+    } else if (typeof x === 'object' && typeof x.link === 'string' && x.link) {
+      /* A made document too large to hand on inside the run (the Create document step). */
+      throw fail(`"${String(x.name || 'the document')}" is too large to attach here: put its link in the email instead ({{step.link}})`);
     } else {
       throw fail('can attach a file ({ name, mime, data } in base64, such as a Call campaign\'s {{step.file}}), not this');
     }

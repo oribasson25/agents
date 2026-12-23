@@ -284,6 +284,7 @@ starts that one. Their places on the canvas are in
 | \`ocr\` | \`document\` — \`{{trigger.file}}\`, \`{{trigger.attachments}}\` (or one of them), a link, or a file's contents (base64, with \`name\`); \`mode\`: \`auto\` (a PDF's own text when it has some, the model for scans and photos) or \`ai\` (the model reads everything); \`model\` (optional) | out | \`text\`, \`name\`, \`type\`, \`pages\`, \`method\`; a spreadsheet also \`rows\` (objects by column name) and \`columns\`; for several: \`text\`, \`count\`, \`documents\`, \`skipped\` (not files it reads), \`failed\` (\`name\`, \`error\`), and \`rows\` of every spreadsheet |
 | \`sql\` | \`connection\` (a database connection's name), \`query\` (one statement; a value goes in as \`:name\`, never as \`{{ }}\`), \`params: [{ key, value }]\` (each \`:name\`'s value, e.g. \`{ "key": "phone", "value": "{{trigger.from}}" }\`), \`limit\` (rows handed on, 1–5000, default 500), \`timeout\` (seconds, 1–120, default 30) | out | \`rows\` (objects by column), \`first\`, \`count\`, \`columns\`, \`rowCount\` (rows an insert/update/delete changed), \`truncated\`, \`insertId\` (MySQL) |
 | \`browser\` | \`url\` (the page it opens first), \`actions: [{ do, … }]\` (at most 50, in order): \`goto\` (\`url\`), \`click\` (\`selector\`), \`fill\` (\`selector\`, \`value\`), \`select\` (\`selector\`, \`value\`: the option's text or value), \`check\` (\`selector\`, \`value\` true/false), \`press\` (\`key\`, optional \`selector\`), \`wait\` (\`selector\` to show, or \`seconds\` ≤ 30), \`read\` (\`selector\`, \`name\`; \`all: true\` for every match, \`attr\` for an attribute), \`read_table\` (\`selector\`, \`name\`), \`screenshot\` (\`name\`, \`full\`); \`timeout\` (seconds for all of it, 5–120, default 60) | out | \`url\`, \`title\`, \`text\` (the last page's), \`data\` (what each read, table and screenshot kept, by its name: a table is \`{ columns, rows }\`, a screenshot a file for an email's \`attachments\`), \`actions\` |
+| \`document\` | \`template\` (a document template's name, from the Document templates screen), \`fields: [{ key, value }]\` (a value for each mark: \`{ "key": "client_name", "value": "{{trigger.body.name}}" }\`; a list for a \`{{#items}}\` section: \`{ "key": "items", "value": "{{sql_1.rows}}" }\`; \`client.name\` puts a value inside another), \`from\` (optional: an object whose keys are values too, such as \`{{ai_1}}\`; fields win), \`fileName\` (without the extension) | out | \`file\` ({ name, mime, data }: an email step attaches it), \`name\`, \`mime\`, \`size\`, \`link\` (downloads it for 30 days: for a WhatsApp message), \`kind\` (pdf, word or excel) |
 
 A \`wait\` step never holds anything up: a long wait, a wait until a date and a
 wait for a row park the run, which goes on by itself when the time comes (a
@@ -362,6 +363,15 @@ for that run only (cookies do not carry over to the next run), loads only
 public addresses, and fails naming the action that did not work ("action 3
 (click text=Sign in) could not find …"). Testing it on its own does the
 actions for real.
+
+A \`document\` step fills one of the organization's document templates (a
+quote, a contract, an invoice, a report) and hands on the file: a PDF (a page
+designed in 8Legs), or the organization's own Word or Excel file. A template
+marks each value \`{{name}}\`, and rows that repeat \`{{#items}} … {{/items}}\`;
+the step gives each mark its value under \`fields\`. Send it on with an email
+step (\`attachments: "{{document_1.file}}"\`) or its \`link\` in a WhatsApp
+message. Templates are made on the Document templates screen (or with
+save_document_template); the step names one.
 
 Any step may also carry \`"onError": "continue"\` (the next step reads the
 failure as \`{{id.error}}\`) and \`"retries": 1..3\`.

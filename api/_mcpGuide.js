@@ -550,6 +550,11 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   \`read\`/\`read_table\`/\`screenshot\` with a \`name\`). Selectors are CSS or
   \`text=…\`; passwords come from \`{{secrets.X}}\` or \`{{vars.X}}\`. What it
   read is \`{{id.data.<name>}}\`. Ask before testing one that submits a form.
+- A \`document\` step makes a PDF, Word or Excel file from a document template
+  (list_document_templates; save_document_template makes one): \`template\`,
+  and \`fields\` giving each of its marks a value (a list for \`{{#items}}\`).
+  It hands on \`file\` (attach it: \`attachments: "{{document_1.file}}"\`) and
+  \`link\` (30 days, for a WhatsApp message).
 - An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
   (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
   Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים
@@ -1023,6 +1028,7 @@ It is there without importing it (\`import legs\` works too).
 | \`legs.read_document(link_or_path)\` | \`{"text": …}\` of a PDF, scan, photo or Word file; \`"rows"\` too for a spreadsheet. Takes an attachment \`search_email\` found. |
 | \`legs.sql("select * from orders where id = :id", {"id": 7})\` | One query on a database under Connections: \`{"rows", "first", "count", "rowCount", "columns"}\`. Values go in the dict, named \`:name\` in the query. \`connection="Name"\` when there are several. |
 | \`legs.browser(url, [{"do": "fill", "selector": "#user", "value": "…"}, {"do": "click", "selector": "text=Sign in"}, {"do": "read", "selector": ".balance", "name": "balance"}])\` | A headless browser goes through a site: \`{"url", "title", "text", "data"}\`, what each read got under its name in \`data\`. The same actions as an automation's Browser step. |
+| \`legs.document("Price quote", {"client_name": "Dana", "items": [{"desc": "Chair", "qty": 2}]})\` | A document from a template under Document templates (PDF, Word or Excel): \`{"file", "name", "size", "link"}\`; \`file\` goes straight into \`legs.email(..., attachments=[doc["file"]])\`, and the link downloads it for 30 days. |
 | \`legs.run_automation("Name", {…})\` | Runs a published automation: \`{"status", "output", "run_id"}\`; output is what its Output step gave. |
 | \`legs.request("GET", "tables")\` | One of the platform's own endpoints, for what no tool covers. |
 | \`legs.job\` | \`{"id", "name", "run_id", "source", "scheduled_for"}\` of this run. |

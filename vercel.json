@@ -65,6 +65,13 @@
       "maxDuration": 150,
       "includeFiles": "fonts/**"
     },
+    "api/automation-document.js": {
+      "maxDuration": 90,
+      "includeFiles": "fonts/**"
+    },
+    "api/doc-templates.js": {
+      "maxDuration": 150
+    },
     "api/llm.js": {
       "maxDuration": 300
     },

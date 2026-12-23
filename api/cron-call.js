@@ -28,7 +28,7 @@ const CALLS_PER_MINUTE = 600;
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
 /* The steps that do one thing and answer; the ones that wait for someone need an automation's run to wait in. */
-const STEPS = { email: ['gmail', 'microsoft'], email_search: ['gmail', 'microsoft'], whatsapp: ['whatsapp'], ai: null, agent: null, ocr: null, sql: ['database'], browser: null };
+const STEPS = { email: ['gmail', 'microsoft'], email_search: ['gmail', 'microsoft'], whatsapp: ['whatsapp'], ai: null, agent: null, ocr: null, sql: ['database'], browser: null, document: null };
 const KIND_WORDS = { gmail: 'mailbox', microsoft: 'mailbox', whatsapp: 'WhatsApp number', database: 'database' };
 
 /* A personal agent's card waits for the person themselves, and a script starts no other script (api/_mcpDispatch.js refuses both too). */
@@ -154,6 +154,12 @@ async function answer(body, { run, actor, req, started }) {
       config.params = Object.entries(p).map(([key, value]) => ({ key, value }));
       config.query = String(config.query || '');
     }
+    if (type === 'document') {
+      const v = config.values && typeof config.values === 'object' && !Array.isArray(config.values) ? config.values : {};
+      config.from = v;
+      config.fields = [];
+      delete config.values;
+    }
     if (type === 'agent') {
       config.agentId = (await named(await sql`select id, data->>'name' as name from agents where org_id = ${run.org_id} order by 2`, config.agent, 'AI Agent')).id;
     }
@@ -166,7 +172,7 @@ async function answer(body, { run, actor, req, started }) {
       return { output };
     } catch (err) {
       /* A step says what went wrong as the end of a sentence about itself ("has no text to send"). */
-      throw refuse(`${{ email: 'The email', email_search: 'The mailbox search', whatsapp: 'The WhatsApp message', ai: 'The model', agent: 'The AI Agent', ocr: 'The document', sql: 'The query', browser: 'The browser' }[type]}: ${err.message}`);
+      throw refuse(`${{ email: 'The email', email_search: 'The mailbox search', whatsapp: 'The WhatsApp message', ai: 'The model', agent: 'The AI Agent', ocr: 'The document', sql: 'The query', browser: 'The browser', document: 'The document' }[type]}: ${err.message}`);
     }
   }
 

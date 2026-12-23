@@ -267,6 +267,8 @@ const NEEDS_OK = new Set([
   'save_shared_tool', 'set_global_variable',
   /* A script on a schedule acts as the person with nobody watching. */
   'save_cron_job',
+  /* Every automation that uses a template makes its documents from the change at once. */
+  'save_document_template',
   /* Real users meet the change at once: a copy goes live, a branch takes
      conversations or becomes main, a number answers or stops, a phone number
      reaches another chatbot, a connection is shared, a limit moves. */

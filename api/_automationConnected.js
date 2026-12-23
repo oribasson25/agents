@@ -600,4 +600,55 @@ async function browserStep(config, ctx) {
   return { output: { url: data.url, title: data.title, text: data.text, data: data.data || {}, actions: data.actions || [] }, port: 'out' };
 }
 
-export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign, sql: sqlStep, browser: browserStep };
+/* ─────────────────── Create document ─────────────────── */
+
+/** Puts `value` at "client.name" as { client: { name } }. */
+function setPath(obj, key, value) {
+  const parts = String(key).split('.').map((p) => p.trim()).filter(Boolean);
+  if (!parts.length || parts.some((p) => p === '__proto__' || p === 'constructor' || p === 'prototype')) return;
+  let at = obj;
+  for (const p of parts.slice(0, -1)) {
+    if (!at[p] || typeof at[p] !== 'object' || Array.isArray(at[p])) at[p] = {};
+    at = at[p];
+  }
+  at[parts[parts.length - 1]] = value;
+}
+
+/**
+ * A document from one of the organization's templates (the Document
+ * templates screen): its {{marks}} filled with the step's values, as PDF,
+ * Word or Excel. Made by api/automation-document.js (Chromium prints a PDF
+ * there), kept 30 days for its link. Hands on the file, which an email step
+ * attaches ({{step.file}}), and the link, which a WhatsApp message can carry.
+ */
+async function documentStep(config, ctx) {
+  if (!ctx.baseUrl) throw new Error('documents cannot be made from here');
+  let from = config.from;
+  if (typeof from === 'string' && /^\s*\{/.test(from)) { try { from = JSON.parse(from); } catch { /* not an object */ } }
+  const data = from && typeof from === 'object' && !Array.isArray(from) ? { ...from } : {};
+  for (const f of Array.isArray(config.fields) ? config.fields : []) {
+    const key = String((f && f.key) || '').trim();
+    if (key) setPath(data, key, f.value);
+  }
+  const { makeDocument, documentLink, DOC_LIMITS } = await import('./_docTemplates.js');
+  let made;
+  try {
+    made = await makeDocument(ctx.baseUrl, { orgId: ctx.orgId, template: String(config.template || '').trim(), data, fileName: config.fileName, keep: true },
+      { fetchImpl: ctx.fetch || fetch, signal: AbortSignal.timeout(within(85000, ctx)) });
+  } catch (err) {
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw new Error('the document was not made in time');
+    throw err;
+  }
+  const link = made.id ? documentLink(ctx.baseUrl, made.id) : '';
+  /* Inside the run a step hands on 1 MB at most: a larger document goes on as its link only. */
+  const inline = Number(made.size) <= DOC_LIMITS.inlineBytes;
+  return {
+    output: {
+      file: inline ? { name: made.name, mime: made.mime, data: made.data } : { name: made.name, mime: made.mime, link, note: 'Too large to hand on inside the run: send its link.' },
+      name: made.name, mime: made.mime, size: made.size, link, kind: made.kind || '', template: String(config.template || ''),
+    },
+    port: 'out',
+  };
+}
+
+export const CONNECTED_RUNNERS = { whatsapp, approval, wa_reply: waReply, email, email_search: emailSearch, table, agent, ai, ocr, phone_call: phoneCall, campaign, sql: sqlStep, browser: browserStep, document: documentStep };

@@ -94,6 +94,8 @@ export const STEPS = {
   sql:          { label: 'SQL query',       ports: ['out'] },
   /* A headless browser goes through a site: signs in, fills, clicks, reads (api/_browserRun.js). */
   browser:      { label: 'Browser',         ports: ['out'] },
+  /* A document from one of the organization's templates: PDF, Word or Excel (api/_docTemplate.js). */
+  document:     { label: 'Create document', ports: ['out'] },
 };
 
 /* What a Browser step can do, one action after another. */
@@ -206,6 +208,7 @@ export function defaultConfig(type, isTrigger = false) {
     case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
     case 'sql': return { connection: '', query: '', params: [], limit: SQL_LIMITS.defaultRows, timeout: SQL_LIMITS.defaultTimeout };
     case 'browser': return { url: '', actions: [], timeout: BROWSER_LIMITS.defaultTimeout };
+    case 'document': return { template: '', fields: [], from: '', fileName: '' };
     default: return {};
   }
 }
@@ -952,6 +955,16 @@ function configProblems(step) {
       });
       const timeout = Number(c.timeout ?? BROWSER_LIMITS.defaultTimeout);
       if (!(timeout >= BROWSER_LIMITS.minTimeout) || timeout > BROWSER_LIMITS.timeoutSeconds) out.push(`takes ${BROWSER_LIMITS.minTimeout} to ${BROWSER_LIMITS.timeoutSeconds} seconds in all`);
+      return out;
+    }
+    case 'document': {
+      const out = [];
+      if (blankText(c.template)) out.push('pick the document template (Document templates, in the sidebar)');
+      if (c.fields !== undefined && !Array.isArray(c.fields)) out.push('fields is a list of { key, value }');
+      const keys = (Array.isArray(c.fields) ? c.fields : []).map(f => String((f && f.key) || '').trim()).filter(Boolean);
+      const twice = keys.find((k, i) => keys.indexOf(k) !== i);
+      if (twice) out.push(`gives "${twice}" twice`);
+      if (keys.length > 200) out.push('gives at most 200 values');
       return out;
     }
     default:

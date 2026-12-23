@@ -123,7 +123,7 @@ await check('the browser function answers only an internal call', async () => {
 await check('Chromium is loaded by the browser files alone', () => {
   const files = fs.readdirSync(`${ROOT}/api`, { recursive: true }).filter(f => /\.(m?js)$/.test(f)).map(String);
   const loads = files.filter(f => /['"]@sparticuz\/chromium['"]|['"]playwright-core['"]/.test(fs.readFileSync(`${ROOT}/api/${f}`, 'utf8'))).sort();
-  assert.deepEqual(loads, ['_browserRun.js', 'scrape_browser.js']);
+  assert.deepEqual(loads, ['_browserRun.js', '_docPdf.js', 'scrape_browser.js'], 'the PDF printer (api/_docPdf.js) is the document function\'s own');
   const users = files.filter(f => /(from|import\()\s*['"]\.\/_browserRun\.js['"]/.test(fs.readFileSync(`${ROOT}/api/${f}`, 'utf8')));
   assert.deepEqual(users, ['automation-browser.js']);
   const vercel = JSON.parse(fs.readFileSync(`${ROOT}/vercel.json`, 'utf8'));

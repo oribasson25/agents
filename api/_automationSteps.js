@@ -203,7 +203,7 @@ const RUNNERS = { http, code, if: ifStep, switch: switchStep, set, output, call 
 /* Steps that reach into the organization — its connections, tables, chatbots,
    model key and files — live in their own file, loaded the first time one runs, so
    everything above stays free of the database. */
-const CONNECTED = new Set(['whatsapp', 'approval', 'wa_reply', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'phone_call', 'campaign', 'sql', 'browser']);
+const CONNECTED = new Set(['whatsapp', 'approval', 'wa_reply', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'phone_call', 'campaign', 'sql', 'browser', 'document']);
 
 /**
  * A step's settings with every reference filled in from `scope`.
@@ -230,7 +230,7 @@ export function fillConfig(step, scope) {
     return { ...resolve(rest, scope), query: String(query || ''),
              params: (Array.isArray(params) ? params : []).map(f => ({ key: f.key, value: resolve(f.value, scope) })) };
   }
-  if (['set', 'output', 'call', 'table'].includes(step.type)) {
+  if (['set', 'output', 'call', 'table', 'document'].includes(step.type)) {
     const { fields, ...rest } = c;
     return { ...resolve(rest, scope),
              fields: (Array.isArray(fields) ? fields : []).map(f => ({ key: f.key, value: resolve(f.value, scope) })) };

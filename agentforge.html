@@ -1023,6 +1023,7 @@
     apps: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>,
     psa: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1"/><path d="M18 3l.9 1.9L21 6l-2.1.9L18 9l-.9-2.1L15 6l2.1-1.1z"/></svg>,
     campaigns: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 7 23 1 17 1"/><line x1="16" y1="8" x2="23" y2="1"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>,
+    templates: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h3"/></svg>,
     variables: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 21s-4-3-4-9 4-9 4-9"/><path d="M16 3s4 3 4 9-4 9-4 9"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>,
     tag: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.4"/></svg>,
     flag: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 21V4"/><path d="M5 4h12l-2.5 4.5L17 13H5"/></svg>,
@@ -2139,7 +2140,7 @@
     const orgAdmin = isOrgAdminNow();
     const pages = [
       ['home', 'Home', Icons.home], ['studio', '8Legs Studio', StudioIcons.clapper(16)], ['psa', PSA_NAME, Icons.psa], ['agents', 'AI Agents', Icons.agents], orgAdmin && ['jarvis', 'WhatsApp agent', Icons.jarvis],
-      ['apps', 'Apps', Icons.apps], ['automations', 'Automations', Icons.automations], ['tables', 'Tables', Icons.rows],
+      ['apps', 'Apps', Icons.apps], ['automations', 'Automations', Icons.automations], ['templates', L('Document templates', 'תבניות מסמכים'), Icons.templates], ['tables', 'Tables', Icons.rows],
       orgAdmin && ['cron', 'Cron jobs', iconAt(Icons.clock, 18)],
       ['variables', L('Global variables', 'משתנים גלובליים'), Icons.variables],
       ['connections', 'Connections', Icons.connections], ['campaigns', L('Call campaigns', 'קמפייני שיחות'), Icons.campaigns], ['interactions', 'Interactions', Icons.interactions],
@@ -11886,6 +11887,7 @@ function markSvgString(color, size = 30) {
       { id: 'apps',         label: 'Apps' },
       { id: 'automations',  label: 'Automations' },
       { id: 'cron',         label: 'Cron jobs' },
+      { id: 'templates',    label: 'Document templates' },
       { id: 'connections',  label: 'Connections' },
       { id: 'orgs',         label: 'Organizations & permissions' },
       { id: 'mcp',          label: 'Connecting an AI (MCP)' },
@@ -12487,6 +12489,32 @@ def run(**kwargs):
         </div>
       ),
 
+      /* ─────────────── DOCUMENT TEMPLATES ─────────────── */
+      templates: (
+        <div dir="ltr">
+          <H2>Document templates</H2>
+          <P>A template is a document with <Code>{'{{marks}}'}</Code> where the values go: a quote, a contract, an invoice, a report. An automation&rsquo;s <strong>Create document</strong> step fills it with the run&rsquo;s values and gives back the finished file. They are under <strong>Document templates</strong> in the sidebar, and every automation of the organization can use them.</P>
+          <H3>Three kinds</H3>
+          <UL>
+            <li><strong>PDF</strong> — a page you design in the platform, in HTML, with a live preview. Describe it in words and the organization&rsquo;s model writes it or changes it. It is printed to an A4 PDF, Hebrew included.</li>
+            <li><strong>Word</strong> — your own .docx, made in Word, with the marks typed into it. Its fonts, styles, headers, footers and tables stay exactly as they are.</li>
+            <li><strong>Excel</strong> — your own .xlsx, with the marks in its cells. Formulas, formats and merged cells stay; a cell that is only a mark becomes a number when its value is one.</li>
+          </UL>
+          <H3>The marks</H3>
+          <Block>{`{{client_name}}              a value
+{{client.city}}              a value inside another
+{{#items}} … {{/items}}      repeated for each item of a list
+{{^items}} … {{/items}}      shown only when the list is empty (or the value is)
+{{{html}}}                   a value placed as HTML, in a PDF template only`}</Block>
+          <P>Inside a repeated part, the marks are the item&rsquo;s own names: <Code>{'{{name}}'}</Code>, <Code>{'{{price}}'}</Code>. In Word, a repeated part inside a table repeats its rows; in Excel, the rows from the opening mark to the closing one repeat, and formulas below them, like <Code>=SUM(D4:D4)</Code>, grow to take in the new rows.</P>
+          <H3>Trying one</H3>
+          <P><strong>Try</strong> fills the template with example values and downloads the result. The examples start from the marks the template has; change them as JSON to see a long list or an empty one.</P>
+          <H3>In an automation</H3>
+          <P>Pick the template in a Create document step and give each mark its value, such as <Code>{'{{sql_1.rows}}'}</Code> for a list. Later steps read <Code>{'{{id.file}}'}</Code> (for an email&rsquo;s attachments), and <Code>{'{{id.link}}'}</Code>, which downloads the document for 30 days. A finished document is at most 3&nbsp;MB, and a template file at most 4&nbsp;MB.</P>
+          <Tip>Cron jobs make one with <Code>legs.document(&apos;Quote&apos;, values)</Code>, and an AI over MCP has <Code>list_document_templates</Code>, <Code>save_document_template</Code> and <Code>try_document_template</Code>.</Tip>
+        </div>
+      ),
+
       /* ─────────────── CRON JOBS ─────────────── */
       cron: (
         <div dir="ltr">
@@ -12511,6 +12539,7 @@ if leads:
             <li><Code>legs.read_document(link)</Code>: the text of a PDF, scan, photo or Word file, and the rows of a spreadsheet.</li>
             <li><Code>legs.sql("select * from orders where id = :id", {'{'}"id": 7{'}'})</Code>: one query on a database under <strong>Connections</strong>. Values go in the dict and the query names them <Code>:name</Code>.</li>
             <li><Code>legs.browser(url, [{'{'}"do": "click", "selector": "text=Sign in"{'}'}, …])</Code>: a headless browser goes through a site and returns what it read.</li>
+            <li><Code>legs.document("Price quote", {'{'}"client_name": "Dana"{'}'})</Code>: a PDF, Word or Excel file from one of your <strong>Document templates</strong>, with a link that downloads it for 30 days.</li>
             <li><Code>legs.run_automation("Name", {'{…}'})</Code>: runs a published automation and returns its status and output.</li>
             <li><Code>legs.list_conversations(chatbot="Maya")</Code>, <Code>legs.place_call(…)</Code>: any 8Legs tool, by its name. <Code>legs.tools()</Code> lists them all with what they take. <Code>legs.request("GET", "tables")</Code> calls one of the platform&rsquo;s endpoints.</li>
             <li><Code>os.environ["CRM_API_KEY"]</Code>: the organization&rsquo;s global variables. A secret one is hidden in what the run printed.</li>
@@ -12783,6 +12812,9 @@ git add -A && git commit -m "…" && git push`}</Block>
             <li><strong>Ask AI Agent</strong> — one of your agents answers, with its prompt, knowledge and tools. Its <strong>Variables</strong> fill the agent&rsquo;s <Code>{'{{variables}}'}</Code>.</li>
             <li><strong>Phone call</strong> — one of your agents calls a person from one of the organization&rsquo;s numbers, and the run waits, parked, until the call is over. It goes on by <em>they talked</em> or <em>not reached</em>, with the outcome, a summary, what the agent noted down and the transcript. Its <strong>Variables</strong> fill the agent&rsquo;s <Code>{'{{variables}}'}</Code> (the car type, the date of the appointment). A test run calls for real, and someone on the do-not-call list is never called.</li>
             <li><strong>AI</strong> — one prompt to the organization&rsquo;s model, answered as text or as JSON.</li>
+            <li><strong>SQL query</strong> — a query on your own Postgres, MySQL or SQL Server database, through a saved connection, with <Code>:name</Code> values sent apart from the query.</li>
+            <li><strong>Browser</strong> — opens a site in a real browser, signs in, fills forms, clicks and reads what is on the page. For systems with no API.</li>
+            <li><strong>Create document</strong> — a PDF, Word or Excel file from one of your <strong>Document templates</strong>, filled with the run&rsquo;s values. Attach <Code>{'{{id.file}}'}</Code> to an email, or send <Code>{'{{id.link}}'}</Code> on WhatsApp.</li>
           </UL>
 
           <H3>Passing data between steps</H3>
@@ -13784,6 +13816,7 @@ npm run migrate            # run it`}</Block>
     parallel: autoSvg('M3 4h18|M3 20h18|M8 4v16|M16 4v16'),
     database: autoSvg('M3 5v14a9 3 0 0 0 18 0V5|M3 12a9 3 0 0 0 18 0', <ellipse cx="12" cy="5" rx="9" ry="3" />),
     browser: autoSvg('M3 9h18|M6.5 6.5h.01|M9.5 6.5h.01|M8 14l2 2 4-4', <rect x="3" y="4" width="18" height="16" rx="2" />),
+    document: autoSvg('M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z|M14 3v5h5|M12 11v6|M9 14l3 3 3-3'),
     wait: autoSvg('M12 7v5l3 2', <circle cx="12" cy="12" r="9" />),
     call: autoSvg('M5 12h14|M13 6l6 6-6 6'),
     output: autoSvg('M5 21V4|M5 4h12l-2 4 2 4H5'),
@@ -13856,6 +13889,8 @@ npm run migrate            # run it`}</Block>
                   note: L('Read or change your own database: PostgreSQL, MySQL or SQL Server', 'קריאה או שינוי במסד הנתונים שלך: PostgreSQL, MySQL או SQL Server') },
       browser:  { label: L('Browser', 'דפדפן'), icon: AutoIcons.browser,
                   note: L('Goes into a site: signs in, fills forms, reads data. For systems with no API', 'נכנס לאתר: מתחבר, ממלא טפסים וקורא נתונים. למערכות בלי API') },
+      document: { label: L('Create document', 'יצירת מסמך'), icon: AutoIcons.document,
+                  note: L('A PDF, Word or Excel file from your own template: a quote, a contract, a report', 'קובץ PDF, Word או Excel מתבנית משלך: הצעת מחיר, חוזה, דוח') },
     };
   }
   function autoTriggerMeta() {
@@ -13985,6 +14020,7 @@ npm run migrate            # run it`}</Block>
       case 'ocr': return { document: '', mode: 'auto', model: '', name: '' };
       case 'sql': return { connection: '', query: '', params: [], limit: 500, timeout: 30 };
       case 'browser': return { url: '', actions: [], timeout: 60 };
+      case 'document': return { template: '', fields: [], from: '', fileName: '' };
       default: return {};
     }
   }
@@ -14046,6 +14082,7 @@ npm run migrate            # run it`}</Block>
       case 'ocr': return c.document ? cut(typeof c.document === 'string' ? c.document : JSON.stringify(c.document)) : L('No document yet', 'עוד אין מסמך');
       case 'sql': return String(c.query || '').trim() ? cut(String(c.query).replace(/\s+/g, ' ').trim()) : L('No query yet', 'עוד אין שאילתה');
       case 'browser': return c.url ? `${cut(String(c.url).replace(/^https?:\/\//, ''), 30)}${(c.actions || []).length ? ` · ${(c.actions || []).length}` : ''}` : L('No address yet', 'עוד אין כתובת');
+      case 'document': return c.template ? cut(String(c.template), 34) : L('No template yet', 'עוד אין תבנית');
       default: return '';
     }
   }
@@ -14978,7 +15015,7 @@ npm run migrate            # run it`}</Block>
                   ? <AutoTriggerSettings trigger={trig} def={def} onChange={next => onTrigger(node.id, next)} auto={auto} />
                   : <AutoStepSettings node={node} onConfig={config => onStep({ ...node, config })} others={others} selfId={auto.id} onTest={onTest} testing={testing} />}
 
-                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'sql', 'browser', 'phone_call', 'campaign'].includes(node.type) && (
+                {!isTrigger && ['http', 'code', 'call', 'whatsapp', 'email', 'email_search', 'table', 'agent', 'ai', 'ocr', 'sql', 'browser', 'document', 'phone_call', 'campaign'].includes(node.type) && (
                   <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <AutoField label={L('If this step fails', 'אם הצעד נכשל')}>
                       <AutoSeg value={node.onError === 'continue' ? 'continue' : 'stop'} onChange={onError => onStep({ ...node, onError })} options={[
@@ -15795,6 +15832,69 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /** A Create document step: which template, and a value for each of its marks. */
+  function AutoDocumentSettings({ node, set }) {
+    const c = node.config || {};
+    const store = useDocTemplates();
+    const list = store.list || [];
+    const want = String(c.template || '').trim().toLowerCase();
+    const t = list.find(x => x.id === c.template) || list.find(x => x.name.toLowerCase() === want) || null;
+    const rows = Array.isArray(c.fields) ? c.fields : [];
+    const named = t ? (t.fields || []).map(f => f.name) : [];
+    const valueOf = (k) => { const r = rows.find(x => x && x.key === k); return r ? r.value : ''; };
+    const put = (k, v) => set({ fields: rows.some(x => x && x.key === k) ? rows.map(x => (x && x.key === k ? { ...x, value: v } : x)) : [...rows, { key: k, value: v }] });
+    const extra = rows.filter(x => x && !named.includes(x.key));
+    const kinds = DOC_KIND_META();
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <AutoField label={L('Template', 'תבנית')} hint={L('Templates are made under Document templates, in the sidebar: a page designed there for PDF, or your own Word or Excel file.', 'תבניות יוצרים תחת Document templates בתפריט הצד: עמוד שמעצבים שם ל-PDF, או קובץ Word או Excel משלך.')}>
+          <select value={t ? t.name : c.template || ''} onChange={e => set({ template: e.target.value })} style={{ fontSize: 13 }}>
+            <option value="">{L('Pick a template…', 'בחרו תבנית…')}</option>
+            {c.template && !t && <option value={c.template}>{c.template} {L('(not found)', '(לא נמצאה)')}</option>}
+            {list.map(x => <option key={x.id} value={x.name}>{x.name} · {(kinds[x.kind] || kinds.pdf).label}</option>)}
+          </select>
+          {store.list && !list.length && (
+            <div style={{ fontSize: 12, color: 'var(--warning)', marginTop: 5, lineHeight: 1.5 }}>
+              {L('There are no document templates yet. Make one under Document templates first.', 'עוד אין תבניות מסמכים. צרו אחת קודם תחת Document templates.')}
+            </div>
+          )}
+        </AutoField>
+        {t && (
+          <AutoField label={L('Its values', 'הערכים שלה')}
+            hint={(t.fields || []).length ? L('A value for each mark of the template. A list such as {{sql_1.rows}} fills rows that repeat: each item gives the names shown beside it.', 'ערך לכל סימון בתבנית. רשימה כמו {{sql_1.rows}} ממלאת שורות שחוזרות: כל פריט נותן את השמות שמופיעים לידה.')
+              : L('This template has no {{marks}}: every document comes out the same.', 'בתבנית הזו אין {{סימונים}}: כל מסמך ייצא אותו דבר.')}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {(t.fields || []).map(f => (
+                <div key={f.name} style={{ display: 'grid', gridTemplateColumns: 'minmax(80px, 0.55fr) minmax(0, 1fr)', gap: 8, alignItems: 'start' }}>
+                  <span dir="ltr" title={f.name} style={{ fontFamily: MONO, fontSize: 12.5, paddingTop: 9, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'start' }}>{f.name}{f.list ? ' [ ]' : ''}</span>
+                  <div style={{ minWidth: 0 }}>
+                    <AutoExpr value={valueOf(f.name)} onChange={v => put(f.name, v)} placeholder={f.list ? '{{sql_1.rows}}' : ''} mono={f.list} />
+                    {f.list && (f.fields || []).length > 0 && <div dir="ltr" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4, fontFamily: MONO, textAlign: 'start' }}>{(f.fields || []).map(x => x.name).join(', ')}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </AutoField>
+        )}
+        {(extra.length > 0 || !t) && (
+          <AutoField label={t ? L('More values', 'ערכים נוספים') : L('Values', 'ערכים')}>
+            <AutoRows rows={extra} onChange={v => set({ fields: [...rows.filter(x => x && named.includes(x.key)), ...v] })} keyPlaceholder="client_name" valuePlaceholder="{{trigger.body.name}}" addLabel={L('Add a value', 'הוספת ערך')} />
+          </AutoField>
+        )}
+        <AutoField label={L('All the values from (optional)', 'כל הערכים מתוך (לא חובה)')} hint={L('An object whose keys are the marks, such as an AI step that answers as JSON. Values above win.', 'אובייקט שהמפתחות שלו הם הסימונים, כמו צעד AI שעונה כ-JSON. הערכים למעלה גוברים.')}>
+          <AutoExpr value={c.from} onChange={v => set({ from: v })} placeholder="{{ai_1}}" mono />
+        </AutoField>
+        <AutoField label={L('File name', 'שם הקובץ')} hint={L('Without the extension. Empty: the template\'s name.', 'בלי הסיומת. ריק: השם של התבנית.')}>
+          <AutoExpr value={c.fileName} onChange={v => set({ fileName: v })} placeholder={L('Quote {{trigger.body.number}}', 'הצעת מחיר {{trigger.body.number}}')} />
+        </AutoField>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+          {L(`Later steps attach the file as {{${node.id}.file}} (an email's Attachments) and send its link as {{${node.id}.link}}: it downloads the document for 30 days, for a WhatsApp message.`,
+             `צעדים מאוחרים מצרפים את הקובץ כ-{{${node.id}.file}} (בקבצים המצורפים של מייל) ושולחים את הקישור כ-{{${node.id}.link}}: הוא מוריד את המסמך במשך 30 יום, להודעת וואטסאפ.`)}
+        </div>
+      </div>
+    );
+  }
+
   const BROWSER_DO = () => [
     ['goto', L('Go to an address', 'מעבר לכתובת')], ['click', L('Click', 'לחיצה')], ['fill', L('Type into a field', 'הקלדה בשדה')],
     ['select', L('Pick from a list', 'בחירה מרשימה')], ['check', L('Tick a box', 'סימון תיבה')], ['press', L('Press a key', 'הקשה על מקש')],
@@ -16362,6 +16462,8 @@ npm run migrate            # run it`}</Block>
       }
       case 'browser':
         return <AutoBrowserSettings node={node} set={set} />;
+      case 'document':
+        return <AutoDocumentSettings node={node} set={set} />;
       default:
         return null;
     }
@@ -17058,7 +17160,7 @@ npm run migrate            # run it`}</Block>
     const groups = [
       [L('Do something', 'לעשות משהו'), ['http', 'code', 'set', 'call']],
       [L('Reach people', 'להגיע לאנשים'), ['whatsapp', 'wa_reply', 'approval', 'phone_call', 'campaign', 'email', 'email_search']],
-      [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai', 'ocr']],
+      [L('Your platform', 'הפלטפורמה שלך'), ['table', 'agent', 'ai', 'ocr', 'document']],
       [L('Your systems', 'המערכות שלך'), ['sql', 'browser']],
       [L('Decide and repeat', 'להחליט ולחזור'), ['if', 'switch', 'loop', 'parallel', 'wait']],
       [L('Finish', 'לסיים'), ['output']],
@@ -17509,6 +17611,7 @@ npm run migrate            # run it`}</Block>
                         ocr: ['text', 'name', 'pages', 'method', 'rows', 'columns'],
                         sql: ['rows', 'first', 'count', 'rowCount', 'columns', 'truncated'],
                         browser: ['url', 'title', 'text', 'data'],
+                        document: ['file', 'link', 'name', 'size'],
                         campaign: ['finished', 'status', 'total', 'talked', 'notReached', 'reachRate', 'outcomes', 'people', 'text', 'html', 'file', 'campaignId'],
                         table: (s.config.action || 'find') === 'find' ? ['rows', 'first', 'count', 'total'] : ['row', 'row.id'] }[s.type] || [];
         usual.forEach(k => paths.push({ path: `${s.id}.${k}` }));
@@ -27494,6 +27597,597 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /* ─────────────────── Document templates ─────────────────── */
+
+  /*
+   * The organization's document templates (api/doc-templates.js): a page
+   * designed here (printed to PDF), or its own Word or Excel file, with
+   * {{marks}} an automation's "Create document" step fills. Read once and
+   * shared by the screen and the step's settings.
+   */
+  const docTplStore = { list: null, canEdit: false, error: '', at: 0, loading: null, subs: new Set() };
+  function loadDocTemplates(fresh = false) {
+    if (!fresh && docTplStore.list && Date.now() - docTplStore.at < 60000) return Promise.resolve(docTplStore.list);
+    if (docTplStore.loading) return docTplStore.loading;
+    docTplStore.loading = apiJson('/api/doc-templates')
+      .then((d) => {
+        docTplStore.list = Array.isArray(d && d.templates) ? d.templates : [];
+        docTplStore.canEdit = !!(d && d.canEdit);
+        docTplStore.error = '';
+        docTplStore.at = Date.now();
+        return docTplStore.list;
+      })
+      .catch((e) => { docTplStore.error = e.message; return docTplStore.list || []; })
+      .finally(() => { docTplStore.loading = null; docTplStore.subs.forEach((f) => f()); });
+    return docTplStore.loading;
+  }
+  function useDocTemplates() {
+    const [, redraw] = useState(0);
+    useEffect(() => {
+      const f = () => redraw((n) => n + 1);
+      docTplStore.subs.add(f);
+      loadDocTemplates();
+      return () => { docTplStore.subs.delete(f); };
+    }, []);
+    return docTplStore;
+  }
+  async function apiSaveDocTemplate(template) {
+    const d = await apiJson('/api/doc-templates', { method: 'POST', body: JSON.stringify({ op: 'save', template }) });
+    await loadDocTemplates(true);
+    return d && d.template;
+  }
+  async function apiDeleteDocTemplate(id) {
+    await apiJson(`/api/doc-templates?id=${seg(id)}`, { method: 'DELETE' });
+    await loadDocTemplates(true);
+  }
+  /** Makes a document from a template (or a page not saved yet) and saves it on this computer. */
+  async function tryDocTemplate({ id, html, data, fileName }) {
+    const d = await apiJson('/api/doc-templates', { method: 'POST', body: JSON.stringify({ op: 'try', id, html, data, fileName }) });
+    const bytes = Uint8Array.from(atob(d.data), (ch) => ch.charCodeAt(0));
+    saveBlob(new Blob([bytes], { type: d.mime }), d.name);
+    return d;
+  }
+  const DOC_KIND_META = () => ({
+    pdf: { label: 'PDF', icon: AutoIcons.doc, note: L('A page you design here, printed to PDF', 'עמוד שמעצבים כאן, ויוצא כ-PDF') },
+    word: { label: 'Word', icon: AutoIcons.doc, note: L('Your own .docx, with {{marks}} typed in it', 'קובץ docx. משלך, עם {{סימונים}} בתוכו') },
+    excel: { label: 'Excel', icon: Icons.rows, note: L('Your own .xlsx, with {{marks}} in its cells', 'קובץ xlsx. משלך, עם {{סימונים}} בתאים') },
+  });
+
+  /* Mirrors api/_docTemplate.js, for the PDF editor's preview and the fields it shows while typing. */
+  const DOC_TAG = /\{\{\{\s*([^{}]+?)\s*\}\}\}|\{\{\s*([#^/]?)\s*([^{}]+?)\s*\}\}/g;
+  function docParse(text) {
+    const root = { kids: [] };
+    const stack = [root];
+    const src = String(text || '');
+    let last = 0;
+    let m;
+    DOC_TAG.lastIndex = 0;
+    while ((m = DOC_TAG.exec(src))) {
+      const top = stack[stack.length - 1];
+      if (m.index > last) top.kids.push({ t: 'text', v: src.slice(last, m.index) });
+      last = DOC_TAG.lastIndex;
+      if (m[1] !== undefined) { top.kids.push({ t: 'var', name: m[1].trim(), raw: true }); continue; }
+      const name = m[3].trim();
+      if (m[2] === '#' || m[2] === '^') { const sec = { t: 'sec', name, inv: m[2] === '^', kids: [] }; top.kids.push(sec); stack.push(sec); }
+      else if (m[2] === '/') {
+        if (stack.length === 1) throw new Error(L(`{{/${name}}} closes nothing`, `{{/${name}}} לא סוגר כלום`));
+        if (top.name !== name) throw new Error(L(`{{/${name}}} comes before {{/${top.name}}}`, `{{/${name}}} מופיע לפני {{/${top.name}}}`));
+        stack.pop();
+      } else top.kids.push({ t: 'var', name, raw: false });
+    }
+    if (last < src.length) stack[stack.length - 1].kids.push({ t: 'text', v: src.slice(last) });
+    if (stack.length > 1) { const o = stack[stack.length - 1]; throw new Error(L(`{{#${o.name}}} is not closed with {{/${o.name}}}`, `{{#${o.name}}} לא נסגר ב-{{/${o.name}}}`)); }
+    return root.kids;
+  }
+  function docValue(stack, name) {
+    if (name === '.' || name === 'this') return stack[stack.length - 1];
+    const parts = [];
+    String(name).replace(/([^.[\]]+)|\[(\d+)\]/g, (w, k, i) => { parts.push(i !== undefined ? Number(i) : k.trim()); return w; });
+    const own = (o, k) => o !== null && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (!own(stack[i], parts[0])) continue;
+      let at = stack[i];
+      for (const p of parts) { if (!own(at, p)) return undefined; at = at[p]; }
+      return at;
+    }
+    return undefined;
+  }
+  const docText = (v) => (v === undefined || v === null ? '' : typeof v === 'object' ? (Array.isArray(v) ? v.map(docText).join(', ') : JSON.stringify(v)) : String(v));
+  const docEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  /* A row whose first cell opens a list and last cell closes it repeats whole (liftRowMarks in api/_docTemplate.js). */
+  const DOC_ROW_MARKS = /(<tr\b[^>]*>)(\s*<t[dh]\b[^>]*>\s*)\{\{\s*([#^])\s*([^{}]+?)\s*\}\}((?:(?!<\/?tr\b)[\s\S])*?)\{\{\s*\/\s*([^{}]+?)\s*\}\}(\s*<\/t[dh]>\s*<\/tr>)/gi;
+  function docLiftRows(html) {
+    return String(html || '').replace(DOC_ROW_MARKS, (all, tr, cellOpen, sign, name, inner, closeName, end) => (
+      name.trim() === closeName.trim() && /<\/t[dh]>/i.test(inner) ? `{{${sign}${name.trim()}}}${tr}${cellOpen}${inner}${end}{{/${name.trim()}}}` : all));
+  }
+  function docRender(nodes, stack) {
+    let out = '';
+    for (const n of nodes) {
+      if (n.t === 'text') out += n.v;
+      else if (n.t === 'var') { const s = docText(docValue(stack, n.name)); out += n.raw ? s : docEsc(s); }
+      else {
+        const v = docValue(stack, n.name);
+        const items = Array.isArray(v) ? v : (v === undefined || v === null || v === false || v === '' || v === 0) ? [] : [v];
+        if (n.inv) { if (!items.length) out += docRender(n.kids, stack); }
+        else items.forEach((it) => { out += docRender(n.kids, [...stack, it]); });
+      }
+    }
+    return out;
+  }
+  function docFields(text) {
+    const out = [];
+    const add = (into, name, list) => {
+      let f = into.find((x) => x.name === name);
+      if (!f) { f = list ? { name, list: true, fields: [] } : { name, list: false }; into.push(f); }
+      else if (list && !f.list) { f.list = true; f.fields = f.fields || []; }
+      return f;
+    };
+    const walk = (nodes, into) => nodes.forEach((n) => {
+      if (n.t === 'var') { if (n.name !== '.' && n.name !== 'this') add(into, n.name, false); }
+      else if (n.t === 'sec') walk(n.kids, add(into, n.name, true).fields || []);
+    });
+    walk(docParse(text), out);
+    return out;
+  }
+  function docSample(fields) {
+    const one = (f, n) => (f.list ? [1, 2].map((k) => Object.fromEntries((f.fields || []).map((x) => [x.name, x.list ? one(x) : `${x.name} ${k}`]))) : `${f.name}`);
+    const out = {};
+    (fields || []).forEach((f) => {
+      const parts = f.name.split('.');
+      let at = out;
+      parts.slice(0, -1).forEach((p) => { if (!at[p] || typeof at[p] !== 'object') at[p] = {}; at = at[p]; });
+      at[parts[parts.length - 1]] = one(f);
+    });
+    return out;
+  }
+  /** How a template's fields read in a line: client_name, items (desc, qty). */
+  const docFieldsLine = (fields) => (fields || []).map((f) => (f.list ? `${f.name} (${(f.fields || []).map((x) => x.name).join(', ')})` : f.name)).join(' · ');
+
+  const DOC_STARTER = () => (uiLang() === 'he'
+    ? `<!doctype html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 16mm; }
+  body { font-family: Heebo, Arial, sans-serif; color: #0f172a; font-size: 12.5pt; }
+  h1 { font-size: 22pt; margin: 0 0 4mm; }
+  .muted { color: #64748b; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8mm; }
+  th, td { padding: 3mm 2mm; border-bottom: 1px solid #e2e8f0; text-align: right; }
+  th { font-size: 10.5pt; color: #64748b; }
+  tr { break-inside: avoid; }
+  .total { font-weight: 700; font-size: 14pt; }
+</style>
+</head>
+<body>
+  <h1>הצעת מחיר {{quote_number}}</h1>
+  <div class="muted">{{date}}</div>
+  <p>לכבוד {{client_name}}</p>
+  <table>
+    <thead><tr><th>פריט</th><th>כמות</th><th>מחיר</th></tr></thead>
+    <tbody>
+      <tr><td>{{#items}}{{description}}</td><td>{{quantity}}</td><td>{{price}}{{/items}}</td></tr>
+    </tbody>
+  </table>
+  <p class="total">סה״כ: {{total}}</p>
+</body>
+</html>
+`
+    : `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 16mm; }
+  body { font-family: Heebo, Arial, sans-serif; color: #0f172a; font-size: 12.5pt; }
+  h1 { font-size: 22pt; margin: 0 0 4mm; }
+  .muted { color: #64748b; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8mm; }
+  th, td { padding: 3mm 2mm; border-bottom: 1px solid #e2e8f0; text-align: left; }
+  th { font-size: 10.5pt; color: #64748b; }
+  tr { break-inside: avoid; }
+  .total { font-weight: 700; font-size: 14pt; }
+</style>
+</head>
+<body>
+  <h1>Quote {{quote_number}}</h1>
+  <div class="muted">{{date}}</div>
+  <p>For {{client_name}}</p>
+  <table>
+    <thead><tr><th>Item</th><th>Qty</th><th>Price</th></tr></thead>
+    <tbody>
+      <tr><td>{{#items}}{{description}}</td><td>{{quantity}}</td><td>{{price}}{{/items}}</td></tr>
+    </tbody>
+  </table>
+  <p class="total">Total: {{total}}</p>
+</body>
+</html>
+`);
+
+  /** An A4 page drawn at the width it is given. */
+  function DocPagePreview({ html }) {
+    const box = useRef(null);
+    const [scale, setScale] = useState(0.5);
+    useEffect(() => {
+      const el = box.current;
+      if (!el || typeof ResizeObserver === 'undefined') return undefined;
+      const ro = new ResizeObserver(() => setScale(Math.max(0.2, el.clientWidth / 794)));
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, []);
+    /* The page's margins, roughly (an iframe shows no @page), and Heebo as the PDF has it, before the page's own styles. */
+    const base = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;600;700;800&display=swap"><style>html{background:#fff}body{margin:16mm;font-family:Heebo,"Open Sans",Arial,sans-serif}</style>';
+    const src = String(html || '');
+    const page = /<head[^>]*>/i.test(src) ? src.replace(/<head[^>]*>/i, (h) => h + base) : base + src;
+    return (
+      <div ref={box} style={{ width: '100%', height: Math.round(1123 * scale), overflow: 'hidden', borderRadius: 'var(--r-md)', border: '1px solid var(--border)', background: '#fff', boxShadow: '0 1px 3px rgba(15,23,42,0.08)' }}>
+        <iframe title={L('Preview', 'תצוגה מקדימה')} sandbox="" srcDoc={page}
+          style={{ width: 794, height: 1123, border: 0, transform: `scale(${scale})`, transformOrigin: 'top left', background: '#fff' }} />
+      </div>
+    );
+  }
+
+  function TemplatesView({ stacked }) {
+    const store = useDocTemplates();
+    const [open, setOpen] = useState(null);        // a template, or { draft: 'pdf' }
+    const [adding, setAdding] = useState(false);
+    const [removing, setRemoving] = useState(null);
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [query, setQuery] = useState('');
+    useEffect(() => { loadDocTemplates(true); }, []);
+    const list = store.list || [];
+    const canEdit = !!store.canEdit;
+    const kinds = DOC_KIND_META();
+    const q = query.trim().toLowerCase();
+    const shown = q ? list.filter((t) => `${t.name} ${t.description || ''} ${docFieldsLine(t.fields)}`.toLowerCase().includes(q)) : list;
+
+    if (open) return <TemplateEditor key={open.id || 'new'} template={open.id ? open : null} draftKind={open.draft} canEdit={canEdit} stacked={stacked} onBack={() => setOpen(null)} onSaved={(t) => setOpen(t)} />;
+
+    async function remove() {
+      setBusy('delete');
+      try { await apiDeleteDocTemplate(removing.id); setRemoving(null); }
+      catch (e) { setError(e.message); setRemoving(null); }
+      setBusy('');
+    }
+    async function tryIt(t) {
+      setBusy(t.id); setError('');
+      try { await tryDocTemplate({ id: t.id }); } catch (e) { setError(e.message); }
+      setBusy('');
+    }
+
+    const code = (t) => <code dir="ltr" style={{ fontFamily: MONO, fontSize: 12, background: 'var(--bg-hover)', border: '1px solid var(--border)', borderRadius: 6, padding: '1px 6px', color: 'var(--text)', whiteSpace: 'nowrap' }}>{t}</code>;
+    const how = [
+      [L('A value', 'ערך'), code('{{client_name}}'), L('Wherever a name, a date or a price goes.', 'בכל מקום שבו נכנס שם, תאריך או מחיר.')],
+      [L('Rows that repeat', 'שורות שחוזרות'), code('{{#items}} … {{/items}}'), L('In a table row: the first cell starts it, the last ends it. The row repeats for each item.', 'בשורה של טבלה: התא הראשון פותח, האחרון סוגר. השורה חוזרת לכל פריט.')],
+      [L('In an automation', 'באוטומציה'), code(L('Create document', 'יצירת מסמך')), L('The step fills the marks and hands on the file, for an email, and a link, for WhatsApp.', 'הצעד ממלא את הסימונים ומעביר הלאה את הקובץ, למייל, וקישור, לוואטסאפ.')],
+    ];
+
+    return (
+      <div dir={uiDir()}>
+        <PageHeader title={L('Document templates', 'תבניות מסמכים')}
+          subtitle={L('Your own quotes, contracts, invoices and reports. Design a page here for PDF, or upload your Word or Excel file with {{marks}} where the values go; an automation fills them and sends the document on.',
+            'הצעות מחיר, חוזים, חשבוניות ודוחות משלך. מעצבים כאן עמוד ל-PDF, או מעלים קובץ Word או Excel משלך עם {{סימונים}} במקום הערכים. אוטומציה ממלאת אותם ושולחת את המסמך הלאה.')}
+          actions={canEdit && <Btn variant="primary" icon={iconAt(Icons.plus, 14)} onClick={() => setAdding(true)}>{L('New template', 'תבנית חדשה')}</Btn>} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <MonError>{error || store.error}</MonError>
+          <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'repeat(3, minmax(0, 1fr))', gap: 1, background: 'var(--border)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }}>
+            {how.map(([title, ref, note]) => (
+              <div key={title} style={{ background: 'var(--bg-card)', padding: '13px 16px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 13, fontWeight: 700 }}>{title}</span>{ref}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>{note}</div>
+              </div>
+            ))}
+          </div>
+
+          {store.list === null && !store.error ? (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 4px' }}>{L('Loading…', 'טוען…')}</div>
+          ) : list.length === 0 ? (
+            <div style={{ background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)' }}>
+              <EmptyState icon={Icons.templates} title={L('No document templates yet', 'עוד אין תבניות מסמכים')}
+                subtitle={canEdit ? L('Start with a quote: design it here, or upload the Word file you already send.', 'התחילו מהצעת מחיר: מעצבים אותה כאן, או מעלים את קובץ ה-Word שאתם כבר שולחים.')
+                  : L('Your organization\'s admin adds them.', 'האדמין של הארגון מוסיף אותן.')} />
+            </div>
+          ) : (
+            <>
+              {list.length > 6 && <SearchField value={query} onChange={setQuery} placeholder={L('Search templates', 'חיפוש תבניות')} />}
+              <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }}>
+                {shown.length === 0 && <div style={{ padding: '18px 16px', fontSize: 13, color: 'var(--text-muted)' }}>{L('Nothing matches.', 'אין התאמות.')}</div>}
+                {shown.map((t, i) => (
+                  <div key={t.id} style={{
+                    display: 'grid', alignItems: 'center', gap: stacked ? 8 : 16, padding: '13px 16px',
+                    gridTemplateColumns: stacked ? '1fr' : `minmax(220px, 1fr) minmax(180px, 1.2fr) ${canEdit ? 330 : 230}px`,
+                    borderTop: i ? '1px solid var(--border)' : 'none',
+                  }}>
+                    <button type="button" onClick={() => setOpen(t)} style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0, background: 'none', border: 0, padding: 0, cursor: 'pointer', textAlign: 'start', color: 'inherit' }}>
+                      <span style={tileStyle(32, 9)}>{iconAt((kinds[t.kind] || kinds.pdf).icon, 15)}</span>
+                      <span style={{ minWidth: 0 }}>
+                        <span dir="auto" style={{ display: 'block', fontWeight: 650, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
+                        <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{(kinds[t.kind] || kinds.pdf).label}{t.description ? ` · ${t.description}` : ''}</span>
+                      </span>
+                    </button>
+                    <div dir="ltr" title={docFieldsLine(t.fields)} style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, textAlign: 'start', paddingInlineStart: stacked ? 43 : 0 }}>
+                      {(t.fields || []).length ? docFieldsLine(t.fields) : <span style={{ fontFamily: 'inherit', fontStyle: 'italic', color: 'var(--text-muted)' }}>{L('no marks yet', 'עוד אין סימונים')}</span>}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: stacked ? 'space-between' : 'flex-end', paddingInlineStart: stacked ? 43 : 0 }}>
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{t.updatedAt ? timeAgo(t.updatedAt) : ''}</span>
+                      <span style={{ display: 'flex', gap: 6 }}>
+                        <Btn size="sm" onClick={() => tryIt(t)} disabled={!!busy} icon={busy === t.id ? <StudioSpin size={12} /> : null}>{L('Try it', 'לנסות')}</Btn>
+                        <Btn size="sm" icon={Icons.edit} onClick={() => setOpen(t)}>{canEdit ? L('Edit', 'עריכה') : L('Open', 'פתיחה')}</Btn>
+                        {canEdit && <Btn size="sm" danger icon={Icons.trash} title={L('Delete', 'מחיקה')} onClick={() => setRemoving(t)} />}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+        {adding && <NewTemplateDialog taken={list} onClose={() => setAdding(false)} onPdf={() => { setAdding(false); setOpen({ draft: 'pdf' }); }} onSaved={(t) => { setAdding(false); setOpen(t); }} />}
+        {removing && (
+          <ConfirmDialog title={L(`Delete ${removing.name}?`, `למחוק את ${removing.name}?`)}
+            body={L('An automation step that makes documents from it fails until it is pointed at another template. This cannot be undone.',
+              'צעד אוטומציה שיוצר ממנה מסמכים ייכשל עד שיפנו אותו לתבנית אחרת. אי אפשר לבטל.')}
+            busy={busy === 'delete'} onConfirm={remove} onCancel={() => setRemoving(null)} />
+        )}
+      </div>
+    );
+  }
+
+  /** What kind of template: a page designed here, or the organization's own Word or Excel file. */
+  function NewTemplateDialog({ taken, onClose, onPdf, onSaved }) {
+    const [kind, setKind] = useState('pdf');
+    const [name, setName] = useState('');
+    const [file, setFile] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const kinds = DOC_KIND_META();
+    const fileRef = useRef(null);
+    const ext = kind === 'word' ? '.docx' : '.xlsx';
+
+    async function go() {
+      if (kind === 'pdf') { onPdf(); return; }
+      const n = name.trim();
+      if (!n) { setError(L('Give it a name: a step picks it by its name.', 'תנו לה שם: צעד בוחר אותה לפי השם.')); return; }
+      if ((taken || []).some((t) => t.name.toLowerCase() === n.toLowerCase())) { setError(L(`There is a template named ${n} already.`, `כבר יש תבנית בשם ${n}.`)); return; }
+      if (!file) { setError(L(`Pick the ${ext} file.`, `בחרו את קובץ ה-${ext}.`)); return; }
+      setBusy(true); setError('');
+      try {
+        const t = await apiSaveDocTemplate({ name: n, kind, file: { name: file.name, data: await fileBase64(file) } });
+        onSaved(t);
+      } catch (e) { setError(e.message); setBusy(false); }
+    }
+
+    return (
+      <MonDialog width={600} onClose={onClose} title={L('New document template', 'תבנית מסמך חדשה')}
+        footer={<>
+          <Btn onClick={onClose}>{L('Cancel', 'ביטול')}</Btn>
+          <Btn variant="primary" onClick={go} disabled={busy}>{busy ? '…' : kind === 'pdf' ? L('Design it', 'לעיצוב') : L('Add template', 'הוספת תבנית')}</Btn>
+        </>}>
+        <div role="radiogroup" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+          {['pdf', 'word', 'excel'].map((k) => (
+            <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => { setKind(k); setFile(null); setError(''); }} style={{
+              textAlign: 'start', padding: '12px 12px', borderRadius: 'var(--r-md)', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 6,
+              background: kind === k ? 'var(--sel)' : 'var(--bg-card)', color: kind === k ? 'var(--sel-ink)' : 'var(--text)', border: `1px solid ${kind === k ? 'var(--sel)' : 'var(--border)'}`,
+            }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14 }}>{iconAt(kinds[k].icon, 16)}{kinds[k].label}</span>
+              <span style={{ fontSize: 12, lineHeight: 1.45, opacity: 0.85 }}>{kinds[k].note}</span>
+            </button>
+          ))}
+        </div>
+        {kind !== 'pdf' && (
+          <>
+            <MonField label={L('Name', 'שם')}>
+              <input autoFocus value={name} maxLength={120} placeholder={kind === 'word' ? L('Price quote', 'הצעת מחיר') : L('Monthly report', 'דוח חודשי')} onChange={(e) => setName(e.target.value)} style={monInput} />
+            </MonField>
+            <MonField label={L('The file', 'הקובץ')}
+              hint={kind === 'word'
+                ? L('Type {{client_name}} wherever a value goes. For rows that repeat, put {{#items}} at the start of a table row\'s first cell and {{/items}} at the end of its last cell, with {{description}}, {{price}} in the cells.', 'הקלידו {{client_name}} בכל מקום שבו נכנס ערך. לשורות שחוזרות, שימו {{#items}} בתחילת התא הראשון בשורה של טבלה ו-{{/items}} בסוף התא האחרון, עם {{description}}, {{price}} בתאים.')
+                : L('Type {{client_name}} in a cell where a value goes. For rows that repeat, put {{#items}} in the first cell of the row and {{/items}} in the last; formulas below it (=SUM) grow with the rows.', 'הקלידו {{client_name}} בתא שבו נכנס ערך. לשורות שחוזרות, שימו {{#items}} בתא הראשון של השורה ו-{{/items}} באחרון. נוסחאות מתחתיה (=SUM) גדלות יחד עם השורות.')}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Btn onClick={() => fileRef.current && fileRef.current.click()}>{file ? L('Another file', 'קובץ אחר') : L(`Pick the ${ext} file`, `בחירת קובץ ${ext}`)}</Btn>
+                <span dir="auto" style={{ fontSize: 13, color: file ? 'var(--text)' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file ? file.name : L('No file yet', 'עוד לא נבחר קובץ')}</span>
+                <input ref={fileRef} type="file" accept={kind === 'word' ? '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' : '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'} style={{ display: 'none' }}
+                  onChange={(e) => { const f = e.target.files && e.target.files[0]; if (f) { setFile(f); if (!name.trim()) setName(f.name.replace(/\.(docx|xlsx)$/i, '')); } e.target.value = ''; }} />
+              </div>
+            </MonField>
+          </>
+        )}
+        <MonError>{error}</MonError>
+      </MonDialog>
+    );
+  }
+
+  /** One template: a PDF page with its preview and the model to write it, or a Word or Excel file. */
+  function TemplateEditor({ template, draftKind, canEdit, stacked, onBack, onSaved }) {
+    const kind = template ? template.kind : draftKind || 'pdf';
+    const [full, setFull] = useState(null);
+    const [name, setName] = useState(template ? template.name : '');
+    const [description, setDescription] = useState(template ? template.description || '' : '');
+    const [html, setHtml] = useState(template ? '' : DOC_STARTER());
+    const [file, setFile] = useState(null);
+    const [sample, setSample] = useState('');
+    const [sampleTouched, setSampleTouched] = useState(false);
+    const [words, setWords] = useState('');
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [saved, setSaved] = useState(false);
+    const fileRef = useRef(null);
+    const kinds = DOC_KIND_META();
+
+    useEffect(() => {
+      if (!template) return;
+      apiJson(`/api/doc-templates?id=${seg(template.id)}`).then((d) => {
+        setFull(d.template);
+        if (d.template.kind === 'pdf') setHtml(d.template.html || '');
+      }).catch((e) => setError(e.message));
+    }, [template && template.id]);
+
+    let fields = template ? template.fields || [] : [];
+    let markError = '';
+    if (kind === 'pdf') { try { fields = docFields(html); } catch (e) { markError = e.message; } }
+    useEffect(() => { if (!sampleTouched) setSample(JSON.stringify(docSample(fields), null, 2)); }, [JSON.stringify(fields), sampleTouched]);
+    let data = null;
+    let sampleError = '';
+    try { data = sample.trim() ? JSON.parse(sample) : {}; if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('x'); }
+    catch { data = null; sampleError = L('The example values are not JSON: { "name": "value", "items": [ … ] }', 'הערכים לדוגמה אינם JSON: { "name": "value", "items": [ … ] }'); }
+    let preview = '';
+    if (kind === 'pdf' && !markError) { try { preview = docRender(docParse(docLiftRows(html)), [data || {}]); } catch { preview = ''; } }
+    const loading = template && !full;
+
+    async function save() {
+      const n = name.trim();
+      if (!n) { setError(L('Give it a name: a step picks it by its name.', 'תנו לה שם: צעד בוחר אותה לפי השם.')); return; }
+      if (markError) { setError(markError); return; }
+      setBusy('save'); setError('');
+      try {
+        const body = { ...(template ? { id: template.id } : { kind }), name: n, description, ...(kind === 'pdf' ? { html } : {}), ...(file ? { file: { name: file.name, data: await fileBase64(file) } } : {}) };
+        const t = await apiSaveDocTemplate(body);
+        setFile(null); setSaved(true); setTimeout(() => setSaved(false), 2000);
+        if (!template) onSaved(t);
+        else if (file) { const d = await apiJson(`/api/doc-templates?id=${seg(t.id)}`); setFull(d.template); onSaved(t); }
+      } catch (e) { setError(e.message); }
+      setBusy('');
+    }
+    async function tryIt() {
+      if (!data) { setError(sampleError); return; }
+      setBusy('try'); setError('');
+      try {
+        if (kind === 'pdf') await tryDocTemplate({ html, data, fileName: name.trim() || 'document' });
+        else await tryDocTemplate({ id: template.id, data });
+      } catch (e) { setError(e.message); }
+      setBusy('');
+    }
+    async function write() {
+      if (words.trim().length < 3) { setError(L('Say in a few words what the document is and what it shows.', 'כתבו בכמה מילים מה המסמך ומה מופיע בו.')); return; }
+      setBusy('write'); setError('');
+      try {
+        const d = await apiJson('/api/doc-templates', { method: 'POST', body: JSON.stringify({ op: 'write', words, html: template || html !== DOC_STARTER() ? html : '', id: template ? template.id : undefined }) });
+        setHtml(d.html); setWords(''); setSampleTouched(false);
+      } catch (e) { setError(e.message); }
+      setBusy('');
+    }
+    function downloadFile() {
+      if (!full || !full.file) return;
+      const bytes = Uint8Array.from(atob(full.file), (ch) => ch.charCodeAt(0));
+      saveBlob(new Blob([bytes], { type: kind === 'word' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), full.fileName || `${name}.${kind === 'word' ? 'docx' : 'xlsx'}`);
+    }
+
+    const label = { fontSize: 12.5, fontWeight: 650, color: 'var(--text-2)' };
+    const card = { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: 16, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 };
+    const fieldsBox = (
+      <div style={card}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span style={label}>{L('What it asks for', 'מה היא צריכה')}</span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{fields.length} {L('marks', 'סימונים')}</span>
+        </div>
+        {markError ? <div style={{ fontSize: 12.5, color: 'var(--danger)' }}>{markError}</div>
+          : fields.length ? (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {fields.map((f) => (
+                <Chip key={f.name} mono title={f.list ? (f.fields || []).map((x) => x.name).join(', ') : ''}>
+                  <bdi>{f.list ? `${f.name} [ ${(f.fields || []).map((x) => x.name).join(', ')} ]` : f.name}</bdi>
+                </Chip>
+              ))}
+            </div>
+          ) : <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('No {{marks}} yet: every document comes out the same.', 'עוד אין {{סימונים}}: כל מסמך ייצא אותו דבר.')}</div>}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={label}>{L('Example values, to try it', 'ערכים לדוגמה, כדי לנסות')}</span>
+          <textarea dir="ltr" value={sample} rows={8} spellCheck={false} onChange={(e) => { setSample(e.target.value); setSampleTouched(true); }}
+            style={{ fontFamily: MONO, fontSize: 12, lineHeight: 1.5, resize: 'vertical', borderRadius: 'var(--r-sm)', border: `1px solid ${sampleError ? 'var(--danger)' : 'var(--border)'}`, padding: 10, textAlign: 'left' }} />
+          {sampleError && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{sampleError}</div>}
+          {sampleTouched && <button type="button" onClick={() => setSampleTouched(false)} style={{ alignSelf: 'flex-start', background: 'none', border: 0, padding: 0, color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer', textDecoration: 'underline' }}>{L('Back to the examples', 'חזרה לדוגמאות')}</button>}
+        </div>
+      </div>
+    );
+
+    return (
+      <div dir={uiDir()}>
+        <JvBack label={L('Document templates', 'תבניות מסמכים')} onClick={onBack} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', margin: '10px 0 18px' }}>
+          <span style={tileStyle(40, 11)}>{iconAt(kinds[kind].icon, 19)}</span>
+          <div style={{ flex: '1 1 280px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <input value={name} onChange={(e) => setName(e.target.value)} disabled={!canEdit} maxLength={120} dir="auto"
+              placeholder={L('Its name, e.g. Price quote', 'השם שלה, למשל הצעת מחיר')} aria-label={L('Name', 'שם')}
+              style={{ fontSize: 20, fontWeight: 700, border: 0, background: 'transparent', padding: 0, outline: 'none', color: 'var(--text)' }} />
+            <input value={description} onChange={(e) => setDescription(e.target.value)} disabled={!canEdit} dir="auto"
+              placeholder={L('What it is for (optional)', 'למה היא משמשת (לא חובה)')} aria-label={L('Description', 'תיאור')}
+              style={{ fontSize: 13, border: 0, background: 'transparent', padding: 0, outline: 'none', color: 'var(--text-2)' }} />
+          </div>
+          <Chip>{kinds[kind].label}</Chip>
+          <Btn onClick={tryIt} disabled={!!busy || loading || (kind !== 'pdf' && !template)} icon={busy === 'try' ? <StudioSpin size={12} /> : null}>{L('Try it', 'לנסות')}</Btn>
+          {canEdit && <Btn variant="primary" onClick={save} disabled={!!busy || loading}>{busy === 'save' ? '…' : saved ? L('Saved', 'נשמר') : L('Save', 'שמירה')}</Btn>}
+        </div>
+        <MonError>{error}</MonError>
+        {loading ? <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 4px' }}>{L('Loading…', 'טוען…')}</div>
+          : kind === 'pdf' ? (
+            <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'minmax(0, 1.05fr) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+                {canEdit && (
+                  <div style={card}>
+                    <span style={label}>{template || html !== DOC_STARTER() ? L('Change it in words', 'שינוי במילים') : L('Have it written for you', 'שהמודל יכתוב אותה')}</span>
+                    <textarea dir="auto" value={words} rows={3} onChange={(e) => setWords(e.target.value)}
+                      placeholder={template || html !== DOC_STARTER()
+                        ? L('e.g. Add a line for VAT, and our address at the bottom', 'למשל: להוסיף שורת מע״מ, ואת הכתובת שלנו בתחתית')
+                        : L('e.g. A price quote in Hebrew: our logo, the client\'s details, a table of items with quantity and price, VAT and a total, and a line to sign', 'למשל: הצעת מחיר בעברית: הלוגו שלנו, פרטי הלקוח, טבלת פריטים עם כמות ומחיר, מע״מ וסה״כ, ושורה לחתימה')}
+                      style={{ fontSize: 13, lineHeight: 1.5, resize: 'vertical', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', padding: 10 }} />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <Btn onClick={write} disabled={!!busy} icon={busy === 'write' ? <StudioSpin size={12} /> : null}>{busy === 'write' ? L('Writing…', 'כותב…') : template || html !== DOC_STARTER() ? L('Change it', 'לשנות') : L('Write it', 'לכתוב')}</Btn>
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Your organization\'s model writes the page; up to a minute.', 'המודל של הארגון כותב את העמוד; עד דקה.')}</span>
+                    </div>
+                  </div>
+                )}
+                <div style={card}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={label}>{L('The page (HTML)', 'העמוד (HTML)')}</span>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('A4; @page sets size and margins', 'A4; ‏@page קובע גודל ושוליים')}</span>
+                  </div>
+                  <textarea dir="ltr" value={html} onChange={(e) => setHtml(e.target.value)} readOnly={!canEdit} rows={22} wrap="off" spellCheck={false}
+                    style={{ fontFamily: MONO, fontSize: 12, lineHeight: 1.55, resize: 'vertical', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', padding: 10, textAlign: 'left', whiteSpace: 'pre', overflow: 'auto' }} />
+                </div>
+                {fieldsBox}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, position: stacked ? 'static' : 'sticky', top: 12 }}>
+                <span style={label}>{L('How it comes out, with the example values', 'איך זה יוצא, עם הערכים לדוגמה')}</span>
+                <DocPagePreview html={preview} />
+                <span style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>{L('A close look. "Try it" makes the real PDF.', 'מבט קרוב. "לנסות" יוצר את ה-PDF האמיתי.')}</span>
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: stacked ? '1fr' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
+              <div style={card}>
+                <span style={label}>{L('The file', 'הקובץ')}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+                  <span style={tileStyle(36, 10)}>{iconAt(kinds[kind].icon, 17)}</span>
+                  <div style={{ minWidth: 0 }}>
+                    <div dir="auto" style={{ fontWeight: 650, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file ? file.name : full.fileName}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{file ? L('New: saved when you press Save', 'חדש: נשמר כשלוחצים שמירה') : `${Math.max(1, Math.round((full.size || 0) / 1024))} KB`}</div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <Btn size="sm" onClick={downloadFile} disabled={!full.file}>{L('Download it', 'הורדה')}</Btn>
+                  {canEdit && <Btn size="sm" onClick={() => fileRef.current && fileRef.current.click()}>{L('Replace the file', 'החלפת הקובץ')}</Btn>}
+                  <input ref={fileRef} type="file" accept={kind === 'word' ? '.docx' : '.xlsx'} style={{ display: 'none' }}
+                    onChange={(e) => { const f = e.target.files && e.target.files[0]; if (f) setFile(f); e.target.value = ''; }} />
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.6 }}>
+                  {kind === 'word'
+                    ? L('Edit it in Word and upload it again. {{client_name}} is a value; a table row whose first cell starts with {{#items}} and whose last cell ends with {{/items}} repeats for each item, with {{description}}, {{price}} in its cells. Formatting stays as you set it.',
+                        'עורכים אותו ב-Word ומעלים שוב. {{client_name}} הוא ערך; שורה של טבלה שהתא הראשון שלה מתחיל ב-{{#items}} והאחרון נגמר ב-{{/items}} חוזרת לכל פריט, עם {{description}}, {{price}} בתאים. העיצוב נשאר כמו שקבעתם.')
+                    : L('Edit it in Excel and upload it again. A cell that is {{total}} gets the value, and stays a number when it is one. A row with {{#items}} in its first cell and {{/items}} in its last repeats for each item; formulas below it, like =SUM(D5:D5), grow with the rows.',
+                        'עורכים אותו ב-Excel ומעלים שוב. תא שהוא {{total}} מקבל את הערך, ונשאר מספר כשהוא מספר. שורה עם {{#items}} בתא הראשון ו-{{/items}} באחרון חוזרת לכל פריט; נוסחאות מתחתיה, כמו =SUM(D5:D5), גדלות יחד עם השורות.')}
+                </div>
+              </div>
+              {fieldsBox}
+            </div>
+          )}
+      </div>
+    );
+  }
+
   /* ─────────────────── CRON JOBS ─────────────────── */
 
   /*
@@ -29967,7 +30661,7 @@ npm run migrate            # run it`}</Block>
         'An automation is one trigger and steps connected by edges.',
         'trigger: { type, config }. Types: manual { fields:[{key,value}] } (value is an example) · webhook { respond:"now"|"wait" } · schedule { mode:"every", every, unit:"minutes"|"hours"|"days" } or { mode:"daily", time:"09:00", days:[0-6] } or { mode:"cron", cron } · whatsapp { connection, match:"any"|"starts"|"contains", text } · email { connection, query } · table { table:<table id> } · platform events: conversation_end { agentIds, channels, minMessages } · tag_added { tagIds, items:"conversation"|"run" } · analysis_done { agentIds, when:"any"|"below"|"above"|"failed"|"passed", score } · campaign_done { campaignIds, agentIds } · issue_opened { severities }. Up to 7 more triggers go in moreTriggers:[{ id:"trigger_2", type, config }], each connected by edges from its id; {{run.trigger}} says which one started the run.',
         'steps: [{ id, type, name, config }]. id is lowercase letters, digits and _. Types and their config:',
-        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items, concurrency:1-20 (items at once) } · parallel { branches:[{id,name}] (2-10, each id a way out), wait:"all"|"any" } (runs its branches at the same time; after "done" every branch step\'s result can be used) · wait { amount, unit } or { mode:"until", at:"{{trigger.row.date}}", offsetAmount, offsetUnit, offsetDir:"before"|"after" } or { mode:"condition", table, rowId, conditions, every, amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { channel:"whatsapp"|"email"|"app", connection, to, subject, text, fields:[{key,value}] (values they may change before approving), timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows) · sql { connection:<a database connection\'s name>, query:"select … where phone = :phone" (one statement; values only as :name, never {{ }}), params:[{key:"phone",value:"{{trigger.from}}"}], limit:1-5000, timeout:1-120 } (queries the organization\'s own PostgreSQL, MySQL or SQL Server) · browser { url, actions:[{do:"fill",selector:"#user",value:"{{vars.PORTAL_USER}}"},{do:"click",selector:"text=Sign in"},{do:"read",selector:".balance",name:"balance"},{do:"read_table",selector:"table#orders",name:"orders"},{do:"screenshot",name:"shot"}] (also goto{url}, select{selector,value}, check{selector,value}, press{key}, wait{selector|seconds}), timeout:5-120 } (a headless browser goes through a site with no API; passwords only as {{secrets.X}} or {{vars.X}}).',
+        'code { code:"def run(**inputs): ... return {...}", inputs:[{key,value}], packages } · http { method, url, headers:[{key,value}], params, auth:{type:"none"|"bearer"|"basic"|"apikey",...}, bodyType:"none"|"json"|"form"|"text", body } · if { match:"all"|"any", conditions:[{left,op,right}] } with op eq,neq,contains,not_contains,starts,ends,gt,gte,lt,lte,empty,not_empty · switch { value, cases:[{id,value}] } · loop { items, concurrency:1-20 (items at once) } · parallel { branches:[{id,name}] (2-10, each id a way out), wait:"all"|"any" } (runs its branches at the same time; after "done" every branch step\'s result can be used) · wait { amount, unit } or { mode:"until", at:"{{trigger.row.date}}", offsetAmount, offsetUnit, offsetDir:"before"|"after" } or { mode:"condition", table, rowId, conditions, every, amount, unit } · set { fields:[{key,value}] } · output { fields } · call { automationId, fields } · whatsapp { connection, to, text } · approval { channel:"whatsapp"|"email"|"app", connection, to, subject, text, fields:[{key,value}] (values they may change before approving), timeoutHours } · wa_reply { connection, from:<the person\'s phone, e.g. {{trigger.from}}>, amount, unit:"minutes"|"hours"|"days" } (waits for that person\'s next WhatsApp message; sends nothing, so put a whatsapp step before it) · email { connection, to, subject, body, html:true|false, attachments:"{{campaign_1.file}}" } · email_search { connection, query, limit } · table { table:<id>, action:"find"|"add"|"update", q, rowId, fields } · agent { agentId, message, variables:[{key,value}] (fills the agent\'s {{variables}}) } · phone_call { agentId, to:<phone>, from:<a phone number id, empty = the first>, name, variables:[{key,value}], goal, opening, outcomes:[…], fields:[{name,description}], language:"he"|"en", attempts:1-5, retryMinutes, onlyInHours, waitHours } (the agent calls the person for real and the run waits for the call to end) · campaign { agentId, people:"{{trigger.attachments}}" (an Excel or CSV file that came by email) | rows such as {{read.rows}}, phoneColumn, nameColumn (found by themselves when empty), variableColumns:[{key:<agent variable>,value:<column>}], from, table:<id, optional: each person also a row there, with the call results>, name, kind:"service"|"marketing", goal, outcomes:[…], fields:[{name,description}], language, attempts, retryMinutes, onlyInHours:true, waitDays } (starts a real call campaign and the run waits until everyone was called, then goes on with the report) · ai { prompt, json:true|false } · ocr { document:"{{trigger.file}}" (a WhatsApp photo or file) | "{{trigger.attachments}}" (an email\'s attachments) | a link to a file, mode:"auto"|"ai" } (reads a PDF, scan, photo, Word, Excel or CSV file and returns its text; a spreadsheet also its rows) · sql { connection:<a database connection\'s name>, query:"select … where phone = :phone" (one statement; values only as :name, never {{ }}), params:[{key:"phone",value:"{{trigger.from}}"}], limit:1-5000, timeout:1-120 } (queries the organization\'s own PostgreSQL, MySQL or SQL Server) · browser { url, actions:[{do:"fill",selector:"#user",value:"{{vars.PORTAL_USER}}"},{do:"click",selector:"text=Sign in"},{do:"read",selector:".balance",name:"balance"},{do:"read_table",selector:"table#orders",name:"orders"},{do:"screenshot",name:"shot"}] (also goto{url}, select{selector,value}, check{selector,value}, press{key}, wait{selector|seconds}), timeout:5-120 } (a headless browser goes through a site with no API; passwords only as {{secrets.X}} or {{vars.X}}) · document { template:<a document template\'s name, from Document templates>, fields:[{key,value}] (a value for each {{mark}} of the template; a list such as {{sql_1.rows}} for a {{#items}} section), from:"{{ai_1}}" (optional: an object of values), fileName } (a PDF, Word or Excel file from the organization\'s own template; hands on file, for an email\'s attachments, and link, for 30 days).',
         'edges: [{ from, to, port }]. from is "trigger" or a step id. port is omitted for most steps; an if leaves by "yes" or "no", an approval by "yes", "no" or "timeout", a wa_reply by "reply" or "timeout", a phone_call by "answered" or "no_answer", a campaign by "out" once it is finished, a switch by a case id or "default", a loop by "each" (run for every item) or "done", a parallel by each branch id or "done", a wait with mode "condition" by "met" or "timeout". Steps that wait (approval, wa_reply, phone_call, campaign, a long wait) may sit inside a loop or a branch: each item or branch then waits by itself.',
         'A value refers to earlier results as {{step_id.field}}, the trigger as {{trigger.field}} (webhook: {{trigger.body.field}}; whatsapp: {{trigger.text}}, {{trigger.from}}; table: {{trigger.row.column}}), a secret as {{secrets.NAME}}, and inside a loop {{item}}. What steps return: http → status, body · if → result · loop → count, results · table find → rows, first, count; add/update → row · agent → text · ai → text (or the JSON object) · approval → answer, approved, fields, changed · parallel → branches, first, finished · wa_reply → text, replied, file · phone_call → answered, status (talked|not_reached|opted_out|skipped), outcome, summary, fields, transcript, note, attempts, duration · campaign → finished, total, talked, notReached, reachRate, outcomes, people, text, html (an email body with html:true), file (an email attachment) · ocr → text, pages, rows (a spreadsheet) · sql → rows, first, count, columns, rowCount · browser → url, title, text, data.<name> (a table: data.<name>.rows) · code → whatever run returns. To pull fields out of a document, follow an ocr step with an ai step with json:true.',
         'Never put a key or password in a step: use {{secrets.NAME}} and tell the user to add the secret in the automation\'s Settings tab. A connection is referred to by its name from list_automations; if the one needed does not exist, say the organization\'s admin adds it under Connections.',
@@ -32083,6 +32777,7 @@ npm run migrate            # run it`}</Block>
       tables:       { label: 'Tables',                          icon: Icons.rows },
       cron:         { label: 'Cron jobs',                       icon: iconAt(Icons.clock, 18) },
       variables:    { label: 'Global variables',                icon: Icons.variables },
+      templates:    { label: 'Document templates',              icon: Icons.templates },
       connections:  { label: 'Connections',                     icon: Icons.connections },
       campaigns:    { label: 'Call campaigns',                  icon: Icons.campaigns },
       interactions: { label: 'Interactions',                    icon: Icons.interactions },
@@ -32101,7 +32796,7 @@ npm run migrate            # run it`}</Block>
        least, so they sit at the foot. */
     const groups = [
       { id: 'top', items: ['home', 'psa'] },
-      { id: 'build', label: L('Build', 'בנייה'), items: ['agents', 'automations', ...(orgAdmin ? ['cron'] : []), 'apps', 'tables', 'variables'] },
+      { id: 'build', label: L('Build', 'בנייה'), items: ['agents', 'automations', 'templates', ...(orgAdmin ? ['cron'] : []), 'apps', 'tables', 'variables'] },
       { id: 'channels', label: L('Channels', 'ערוצים'), items: [...(orgAdmin ? ['jarvis'] : []), 'connections', 'campaigns'] },
       { id: 'monitor', label: L('Monitor', 'בקרה'), items: ['interactions', 'dashboards', 'issues', 'tags'] },
       { id: 'org', label: isPersonalNow() ? L('Account', 'חשבון') : L('Organization', 'ארגון'), items: [...(orgAdmin ? ['team'] : []), ...(platformAdmin ? ['admin'] : [])] },
@@ -38187,6 +38882,7 @@ npm run migrate            # run it`}</Block>
         </div>
         <Row icon={Icons.psa} label={PSA_NAME} mark={marks.psa} hint={L('Your private AI team: a chief and its assistants', 'צוות ה-AI הפרטי שלך: ראש מטה והעוזרים שלו')} onClick={() => onOpen('psa')} />
         <Row icon={Icons.automations} label="Automations" mark={marks.automations} hint={L('Workflows the platform runs for you', 'תהליכים שהפלטפורמה מריצה בשבילך')} onClick={() => onOpen('automations')} />
+        <Row icon={Icons.templates} label="Document templates" hint={L('Quotes, contracts and reports automations fill in', 'הצעות מחיר, חוזים ודוחות שאוטומציות ממלאות')} onClick={() => onOpen('templates')} />
         {isOrgAdminNow() && <Row icon={iconAt(Icons.clock, 18)} label="Cron jobs" mark={marks.cron} hint={L('Python scripts on a schedule', 'סקריפטים של פייתון לפי תזמון')} onClick={() => onOpen('cron')} />}
         <Row icon={Icons.apps} label="Apps" mark={marks.apps} hint={L('Your own interfaces, hosted here', 'ממשקים משלך, מתארחים כאן')} onClick={() => onOpen('apps')} />
         <Row icon={Icons.rows} label="Tables" mark={marks.tables} hint={L('Shared rows your AI Agents read and write', 'שורות משותפות שה-AI Agents קוראים וכותבים')} onClick={() => onOpen('tables')} />
@@ -38691,6 +39387,15 @@ npm run migrate            # run it`}</Block>
           <MobileTopBar title={page ? page.title : 'Cron jobs'} onBack={page ? page.onBack : () => go('home')} />
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
             <CronJobsView stacked />
+          </div>
+        </div>
+      );
+    } else if (nav === 'templates') {
+      screen = (
+        <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+          <MobileTopBar title="Document templates" onBack={() => go('home')} />
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
+            <TemplatesView stacked />
           </div>
         </div>
       );
@@ -39487,6 +40192,7 @@ npm run migrate            # run it`}</Block>
       agents: ['Workspace', 'AI Agents'],
       tables: ['Workspace', 'Tables'],
       variables: ['Workspace', 'Global variables'],
+      templates: ['Workspace', 'Document templates'],
       cron: ['Workspace', 'Cron jobs'],
       apps: ['Workspace', 'Apps'],
       automations: ['Workspace', 'Automations'],
@@ -39600,6 +40306,8 @@ npm run migrate            # run it`}</Block>
             <TablesView agents={state.agents} onChanged={hydrate} />
           ) : nav === 'variables' ? (
             <VariablesView />
+          ) : nav === 'templates' ? (
+            <TemplatesView />
           ) : nav === 'cron' && isOrgAdminNow() ? (
             <CronJobsView />
           ) : nav === 'campaigns' ? (

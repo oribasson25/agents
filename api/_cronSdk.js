@@ -269,6 +269,12 @@ class Legs(types.ModuleType):
         {"url", "title", "text", "data": {name: what was read}}."""
         return self._step("browser", url=str(url), actions=actions or [], timeout=timeout)
 
+    def document(self, template, values=None, file_name=""):
+        """A document from one of the organization's templates (Document templates): its {{marks}} filled with values
+        (a dict; a list for a {{#list}}). Returns {"file": {"name", "mime", "data" (base64)}, "name", "size", "link"}:
+        the link downloads it for 30 days."""
+        return self._step("document", template=str(template), values=values or {}, fileName=str(file_name or ""))
+
     def run_automation(self, automation, input=None):
         """Runs a published automation and returns {"status", "output", "run_id"}: output is what its Output step gave. Raises LegsError if it failed."""
         return self._call("automation", automation=automation, input=input or {})
