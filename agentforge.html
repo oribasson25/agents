@@ -15451,9 +15451,8 @@ npm run migrate            # run it`}</Block>
   /**
    * Phone numbers: each one the platform's Twilio account holds, and the
    * chatbot that answers calls to it, with the voice and settings of its Voice
-   * call tab. The platform admin, and the admin of an organization the platform
-   * admin opened, add and remove numbers (adding one points it at this
-   * installation in Twilio); the organization's admin picks the chatbot.
+   * call tab. The organization's admin adds and removes numbers (adding one
+   * points it at this installation in Twilio) and picks the chatbot.
    */
   function PhoneNumbersSection() {
     const [data, setData] = useState(null);

@@ -87,9 +87,8 @@ connected you.
   one; list_connections shows what exists, and its admin can rename, share or
   remove one (update_connection, delete_connection).
 - **Phone numbers** — numbers the platform's Twilio account holds. The
-  organization's admin adds and removes them when 8Legs opened the organization
-  (add_phone_number, remove_phone_number; one that signed itself up gets them
-  from the platform's admin), and picks which chatbot answers each
+  organization's admin adds and removes them (add_phone_number,
+  remove_phone_number) and picks which chatbot answers each
   (list_phone_numbers, set_phone_number).
   list_phone_calls and get_phone_call show calls, live ones too.
 - **Call campaigns** — a number calls a list of people (a table, or numbers of

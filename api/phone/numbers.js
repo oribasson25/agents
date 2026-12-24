@@ -11,8 +11,7 @@ import { numberById, mayAddNumbers } from '../_phoneNumbers.js';
  *
  *   GET   everyone in the organization: { numbers: [{ id, number, label, agentId, agentName }],
  *         canManage, canAdd, platformAdmin, ready }
- *   POST  { op: 'add', number, label? }    the platform admin, or the admin of an organization
- *                                          the platform admin opened (mayAddNumbers): a number
+ *   POST  { op: 'add', number, label? }    the organization's admin (mayAddNumbers): a number
  *                                          the platform's Twilio account holds joins this
  *                                          organization, and Twilio is told to send its calls here
  *         { op: 'assign', id, agentId }    the organization's admin: which chatbot answers it
@@ -115,7 +114,7 @@ export default async function handler(req, res) {
     const b = req.body || {};
     if (b.op === 'add' || b.op === 'remove') {
       if (!(await mayAddNumbers(me))) {
-        return res.status(403).json({ error: admin ? 'Phone numbers for this organization are added by the platform\'s admin.' : 'Only the organization\'s admin adds and removes phone numbers.' });
+        return res.status(403).json({ error: 'Only the organization\'s admin adds and removes phone numbers.' });
       }
       return res.json(b.op === 'add' ? await add(req, me, b) : await remove(me, b));
     }

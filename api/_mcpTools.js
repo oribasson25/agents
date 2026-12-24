@@ -3253,13 +3253,13 @@ const findPhoneNumber = async (ctx, ref) => {
 };
 
 def('list_phone_numbers', 'List phone numbers', R,
-  'The organization\'s phone numbers and which AI Chatbot answers each. A number is one the platform\'s Twilio account holds; the organization\'s admin adds it (add_phone_number) when 8Legs opened the organization, otherwise the platform\'s admin does, and the organization\'s admin picks the chatbot.',
+  'The organization\'s phone numbers and which AI Chatbot answers each. A number is one the platform\'s Twilio account holds; the organization\'s admin adds it (add_phone_number) and picks the chatbot.',
   input(),
   async (ctx) => {
     const d = await phoneNumbersOf(ctx);
     if (!(d.numbers || []).length) {
       return d.canAdd ? 'The organization has no phone numbers yet. add_phone_number adds one the platform\'s Twilio account holds.'
-        : 'The organization has no phone numbers yet. The platform\'s admin adds them; ask the platform\'s team.';
+        : 'The organization has no phone numbers yet. The organization\'s admin adds them.';
     }
     return json({
       you_can_change_them: !!d.canManage,
@@ -3292,7 +3292,7 @@ def('set_phone_number', 'Choose who answers a phone number', W,
   });
 
 def('add_phone_number', 'Add a phone number', W,
-  'Adds a number the platform\'s Twilio account holds to the organization, and Twilio sends its calls here at once. Nobody answers it (callers hear a busy tone) until set_phone_number picks the AI Chatbot. The organization\'s admin, in an organization 8Legs opened (not one made by signing up), or the platform\'s admin.',
+  'Adds a number the platform\'s Twilio account holds to the organization, and Twilio sends its calls here at once. Nobody answers it (callers hear a busy tone) until set_phone_number picks the AI Chatbot. The organization\'s admin.',
   input({
     number: S('The number in full, with its country code, e.g. +972 4 376 7977'),
     label: S('A short label, e.g. "Haifa branch"'),

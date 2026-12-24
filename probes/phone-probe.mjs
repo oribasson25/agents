@@ -25,7 +25,6 @@ process.env.APP_URL = 'https://8legs.example';
 /* ── the database stub ── */
 const NUMBER = { id: 'num-1', org_id: 'org-1', number: '+97243767977', provider: 'twilio', provider_sid: `PN${'b'.repeat(32)}`, agent_id: 'agent-1', label: '' };
 let numberRow = NUMBER;
-let orgRow = null;
 const AGENT = { data: { name: 'Maya', openingMessage: 'שלום, כאן מאיה', voice: { gender: 'female' } }, user_id: 'u1', org_id: 'org-1' };
 globalThis.__db = (text) => {
   if (/select \* from platform_billing/.test(text)) return [{ openrouter_key: seal('sk-or-v1-PLATFORM'), default_model: 'anthropic/claude-haiku-5.5', monthly_ceiling_usd: '50' }];
@@ -33,7 +32,6 @@ globalThis.__db = (text) => {
   if (/from phone_numbers where number =/.test(text)) return numberRow ? [numberRow] : [];
   if (/from phone_numbers where id =/.test(text)) return numberRow ? [numberRow] : [];
   if (/select data, user_id, org_id from agents/.test(text)) return [AGENT];
-  if (/select signed_up from organizations where id =/.test(text)) return orgRow ? [orgRow] : [];
   return [];
 };
 
@@ -177,17 +175,12 @@ await check('the chatbot is told the SIP headers in a section of its own, and no
   assert.doesNotMatch(without, /## This call/);
 });
 
-await check('who adds numbers: the platform admin, and the admin of an organization the platform opened', async () => {
+await check('who adds numbers: any organization\'s admin, and the platform admin', async () => {
   const { mayAddNumbers } = await import('../api/_phoneNumbers.js');
   const admin = { orgId: 'org-1', orgRole: 'admin', isPlatformAdmin: false };
-  orgRow = { signed_up: false };
-  assert.equal(await mayAddNumbers(admin), true, 'an organization the platform admin opened');
+  assert.equal(await mayAddNumbers(admin), true, 'the organization\'s admin');
   assert.equal(await mayAddNumbers({ ...admin, orgRole: 'member' }), false, 'not a member of it');
-  orgRow = { signed_up: true };
-  assert.equal(await mayAddNumbers(admin), false, 'not one that signed itself up');
-  assert.equal(await mayAddNumbers({ ...admin, isPlatformAdmin: true }), true, 'the platform admin, anywhere');
-  orgRow = null;
-  assert.equal(await mayAddNumbers(admin), false, 'not an organization that is gone');
+  assert.equal(await mayAddNumbers({ ...admin, orgRole: 'member', isPlatformAdmin: true }), true, 'the platform admin, anywhere');
   assert.equal(await mayAddNumbers({ ...admin, orgId: null }), false);
   assert.equal(await mayAddNumbers(null), false);
 });
