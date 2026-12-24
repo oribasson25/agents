@@ -67,7 +67,7 @@ The last 300 runs of each job are kept, for up to 30 days.`,
     {
       id: 'run',
       title: 'Run a cron job now and read what it printed',
-      steps: `1. Open [[Cron jobs]] and press [[Run now|הרצה עכשיו]] on its row (or inside it).
+      steps: `1. Open [[Cron jobs]] and press [[Run now|הרצה עכשיו]] on its card (or inside it).
 2. [[Output|פלט]] shows what it printed and [[Returned|הוחזר]], once it is done (up to 4 minutes). [[Stop|עצירה]] ends it early.
 3. Earlier runs are listed under [[Runs|הרצות]].`,
     },

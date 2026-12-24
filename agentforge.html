@@ -27994,38 +27994,36 @@ function markSvgString(color, size = 30) {
           ) : (
             <>
               {list.length > 6 && <SearchField value={query} onChange={setQuery} placeholder={L('Search cron jobs', 'חיפוש Cron jobs')} style={{ flex: '0 0 auto' }} />}
-              <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }}>
-                {shown.length === 0 && <div style={{ padding: '18px 16px', fontSize: 13, color: 'var(--text-muted)' }}>{L('Nothing matches.', 'אין התאמות.')}</div>}
-                {shown.map((j, i) => {
+              {shown.length === 0 && <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '4px 4px' }}>{L('Nothing matches.', 'אין התאמות.')}</div>}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(340px,100%),1fr))', gap: 16 }}>
+                {shown.map(j => {
                   const isRunning = busy[j.id] === 'run' || (j.lastRun && j.lastRun.status === 'running');
+                  const on = j.schedule && j.enabled;
                   return (
-                    <div key={j.id} data-cron-job={j.id} style={{
-                      display: 'grid', alignItems: 'center', gap: stacked ? 10 : 16, padding: '13px 16px', borderTop: i ? '1px solid var(--border)' : 'none',
-                      gridTemplateColumns: stacked ? '1fr' : 'minmax(220px, 1.3fr) minmax(150px, 0.8fr) minmax(170px, 0.9fr) auto',
-                    }}>
-                      <button onClick={() => setOpenId(j.id)} style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0, background: 'transparent', padding: 0, textAlign: 'start', color: 'var(--text)' }}>
-                        <span style={tileStyle(34, 10)}>{iconAt(Icons.clock, 16)}</span>
-                        <span style={{ minWidth: 0 }}>
-                          <span dir="auto" style={{ display: 'block', fontWeight: 650, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{j.name}</span>
-                          {j.description && <span dir="auto" title={j.description} style={{ display: 'block', fontSize: 12.5, color: 'var(--text-2)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{j.description}</span>}
-                        </span>
-                      </button>
-                      <div style={{ minWidth: 0, justifySelf: 'start', paddingInlineStart: stacked ? 45 : 0 }}>
-                        <div dir="auto" style={{ fontSize: 13, fontWeight: 600, color: j.schedule && !j.enabled ? 'var(--text-muted)' : 'var(--text)' }}>{cronWhen(j)}</div>
-                        {j.schedule && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{j.enabled ? (j.nextRunAt ? L(`Next: ${autoWhen(j.nextRunAt)}`, `הבאה: ${autoWhen(j.nextRunAt)}`) : '') : L('Switched off', 'כבוי')}</div>}
-                      </div>
-                      <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingInlineStart: stacked ? 45 : 0 }}>
-                        {j.lastRun ? <>
-                          <AutoStatusChip status={j.lastRun.status} />
-                          <span title={j.lastRun.error || new Date(j.lastRun.startedAt).toLocaleString()} style={{ fontSize: 12, color: 'var(--text-muted)' }}>{timeAgo(j.lastRun.startedAt)}</span>
-                        </> : <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('Has not run yet', 'עוד לא רץ')}</span>}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: stacked ? 'space-between' : 'flex-end', paddingInlineStart: stacked ? 45 : 0 }}>
-                        <Btn size="sm" disabled={isRunning} icon={isRunning ? <PsaSpinner size={11} /> : iconAt(Icons.play, 12)} onClick={() => act(j, 'run', () => apiCronJobs.start(j.id))}>{isRunning ? L('Running', 'רץ') : L('Run now', 'הרצה עכשיו')}</Btn>
-                        {j.schedule
-                          ? <JvToggle on={j.enabled} disabled={busy[j.id] === 'toggle'} label={L(`Schedule of ${j.name}`, `התזמון של ${j.name}`)} onChange={v => act(j, 'toggle', () => apiCronJobs.save({ id: j.id, enabled: v }))} />
-                          : <span style={{ width: 44 }} />}
-                      </div>
+                    <div key={j.id} data-cron-job={j.id} style={{ display: 'grid', minWidth: 0 }}>
+                      <ItemCard className="fade-in" onOpen={() => setOpenId(j.id)}
+                        icon={<ItemTile icon={iconAt(Icons.clock, 17)} />}
+                        title={j.name}
+                        sub={j.description || null}
+                        status={on ? <StatusPill tone="live">{L('On', 'פעיל')}</StatusPill>
+                          : j.schedule ? <StatusPill tone="neutral">{L('Off', 'כבוי')}</StatusPill> : null}
+                        facts={j.lastRun ? <span title={j.lastRun.error || new Date(j.lastRun.startedAt).toLocaleString()} style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                            {L('Last run', 'ריצה אחרונה')} {timeAgo(j.lastRun.startedAt)} <AutoStatusChip status={j.lastRun.status} />
+                          </span>
+                          : <span>{L('Has not run yet', 'עוד לא רץ')}</span>}
+                        actions={<>
+                          <Btn size="sm" disabled={isRunning} icon={isRunning ? <PsaSpinner size={11} /> : iconAt(Icons.play, 12)} onClick={() => act(j, 'run', () => apiCronJobs.start(j.id))}>{isRunning ? L('Running', 'רץ') : L('Run now', 'הרצה עכשיו')}</Btn>
+                          {j.schedule && <JvToggle on={j.enabled} disabled={busy[j.id] === 'toggle'} label={L(`Schedule of ${j.name}`, `התזמון של ${j.name}`)} onChange={v => act(j, 'toggle', () => apiCronJobs.save({ id: j.id, enabled: v }))} />}
+                        </>}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px 12px', flexWrap: 'wrap', fontSize: 13, minHeight: 22 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, color: j.schedule && !j.enabled ? 'var(--text-muted)' : 'var(--text-2)' }}>
+                            <span style={{ display: 'flex', color: 'var(--text-muted)' }}>{iconAt(Icons.clock, 13)}</span>
+                            <bdi>{cronWhen(j)}</bdi>
+                          </span>
+                          {j.schedule && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{on ? (j.nextRunAt ? L(`Next: ${autoWhen(j.nextRunAt)}`, `הבאה: ${autoWhen(j.nextRunAt)}`) : '') : L('Switched off', 'כבוי')}</span>}
+                        </div>
+                      </ItemCard>
                     </div>
                   );
                 })}
