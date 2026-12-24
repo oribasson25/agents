@@ -273,9 +273,9 @@ const NEEDS_OK = new Set([
   'save_document_template',
   /* Real users meet the change at once: a copy goes live, a branch takes
      conversations or becomes main, a number answers or stops, a phone number
-     reaches another chatbot, a connection is shared, a limit moves. */
+     reaches another chatbot or comes here, a connection is shared, a limit moves. */
   'duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch',
-  'set_whatsapp_enabled', 'set_phone_number', 'update_connection',
+  'set_whatsapp_enabled', 'set_phone_number', 'add_phone_number', 'update_connection',
   'set_spending_limit', 'set_interface_language',
   'reorganize_knowledge', 'add_whatsapp_connection', 'add_database_connection',
   /* A new key stops the one a system uses; a retry is charged again. */

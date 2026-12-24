@@ -15451,8 +15451,9 @@ npm run migrate            # run it`}</Block>
   /**
    * Phone numbers: each one the platform's Twilio account holds, and the
    * chatbot that answers calls to it, with the voice and settings of its Voice
-   * call tab. The platform admin adds and removes numbers (adding one points it
-   * at this installation in Twilio); the organization's admin picks the chatbot.
+   * call tab. The platform admin, and the admin of an organization the platform
+   * admin opened, add and remove numbers (adding one points it at this
+   * installation in Twilio); the organization's admin picks the chatbot.
    */
   function PhoneNumbersSection() {
     const [data, setData] = useState(null);
@@ -15499,7 +15500,7 @@ npm run migrate            # run it`}</Block>
     }
 
     if (!data) return null;
-    const { numbers = [], canManage, canAdd, ready } = data;
+    const { numbers = [], canManage, canAdd, platformAdmin, ready } = data;
     if (!numbers.length && !canAdd) return null;
 
     return (
@@ -15512,7 +15513,9 @@ npm run migrate            # run it`}</Block>
         {error && <div dir="auto" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12, lineHeight: 1.6 }}>{error}</div>}
         {canAdd && !ready && (
           <div style={{ color: 'var(--warning)', fontSize: 13, marginBottom: 12, lineHeight: 1.6 }}>
-            {L('Twilio is not set up on the server yet: set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN, then deploy.', 'Twilio עוד לא מוגדר בשרת: מגדירים את TWILIO_ACCOUNT_SID ואת TWILIO_AUTH_TOKEN ומעלים גרסה.')}
+            {platformAdmin
+              ? L('Twilio is not set up on the server yet: set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN, then deploy.', 'Twilio עוד לא מוגדר בשרת: מגדירים את TWILIO_ACCOUNT_SID ואת TWILIO_AUTH_TOKEN ומעלים גרסה.')
+              : L('Phone numbers cannot be added yet: the platform\'s Twilio account is not set up.', 'עוד אי אפשר להוסיף מספרים: חשבון ה-Twilio של הפלטפורמה לא מוגדר.')}
           </div>
         )}
 

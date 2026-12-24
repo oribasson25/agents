@@ -3253,13 +3253,17 @@ const findPhoneNumber = async (ctx, ref) => {
 };
 
 def('list_phone_numbers', 'List phone numbers', R,
-  'The organization\'s phone numbers and which AI Chatbot answers each. Numbers are added by the platform; the organization\'s admin picks the chatbot.',
+  'The organization\'s phone numbers and which AI Chatbot answers each. A number is one the platform\'s Twilio account holds; the organization\'s admin adds it (add_phone_number) when 8Legs opened the organization, otherwise the platform\'s admin does, and the organization\'s admin picks the chatbot.',
   input(),
   async (ctx) => {
     const d = await phoneNumbersOf(ctx);
-    if (!(d.numbers || []).length) return 'The organization has no phone numbers yet. 8Legs adds them; ask the platform\'s team.';
+    if (!(d.numbers || []).length) {
+      return d.canAdd ? 'The organization has no phone numbers yet. add_phone_number adds one the platform\'s Twilio account holds.'
+        : 'The organization has no phone numbers yet. The platform\'s admin adds them; ask the platform\'s team.';
+    }
     return json({
       you_can_change_them: !!d.canManage,
+      you_can_add_and_remove_numbers: !!d.canAdd,
       numbers: d.numbers.map(n => drop({ id: n.id, number: n.number, label: n.label || undefined, answered_by: n.agentName || '(nobody: calls are turned away)' })),
     });
   });
@@ -3285,6 +3289,26 @@ def('set_phone_number', 'Choose who answers a phone number', W,
     }
     if (!done.length) return 'Nothing to change: pass chatbot or label.';
     return `${n.number} is now ${done.join(' and ')}.`;
+  });
+
+def('add_phone_number', 'Add a phone number', W,
+  'Adds a number the platform\'s Twilio account holds to the organization, and Twilio sends its calls here at once. Nobody answers it (callers hear a busy tone) until set_phone_number picks the AI Chatbot. The organization\'s admin, in an organization 8Legs opened (not one made by signing up), or the platform\'s admin.',
+  input({
+    number: S('The number in full, with its country code, e.g. +972 4 376 7977'),
+    label: S('A short label, e.g. "Haifa branch"'),
+  }, ['number']),
+  async (ctx, a) => {
+    await ctx.call('POST', 'phone/numbers', { body: { op: 'add', number: String(a.number), label: a.label === undefined ? '' : String(a.label) } });
+    return `Added ${a.number}. Nobody answers it yet: set_phone_number picks the AI Chatbot.`;
+  });
+
+def('remove_phone_number', 'Remove a phone number', D,
+  'Takes one of the organization\'s phone numbers away: Twilio stops sending its calls here at once, and callers no longer reach any chatbot on it. Its past calls stay in Interactions. The same people who add numbers (add_phone_number). Ask the person first.',
+  input({ number: S('The number (as dialled, or its last digits), its label, or its id') }, ['number']),
+  async (ctx, a) => {
+    const n = await findPhoneNumber(ctx, a.number);
+    await ctx.call('POST', 'phone/numbers', { body: { op: 'remove', id: n.id } });
+    return `Removed ${n.number}: its calls no longer come here.`;
   });
 
 def('list_phone_calls', 'Recent phone calls', R,

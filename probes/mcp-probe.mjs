@@ -882,7 +882,7 @@ db.users[0].must_change_password = false;
     }
     if (method === 'DELETE' && path === 'chat-sessions') return ok({ ok: true });
     if (path === 'phone/numbers') {
-      if (method === 'GET') return ok({ canManage: true, numbers: [{ id: 5, number: '+97235551234', label: 'Haifa', agentId: 'b1', agentName: 'Front desk' }] });
+      if (method === 'GET') return ok({ canManage: true, canAdd: true, numbers: [{ id: 5, number: '+97235551234', label: 'Haifa', agentId: 'b1', agentName: 'Front desk' }] });
       return ok({ ok: true });
     }
     if (method === 'GET' && path === 'phone/calls' && opts.query && opts.query.id) return ok({ call: {
@@ -1010,6 +1010,14 @@ db.users[0].must_change_password = false;
   const assigns = f.calls.filter(c => c.method === 'POST' && c.path === 'phone/numbers');
   check('set_phone_number finds a number by how it is dialled, and sets who answers and its label',
     assigns.some(c => c.body.op === 'assign' && c.body.id === '5' && c.body.agentId === null) && assigns.some(c => c.body.op === 'rename' && c.body.label === 'Haifa branch'), JSON.stringify(assigns));
+  check('list_phone_numbers says whether this person adds numbers', /"you_can_add_and_remove_numbers": true/.test(((await run('list_phone_numbers')) || {}).text || ''));
+  o = await run('add_phone_number', { number: '+972 4 376 7977', label: 'Haifa' });
+  check('add_phone_number adds a number with its label, and says nobody answers it yet',
+    lastCall('POST', 'phone/numbers').body.op === 'add' && lastCall('POST', 'phone/numbers').body.number === '+972 4 376 7977'
+      && lastCall('POST', 'phone/numbers').body.label === 'Haifa' && /set_phone_number/.test(o.text), o.text);
+  o = await run('remove_phone_number', { number: '03-555-1234' });
+  check('remove_phone_number finds a number by how it is dialled and removes it',
+    lastCall('POST', 'phone/numbers').body.op === 'remove' && lastCall('POST', 'phone/numbers').body.id === '5', JSON.stringify(lastCall('POST', 'phone/numbers').body));
   o = await run('list_phone_calls');
   check('list_phone_calls shows live calls', /"live": true/.test(o.text) && /"state": "speaking"/.test(o.text), o.text);
   o = await run('get_phone_call', { call_id: 'c9' });
@@ -1062,7 +1070,7 @@ db.users[0].must_change_password = false;
   const refused = await psaApi('POST', 'psa/p1/approve', { body: { id: 'ap1', decision: 'approve' } });
   check('nor can one reach their endpoints through the platform', refused.status === 403);
   check('a personal agent asks the person before changes that real users meet at once',
-    ['duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch', 'set_whatsapp_enabled', 'set_phone_number', 'update_connection', 'set_spending_limit', 'disconnect_whatsapp', 'delete_chatbot_branch', 'delete_conversation', 'delete_connection']
+    ['duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch', 'set_whatsapp_enabled', 'set_phone_number', 'add_phone_number', 'remove_phone_number', 'update_connection', 'set_spending_limit', 'disconnect_whatsapp', 'delete_chatbot_branch', 'delete_conversation', 'delete_connection']
       .every(n => reach.platformNeedsApproval(M.toolByName.get(n))));
   check('but reads without asking', ['list_chatbot_branches', 'compare_chatbot_branch', 'get_whatsapp_status', 'list_voices', 'get_widget_code', 'get_video_call_code', 'list_phone_numbers', 'list_phone_calls', 'get_phone_call']
     .every(n => M.toolByName.get(n).annotations.readOnlyHint === true && !reach.platformNeedsApproval(M.toolByName.get(n))));

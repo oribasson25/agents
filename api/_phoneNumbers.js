@@ -18,6 +18,20 @@ export async function numberByE164(number) {
   return row || null;
 }
 
+/**
+ * Who adds numbers to an organization (and removes them): the platform admin,
+ * and the admin of an organization the platform admin opened. An organization
+ * that signed itself up does not: a number is the platform's Twilio account's,
+ * paid for by the platform, and anyone can sign up.
+ */
+export async function mayAddNumbers(me) {
+  if (!me || !me.orgId) return false;
+  if (me.isPlatformAdmin) return true;
+  if (me.orgRole !== 'admin') return false;
+  const [org] = await sql`select signed_up from organizations where id = ${me.orgId}`;
+  return !!org && !org.signed_up;
+}
+
 export async function numberById(id) {
   if (typeof id !== 'string' || !id || id.length > 80) return null;
   const [row] = await sql`select * from phone_numbers where id = ${id}`;
