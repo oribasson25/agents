@@ -114,6 +114,11 @@
       --primary-hover: #F5B34D;
       --primary-dim: rgba(239,159,39,0.10);
       --primary-glow: rgba(239,159,39,0.20);
+      /* Under a button: a faint tint while the pointer is on it, a little more
+         while what it opened stays open or it is the chosen one. */
+      --tint: rgba(13,15,20,0.05);
+      --tint-on: rgba(13,15,20,0.08);
+      --danger-dim: rgba(220,38,38,0.08);
       --success: #16a34a;
       --warning: #b45309;
       --danger: #dc2626;
@@ -172,6 +177,9 @@
       --primary-hover: #F5B34D;
       --primary-dim: rgba(239,159,39,0.13);
       --primary-glow: rgba(239,159,39,0.24);
+      --tint: rgba(255,255,255,0.06);
+      --tint-on: rgba(255,255,255,0.10);
+      --danger-dim: rgba(244,114,114,0.12);
       --success: #3ecf7c;
       --warning: #f5b84a;
       --danger: #f47272;
@@ -587,6 +595,30 @@
     button:hover { opacity: 0.9; }
     button:active { transform: scale(0.97); }
     button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /*
+     * A button is its words. No fill and no edge: a faint tint shows only under
+     * the pointer, or while what it opened stays open (.on). The main action is
+     * the same words in bold ink with its icon in amber; a deletion is red words.
+     */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      padding: 10px 12px; border-radius: var(--r-md); border: 1px solid transparent;
+      background: transparent; color: var(--text-2);
+      font-size: 13px; font-weight: 600; white-space: nowrap;
+      transition: background 0.16s, color 0.16s;
+    }
+    .btn:hover:not(:disabled) { background: var(--tint); color: var(--text); opacity: 1; }
+    .btn.on { background: var(--tint-on); color: var(--text); }
+    .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .btn:disabled { opacity: 0.45; cursor: default; }
+    .btn.sm { padding: 7px 9px; font-size: 12.5px; }
+    .btn .btn-icon { display: flex; align-items: center; }
+    .btn-primary, .btn-primary:hover:not(:disabled) { color: var(--text); font-weight: 750; }
+    .btn-primary .btn-icon { color: var(--primary); }
+    .btn-primary .btn-icon svg { stroke-width: 2.75; }
+    .btn-danger, .btn-danger:hover:not(:disabled) { color: var(--danger); }
+    .btn-danger:hover:not(:disabled) { background: var(--danger-dim); }
 
     .monaco-container { border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--border); }
 
@@ -2105,15 +2137,7 @@
         <div style={{ flex: '1 1 0', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
           {onAssistant && (
             <button type="button" onClick={onAssistant} aria-pressed={!!assistantOpen} data-tour="assistant-button"
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 7, height: 36, padding: '0 14px', borderRadius: 10,
-                fontSize: 13, fontWeight: 650, whiteSpace: 'nowrap',
-                background: assistantOpen ? 'var(--primary-dim)' : 'var(--bg-card)', color: 'var(--text)',
-                border: `1px solid ${assistantOpen ? 'rgba(239,159,39,0.45)' : 'var(--border)'}`,
-              }}
-              onMouseEnter={e => { if (!assistantOpen) e.currentTarget.style.background = 'var(--bg-hover)'; }}
-              onMouseLeave={e => { if (!assistantOpen) e.currentTarget.style.background = 'var(--bg-card)'; }}
-            >
+              className={'btn' + (assistantOpen ? ' on' : '')} style={{ height: 36, padding: '0 12px', borderRadius: 10, color: 'var(--text)', fontWeight: 650 }}>
               {L('Assistant', 'אסיסטנט')}
             </button>
           )}
@@ -2290,25 +2314,15 @@
    * screen; everything else is `ghost`, a card-coloured button that only
    * lights up under the cursor.
    */
-  function Btn({ variant = 'ghost', icon, children, onClick, title, disabled, danger, style, size = 'md' }) {
-    const [hot, setHot] = useState(false);
-    const pad = size === 'sm' ? '7px 12px' : '10px 17px';
-    const font = size === 'sm' ? 12.5 : 13;
-    const primary = variant === 'primary';
-    const base = primary
-      ? { background: hot ? 'var(--primary-hover)' : 'var(--primary)', color: '#0a0a0a', border: '1px solid transparent', boxShadow: hot ? '0 4px 18px var(--primary-glow)' : '0 2px 10px var(--primary-glow)' }
-      : { background: hot ? 'var(--bg-hover)' : 'var(--bg-card)', color: danger ? 'var(--danger)' : (hot ? 'var(--text)' : 'var(--text-2)'), border: `1px solid ${hot && !danger ? 'rgba(239,159,39,0.35)' : 'var(--border)'}` };
+  /** Every button on the platform: its words, nothing drawn around them (see .btn).
+      `primary` is the screen's main action; `on` keeps the tint while what the
+      button opened stays open. */
+  function Btn({ variant = 'ghost', icon, children, onClick, title, disabled, danger, on, style, size = 'md', type }) {
+    const cls = 'btn' + (size === 'sm' ? ' sm' : '') + (variant === 'primary' ? ' btn-primary' : '')
+      + (danger ? ' btn-danger' : '') + (on ? ' on' : '');
     return (
-      <button onClick={onClick} title={title} disabled={disabled}
-        onMouseEnter={() => !disabled && setHot(true)} onMouseLeave={() => setHot(false)}
-        style={{
-          display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7,
-          padding: pad, borderRadius: 'var(--r-md)', fontSize: font, fontWeight: 600,
-          whiteSpace: 'nowrap', cursor: disabled ? 'default' : 'pointer',
-          opacity: disabled ? 0.45 : 1, transition: 'background 0.16s, color 0.16s, border-color 0.16s, box-shadow 0.16s',
-          ...base, ...style,
-        }}>
-        {icon && <span style={{ display: 'flex', alignItems: 'center' }}>{icon}</span>}
+      <button type={type} className={cls} onClick={onClick} title={title} disabled={disabled} style={style}>
+        {icon && <span className="btn-icon">{icon}</span>}
         {children}
       </button>
     );
@@ -2436,23 +2450,13 @@
   /** The segmented control: All / Platform / Tools / Skills, Users / Chat history. */
   function SegTabs({ items, value, onChange, style }) {
     return (
-      <div style={{
-        display: 'inline-flex', gap: 3, padding: 3, borderRadius: 'var(--r-md)',
-        background: 'var(--bg-panel)', border: '1px solid var(--border)', ...style,
-      }}>
+      <div style={{ display: 'inline-flex', gap: 2, ...style }}>
         {items.map(it => {
           const on = value === it.id;
           return (
-            <button key={it.id} onClick={() => onChange(it.id)}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 6,
-                padding: '6px 14px', borderRadius: 8, fontSize: 13,
-                fontWeight: on ? 700 : 600, cursor: 'pointer',
-                background: on ? 'var(--sel)' : 'transparent',
-                color: on ? 'var(--sel-ink)' : 'var(--text-2)',
-                border: '1px solid transparent',
-                transition: 'background 0.15s, color 0.15s',
-              }}>
+            <button key={it.id} onClick={() => onChange(it.id)} aria-pressed={on}
+              className={'btn' + (on ? ' on' : '')}
+              style={{ gap: 6, padding: '7px 12px', borderRadius: 8, fontWeight: on ? 700 : 600 }}>
               {it.icon}{it.label}
             </button>
           );
@@ -2538,15 +2542,11 @@
           )}
           <div style={{ display: 'flex', gap: 10, marginTop: 20, justifyContent: 'flex-start' }}>
             <button onClick={onConfirm} disabled={busy}
-              style={{ padding: '9px 18px', borderRadius: 'var(--r-md)', cursor: busy ? 'default' : 'pointer',
-                       background: 'var(--danger)', color: '#fff', border: '1px solid var(--danger)',
-                       fontSize: 13, fontWeight: 700, opacity: busy ? 0.6 : 1 }}>
+              className="btn btn-danger" style={{ fontWeight: 700, opacity: busy ? 0.6 : 1 }}>
               {busy ? '…' : confirmLabel}
             </button>
             <button onClick={onCancel} disabled={busy}
-              style={{ padding: '9px 18px', borderRadius: 'var(--r-md)', cursor: 'pointer',
-                       background: 'var(--bg-card)', color: 'var(--text-2)',
-                       border: '1px solid var(--border)', fontSize: 13, fontWeight: 600 }}>
+              className="btn">
               {cancelLabel}
             </button>
           </div>
@@ -2571,7 +2571,7 @@
           opacity: disabled ? 0.4 : 1,
           ...style,
         }}
-        onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
+        onMouseEnter={e => e.currentTarget.style.background = 'var(--tint)'}
         onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
       >
         {children}
@@ -2624,14 +2624,7 @@
       <div ref={ref} data-menu-open={open ? 'true' : undefined} onClick={e => e.stopPropagation()} style={{ position: 'relative', flexShrink: 0 }}>
         <button type="button" onClick={() => setOpen(v => !v)} title={title || L('More', 'עוד')} aria-label={title || L('More', 'עוד')}
           aria-haspopup="menu" aria-expanded={open} data-actions={shown.filter(it => it !== '-').map(it => it.label).join('|')}
-          style={{
-            ...(label ? { height: size, padding: '0 11px', gap: 6, fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' } : { width: size, height: size }),
-            borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            background: open ? 'var(--bg-hover)' : 'var(--bg-card)', color: 'var(--text-2)', border: '1px solid var(--border)',
-          }}
-          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; }}
-          onMouseLeave={e => { if (!open) e.currentTarget.style.background = 'var(--bg-card)'; }}
-        >{icon || Icons.more}{label}</button>
+          className={'btn' + (open ? ' on' : '')} style={{ ...(label ? { height: size, padding: '0 11px', gap: 6, fontSize: 12.5 } : { width: size, height: size, padding: 0 }), borderRadius: 9 }}>{icon || Icons.more}{label}</button>
         {open && (
           <div role="menu" className="fade-in" style={{
             position: 'absolute', [up ? 'bottom' : 'top']: 'calc(100% + 6px)', insetInlineEnd: 0, zIndex: 40, minWidth: 210,
@@ -2747,15 +2740,7 @@
   function AskAiButton({ on, onClick, title }) {
     return (
       <button type="button" onClick={onClick} title={title} aria-pressed={!!on}
-        style={{
-          display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 650, padding: '5px 11px',
-          borderRadius: 9, flexShrink: 0, marginInlineStart: 'auto',
-          background: on ? 'var(--primary-dim)' : 'var(--bg-card)', color: on ? 'var(--text)' : 'var(--text-2)',
-          border: `1px solid ${on ? 'rgba(239,159,39,0.45)' : 'var(--border)'}`,
-        }}
-        onMouseEnter={e => { if (!on) e.currentTarget.style.background = 'var(--bg-hover)'; }}
-        onMouseLeave={e => { if (!on) e.currentTarget.style.background = 'var(--bg-card)'; }}
-      >
+        className={'btn sm' + (on ? ' on' : '')} style={{ fontSize: 12, fontWeight: 650, padding: '5px 9px', borderRadius: 9, flexShrink: 0, marginInlineStart: 'auto' }}>
         {L('Ask AI', 'שאל AI')}
       </button>
     );
@@ -3079,7 +3064,7 @@ function markSvgString(color, size = 30) {
       <div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
           <label style={{ fontSize: 12, color: 'var(--text-2)' }}>Parameters</label>
-          <button onClick={addParam} style={{ background: 'var(--bg-hover)', color: 'var(--primary)', padding: '3px 10px', borderRadius: 'var(--r-sm)', fontSize: 12, fontWeight: 600 }}>＋ Add param</button>
+          <button onClick={addParam} className="btn sm" style={{ padding: '3px 8px', fontSize: 12 }}>＋ Add param</button>
         </div>
         {parameters.length === 0 && (
           <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '6px 0' }}>No parameters — tool is called without structured inputs.</div>
@@ -3404,9 +3389,7 @@ function markSvgString(color, size = 30) {
         <div style={{ maxWidth: 720 }}>
           <EmptyState icon={Icons.target} title="No skills yet" subtitle="Skills give the AI Agent focused modes it can switch into" />
           <button onClick={addSkill}
-            style={{ marginTop: 14, background: 'var(--primary)', color: '#0a0a0a', padding: '9px 18px', borderRadius: 'var(--r-md)', fontWeight: 700, fontSize: 13 }}>
-            ＋ New skill
-          </button>
+            className="btn btn-primary" style={{ marginTop: 14 }}><span className="btn-icon">{Icons.plus}</span>New skill</button>
         </div>
       );
     }
@@ -3490,7 +3473,7 @@ function markSvgString(color, size = 30) {
       <div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
           <label style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>Environment Variables</label>
-          <button onClick={add} style={{ background: 'var(--bg-hover)', color: 'var(--text-2)', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', padding: '3px 10px', fontSize: 12, cursor: 'pointer' }}>＋ Add</button>
+          <button onClick={add} className="btn sm" style={{ padding: '3px 8px', fontSize: 12 }}>＋ Add</button>
         </div>
         {envVars.length === 0
           ? <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '4px 0' }}>No variables — add API keys or endpoint URLs here.</div>
@@ -3574,7 +3557,7 @@ function markSvgString(color, size = 30) {
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
             {result && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>⏱ {result.ms}ms</span>}
             <button onClick={run} disabled={running}
-              style={{ background: running ? 'var(--bg-hover)' : 'var(--bg-card)', color: running ? 'var(--text-muted)' : 'var(--text)', border: '1px solid var(--border)', borderRadius: 9, padding: '5px 13px', fontWeight: 650, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+              className="btn sm" style={{ padding: '5px 10px', fontWeight: 650, fontSize: 12, color: running ? 'var(--text-muted)' : 'var(--text)' }}>
               {running
                 ? <><span style={{ display: 'inline-block', width: 11, height: 11, border: '2px solid var(--text-muted)', borderTop: '2px solid var(--text)', borderRadius: '50%', animation: 'spin 0.7s linear infinite' }} /> Running…</>
                 : <><span style={{ color: 'var(--primary)', fontSize: 11 }}>▶</span> Run</>}
@@ -4117,7 +4100,7 @@ function markSvgString(color, size = 30) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--success)', paddingInlineStart: 34, marginTop: 4 }}>
                     <span>✓ written to the editor ({msg.applied.fields.join(' + ')})</span>
                     <button onClick={() => undo(msg.id, msg.applied.before)}
-                      style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--r-sm)', background: 'var(--bg-hover)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>
+                      className="btn sm" style={{ fontSize: 11, padding: '2px 6px' }}>
                       Undo
                     </button>
                   </div>
@@ -7253,11 +7236,11 @@ function markSvgString(color, size = 30) {
           </div>
 
           {mode === 'inline' ? (
-            <button onClick={() => copy(iframeTag, 'iframe')} style={{ background: copied === 'iframe' ? 'var(--success)' : 'var(--primary)', color: '#fff', padding: '10px 16px', borderRadius: 'var(--r-md)', fontWeight: 600, fontSize: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <button onClick={() => copy(iframeTag, 'iframe')} className="btn btn-primary" style={{ fontSize: 14, color: copied === 'iframe' ? 'var(--success)' : undefined }}>
               {copied === 'iframe' ? '✓ Copied!' : 'Copy iframe Code'}
             </button>
           ) : (
-            <button onClick={() => copy(floatingSnippet, 'floating')} style={{ background: copied === 'floating' ? 'var(--success)' : 'var(--primary)', color: '#fff', padding: '10px 16px', borderRadius: 'var(--r-md)', fontWeight: 600, fontSize: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <button onClick={() => copy(floatingSnippet, 'floating')} className="btn btn-primary" style={{ fontSize: 14, color: copied === 'floating' ? 'var(--success)' : undefined }}>
               {copied === 'floating' ? '✓ Copied!' : 'Copy Floating Button Code'}
             </button>
           )}
@@ -8144,12 +8127,12 @@ function markSvgString(color, size = 30) {
         {state.loaded && (
           state.connected ? (
             <button onClick={disconnect} disabled={busy}
-              style={{ padding: '6px 12px', borderRadius: 'var(--r-sm)', background: 'var(--bg-hover)', border: '1px solid var(--border)', color: 'var(--text-2)', fontSize: 12, fontWeight: 600, opacity: busy ? 0.6 : 1 }}>
+              className="btn sm" style={{ padding: '6px 10px', fontSize: 12, opacity: busy ? 0.6 : 1 }}>
               {busy ? '…' : 'Disconnect'}
             </button>
           ) : (
             <button onClick={() => gmailConnect(agent.id)}
-              style={{ padding: '6px 12px', borderRadius: 'var(--r-sm)', background: 'var(--primary)', border: 'none', color: '#0a0a0a', fontSize: 12, fontWeight: 700 }}>
+              className="btn sm btn-primary" style={{ padding: '6px 10px', fontSize: 12 }}>
               Connect Gmail
             </button>
           )
@@ -9237,12 +9220,12 @@ function markSvgString(color, size = 30) {
         <div style={{ maxWidth: 860 }} data-manual-test={open.id}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
             <button onClick={() => setOpen(null)}
-              style={{ background: 'var(--bg-hover)', color: 'var(--text-2)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13, border: '1px solid var(--border)' }}>← Back</button>
+              className="btn" style={{ padding: '6px 10px' }}>← Back</button>
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               {new Date(open.started_at).toLocaleString()} · {fmtSessionDuration(open.duration_seconds)} · {loading || open.loadError ? open.message_count : msgs.length} messages
             </div>
             <button onClick={() => remove(open.id)}
-              style={{ marginLeft: 'auto', background: 'var(--bg-hover)', color: 'var(--text-muted)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13, border: '1px solid var(--border)' }}>🗑 Delete</button>
+              className="btn btn-danger" style={{ marginLeft: 'auto', padding: '6px 10px' }}><span className="btn-icon">{Icons.trash}</span>Delete</button>
           </div>
           <ConversationTabs meta={open.meta} analysis={open.analysis} value={openTab} onChange={setOpenTab} style={{ margin: '0 0 16px' }} />
           {openTab === 'analysis' && open.meta !== undefined ? <AnalysisPanel session={open} onChanged={() => { setTick(t => t + 1); readOpen(open.id); }} /> : openTab === 'kv' && open.meta !== undefined ? <KvPanel meta={open.meta} /> : (
@@ -9274,7 +9257,7 @@ function markSvgString(color, size = 30) {
           </div>
           {onTest && (
             <button onClick={onTest}
-              style={{ background: 'var(--primary)', color: '#0a0a0a', padding: '8px 16px', borderRadius: 'var(--r-md)', fontWeight: 700, fontSize: 13, boxShadow: '0 2px 12px var(--primary-glow)' }}>
+              className="btn btn-primary">
               Run a test
             </button>
           )}
@@ -9686,15 +9669,11 @@ function markSvgString(color, size = 30) {
 
           <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
             <button onClick={merge} disabled={busy || !diff || nothing}
-              style={{ padding: '9px 20px', borderRadius: 'var(--r-md)', cursor: 'pointer',
-                       background: 'var(--primary)', color: '#0a0a0a', fontWeight: 700, fontSize: 13,
-                       opacity: busy || nothing ? 0.5 : 1 }}>
+              className="btn btn-primary" style={{ opacity: busy || nothing ? 0.5 : 1 }}>
               {busy ? L('Merging…', 'ממזג…') : L('Merge and go live', 'מזג והפעל')}
             </button>
             <button onClick={onClose}
-              style={{ padding: '9px 18px', borderRadius: 'var(--r-md)', cursor: 'pointer',
-                       background: 'transparent', border: '1px solid var(--border)',
-                       color: 'var(--text-2)', fontWeight: 600, fontSize: 13 }}>{L('Cancel', 'ביטול')}</button>
+              className="btn">{L('Cancel', 'ביטול')}</button>
           </div>
         </div>
       </div>
@@ -16079,9 +16058,7 @@ function markSvgString(color, size = 30) {
                     {!next.length && ports.length === 1 && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('The run ends here', 'הריצה נגמרת כאן')}</span>}
                     {!readOnly && (
                       <button onClick={() => onAskStep({ from: n.id, port: p })} aria-label={L('Add a step here', 'הוספת צעד כאן')}
-                        style={{ marginInlineStart: 'auto', height: 30, padding: '0 12px', borderRadius: 99, fontSize: 13, fontWeight: 700, color: 'var(--primary)', background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.28)' }}>
-                        ＋ {L('Step', 'צעד')}
-                      </button>
+                        className="btn sm btn-primary" style={{ marginInlineStart: 'auto', height: 30 }}><span className="btn-icon">{Icons.plus}</span>{L('Step', 'צעד')}</button>
                     )}
                   </div>
                 );
@@ -16109,9 +16086,7 @@ function markSvgString(color, size = 30) {
           </div>
         )}
         {!readOnly && triggers.length < AUTO_MAX_TRIGGERS && (
-          <button onClick={onAddTrigger} style={{ alignSelf: 'center', height: 34, padding: '0 14px', borderRadius: 99, fontSize: 13, fontWeight: 700, color: 'var(--text-2)', background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
-            ＋ {L('Another trigger', 'טריגר נוסף')}
-          </button>
+          <button onClick={onAddTrigger} className="btn" style={{ alignSelf: 'center', height: 34 }}><span className="btn-icon">{Icons.plus}</span>{L('Another trigger', 'טריגר נוסף')}</button>
         )}
       </div>
     );
@@ -20255,7 +20230,7 @@ function markSvgString(color, size = 30) {
             {w.step === 10 && <Btn onClick={() => finish(false)}>{L('Later', 'אחר כך')}</Btn>}
             <Btn variant="primary" disabled={!canNext || w.step === 8 || !!busy} onClick={next}
               style={w.step === 9
-                ? { height: 48, padding: '0 28px', fontSize: 15, background: 'var(--success)', color: '#fff', boxShadow: 'none' }
+                ? { height: 48, padding: '0 28px', fontSize: 15, color: 'var(--success)' }
                 : { height: 48, padding: '0 28px', fontSize: 15 }}>
               {busy === 'know' ? L('Saving…', 'שומר…') : (busy === 'tools' ? L('Checking…', 'בודק…') : nextLabel)}
             </Btn>
@@ -20298,12 +20273,9 @@ function markSvgString(color, size = 30) {
       return (
         <button onClick={() => pickView(id)} title={label} aria-label={label}
           style={{
-            width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            borderRadius: 8, cursor: 'pointer',
-            background: on ? 'var(--sel)' : 'transparent',
-            color: on ? 'var(--sel-ink)' : 'var(--text-muted)',
-            border: '1px solid transparent',
-          }}>{icon}</button>
+            width: 34, height: 34, padding: 0, borderRadius: 8,
+            color: on ? 'var(--text)' : 'var(--text-muted)',
+          }} className={'btn' + (on ? ' on' : '')} aria-pressed={on}>{icon}</button>
       );
     };
 
@@ -20339,7 +20311,7 @@ function markSvgString(color, size = 30) {
               options={channels.map(c => ({ value: c, label: c }))} />
             <div style={{ marginInlineStart: 'auto', display: 'flex', alignItems: 'center', gap: 14 }}>
               <CountLabel n={shown.length} nouns={['AI Agent', 'AI Agents']} />
-              <div style={{ display: 'flex', gap: 2, padding: 3, borderRadius: 10, background: 'var(--bg-panel)', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', gap: 2 }}>
                 {viewBtn('grid', Icons.grid, 'Grid')}
                 {viewBtn('rows', Icons.rows, 'List')}
               </div>
@@ -21090,7 +21062,7 @@ function markSvgString(color, size = 30) {
                 {[agent.role, manager && L(`reports to ${manager.name}`, `כפוף ${psaHe('ל', manager.name)}`), reports.length && countOf(reports.length, ['report', 'reports'], ['כפוף', 'כפופים'])].filter(Boolean).join(' · ')}
               </div>
             </div>
-            <Btn size="sm" icon={Icons.sliders} onClick={onProfile} style={profileOpen ? { borderColor: 'rgba(239,159,39,0.5)', color: 'var(--text)' } : undefined}>{L('Profile', 'פרופיל')}</Btn>
+            <Btn size="sm" icon={Icons.sliders} onClick={onProfile} on={profileOpen}>{L('Profile', 'פרופיל')}</Btn>
             <OverflowMenu title={L('More', 'עוד')} items={[
               { label: L('Clear conversation', 'נקה שיחה'), icon: Icons.trash, onClick: () => setConfirmClear(true), danger: true },
             ]} />
@@ -26850,7 +26822,7 @@ function markSvgString(color, size = 30) {
                 style={{ ...monInput, fontFamily: MONO, textAlign: 'left', paddingInlineEnd: 64 }} />
               {value && (
                 <button type="button" onClick={(e) => { e.preventDefault(); setShow((x) => !x); }}
-                  style={{ position: 'absolute', insetInlineEnd: 6, top: 6, height: 26, padding: '0 9px', borderRadius: 6, fontSize: 12, fontWeight: 600, background: 'var(--bg-hover)', color: 'var(--text-2)', border: '1px solid var(--border)' }}>
+                  className="btn sm" style={{ position: 'absolute', insetInlineEnd: 6, top: 6, height: 26, padding: '0 8px', fontSize: 12 }}>
                   {show ? L('Hide', 'הסתר') : L('Show', 'הצג')}
                 </button>
               )}
@@ -29867,16 +29839,16 @@ function markSvgString(color, size = 30) {
           {totalPages > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, padding: '6px 0' }}>
               <button disabled={currentPage === 0} onClick={() => setOffset(o => Math.max(0, o - PAGE_SIZE))}
-                style={{ height: 40, padding: '0 16px', borderRadius: 'var(--r-md)', background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)', opacity: currentPage === 0 ? 0.4 : 1 }}>‹ Prev</button>
+                className="btn" style={{ height: 40, padding: '0 14px', opacity: currentPage === 0 ? 0.4 : 1 }}>‹ Prev</button>
               <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{currentPage + 1} / {totalPages}</span>
               <button disabled={currentPage + 1 >= totalPages} onClick={() => setOffset(o => o + PAGE_SIZE)}
-                style={{ height: 40, padding: '0 16px', borderRadius: 'var(--r-md)', background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)', opacity: currentPage + 1 >= totalPages ? 0.4 : 1 }}>Next ›</button>
+                className="btn" style={{ height: 40, padding: '0 14px', opacity: currentPage + 1 >= totalPages ? 0.4 : 1 }}>Next ›</button>
             </div>
           )}
 
           <MobileSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filters"
             right={activeFilters > 0 && (
-              <button onClick={() => { setFilters(EMPTY_FILTERS); setOffset(0); }} style={{ height: 36, padding: '0 12px', borderRadius: 'var(--r-md)', background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)', fontSize: 13, fontWeight: 600 }}>Clear all</button>
+              <button onClick={() => { setFilters(EMPTY_FILTERS); setOffset(0); }} className="btn" style={{ height: 36 }}>Clear all</button>
             )}>
             <div style={{ padding: '14px 16px 20px', display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto' }}>
               {sheetField('Agent',
@@ -29917,7 +29889,7 @@ function markSvgString(color, size = 30) {
                   {analysisInUse && <option value="score:asc">{L('Lowest score first', 'הציון הנמוך קודם')}</option>}
                   {analysisInUse && <option value="score:desc">{L('Highest score first', 'הציון הגבוה קודם')}</option>}
                 </select>)}
-              <button onClick={() => setFiltersOpen(false)} style={{ height: 48, borderRadius: 'var(--r-md)', background: 'var(--primary)', color: '#0a0a0a', fontWeight: 700, fontSize: 14, marginTop: 4 }}>
+              <button onClick={() => setFiltersOpen(false)} className="btn btn-primary" style={{ height: 48, fontSize: 14, marginTop: 4 }}>
                 Show {total} conversation{total !== 1 ? 's' : ''}
               </button>
             </div>
@@ -30006,7 +29978,7 @@ function markSvgString(color, size = 30) {
               {user?.isAdmin && (
                 <Btn onClick={() => { setScopeAll(v => !v); setOffset(0); }}
                      title="Admins can list conversations across every user"
-                     style={scopeAll ? { borderColor: 'rgba(239,159,39,0.35)', color: 'var(--primary)' } : undefined}>
+                     on={scopeAll}>
                   {scopeAll ? 'All users' : 'My AI Agents'}
                 </Btn>
               )}
@@ -31200,7 +31172,7 @@ function markSvgString(color, size = 30) {
           </div>
           {messages.length > 0 && (
             <button onClick={startNewChat}
-              style={{ fontSize: 12, fontWeight: 600, padding: '5px 11px', borderRadius: 'var(--r-md)', background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)', flexShrink: 0 }}>
+              className="btn sm" style={{ fontSize: 12, padding: '5px 9px', flexShrink: 0 }}>
               {L('New chat', 'שיחה חדשה')}
             </button>
           )}
@@ -31866,10 +31838,7 @@ function markSvgString(color, size = 30) {
             </div>
           </div>
           <button onClick={startNewChat}
-            style={{
-              fontSize: 12, fontWeight: 650, padding: '6px 12px', borderRadius: 10, flexShrink: 0,
-              background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)',
-            }}>{copy.newChat}</button>
+            className="btn sm" style={{ fontSize: 12, fontWeight: 650, padding: '6px 10px', borderRadius: 10, flexShrink: 0 }}>{copy.newChat}</button>
         </div>
 
         <div ref={listRef} style={{
@@ -32182,7 +32151,7 @@ function markSvgString(color, size = 30) {
       return (
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 22, flexWrap: 'wrap' }}>
-            <button onClick={() => setOpen(null)} style={{ background: 'var(--bg-hover)', color: 'var(--text-2)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13, border: '1px solid var(--border)' }}>← Back</button>
+            <button onClick={() => setOpen(null)} className="btn" style={{ padding: '6px 10px' }}>← Back</button>
             <div style={{ width: 1, height: 20, background: 'var(--border)' }} />
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 800, fontSize: 18, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 620 }}>
@@ -32197,7 +32166,7 @@ function markSvgString(color, size = 30) {
             </div>
             {open.agent_id && onOpenAgent && (
               <button onClick={() => onOpenAgent(open.agent_id)}
-                style={{ marginLeft: 'auto', background: 'var(--bg-hover)', color: 'var(--text-2)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13, border: '1px solid var(--border)' }}>
+                className="btn" style={{ marginLeft: 'auto', padding: '6px 10px' }}>
                 Open AI Agent
               </button>
             )}
@@ -33028,10 +32997,7 @@ function markSvgString(color, size = 30) {
 
             {mode !== 'choose' && (
               <button onClick={submit} disabled={loading || !canSubmit}
-                style={{ width: '100%', background: 'var(--primary)', color: '#0a0a0a', padding: '12px 16px', borderRadius: 'var(--r-md)', fontWeight: 700, fontSize: 14, marginTop: 16, boxShadow: '0 2px 12px var(--primary-glow)', transition: 'all 0.18s ease' }}
-                onMouseEnter={e => { if (!loading && canSubmit) { e.currentTarget.style.background = 'var(--primary-hover)'; e.currentTarget.style.transform = 'translateY(-1px)'; }}}
-                onMouseLeave={e => { e.currentTarget.style.background = 'var(--primary)'; e.currentTarget.style.transform = 'none'; }}
-              >
+                className="btn btn-primary" style={{ width: '100%', padding: '12px 16px', fontSize: 14, marginTop: 16 }}>
                 {cta}
               </button>
             )}
@@ -33151,10 +33117,10 @@ function markSvgString(color, size = 30) {
             {totalPages > 1 && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 20 }}>
                 <button onClick={() => load((currentPage - 1) * PAGE_SIZE)} disabled={currentPage === 0}
-                  style={{ padding: '6px 14px', borderRadius: 'var(--r-md)', background: 'var(--bg-card)', border: '1px solid var(--border)', color: currentPage === 0 ? 'var(--text-muted)' : 'var(--text)', cursor: currentPage === 0 ? 'default' : 'pointer', fontSize: 13 }}>← Prev</button>
+                  className="btn" style={{ padding: '6px 12px', color: currentPage === 0 ? 'var(--text-muted)' : 'var(--text)' }}>← Prev</button>
                 <span style={{ fontSize: 13, color: 'var(--text-2)' }}>{currentPage + 1} / {totalPages}</span>
                 <button onClick={() => load((currentPage + 1) * PAGE_SIZE)} disabled={currentPage >= totalPages - 1}
-                  style={{ padding: '6px 14px', borderRadius: 'var(--r-md)', background: 'var(--bg-card)', border: '1px solid var(--border)', color: currentPage >= totalPages - 1 ? 'var(--text-muted)' : 'var(--text)', cursor: currentPage >= totalPages - 1 ? 'default' : 'pointer', fontSize: 13 }}>Next →</button>
+                  className="btn" style={{ padding: '6px 12px', color: currentPage >= totalPages - 1 ? 'var(--text-muted)' : 'var(--text)' }}>Next →</button>
               </div>
             )}
           </>
@@ -33674,7 +33640,7 @@ function markSvgString(color, size = 30) {
               : id ? <span dir="ltr" style={{ fontFamily: MONO }}>{id}</span> : ''}
           </span>
         </span>
-        <span style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-2)', whiteSpace: 'nowrap', padding: '4px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-card)' }}>{L('Change', 'החלפה')}</span>
+        <span style={{ fontSize: 12, fontWeight: 650, color: 'var(--text)', whiteSpace: 'nowrap', padding: '4px 6px' }}>{L('Change', 'החלפה')}</span>
       </button>
     );
   }
@@ -37484,16 +37450,14 @@ function markSvgString(color, size = 30) {
     return (
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-          <button onClick={onBack} style={{ background: 'var(--bg-hover)', color: 'var(--text-2)', padding: '6px 12px', borderRadius: 'var(--r-md)', fontSize: 13 }}>← Back</button>
+          <button onClick={onBack} className="btn" style={{ padding: '6px 10px' }}>← Back</button>
           <div>
             <div style={{ fontWeight: 700, fontSize: 22 }}>Agents of {targetUser.username}</div>
             {agents && <div style={{ color: 'var(--text-2)', fontSize: 13 }}>{agents.length} agent{agents.length !== 1 ? 's' : ''}</div>}
           </div>
           <div style={{ marginLeft: 'auto', position: 'relative' }}>
             <button onClick={() => setShowDupPicker(v => !v)} disabled={duplicating}
-              style={{ background: 'var(--primary)', color: '#fff', padding: '8px 16px', borderRadius: 'var(--r-md)', fontWeight: 600, fontSize: 13 }}>
-              {duplicating ? 'Duplicating…' : '＋ Duplicate My AI Agent Here'}
-            </button>
+              className="btn btn-primary">{duplicating ? 'Duplicating…' : <><span className="btn-icon">{Icons.plus}</span>Duplicate My AI Agent Here</>}</button>
             {showDupPicker && (
               <div style={{ position: 'absolute', right: 0, top: '110%', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: 8, minWidth: 220, zIndex: 100, boxShadow: 'var(--shadow)' }}>
                 <div style={{ fontSize: 12, color: 'var(--text-2)', padding: '4px 8px 8px' }}>Pick one of your AI Agents to copy:</div>
@@ -37531,11 +37495,11 @@ function markSvgString(color, size = 30) {
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button onClick={() => setEditingAgent(a)}
-                    style={{ flex: 1, fontSize: 12, padding: '6px', borderRadius: 'var(--r-sm)', background: 'var(--bg-hover)', color: 'var(--text-2)', border: '1px solid var(--border)' }}>
+                    className="btn sm" style={{ flex: 1, fontSize: 12, padding: '6px' }}>
                     Edit
                   </button>
                   <button onClick={() => handleDelete(a)}
-                    style={{ flex: 1, fontSize: 12, padding: '6px', borderRadius: 'var(--r-sm)', background: 'transparent', color: 'var(--danger)', border: '1px solid var(--danger)' }}>
+                    className="btn sm btn-danger" style={{ flex: 1, fontSize: 12, padding: '6px' }}>
                     Delete
                   </button>
                 </div>
@@ -37571,10 +37535,7 @@ function markSvgString(color, size = 30) {
           <button onClick={() => navigator.clipboard.writeText(command).then(() => {
                     setCopied(true); setTimeout(() => setCopied(false), 2000);
                   })}
-            style={{ padding: '8px 14px', borderRadius: 'var(--r-sm)', cursor: 'pointer', flexShrink: 0,
-                     background: copied ? 'var(--success)' : 'var(--bg-hover)',
-                     border: '1px solid var(--border)',
-                     color: copied ? '#0a0a0a' : 'var(--text)', fontSize: 12, fontWeight: 700 }}>
+            className="btn sm" style={{ padding: '8px 10px', flexShrink: 0, fontSize: 12, fontWeight: 700, color: copied ? 'var(--success)' : 'var(--text)' }}>
             {copied ? '✓' : L('Copy', 'העתק')}
           </button>
         </div>
@@ -37629,13 +37590,7 @@ function markSvgString(color, size = 30) {
           />
           <button onClick={create} disabled={busy || !name.trim()}
             title={name.trim() ? L('Create a token with this name', 'צור טוקן בשם הזה') : L('Give the token a name first', 'קודם תן לטוקן שם')}
-            style={{ padding: '8px 16px', borderRadius: 'var(--r-sm)',
-                     cursor: busy || !name.trim() ? 'default' : 'pointer',
-                     background: name.trim() ? 'var(--primary)' : 'var(--bg-hover)',
-                     color: name.trim() ? '#0a0a0a' : 'var(--text-muted)',
-                     border: `1px solid ${name.trim() ? 'var(--primary)' : 'var(--border)'}`,
-                     fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap',
-                     opacity: busy ? 0.6 : 1, flexShrink: 0 }}>
+            className="btn btn-primary" style={{ opacity: busy ? 0.6 : 1, flexShrink: 0 }}>
             {busy ? '…' : L('Create token', 'צור טוקן')}
           </button>
         </div>
@@ -37729,9 +37684,7 @@ function markSvgString(color, size = 30) {
               </div>
             </div>
             <button onClick={() => revoke(t.id)} disabled={busy}
-              style={{ padding: '6px 14px', borderRadius: 'var(--r-sm)', cursor: 'pointer',
-                       background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.25)',
-                       color: 'var(--danger)', fontSize: 12, fontWeight: 600 }}>{t.kind === 'oauth' ? L('Disconnect', 'נתק') : L('Revoke', 'בטל')}</button>
+              className="btn sm btn-danger" style={{ padding: '6px 10px', fontSize: 12 }}>{t.kind === 'oauth' ? L('Disconnect', 'נתק') : L('Revoke', 'בטל')}</button>
           </div>
         ))}
 
@@ -38632,7 +38585,7 @@ function markSvgString(color, size = 30) {
                 {subtitle && <div style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{subtitle}</div>}
               </div>
               {right}
-              <button onClick={onClose} aria-label="Close" style={{ width: 40, height: 40, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)', fontSize: 18 }}>▾</button>
+              <button onClick={onClose} aria-label="Close" className="btn" style={{ width: 40, height: 40, padding: 0, fontSize: 18 }}>▾</button>
             </div>
           )}
           <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{children}</div>
@@ -38648,7 +38601,7 @@ function markSvgString(color, size = 30) {
         title="Assistant"
         right={onHistory && (
           <button onClick={onHistory} title={L('Conversation history', 'היסטוריית שיחות')}
-            style={{ width: 40, height: 40, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-card)', border: '1px solid var(--border)', color: 'var(--text-2)' }}>
+            className="btn" style={{ width: 40, height: 40, padding: 0 }}>
             {MobileIcons.clock}
           </button>
         )}>
@@ -38814,7 +38767,7 @@ function markSvgString(color, size = 30) {
   function MobileDetailHeader({ badge, name, mono, onBack, onDelete }) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-        <button onClick={onBack} aria-label="Back to list" style={{ width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 10, color: 'var(--text-2)', flexShrink: 0 }}>{MobileIcons.back}</button>
+        <button onClick={onBack} aria-label="Back to list" className="btn" style={{ width: 36, height: 36, padding: 0, flexShrink: 0 }}>{MobileIcons.back}</button>
         <div style={{ width: 34, height: 34, borderRadius: 9, background: 'var(--bg-panel)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text)', flexShrink: 0, fontSize: 13, fontFamily: 'monospace' }}>{badge}</div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div dir="auto" style={{ fontWeight: 800, fontSize: 16, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: mono ? "'JetBrains Mono','Fira Code',monospace" : undefined }}>{name}</div>
@@ -38853,7 +38806,7 @@ function markSvgString(color, size = 30) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
             <div><div style={{ fontWeight: 800, fontSize: 18 }}>Skills</div><div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{skills.length ? `${skills.length} focused modes the AI Agent can switch into` : 'Focused modes the AI Agent can switch into'}</div></div>
-            <button onClick={addSkill} style={{ height: 38, padding: '0 14px', background: 'var(--primary)', color: '#0a0a0a', borderRadius: 'var(--r-md)', fontWeight: 700, fontSize: 13 }}>＋ New</button>
+            <button onClick={addSkill} className="btn btn-primary" style={{ height: 38, padding: '0 10px' }}><span className="btn-icon">{Icons.plus}</span>New</button>
           </div>
           {skills.length === 0 && <EmptyState icon={Icons.target} title="No skills yet" subtitle="Tap New — or ask the assistant to build one" />}
           {skills.map(sk => <MobileListRow key={sk.id} badge="#" label={sk.name || 'untitled'} note={sk.description || 'No description yet'} onClick={() => { setOpenId(sk.id); setSeg('prompt'); }} />)}
@@ -38944,7 +38897,7 @@ function markSvgString(color, size = 30) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
             <div><div style={{ fontWeight: 800, fontSize: 18 }}>Tools</div><div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Python the AI Agent can call at runtime</div></div>
-            <button onClick={addTool} style={{ height: 38, padding: '0 14px', background: 'var(--primary)', color: '#0a0a0a', borderRadius: 'var(--r-md)', fontWeight: 700, fontSize: 13 }}>＋ New</button>
+            <button onClick={addTool} className="btn btn-primary" style={{ height: 38, padding: '0 10px' }}><span className="btn-icon">{Icons.plus}</span>New</button>
           </div>
           <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--text-muted)', textTransform: 'uppercase', padding: '6px 2px 0' }}>Built-in</div>
           <MobileListRow badge="✉" mono label="send_email" note={agent.emailEnabled ? 'on — sends from this AI Agent\'s Gmail' : 'off'} onClick={() => setOpen('builtin')} />
@@ -39029,12 +38982,10 @@ function markSvgString(color, size = 30) {
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button onClick={() => act(() => apiBranchAction(agent.id, { action: 'publish' }))} disabled={busy}
-            style={{ flex: 1, height: 38, borderRadius: 'var(--r-md)', background: 'var(--primary)',
-                     color: '#0a0a0a', fontWeight: 700, fontSize: 13 }}>{busy ? '…' : L('Publish', 'פרסם')}</button>
+            className="btn btn-primary" style={{ flex: 1, height: 38 }}>{busy ? '…' : L('Publish', 'פרסם')}</button>
           <button onClick={() => { if (confirm(L('Discard the draft?', 'לבטל את הטיוטה?'))) act(() => apiDeleteBranch(agent.id, 'draft')); }}
             disabled={busy}
-            style={{ height: 38, padding: '0 16px', borderRadius: 'var(--r-md)', background: 'transparent',
-                     border: '1px solid var(--border)', color: 'var(--text-2)', fontWeight: 600, fontSize: 13 }}>{L('Discard', 'בטל')}</button>
+            className="btn" style={{ height: 38 }}>{L('Discard', 'בטל')}</button>
         </div>
         {error && <div style={{ marginTop: 8, fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
       </div>
@@ -39461,8 +39412,8 @@ function markSvgString(color, size = 30) {
             {L('Nothing was lost on the server. Try again, or reload the page.', 'שום דבר לא אבד בשרת. נסו שוב, או טענו את הדף מחדש.')}
           </div>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-            <button onClick={() => this.setState({ error: null })} style={{ padding: '8px 14px', borderRadius: 'var(--r-sm)', background: 'var(--primary)', color: '#0a0a0a', fontWeight: 700 }}>{L('Try again', 'נסו שוב')}</button>
-            <button onClick={() => window.location.reload()} style={{ padding: '8px 14px', borderRadius: 'var(--r-sm)', background: 'var(--bg-hover)', border: '1px solid var(--border)', color: 'var(--text-2)', fontWeight: 600 }}>{L('Reload', 'טען מחדש')}</button>
+            <button onClick={() => this.setState({ error: null })} className="btn btn-primary">{L('Try again', 'נסו שוב')}</button>
+            <button onClick={() => window.location.reload()} className="btn">{L('Reload', 'טען מחדש')}</button>
           </div>
         </div>
       );
@@ -39959,7 +39910,7 @@ function markSvgString(color, size = 30) {
         <span dir="auto" style={{ color: 'var(--text-2)', minWidth: 0, overflowWrap: 'anywhere' }}>
           {saveFailure.name ? `${saveFailure.name}: ` : ''}{saveFailure.message}
         </span>
-        <button onClick={() => retrySave(saveFailure.id)} style={{ flexShrink: 0, padding: '5px 12px', borderRadius: 'var(--r-sm)', background: 'var(--primary)', color: '#0a0a0a', fontWeight: 700, fontSize: 12 }}>
+        <button onClick={() => retrySave(saveFailure.id)} className="btn sm btn-primary" style={{ flexShrink: 0, padding: '5px 10px', fontSize: 12 }}>
           {L('Try again', 'נסו שוב')}
         </button>
       </div>
