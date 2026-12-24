@@ -188,6 +188,19 @@ await check('the widget snippet: the button says what it does and whether the ch
   assert.match(src, /title="Video call"/);
   assert.match(APP, /aria-expanded="false" aria-controls="_agentpanel"/);
 });
+await check('the meeting page: <main>, status lines read aloud, a visible focus, a language, named controls', async () => {
+  const { meetingPage, noMeetingPage } = await import('../api/_meetingPage.js');
+  for (const lang of ['en', 'he']) {
+    const html = meetingPage({ code: 'abc-defg-hjk', meeting: { title: 'Sync', status: 'scheduled', settings: {}, maxPeople: 8 }, lang, nonce: 'n' });
+    assert.match(html, new RegExp(`<html lang="${lang}"`));
+    assert.match(html, /<main[\s>]/);
+    assert.match(html, /id="waitText"[^>]*role="status"/);
+    assert.match(html, /id="doorMsg"[^>]*role="status"/);
+    assert.match(html, /:focus-visible/);
+    for (const b of html.match(/<button class="ctl"[^>]*>/g) || []) assert.match(b, /aria-label="[^"]+"/, b);
+  }
+  assert.match(noMeetingPage('he'), /<main/);
+});
 await check('the video-call page: a status line read aloud, <main>, a visible focus, a start button that reads', async () => {
   const { videoPage } = await import('../api/_videoPage.js');
   const html = videoPage({ agentId: 'a1', setup: { base: { name: 'Front desk', openingMessage: 'Hi' }, video: { enabled: true, camera: true, screen: false }, settings: { language: 'en' }, opening: 'Hi' }, query: { accent: '#ffd400' }, nonce: 'n' });

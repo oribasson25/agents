@@ -4,9 +4,11 @@ import { requireAdmin } from '../_auth.js';
 import { listOrgs } from '../_orgs.js';
 import {
   platformKey, savePlatformKey, savePlatformSettings, describeOpenRouterKey, openRouterModels, monthSpendUsd, STOP_MESSAGE_DEFAULT, forgetOrgRoute,
-  forgetSpend, platformCartesiaKey, platformCartesiaHint, savePlatformCartesiaKey,
+  forgetSpend, platformCartesiaKey, platformCartesiaHint, savePlatformCartesiaKey, platformLivekit, savePlatformLivekit,
 } from '../_llm.js';
 import { checkCartesiaKey, forgetCartesiaVoices } from '../_cartesia.js';
+import { livekitConfig, checkLivekit } from '../_livekit.js';
+import { minutesState } from '../_meetings.js';
 
 /**
  * The platform's models: the OpenRouter key, the default model, the monthly
@@ -20,6 +22,11 @@ import { checkCartesiaKey, forgetCartesiaVoices } from '../_cartesia.js';
  *   PUT { key }                 → stores the key once OpenRouter has accepted it ('' removes it)
  *   PUT { cartesiaKey }         → stores the platform's Cartesia key (voices on calls, api/_cartesia.js)
  *                                 once Cartesia has accepted it ('' removes it; migration 063)
+ *   PUT { livekit: { url, key, secret } }   → stores the platform's LiveKit project (meetings,
+ *                                 api/_meetings.js) once LiveKit has accepted it (all '' removes it;
+ *                                 migration 074)
+ *   PUT { meetingMinutesCap }   → the month's meeting minutes (people × minutes) new meetings
+ *                                 stop short of: LiveKit's plan's (5,000 on the free one)
  *   PUT { defaultModel?, ceilingUsd?, stopMessage?: { he?, en? }, publicCapPct? }
  *                               ceilingUsd: more than 0 (there is no "no ceiling": 0 would stop everything).
  *                               publicCapPct: the share of the ceiling, 1–100, that strangers on one
@@ -76,6 +83,37 @@ export default async function handler(req, res) {
           throw err;
         }
         forgetCartesiaVoices();
+        return res.json(await view());
+      }
+
+      if (has('livekit')) {
+        const l = b.livekit && typeof b.livekit === 'object' ? b.livekit : {};
+        const url = String(l.url || '').trim().replace(/\/$/, '');
+        const key = String(l.key || '').trim();
+        const secret = String(l.secret || '').trim();
+        if (url || key || secret) {
+          const cfg = livekitConfig({ url, key, secret }, {});
+          const ok = await checkLivekit(cfg);
+          if (!ok.ok) return res.status(400).json({ error: `LiveKit refused that: ${ok.why}` });
+        }
+        try {
+          await savePlatformLivekit({ url, key, secret }, admin.userId);
+        } catch (err) {
+          if (/livekit_/.test(err.message || '')) return res.status(503).json({ error: 'The database is not ready for LiveKit yet (migration 074).' });
+          throw err;
+        }
+        return res.json(await view());
+      }
+
+      if (has('meetingMinutesCap')) {
+        const cap = Number(b.meetingMinutesCap);
+        if (!Number.isFinite(cap) || cap < 100 || cap > 10_000_000) return res.status(400).json({ error: 'The minutes are a number from 100.' });
+        try {
+          await savePlatformLivekit({ minutesCap: Math.round(cap) }, admin.userId);
+        } catch (err) {
+          if (/meeting_minutes_cap/.test(err.message || '')) return res.status(503).json({ error: 'The database is not ready for meetings yet (migration 074).' });
+          throw err;
+        }
         return res.json(await view());
       }
 
@@ -293,6 +331,9 @@ async function view() {
   const key = await platformKey();
   const info = key ? await describeOpenRouterKey(key) : null;
   const cartesiaStored = !!(await platformCartesiaKey());
+  const lk = await platformLivekit().catch(() => null);
+  const lkStored = !!(lk && lk.url && lk.key && lk.secret);
+  const meetingMinutes = await minutesState().catch(() => null);
 
   const now = new Date();
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
@@ -399,6 +440,15 @@ async function view() {
       set: cartesiaStored || !!String(process.env.CARTESIA_API_KEY || '').trim(),
       stored: cartesiaStored,
       hint: cartesiaStored ? await platformCartesiaHint() : '',
+    },
+    /* LiveKit, where meetings run: stored here, or only in the environment (LIVEKIT_*). */
+    livekit: {
+      set: !!livekitConfig(lk),
+      stored: lkStored,
+      url: lkStored ? lk.url : '',
+      key: lkStored ? lk.key : '',
+      hint: lkStored ? lk.hint : '',
+      minutes: meetingMinutes ? { used: meetingMinutes.used, cap: meetingMinutes.cap, open: meetingMinutes.open } : null,
     },
     defaultModel,
     ceilingUsd: ceiling,

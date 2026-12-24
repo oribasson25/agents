@@ -51,6 +51,10 @@
     {
       "path": "/api/cron/jobs",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/meetings",
+      "schedule": "* * * * *"
     }
   ],
   "functions": {
@@ -435,6 +439,10 @@
     {
       "source": "/video/:agentId",
       "destination": "/api/video/:agentId"
+    },
+    {
+      "source": "/m/:code",
+      "destination": "/api/meet/:code"
     },
     {
       "source": "/.well-known/oauth-protected-resource",

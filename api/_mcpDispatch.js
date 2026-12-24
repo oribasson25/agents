@@ -75,6 +75,7 @@ import analysis from './analysis.js';
 import analyzer from './analyzer.js';
 import cronJobs from './cron-jobs.js';
 import docTemplates from './doc-templates.js';
+import meetings from './meetings.js';
 
 /** Path pattern → handler. `:name` is a path parameter, as Vercel fills req.query. */
 const ROUTES = [
@@ -92,6 +93,7 @@ const ROUTES = [
   ['analyzer', analyzer],
   ['cron-jobs', cronJobs],
   ['doc-templates', docTemplates],
+  ['meetings', meetings],
   ['errors', errors],
   ['models', models],
   ['me', me],

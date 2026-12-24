@@ -27,6 +27,7 @@ import start from './sections/start.js';
 import home from './sections/home.js';
 import assistant from './sections/assistant.js';
 import psa from './sections/psa.js';
+import meetings from './sections/meetings.js';
 import studio from './sections/studio.js';
 import agents from './sections/agents.js';
 import configuration from './sections/configuration.js';
@@ -69,7 +70,7 @@ import security from './sections/security.js';
 
 /** In the order the Documentation screen lists them: the way the sidebar reads, top to bottom. */
 export const SECTIONS = [
-  start, home, assistant, psa, studio,
+  start, home, assistant, psa, meetings, studio,
   agents, configuration, skills, tools, knowledge, resources, kv, analysis, agentTags,
   voice, video, whatsapp, tests, exportTab, branches, buildingAssistant, analyzers,
   automations, templates, cron, apps, tables, variables, mcpServers,
@@ -81,7 +82,7 @@ export const SECTIONS = [
 
 /** The Documentation screen's contents in groups, the way the app's sidebar has them. */
 export const GROUPS = [
-  { id: 'start', en: 'Start here', he: 'מתחילים', ids: ['start', 'home', 'assistant', 'psa', 'studio'] },
+  { id: 'start', en: 'Start here', he: 'מתחילים', ids: ['start', 'home', 'assistant', 'psa', 'meetings', 'studio'] },
   { id: 'agents', en: 'AI Agents', he: 'AI Agents', ids: ['agents', 'configuration', 'skills', 'tools', 'knowledge', 'resources', 'kv', 'analysis', 'agent-tags', 'voice', 'video', 'whatsapp', 'tests', 'export', 'branches', 'building-assistant', 'analyzers'] },
   { id: 'build', en: 'Build', he: 'בנייה', ids: ['automations', 'templates', 'cron', 'apps', 'tables', 'variables', 'mcp-servers'] },
   { id: 'channels', en: 'Channels', he: 'ערוצים', ids: ['jarvis', 'connections', 'campaigns'] },

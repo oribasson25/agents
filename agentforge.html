@@ -1840,7 +1840,7 @@
 
   /* A link into the app from the manual, the assistant or an outside AI
      (manual/index.js screenLink): #tables, #docs/tables/new, #agent/<id>/voice. */
-  const SCREEN_HASHES = ['home', 'assistant', 'psa', 'studio', 'agents', 'automations', 'templates', 'cron', 'apps', 'tables', 'variables', 'mcp',
+  const SCREEN_HASHES = ['home', 'assistant', 'psa', 'meetings', 'studio', 'agents', 'automations', 'templates', 'cron', 'apps', 'tables', 'variables', 'mcp',
     'jarvis', 'connections', 'campaigns', 'interactions', 'dashboards', 'issues', 'tags', 'team', 'settings', 'admin', 'docs'];
   function screenLinkInHash() {
     const h = String(window.location.hash || '');
@@ -2246,7 +2246,7 @@
 
     const orgAdmin = isOrgAdminNow();
     const pages = [
-      ['home', 'Home', Icons.home], ['studio', '8Legs Studio', StudioIcons.clapper(16)], ['psa', PSA_NAME, Icons.psa], ['agents', 'AI Agents', Icons.agents], orgAdmin && ['jarvis', 'WhatsApp agent', Icons.jarvis],
+      ['home', 'Home', Icons.home], ['studio', '8Legs Studio', StudioIcons.clapper(16)], ['psa', PSA_NAME, Icons.psa], ['meetings', L('Meetings', 'פגישות'), iconAt(Icons.video, 18)], ['agents', 'AI Agents', Icons.agents], orgAdmin && ['jarvis', 'WhatsApp agent', Icons.jarvis],
       ['apps', 'Apps', Icons.apps], ['automations', 'Automations', Icons.automations], ['templates', L('Document templates', 'תבניות מסמכים'), Icons.templates], ['tables', 'Tables', Icons.rows],
       orgAdmin && ['cron', 'Cron jobs', iconAt(Icons.clock, 18)],
       ['variables', L('Global variables', 'משתנים גלובליים'), Icons.variables],
@@ -28403,6 +28403,362 @@ function markSvgString(color, size = 30) {
     return parts.join(' · ') || L('No calling hours', 'אין שעות חיוג');
   };
 
+  /* ─────────────────── Meetings (api/meetings.js) ─────────────────── */
+
+  const apiMeetings = () => appsCall('/api/meetings', {}, 'load the meetings');
+  const apiMeeting = (id) => appsCall(`/api/meetings?${new URLSearchParams({ id })}`, {}, 'load the meeting');
+  const apiSaveMeeting = (meeting) => appsCall('/api/meetings', { method: 'PUT', body: JSON.stringify({ meeting }) }, 'save the meeting');
+  const apiMeetingsDo = (body, what) => appsCall('/api/meetings', { method: 'POST', body: JSON.stringify(body) }, what);
+  const apiDeleteMeeting = (id) => appsCall(`/api/meetings?${new URLSearchParams({ id })}`, { method: 'DELETE' }, 'delete the meeting');
+  const MEETING_LANGS = [['he', 'עברית'], ['en', 'English'], ['ar', 'العربية'], ['ru', 'Русский'], ['es', 'Español']];
+  const meetingLangName = (id) => (MEETING_LANGS.find(([x]) => x === id) || [id, id])[1];
+  const meetingStatusTone = (s) => ({ live: 'live', scheduled: 'neutral', ended: 'teal' }[s] || 'neutral');
+  const meetingStatusText = (s) => ({ live: L('On now', 'מתקיימת עכשיו'), scheduled: L('Not started', 'עוד לא התחילה'), ended: L('Ended', 'הסתיימה') }[s] || s);
+  const meetingWhen = (v) => (v ? new Date(v).toLocaleString(uiLang() === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+  const meetingClock = (ms) => { const s = Math.floor((Number(ms) || 0) / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+
+  /* The host goes in through a link with a pass of ten minutes: a tab opened at the click (so no blocker stops it), sent there once it is made. */
+  async function joinMeeting(id, setError) {
+    const w = window.open('about:blank', '_blank');
+    try {
+      const { url } = await apiMeetingsDo({ op: 'join', id }, 'open the meeting');
+      if (w) { w.opener = null; w.location.href = url; } else window.location.href = url;
+    } catch (e) {
+      if (w) w.close();
+      setError(e.message);
+    }
+  }
+  function copyMeetingLink(link, done) {
+    (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(done, () => window.prompt(L('The meeting\'s link', 'הקישור לפגישה'), link));
+  }
+
+  function MeetingsView({ stacked }) {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState('');
+    const [openId, setOpenId] = useState(null);
+    const [editing, setEditing] = useState(null);    // a meeting, or 'new'
+    const [copied, setCopied] = useState('');
+    const load = useCallback(() => apiMeetings().then((d) => { setData(d); setError(''); }).catch((e) => { setError(e.message); setData((x) => x || { meetings: [] }); }), []);
+    useEffect(() => { load(); }, [load]);
+    const list = (data && data.meetings) || [];
+    usePoll(load, !openId && list.some((m) => m.status === 'live') ? 8000 : 0);
+
+    if (openId) return <MeetingDetail id={openId} stacked={stacked} onBack={() => { setOpenId(null); load(); }} />;
+    const ready = (data && data.ready) || { video: true, ai: true };
+    const minutes = data && data.minutes;
+    return (
+      <div>
+        <PageHeader title={L('Meetings', 'פגישות')}
+          subtitle={L('Video meetings of up to 8 people and an hour, on a link anyone can open: you let each person in. What is said can be written down, heard translated into each person\'s language, and summed up at the end. Each of these is a switch, and off it costs nothing.',
+            'פגישות וידאו של עד 8 משתתפים ועד שעה, בקישור שכל אחד יכול לפתוח: אתם מאשרים כל מי שנכנס. אפשר לתמלל את מה שנאמר, לשמוע אותו מתורגם לשפה של כל משתתף, ולקבל סיכום בסוף. כל אחד מאלה הוא מתג, וכבוי הוא לא עולה כלום.')}
+          actions={<Btn variant="primary" icon={iconAt(Icons.plus, 14)} onClick={() => setEditing('new')}>{L('New meeting', 'פגישה חדשה')}</Btn>} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <MonError>{error}</MonError>
+          {data && !ready.video && (
+            <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, padding: '10px 14px', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', background: 'var(--bg-card)' }} data-meetings-not-ready>
+              {L('Meetings are not switched on yet: the platform\'s admin connects LiveKit, where the video runs, in Admin › Platform. You can make meetings now and share their links.',
+                 'הפגישות עוד לא פעילות: האדמין של הפלטפורמה מחבר את LiveKit, שדרכו עובר הווידאו, ב-Admin › Platform. כבר אפשר ליצור פגישות ולשתף את הקישורים שלהן.')}
+            </div>
+          )}
+          {minutes && !minutes.open && (
+            <div style={{ fontSize: 13, color: 'var(--danger)', lineHeight: 1.6 }}>
+              {L('No new meetings can start this month: the platform\'s meeting minutes are nearly used. They start again on the 1st.', 'החודש אי אפשר להתחיל פגישות חדשות: דקות הפגישה של הפלטפורמה כמעט נגמרו. הן מתחדשות ב-1 לחודש.')}
+            </div>
+          )}
+          {data === null ? (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 4px' }}>{L('Loading…', 'טוען…')}</div>
+          ) : list.length === 0 ? (
+            <div style={{ background: 'var(--bg-card)', border: '1px dashed var(--border)', borderRadius: 'var(--r-lg)' }}>
+              <EmptyState icon={Icons.video} title={L('No meetings yet', 'עוד אין פגישות')}
+                subtitle={L('Make one, send its link, and let people in as they arrive. They need no account.', 'יוצרים פגישה, שולחים את הקישור, ומאשרים אנשים כשהם מגיעים. הם לא צריכים חשבון.')} />
+            </div>
+          ) : (
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }} data-meetings-list>
+              {list.map((m, i) => (
+                <div key={m.id} style={{
+                  display: 'grid', alignItems: 'center', gap: stacked ? 8 : 16, padding: '13px 16px',
+                  gridTemplateColumns: stacked ? '1fr' : 'minmax(220px, 1.4fr) minmax(160px, 1fr) auto',
+                  borderTop: i ? '1px solid var(--border)' : 'none',
+                }}>
+                  <button type="button" onClick={() => setOpenId(m.id)} style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0, textAlign: 'start', background: 'transparent', color: 'var(--text)', cursor: 'pointer', padding: 0 }}>
+                    <span style={tileStyle(32, 9)}>{iconAt(Icons.video, 15)}</span>
+                    <span style={{ minWidth: 0 }}>
+                      <span dir="auto" style={{ display: 'block', fontWeight: 650, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.title}</span>
+                      <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                        {m.status === 'ended' ? meetingWhen(m.startedAt || m.createdAt) : m.startsAt ? meetingWhen(m.startsAt) : timeAgo(m.createdAt)}
+                        {m.hostName ? ` · ${m.hostName}` : ''}
+                      </span>
+                    </span>
+                  </button>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-2)', paddingInlineStart: stacked ? 43 : 0 }}>
+                    {m.people ? L(`${m.people} took part · ${m.minutes} min`, `${m.people} השתתפו · ${m.minutes} דק׳`) : L('Nobody has joined yet', 'עוד לא הצטרפו')}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: stacked ? 'flex-start' : 'flex-end', gap: 14, paddingInlineStart: stacked ? 43 : 0, flexWrap: 'wrap' }}>
+                    <Chip tone={meetingStatusTone(m.status)}>{m.status === 'live' && <LiveDot color="var(--success)" size={7} />}{meetingStatusText(m.status)}</Chip>
+                    {m.status !== 'ended' && <Btn size="sm" onClick={() => copyMeetingLink(m.link, () => { setCopied(m.id); setTimeout(() => setCopied(''), 2000); })}>{copied === m.id ? L('Copied', 'הועתק') : L('Copy link', 'העתקת קישור')}</Btn>}
+                    {m.status !== 'ended' && <Btn size="sm" variant="primary" icon={iconAt(Icons.video, 13)} onClick={() => joinMeeting(m.id, setError)}>{m.status === 'live' ? L('Join', 'כניסה') : L('Start', 'התחלה')}</Btn>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {editing && <MeetingEditor meeting={editing === 'new' ? null : editing} ai={ready.ai} aiWhy={data && data.ready && data.ready.aiWhy}
+          onClose={(saved) => { setEditing(null); if (saved) { load(); setOpenId(saved.id); } }} />}
+      </div>
+    );
+  }
+
+  /* A new meeting, or a change to one: its title, when, and which AI parts are on. */
+  function MeetingEditor({ meeting, ai = true, aiWhy = '', onClose }) {
+    const s0 = (meeting && meeting.settings) || { transcribe: true, translate: true, summary: true, record: false, language: uiLang() === 'he' ? 'he' : 'en' };
+    const local = (v) => { if (!v) return ''; const d = new Date(v); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+    const [title, setTitle] = useState(meeting ? meeting.title : '');
+    const [when, setWhen] = useState(meeting ? local(meeting.startsAt) : '');
+    const [s, setS] = useState(s0);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const set = (patch) => setS((x) => {
+      const n = { ...x, ...patch };
+      if (patch.summary === true) n.transcribe = true;
+      if (patch.transcribe === false) n.summary = false;
+      return n;
+    });
+    async function save() {
+      setBusy(true); setError('');
+      try {
+        const d = await apiSaveMeeting({ ...(meeting ? { id: meeting.id } : {}), title: title.trim(), startsAt: when ? new Date(when).toISOString() : null, settings: s });
+        onClose(d.meeting);
+      } catch (e) { setError(e.message); setBusy(false); }
+    }
+    const usesTokens = s.transcribe || s.translate || s.summary;
+    const row = (key, label, hint) => (
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }} data-meeting-switch={key}>
+        <StudioToggle on={!!s[key]} onChange={(v) => set({ [key]: v })} label={label} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>{label}</div>
+          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5, marginTop: 2 }}>{hint}</div>
+        </div>
+      </div>
+    );
+    return (
+      <MonDialog width={560} onClose={() => onClose(null)} title={meeting ? L('Edit the meeting', 'עריכת הפגישה') : L('New meeting', 'פגישה חדשה')}
+        subtitle={!meeting && L('You get a link to send. Whoever opens it types their name and waits until you let them in.', 'מקבלים קישור לשליחה. מי שפותח אותו כותב את השם שלו ומחכה שתאשרו אותו.')}
+        footer={<>
+          <Btn onClick={() => onClose(null)}>{L('Cancel', 'ביטול')}</Btn>
+          <Btn variant="primary" onClick={save} disabled={busy}>{busy ? '…' : meeting ? L('Save', 'שמירה') : L('Create meeting', 'יצירת פגישה')}</Btn>
+        </>}>
+        <MonError>{error}</MonError>
+        <MonField label={L('Title', 'כותרת')}>
+          <input autoFocus={!meeting} dir="auto" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} style={monInput} placeholder={L('Weekly sync with the Madrid team', 'סנכרון שבועי עם הצוות במדריד')} />
+        </MonField>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+          <MonField label={L('When (optional)', 'מתי (לא חובה)')}>
+            <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} style={monInput} />
+          </MonField>
+          <MonField label={L('Meeting language', 'שפת הפגישה')} hint={L('The summary is written in it', 'הסיכום ייכתב בה')}>
+            <select value={s.language} onChange={(e) => set({ language: e.target.value })} style={{ ...monInput, padding: '0 8px' }}>
+              {MEETING_LANGS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </MonField>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
+          {row('transcribe', L('Transcript', 'תמלול'), L('Everything said is written down, with who said it. Speech to text, on tokens.', 'כל מה שנאמר נכתב, עם מי אמר אותו. דיבור לטקסט, בטוקנים.'))}
+          {row('translate', L('Live translation', 'תרגום חי'), L('Each person picks whom to hear translated, into which language, in a woman\'s or a man\'s voice, or as captions. Tokens only for the people someone chose.', 'כל משתתף בוחר את מי לשמוע מתורגם, לאיזו שפה, בקול של אישה או של גבר, או בכתוביות. טוקנים רק על מי שמישהו בחר.'))}
+          {row('summary', L('Summary at the end', 'סיכום בסוף'), L('A summary, what was decided, the tasks and the open questions, from the transcript. One model call.', 'סיכום, מה הוחלט, משימות ושאלות פתוחות, מתוך התמלול. קריאה אחת למודל.'))}
+          {row('record', L('Record the sound', 'הקלטת השמע'), L('Your browser records the meeting\'s sound while you are in it, as MP3. Free: no tokens. Kept 30 days.', 'הדפדפן שלך מקליט את השמע של הפגישה בזמן שאתם בה, כ-MP3. חינם: בלי טוקנים. נשמר 30 יום.'))}
+        </div>
+        <div style={{ fontSize: 12.5, lineHeight: 1.6, color: usesTokens && !ai ? 'var(--danger)' : 'var(--text-2)', borderTop: '1px solid var(--border)', paddingTop: 12 }} data-meeting-cost>
+          {!usesTokens
+            ? L('With these off, the meeting uses no tokens at all.', 'כשכל אלה כבויים, הפגישה לא משתמשת בטוקנים בכלל.')
+            : !ai
+              ? (aiWhy || L('Transcripts and translation run on 8Legs tokens, which your organization does not have on now. The meeting works without them.', 'תמלול ותרגום עובדים על טוקנים של 8Legs, שלא פעילים כרגע בארגון שלך. הפגישה תעבוד גם בלעדיהם.'))
+              : L('Tokens are used only while a switch is on, charged to your organization, and you can turn each one off during the meeting too.', 'טוקנים נצרכים רק כשמתג דולק, על חשבון הארגון, ואפשר לכבות כל אחד מהם גם באמצע הפגישה.')}
+        </div>
+      </MonDialog>
+    );
+  }
+
+  function MeetingDetail({ id, stacked, onBack }) {
+    const [d, setD] = useState(null);
+    const [error, setError] = useState('');
+    const [tab, setTab] = useState('summary');
+    const [editing, setEditing] = useState(false);
+    const [removing, setRemoving] = useState(false);
+    const [ending, setEnding] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [copied, setCopied] = useState(false);
+    const load = useCallback(() => apiMeeting(id).then((x) => { setD(x); setError(''); }).catch((e) => setError(e.message)), [id]);
+    useEffect(() => { load(); }, [load]);
+    const m = d && d.meeting;
+    usePoll(load, m && (m.status === 'live' || m.summaryStatus === 'pending' || m.summaryStatus === 'working') ? 5000 : 0);
+
+    async function act(body, what) {
+      setBusy(true);
+      try { setD(await apiMeetingsDo(body, what)); setError(''); } catch (e) { setError(e.message); }
+      setBusy(false);
+    }
+    async function remove() {
+      setBusy(true);
+      try { await apiDeleteMeeting(id); onBack(); } catch (e) { setError(e.message); setRemoving(false); setBusy(false); }
+    }
+    function downloadTranscript() {
+      const text = (d.lines || []).map((l) => `[${meetingClock(l.atMs)}] ${l.name}: ${l.text}`).join('\r\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/plain;charset=utf-8' }));
+      a.download = `${(m && m.title) || 'meeting'}.txt`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    if (!m) {
+      return (
+        <div>
+          <Btn icon={Icons.back} onClick={onBack}>{L('Meetings', 'פגישות')}</Btn>
+          <div style={{ marginTop: 14 }}><MonError>{error}</MonError></div>
+          {!error && <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 4px' }}>{L('Loading…', 'טוען…')}</div>}
+        </div>
+      );
+    }
+    const s = m.settings || {};
+    const sum = m.summary || {};
+    const card = { background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '16px 18px' };
+    const list = (title, items, render) => (items && items.length ? (
+      <div style={{ marginTop: 16 }}>
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>{title}</div>
+        <ul style={{ margin: 0, paddingInlineStart: 18, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13.5, lineHeight: 1.6 }}>
+          {items.map((x, i) => <li key={i} dir="auto">{render ? render(x) : x}</li>)}
+        </ul>
+      </div>
+    ) : null);
+    return (
+      <div data-meeting-detail>
+        <div style={{ marginBottom: 12 }}><Btn size="sm" icon={Icons.back} onClick={onBack}>{L('Meetings', 'פגישות')}</Btn></div>
+        <PageHeader title={m.title}
+          subtitle={<span style={{ display: 'inline-flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Chip tone={meetingStatusTone(m.status)}>{m.status === 'live' && <LiveDot color="var(--success)" size={7} />}{meetingStatusText(m.status)}</Chip>
+            <span>{m.startedAt ? meetingWhen(m.startedAt) : m.startsAt ? meetingWhen(m.startsAt) : ''}</span>
+            {d.minutes ? <span>{L(`${d.minutes} people-minutes`, `${d.minutes} דקות משתתפים`)}</span> : null}
+          </span>}
+          actions={<span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {m.status !== 'ended' && <Btn onClick={() => setEditing(true)}>{L('Edit', 'עריכה')}</Btn>}
+            {m.status === 'live' && <Btn onClick={() => setEnding(true)} disabled={busy}>{L('End for everyone', 'סיום לכולם')}</Btn>}
+            <Btn onClick={() => setRemoving(true)}>{L('Delete', 'מחיקה')}</Btn>
+            {m.status !== 'ended' && <Btn variant="primary" icon={iconAt(Icons.video, 14)} onClick={() => joinMeeting(m.id, setError)}>{m.status === 'live' ? L('Join', 'כניסה') : L('Start', 'התחלה')}</Btn>}
+          </span>} />
+        <MonError>{error}</MonError>
+        {m.status !== 'ended' && (
+          <div style={{ ...card, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }} data-meeting-link>
+            <span style={{ fontSize: 13, color: 'var(--text-2)' }}>{L('The link to send', 'הקישור לשליחה')}</span>
+            <code dir="ltr" style={{ fontSize: 13, unicodeBidi: 'isolate', flex: '1 1 220px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.link}</code>
+            <Btn size="sm" onClick={() => copyMeetingLink(m.link, () => { setCopied(true); setTimeout(() => setCopied(false), 2000); })}>{copied ? L('Copied', 'הועתק') : L('Copy link', 'העתקת קישור')}</Btn>
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+          {[['transcribe', L('Transcript', 'תמלול')], ['translate', L('Live translation', 'תרגום חי')], ['summary', L('Summary', 'סיכום')], ['record', L('Recording', 'הקלטה')]].map(([k, label]) => (
+            <Chip key={k} tone={s[k] ? 'tools' : 'neutral'}>{label}: {s[k] ? L('on', 'פועל') : L('off', 'כבוי')}</Chip>
+          ))}
+        </div>
+        <PageTabs value={tab} onChange={setTab} items={[
+          { id: 'summary', label: L('Summary', 'סיכום') },
+          { id: 'transcript', label: L('Transcript', 'תמלול'), count: (d.lines || []).length || undefined },
+          { id: 'people', label: L('People', 'משתתפים'), count: (d.people || []).length || undefined },
+          { id: 'recording', label: L('Recording', 'הקלטה') },
+          { id: 'cost', label: L('Cost', 'עלות') },
+        ]} />
+        {tab === 'summary' && (
+          <div style={card} data-meeting-summary>
+            {!s.summary && m.summaryStatus !== 'done'
+              ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('The summary is off for this meeting.', 'הסיכום כבוי בפגישה הזו.')}</div>
+              : m.status !== 'ended'
+                ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('The summary is written when the meeting ends.', 'הסיכום ייכתב כשהפגישה תסתיים.')}</div>
+                : m.summaryStatus === 'pending' || m.summaryStatus === 'working'
+                  ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('Writing the summary…', 'כותבים את הסיכום…')}</div>
+                  : m.summaryStatus === 'failed'
+                    ? <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+                        <div style={{ fontSize: 13, color: 'var(--danger)' }} dir="auto">{L('The summary could not be written', 'לא הצלחנו לכתוב את הסיכום')}{sum.error ? `: ${sum.error}` : '.'}</div>
+                        <Btn size="sm" disabled={busy} onClick={() => act({ op: 'summarize', id }, 'write the summary')}>{L('Try again', 'לנסות שוב')}</Btn>
+                      </div>
+                    : sum.empty
+                      ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('Nothing was said that could be summed up.', 'לא נאמר משהו שאפשר לסכם.')}</div>
+                      : <>
+                          <div dir="auto" style={{ fontSize: 14, lineHeight: 1.7 }}>{sum.summary}</div>
+                          {list(L('Decided', 'הוחלט'), sum.decisions)}
+                          {list(L('Tasks', 'משימות'), sum.tasks, (t) => <>{t.task}{t.who ? <span style={{ color: 'var(--text-muted)' }}> · {t.who}</span> : null}</>)}
+                          {list(L('Open questions', 'שאלות פתוחות'), sum.questions)}
+                          <div style={{ marginTop: 16 }}><Btn size="sm" disabled={busy} onClick={() => act({ op: 'summarize', id }, 'write the summary')}>{L('Write it again', 'לכתוב מחדש')}</Btn></div>
+                        </>}
+          </div>
+        )}
+        {tab === 'transcript' && (
+          <div style={card} data-meeting-transcript>
+            {!(d.lines || []).length
+              ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{s.transcribe ? L('Nothing has been written down yet.', 'עוד לא נכתב כלום.') : L('The transcript is off for this meeting.', 'התמלול כבוי בפגישה הזו.')}</div>
+              : <>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}><Btn size="sm" onClick={downloadTranscript}>{L('Download .txt', 'הורדה כקובץ טקסט')}</Btn></div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {d.lines.map((l) => (
+                      <div key={l.id} dir="auto" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
+                        <span style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', marginInlineEnd: 8 }}>{meetingClock(l.atMs)}</span>
+                        <b style={{ marginInlineEnd: 6 }}>{l.name}</b>{l.text}
+                      </div>
+                    ))}
+                  </div>
+                </>}
+          </div>
+        )}
+        {tab === 'people' && (
+          <div style={{ ...card, padding: 0, overflow: 'hidden' }}>
+            {!(d.people || []).length
+              ? <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: 16 }}>{L('Nobody has asked to join yet.', 'עוד אף אחד לא ביקש להצטרף.')}</div>
+              : d.people.map((p, i) => (
+                <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 16px', borderTop: i ? '1px solid var(--border)' : 'none', flexWrap: 'wrap' }}>
+                  <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+                    <div dir="auto" style={{ fontWeight: 600, fontSize: 13.5 }}>{p.name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {[p.kind === 'host' ? L('Host', 'מנהל הפגישה') : L('From the link', 'מהקישור'), meetingLangName(p.language),
+                        p.joinedAt ? L(`${p.minutes} min`, `${p.minutes} דק׳`) : p.state === 'denied' ? L('Not let in', 'לא אושר') : p.state === 'removed' ? L('Taken out', 'הוצא') : L('Did not come in', 'לא נכנס')].filter(Boolean).join(' · ')}
+                    </div>
+                  </div>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{p.joinedAt ? meetingWhen(p.joinedAt) : meetingWhen(p.knockedAt)}</span>
+                </div>
+              ))}
+          </div>
+        )}
+        {tab === 'recording' && (
+          <div style={card}>
+            {d.recording
+              ? <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <audio controls preload="metadata" src={d.recording.url} style={{ width: '100%' }} />
+                  <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, color: 'var(--text-muted)' }}>
+                    <a href={`${d.recording.url}&download=1&name=${encodeURIComponent(m.title || 'meeting')}`} style={{ fontWeight: 600, color: 'var(--text)' }}>{L('Download MP3', 'הורדת MP3')}</a>
+                    <span>{L(`Kept until ${meetingWhen(d.recording.keptUntil)}`, `נשמר עד ${meetingWhen(d.recording.keptUntil)}`)}</span>
+                  </div>
+                </div>
+              : <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{s.record ? L('The host\'s browser records the sound while the host is in the meeting. Nothing was recorded yet.', 'הדפדפן של מנהל הפגישה מקליט את השמע כשהוא בפגישה. עוד לא הוקלט כלום.') : L('Recording is off for this meeting.', 'ההקלטה כבויה בפגישה הזו.')}</div>}
+          </div>
+        )}
+        {tab === 'cost' && (
+          <div style={card} data-meeting-cost-tab>
+            <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap' }}>
+              <div><div style={{ fontSize: 22, fontWeight: 800 }}>{usdFmt(d.cost ? d.cost.usd : 0)}</div><div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('in tokens', 'בטוקנים')} · {d.cost ? d.cost.calls : 0} {L('calls', 'קריאות')}</div></div>
+              <div><div style={{ fontSize: 22, fontWeight: 800 }}>{d.minutes || 0}</div><div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{L('people-minutes of video', 'דקות וידאו של משתתפים')}</div></div>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 12, lineHeight: 1.6 }}>
+              {L('Tokens: transcription, translation, translated voices and the summary, only while their switch was on. The video itself costs your organization nothing.',
+                 'טוקנים: תמלול, תרגום, הקולות המתורגמים והסיכום, רק כשהמתג שלהם היה דולק. הווידאו עצמו לא עולה לארגון כלום.')}
+            </div>
+          </div>
+        )}
+        {editing && <MeetingEditor meeting={m} onClose={(saved) => { setEditing(false); if (saved) load(); }} />}
+        {ending && <ConfirmDialog title={L('End the meeting for everyone?', 'לסיים את הפגישה לכולם?')} body={L('Everyone in it is sent out, and it cannot be opened again.', 'כל מי שבפגישה יוצא ממנה, ואי אפשר לפתוח אותה שוב.')}
+          confirmLabel={L('End it', 'סיום')} busy={busy} onCancel={() => setEnding(false)} onConfirm={async () => { await act({ op: 'end', id }, 'end the meeting'); setEnding(false); }} />}
+        {removing && <ConfirmDialog title={L(`Delete "${m.title}"?`, `למחוק את "${m.title}"?`)} body={L('Its transcript, summary and recording are deleted with it. This cannot be undone.', 'התמלול, הסיכום וההקלטה שלה יימחקו איתה. אי אפשר לבטל.')}
+          busy={busy} onCancel={() => setRemoving(false)} onConfirm={remove} />}
+      </div>
+    );
+  }
+
   function CampaignsView({ stacked }) {
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
@@ -32554,6 +32910,7 @@ function markSvgString(color, size = 30) {
     const ITEMS = {
       home:         { label: 'Home',                            icon: Icons.home },
       psa:          { label: 'Personal agents',                 icon: Icons.psa, title: PSA_NAME },
+      meetings:     { label: 'Meetings',                        icon: iconAt(Icons.video, 18) },
       agents:       { label: 'AI Agents',                     icon: Icons.agents },
       jarvis:       { label: 'WhatsApp agent',                  icon: Icons.jarvis },
       apps:         { label: 'Apps',                            icon: Icons.apps },
@@ -32582,7 +32939,7 @@ function markSvgString(color, size = 30) {
        who runs the organization. Settings and the docs are reached for
        least, so they sit at the foot. */
     const groups = [
-      { id: 'top', items: ['home', 'psa'] },
+      { id: 'top', items: ['home', 'psa', 'meetings'] },
       { id: 'build', label: L('Build', 'בנייה'), items: ['agents', 'automations', 'templates', ...(orgAdmin ? ['cron'] : []), 'apps', 'tables', 'variables', 'mcp'] },
       { id: 'channels', label: L('Channels', 'ערוצים'), items: [...(orgAdmin ? ['jarvis'] : []), 'connections', 'campaigns'] },
       { id: 'monitor', label: L('Monitor', 'בקרה'), items: ['interactions', 'dashboards', 'issues', 'tags'] },
@@ -34407,6 +34764,8 @@ function markSvgString(color, size = 30) {
     const [error, setError] = useState('');
     const [keyDraft, setKeyDraft] = useState('');
     const [cartesiaDraft, setCartesiaDraft] = useState('');
+    const [lkDraft, setLkDraft] = useState({ url: '', key: '', secret: '' });
+    const [capDraft, setCapDraft] = useState(null);   // the meeting minutes cap while it is edited
     const [busy, setBusy] = useState('');
     const [catalog, setCatalog] = useState(null);
     const [picker, setPicker] = useState(null);   // 'default' or an organization's id, while its picker is open
@@ -34735,6 +35094,69 @@ function markSvgString(color, size = 30) {
                         {L('Cartesia is asked about the key before it is stored; a key it refuses is not saved.',
                            'המפתח נבדק מול Cartesia לפני שהוא נשמר; מפתח שנדחה לא נשמר.')}
                       </div>
+                    </div>
+                  );
+                })()}
+
+                {/* LiveKit: where meetings run, and the month's meeting minutes */}
+                {(() => {
+                  const lk = data.livekit || { set: false, stored: false, url: '', key: '', hint: '', minutes: null };
+                  const mn = lk.minutes;
+                  const ready = lkDraft.url.trim() && lkDraft.key.trim() && lkDraft.secret.trim();
+                  const capVal = capDraft === null ? String(mn ? mn.cap : 5000) : capDraft;
+                  const capOk = Number.isFinite(Number(capVal)) && Number(capVal) >= 100;
+                  return (
+                    <div style={card} data-livekit-key>
+                      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Meetings (LiveKit)', 'פגישות (LiveKit)')}</div>
+                      <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6, marginBottom: 12 }}>
+                        {L('The video of every meeting goes through one LiveKit project. Make one at cloud.livekit.io, then paste its address (wss://…livekit.cloud), API key and API secret from Settings › Keys.',
+                           'הווידאו של כל הפגישות עובר דרך פרויקט LiveKit אחד. פותחים פרויקט ב-cloud.livekit.io ומדביקים כאן את הכתובת (wss://…livekit.cloud), ה-API key וה-API secret שלו מ-Settings › Keys.')}
+                      </div>
+                      {lk.set && (
+                        <div style={{ fontSize: 13, marginBottom: 12, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                          {lk.stored
+                            ? <><span dir="ltr" style={{ unicodeBidi: 'isolate' }}>{lk.url}</span><span>{L('Key', 'מפתח')} <code dir="ltr">{lk.key}</code></span><span>{L('Secret', 'סוד')} <code dir="ltr">…{lk.hint}</code></span></>
+                            : <span>{L('Set on the server (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET).', 'מוגדר בשרת (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET).')}</span>}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <input dir="ltr" value={lkDraft.url} onChange={e => setLkDraft({ ...lkDraft, url: e.target.value })} placeholder="wss://my-project.livekit.cloud" style={{ flex: '1 1 260px' }} aria-label={L('Address', 'כתובת')} />
+                        <input dir="ltr" value={lkDraft.key} onChange={e => setLkDraft({ ...lkDraft, key: e.target.value })} placeholder="API key" style={{ flex: '1 1 140px' }} aria-label="API key" />
+                        <input type="password" dir="ltr" value={lkDraft.secret} onChange={e => setLkDraft({ ...lkDraft, secret: e.target.value })} placeholder="API secret" style={{ flex: '1 1 200px' }} aria-label="API secret" />
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                        <Btn variant="primary" disabled={!ready || busy === 'livekit'} onClick={() => put('livekit', { livekit: lkDraft }, () => setLkDraft({ url: '', key: '', secret: '' }))}>
+                          {busy === 'livekit' ? L('Checking…', 'בודק…') : lk.stored ? L('Replace', 'החלף') : L('Save', 'שמור')}
+                        </Btn>
+                        {lk.stored && <Btn disabled={busy === 'livekit'} onClick={() => put('livekit', { livekit: { url: '', key: '', secret: '' } })}>{L('Remove', 'הסר')}</Btn>}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
+                        {L('LiveKit is asked about the keys before they are stored; keys it refuses are not saved.',
+                           'המפתחות נבדקים מול LiveKit לפני שהם נשמרים; מפתחות שנדחו לא נשמרים.')}
+                      </div>
+                      {mn && (
+                        <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }} data-meeting-minutes>
+                          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+                            <div style={{ fontWeight: 600, fontSize: 14, flex: 1 }}>{L('Meeting minutes this month', 'דקות פגישה החודש')}</div>
+                            <div style={{ fontSize: 15, fontWeight: 700 }}>{mn.used.toLocaleString()} <span style={{ fontWeight: 500, color: 'var(--text-2)' }}>{L('of', 'מתוך')} {mn.cap.toLocaleString()}</span></div>
+                          </div>
+                          {bar(mn.used / Math.max(1, mn.cap), toneOf(mn.used / Math.max(1, mn.cap)))}
+                          <div style={{ fontSize: 12.5, color: mn.open ? 'var(--text-muted)' : 'var(--danger)', marginTop: 8, lineHeight: 1.6 }}>
+                            {mn.open
+                              ? L('A minute is one person in a meeting for one minute, every organization together. New meetings stop at 95% of these, so the ones on now can finish. LiveKit\'s free plan has 5,000.',
+                                  'דקה היא אדם אחד בפגישה במשך דקה, כל הארגונים יחד. פגישות חדשות נעצרות ב-95% מהן, כדי שאלה שפתוחות יוכלו להסתיים. בתוכנית החינמית של LiveKit יש 5,000.')
+                              : L('New meetings are stopped until the 1st: the month\'s minutes are nearly used. Raise the number once the LiveKit plan has more.',
+                                  'פגישות חדשות עצורות עד ה-1 בחודש: דקות החודש כמעט נגמרו. אפשר להעלות את המספר אחרי שמשדרגים את התוכנית ב-LiveKit.')}
+                          </div>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 10 }}>
+                            <label style={{ fontSize: 13, color: 'var(--text-2)' }} htmlFor="meeting-cap">{L('Minutes a month', 'דקות בחודש')}</label>
+                            <input id="meeting-cap" dir="ltr" inputMode="numeric" value={capVal} onChange={e => setCapDraft(e.target.value.replace(/[^0-9]/g, ''))} style={{ width: 120 }} />
+                            {capDraft !== null && Number(capVal) !== mn.cap && (
+                              <Btn variant="primary" disabled={!capOk || busy === 'meeting-cap'} onClick={() => put('meeting-cap', { meetingMinutesCap: Number(capVal) }, () => setCapDraft(null))}>{L('Save', 'שמור')}</Btn>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
@@ -38797,6 +39219,7 @@ function markSvgString(color, size = 30) {
           <RuntimeCard settings={accountApi()} onOpenSettings={() => onOpen('settings')} />
         </div>
         <Row icon={Icons.psa} label={PSA_NAME} mark={marks.psa} hint={L('Your private AI team: a chief and its assistants', 'צוות ה-AI הפרטי שלך: ראש מטה והעוזרים שלו')} onClick={() => onOpen('psa')} />
+        <Row icon={iconAt(Icons.video, 18)} label="Meetings" hint={L('Video meetings on a link, with live translation', 'פגישות וידאו בקישור, עם תרגום חי')} onClick={() => onOpen('meetings')} />
         <Row icon={Icons.automations} label="Automations" mark={marks.automations} hint={L('Workflows the platform runs for you', 'תהליכים שהפלטפורמה מריצה בשבילך')} onClick={() => onOpen('automations')} />
         <Row icon={Icons.templates} label="Document templates" hint={L('Quotes, contracts and reports automations fill in', 'הצעות מחיר, חוזים ודוחות שאוטומציות ממלאות')} onClick={() => onOpen('templates')} />
         {isOrgAdminNow() && <Row icon={iconAt(Icons.clock, 18)} label="Cron jobs" mark={marks.cron} hint={L('Python scripts on a schedule', 'סקריפטים של פייתון לפי תזמון')} onClick={() => onOpen('cron')} />}
@@ -39298,6 +39721,15 @@ function markSvgString(color, size = 30) {
           <MobileTopBar title="Call campaigns" onBack={() => go('home')} />
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
             <CampaignsView stacked />
+          </div>
+        </div>
+      );
+    } else if (nav === 'meetings') {
+      screen = (
+        <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+          <MobileTopBar title="Meetings" onBack={() => go('home')} />
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 24px' }}>
+            <MeetingsView stacked />
           </div>
         </div>
       );
@@ -40141,6 +40573,7 @@ function markSvgString(color, size = 30) {
     const NAV_CRUMBS = {
       home: ['Workspace', 'Home'],
       psa: ['Workspace', PSA_NAME],
+      meetings: ['Workspace', 'Meetings'],
       studio: ['Workspace', '8Legs Studio'],
       agents: ['Workspace', 'AI Agents'],
       tables: ['Workspace', 'Tables'],
@@ -40267,6 +40700,8 @@ function markSvgString(color, size = 30) {
             <McpView />
           ) : nav === 'templates' ? (
             <TemplatesView />
+          ) : nav === 'meetings' ? (
+            <MeetingsView />
           ) : nav === 'cron' && isOrgAdminNow() ? (
             <CronJobsView />
           ) : nav === 'campaigns' ? (

@@ -282,6 +282,8 @@ const NEEDS_OK = new Set([
   'make_recording_analyzer_key', 'retry_recording',
   /* A run goes on, and does what comes after, in the person's name. */
   'answer_approval',
+  /* Everyone in it is sent out at once. */
+  'end_meeting',
 ]);
 
 /** Whether a platform tool always waits for the person's OK. (write_table_rows may too: see usePlatform.) */

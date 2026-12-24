@@ -15,7 +15,7 @@ const src = fs.readFileSync(new URL('../agentforge.html', import.meta.url).pathn
 const body = src.match(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/)[1];
 
 /* Hand the probe the components it wants to render. */
-const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore', 'PsaApproval', 'VariablesView', 'VariableDialog', 'withPromptVars', 'orgVarsStore', 'TranscriptThread', 'HandoffNote', 'handoffMarks', 'AgentLinkPanel', 'HandedTo', 'VideoTab', 'videoSite'];
+const exposed = ['TokensSection', 'TokenMinter', 'LocalIdePanel', 'SettingsPanel', 'AgentEditor', 'BranchBar', 'MergePanel', 'MobileDraftBar', 'MobileAgentEditor', 'CopyableCommand', 'DocsView', 'HomeChatView', 'AgentBuildCard', 'Sidebar', 'splitOptions', 'HOME_COPY', 'homeSystemExtra', 'greeting', 'L', 'Eyebrow', 'sessionTitle', 'reducer', 'AvatarDisplay', 'avatarColor', 'AVATAR_COLORS', 'markSvgString', 'AppsView', 'AppThumb', 'AppWorkspace', 'AppFilesTab', 'AppLinksTab', 'NewAppDialog', 'TeamView', 'OrganizationsPanel', 'ChangePasswordForm', 'ChangePasswordGate', 'AddMemberForm', 'OneTimePassword', 'ReadOnlyArea', 'AgentCard', 'setSession', 'ErrorBoundary', 'contentText', 'setInPath', 'untrustedData', 'apWidgetTag', 'ExportTab', 'AutoStepList', 'PhoneCodeArea', 'MonacoPython', 'PsaView', 'PsaSetup', 'PsaMarkdown', 'PsaMessage', 'PsaSteps', 'PsaTeamTree', 'PsaProfile', 'PsaSchedules', 'PsaKnowledge', 'PsaTaskDialog', 'PsaHireDialog', 'PsaChat', 'psaWhen', 'sectionMarkNote', 'MobileBottomNav', 'MobileMore', 'PsaApproval', 'VariablesView', 'VariableDialog', 'withPromptVars', 'orgVarsStore', 'TranscriptThread', 'HandoffNote', 'handoffMarks', 'AgentLinkPanel', 'HandedTo', 'VideoTab', 'videoSite', 'MeetingsView', 'MeetingEditor', 'MeetingDetail'];
 const code = babel.transform(
   body + `\n;globalThis.__probe = { ${exposed.map(n => `${n}: typeof ${n} !== 'undefined' ? ${n} : null`).join(', ')} };`,
   { presets: ['react'] }).code;
@@ -306,6 +306,18 @@ if (parsed.options.length !== 3 || parsed.body.includes('::options::')) {
 if (probe.splitOptions('just an answer').options.length !== 0) {
   console.log('✗ a plain answer should carry no options'); failed++;
 }
+
+/* ── Meetings: the list, a new one with its switches, one that is open ── */
+render('MeetingsView', React.createElement(probe.MeetingsView, {}));
+render('MeetingDetail before it loads', React.createElement(probe.MeetingDetail, { id: 'mt_1', onBack() {} }));
+const meetNew = render('MeetingEditor for a new meeting', React.createElement(probe.MeetingEditor, { meeting: null, onClose() {} }));
+for (const needle of ['Create meeting', 'data-meeting-switch="transcribe"', 'data-meeting-switch="translate"', 'data-meeting-switch="summary"', 'data-meeting-switch="record"', 'data-meeting-cost']) {
+  if (meetNew && !meetNew.includes(needle)) { console.log(`✗ the new meeting dialog is missing: ${needle}`); failed++; }
+}
+const meetOff = render('MeetingEditor with every AI part off', React.createElement(probe.MeetingEditor, {
+  meeting: { id: 'mt_1', title: 'Sync', status: 'scheduled', startsAt: null, settings: { transcribe: false, translate: false, summary: false, record: true, language: 'es' } }, ai: false, onClose() {},
+}));
+if (meetOff && !meetOff.includes('uses no tokens at all')) { console.log('✗ a meeting with every AI part off does not say it costs nothing'); failed++; }
 
 /* ── Apps ── */
 const appDraftSample = {

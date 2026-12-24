@@ -79,12 +79,23 @@ async function platform() {
   try { cartesiaKey = row && row.cartesia_key ? String(unseal(row.cartesia_key) || '') : ''; } catch (err) {
     console.warn('[llm] the stored Cartesia key cannot be read:', err.message);
   }
+  let livekitSecret = '';
+  try { livekitSecret = row && row.livekit_secret ? String(unseal(row.livekit_secret) || '') : ''; } catch (err) {
+    console.warn('[llm] the stored LiveKit secret cannot be read:', err.message);
+  }
   const pct = row && row.org_public_cap_pct != null && Number.isFinite(Number(row.org_public_cap_pct)) ? Number(row.org_public_cap_pct) : 50;
   platformCache = {
     at: Date.now(),
     key,
     cartesiaKey,
     cartesiaHint: (row && row.cartesia_key_hint) || '',
+    livekit: {
+      url: (row && row.livekit_url) || '',
+      key: (row && row.livekit_key) || '',
+      secret: livekitSecret,
+      hint: (row && row.livekit_secret_hint) || '',
+      minutesCap: row && row.meeting_minutes_cap != null && Number.isFinite(Number(row.meeting_minutes_cap)) ? Number(row.meeting_minutes_cap) : 5000,
+    },
     defaultModel: (row && row.default_model) || '',
     ceiling: row && row.monthly_ceiling_usd != null ? Number(row.monthly_ceiling_usd) : 50,
     publicPct: pct,
@@ -130,6 +141,38 @@ export async function savePlatformCartesiaKey(key, userId) {
         updated_by = ${userId || null}, updated_at = now()
     where id = true
   `;
+  platformCache = null;
+}
+
+/**
+ * The platform's LiveKit project, where meetings run (api/_meetings.js):
+ * `{ url, key, secret, hint, minutesCap }`, each '' when not set.
+ */
+export async function platformLivekit() {
+  return (await platform()).livekit;
+}
+
+/**
+ * Stores the platform's LiveKit project (the secret sealed; migration 074).
+ * Empty values remove it. `minutesCap`, when given, is the month's minutes
+ * new meetings stop short of.
+ */
+export async function savePlatformLivekit({ url, key, secret, minutesCap }, userId) {
+  if (minutesCap !== undefined) {
+    await sql`update platform_billing set meeting_minutes_cap = ${Math.round(Number(minutesCap))}, updated_by = ${userId || null}, updated_at = now() where id = true`;
+  }
+  if (url !== undefined) {
+    const u = String(url || '').trim();
+    const k = String(key || '').trim();
+    const s = String(secret || '').trim();
+    const on = !!(u && k && s);
+    await sql`
+      update platform_billing
+      set livekit_url = ${on ? u : ''}, livekit_key = ${on ? k : ''}, livekit_secret = ${on ? seal(s) : ''},
+          livekit_secret_hint = ${on ? s.slice(-4) : ''}, updated_by = ${userId || null}, updated_at = now()
+      where id = true
+    `;
+  }
   platformCache = null;
 }
 
