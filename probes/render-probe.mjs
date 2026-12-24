@@ -109,13 +109,29 @@ const mLive = ReactDOMServer.renderToString(React.createElement(probe.MobileDraf
 if (mLive !== '') { console.log('✗ the phone draft bar shows on main'); failed++; }
 else console.log('✓ the phone draft bar stays hidden on main');
 
+/* The Documentation screen draws the manual (manual/index.js), which a
+   browser loads beside the page; here it is handed in. */
+const manual = await import('../manual/index.js');
 const docs = render('DocsView on the CLI section',
-  React.createElement(probe.DocsView, { initialSection: 'cli' }));
+  React.createElement(probe.DocsView, { initialSection: 'cli', manual }));
 for (const needle of ['npm i -g @8legs/cli', '8legs traffic', 'config.json', '{{global.NAME}}']) {
   if (docs && !docs.includes(needle)) { console.log(`✗ the CLI page is missing: ${needle}`); failed++; }
 }
 if (docs && docs.includes('npm i -g @8legs/cli')) console.log('✓ the CLI page has the install command and the reference');
-render('DocsView default page', React.createElement(probe.DocsView, {}));
+const docsStart = render('DocsView default page', React.createElement(probe.DocsView, { manual }));
+if (docsStart && !/Step by step/.test(docsStart)) { console.log('✗ the first page of the docs has no steps'); failed++; }
+const docsJob = render('DocsView at one job', React.createElement(probe.DocsView, { manual, initialSection: 'tables/new' }));
+if (docsJob && !(docsJob.includes('id="doc-tables-new"') && /New table/.test(docsJob))) { console.log('✗ a link to one job does not open its section with the job in it'); failed++; }
+else if (docsJob) console.log('✓ a link to one job opens its section, the job marked');
+const docsOld = render('DocsView at a page of the old guide', React.createElement(probe.DocsView, { manual, initialSection: 'widget' }));
+if (docsOld && !docsOld.includes('id="doc-export-')) { console.log('✗ an old page name does not lead to its new page'); failed++; }
+for (const s of manual.SECTIONS) {
+  try { ReactDOMServer.renderToString(React.createElement(probe.DocsView, { manual, initialSection: s.id })); }
+  catch (e) { console.log(`✗ the docs page "${s.id}" does not render: ${e.message}`); failed++; }
+}
+console.log(`✓ all ${manual.SECTIONS.length} pages of the docs render`);
+const loading = render('DocsView before the manual has loaded', React.createElement(probe.DocsView, {}));
+if (loading && !/Loading the manual/.test(loading)) { console.log('✗ the docs say nothing while the manual loads'); failed++; }
 
 render('MergePanel', React.createElement(probe.MergePanel, {
   agentId: 'a-1', branch: 'warmer-tone', onClose() {}, onMerged() {},

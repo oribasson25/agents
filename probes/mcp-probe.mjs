@@ -248,9 +248,12 @@ check('a CORS preflight is answered and exposes WWW-Authenticate', r.statusCode 
 
 r = await mcp(DANA, 'resources/list');
 const resources = r.payload.result.resources;
-check('the guides are resources', resources.length >= 5 && resources.every(x => x.uri.startsWith('8legs://guide/')));
+check('the guides are resources', resources.filter(x => x.uri.startsWith('8legs://guide/')).length >= 5 && resources.every(x => /^8legs:\/\/(guide|manual)\//.test(x.uri)));
 r = await mcp(DANA, 'resources/read', { uri: '8legs://guide/automations' });
 check('and read back as markdown', /automation\.json|trigger/.test(r.payload.result.contents[0].text) && r.payload.result.contents[0].mimeType === 'text/markdown');
+check('so is the manual, a screen at a time', resources.some(x => x.uri === '8legs://manual/tables'));
+r = await mcp(DANA, 'resources/read', { uri: '8legs://manual/tables' });
+check('and a screen reads back with its steps', /\n1\. /.test(r.payload.result.contents[0].text) && /\/app#tables/.test(r.payload.result.contents[0].text), JSON.stringify(r.payload).slice(0, 300));
 
 /* ── the catalogue ──────────────────────────────────────────────────────── */
 

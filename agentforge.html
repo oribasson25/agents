@@ -1219,6 +1219,16 @@
   function L(en, he) { return UI_LANG === 'he' ? he : en; }
   function uiDir() { return UI_LANG === 'he' ? 'rtl' : 'ltr'; }
 
+  /* The manual (manual/index.js, served beside this page): the Documentation
+     screen and the assistant's how_to_in_the_app read it, as the MCP server
+     does, so all three say the same. Loaded the first time one asks; a failed
+     load is tried again the next time. */
+  let MANUAL_LOAD = null;
+  function loadManual() {
+    if (!MANUAL_LOAD) MANUAL_LOAD = import('/manual/index.js').catch((e) => { MANUAL_LOAD = null; throw e; });
+    return MANUAL_LOAD;
+  }
+
   /* ── the theme ──
      'light', 'dark', or 'auto': whatever the device is set to, followed live,
      so a Mac that turns dark at sunset takes the app with it. It is this
@@ -1740,6 +1750,23 @@
     return m ? m[1].toLowerCase() : null;
   }
   function conversationLink(ref) { return `${window.location.origin}/app#conversation/${ref}`; }
+
+  /* A link into the app from the manual, the assistant or an outside AI
+     (manual/index.js screenLink): #tables, #docs/tables/new, #agent/<id>/voice. */
+  const SCREEN_HASHES = ['home', 'assistant', 'psa', 'studio', 'agents', 'automations', 'templates', 'cron', 'apps', 'tables', 'variables', 'mcp',
+    'jarvis', 'connections', 'campaigns', 'interactions', 'dashboards', 'issues', 'tags', 'team', 'settings', 'admin', 'docs'];
+  function screenLinkInHash() {
+    const h = String(window.location.hash || '');
+    let m = h.match(/^#docs\/([a-z0-9-]{1,40}(?:\/[a-z0-9-]{1,40})?)$/);
+    if (m) return { nav: 'docs', doc: m[1] };
+    m = h.match(/^#agent\/([\w-]{1,100})(?:\/([a-z-]{1,30}))?$/);   /* an id, nothing that could steer a request path */
+    if (m) {
+      const tab = m[2] ? m[2].replace(/-/g, ' ') : null;
+      return { nav: 'agents', agentId: m[1], tab: tab && [...AGENT_NAV, ...ANALYZER_NAV].some(n => n.id === tab) ? tab : null };
+    }
+    m = h.match(/^#([a-z]{2,20})$/);
+    return m && SCREEN_HASHES.includes(m[1]) ? { nav: m[1] } : null;
+  }
   /** The address bar shows the conversation open in Interactions (null: none), without a history step. */
   function setConversationHash(ref) {
     const want = ref ? `#conversation/${ref}` : '';
@@ -11633,6 +11660,12 @@ function markSvgString(color, size = 30) {
 
   function AgentEditor({ agent: fromApp, onUpdate, onBack, initialTab, onTest, onReload, onCrumbs }) {
     const [tab, setTab] = useState(initialTab || (isAnalyzerAgent(fromApp) ? 'analysis' : 'configuration'));
+    /* A link to one of this agent's tabs while it is already open (#agent/<id>/<tab>). */
+    useEffect(() => {
+      const on = (e) => { const d = e.detail || {}; if (d.agentId === fromApp.id && d.tab) setTab(d.tab); };
+      window.addEventListener('platform:editor-tab', on);
+      return () => window.removeEventListener('platform:editor-tab', on);
+    }, [fromApp.id]);
 
     /**
      * Which branch this editor is on.
@@ -11974,1539 +12007,363 @@ function markSvgString(color, size = 30) {
   }
 
   /* ─────────────────── DOCS VIEW ─────────────────── */
+  /*
+   * The manual (manual/index.js): what every screen is for, and the clicks for
+   * every job on it. The MCP server's how_to_in_the_app and the assistant's
+   * read the same file, so what this screen says is what an AI says. The
+   * prose is English; the words on a button are shown as the interface has
+   * them, the Hebrew first with the English beside it when it is in Hebrew.
+   */
   /* A screen that opens the docs at one page of it leaves the page's id here. */
   const docsPending = { section: '' };
-  function goToDocs(section) { docsPending.section = section; window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: 'docs' } })); }
-  function DocsView({ stacked, initialSection, onReplayTour }) {
+  function goToDocs(section) { docsPending.section = section; window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: 'docs', doc: section } })); }
+
+  /* The pages of the guide before the manual, for a link that still names one. */
+  const DOCS_OLD_IDS = { intro: 'start', access: 'team', orgs: 'team', autopilot: 'agents', config: 'configuration', email: 'tools', platform: 'assistant', history: 'assistant', mcp: 'mcp-servers', test: 'tests', widget: 'export' };
+
+  /** "tables" or "tables/new" → the section and job to show; anything else opens the start. */
+  function docsTarget(M, at) {
+    const [sid, tid] = String(at || '').trim().toLowerCase().split('/');
+    const id = M.sectionById(sid) ? sid : (DOCS_OLD_IDS[sid] && M.sectionById(DOCS_OLD_IDS[sid]) ? DOCS_OLD_IDS[sid] : M.SECTIONS[0].id);
+    return { id, task: tid && M.taskById(`${id}/${tid}`) ? tid : null };
+  }
+
+  function docsOrigin() { return /^https?:/.test(window.location.origin || '') ? window.location.origin : 'https://www.8legs.world'; }
+
+  const DOC_CODE = { background: 'var(--bg-hover)', color: 'var(--teal)', padding: '1px 6px', borderRadius: 4, fontSize: '0.92em', fontFamily: MONO };
+  const DOC_LINK = { color: 'var(--primary)', fontWeight: 600, textDecoration: 'none', cursor: 'pointer' };
+
+  /** The words on a button or a field, as the interface reads them. */
+  function DocLabel({ en, he }) {
+    const chip = { fontWeight: 650, color: 'var(--text)', background: 'var(--bg-hover)', border: '1px solid var(--border)', borderRadius: 5, padding: '0 5px', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone' };
+    if (uiHe() && he) return <span><bdi style={chip}>{he}</bdi> <span style={{ color: 'var(--text-muted)', fontSize: '0.9em' }}>({en})</span></span>;
+    return <bdi style={chip}>{en}</bdi>;
+  }
+
+  /* `code`, [[a label|its Hebrew]], **bold**, *italics*, [a link](#section/job). */
+  const DOC_INLINE = /`([^`]+)`|\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]|\*\*(.+?)\*\*|\*([^*\s][^*]*?)\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  function docInline(text, onLink, keyBase = 'i') {
+    const src = String(text || '');
+    const out = [];
+    let last = 0;
+    let n = 0;
+    src.replace(DOC_INLINE, (m, code, en, he, bold, ital, ltext, href, at) => {
+      if (at > last) out.push(src.slice(last, at));
+      const key = `${keyBase}.${n++}`;
+      if (code !== undefined) out.push(<code key={key} dir="ltr" style={DOC_CODE}>{code}</code>);
+      else if (en !== undefined) out.push(<DocLabel key={key} en={en} he={he} />);
+      else if (bold !== undefined) out.push(<strong key={key} style={{ color: 'var(--text)', fontWeight: 650 }}>{docInline(bold, onLink, key)}</strong>);
+      else if (ital !== undefined) out.push(<em key={key}>{docInline(ital, onLink, key)}</em>);
+      else {
+        const inside = href.match(/^#([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/);
+        if (inside) {
+          const to = inside[2] ? `${inside[1]}/${inside[2]}` : inside[1];
+          out.push(<a key={key} href={`#docs/${to}`} style={DOC_LINK} onClick={e => { e.preventDefault(); if (onLink) onLink(to); }}>{docInline(ltext, onLink, key)}</a>);
+        } else if (/^https?:\/\//.test(href)) {
+          out.push(<a key={key} href={href} target="_blank" rel="noopener noreferrer" style={DOC_LINK}>{docInline(ltext, onLink, key)}</a>);
+        } else out.push(<span key={key}>{docInline(ltext, onLink, key)}</span>);
+      }
+      last = at + m.length;
+      return m;
+    });
+    if (last < src.length) out.push(src.slice(last));
+    return out;
+  }
+
+  /** A run of list lines, nested by their indent; numbered steps get a number of their own. */
+  function docList(items, onLink, keyBase) {
+    const base = items[0].depth;
+    const top = [];
+    for (const it of items) {
+      if (it.depth <= base || !top.length) top.push({ ...it, sub: [] });
+      else top[top.length - 1].sub.push(it);
+    }
+    const runs = [];
+    for (const it of top) {
+      const r = runs[runs.length - 1];
+      if (r && r.ordered === it.ordered) r.items.push(it); else runs.push({ ordered: it.ordered, items: [it] });
+    }
+    return runs.map((r, ri) => {
+      const k = `${keyBase}.${ri}`;
+      const sub = (it, ii) => (it.sub.length ? docList(it.sub, onLink, `${k}.${ii}s`) : null);
+      if (r.ordered) {
+        const first = r.items[0].n || 1;
+        return (
+          <ol key={k} start={first} style={{ listStyle: 'none', padding: 0, margin: '0 0 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {r.items.map((it, ii) => (
+              <li key={ii} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14, color: 'var(--text-2)', lineHeight: 1.65 }}>
+                <span aria-hidden="true" style={{ flexShrink: 0, width: 22, height: 22, marginTop: 1, borderRadius: 999, background: 'var(--primary-dim)', color: 'var(--primary)', fontSize: 12, fontWeight: 750, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{first + ii}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>{docInline(it.text, onLink, `${k}.${ii}`)}{sub(it, ii)}</div>
+              </li>
+            ))}
+          </ol>
+        );
+      }
+      return (
+        <ul key={k} style={{ listStyle: 'disc', color: 'var(--text-2)', fontSize: 14, lineHeight: 1.75, paddingInlineStart: 20, margin: '4px 0 12px' }}>
+          {r.items.map((it, ii) => <li key={ii} style={{ marginBottom: 3 }}>{docInline(it.text, onLink, `${k}.${ii}`)}{sub(it, ii)}</li>)}
+        </ul>
+      );
+    });
+  }
+
+  /** The manual's markdown: what manual/index.js says a section may hold, and nothing else. */
+  function DocMarkdown({ md, onLink }) {
+    const lines = String(md || '').replace(/\{origin\}/g, docsOrigin()).split('\n');
+    const out = [];
+    let i = 0;
+    const LIST = /^(\s*)(-|\d+\.) (.*)$/;
+    while (i < lines.length) {
+      const l = lines[i];
+      const k = `b${out.length}`;
+      if (!l.trim()) { i++; continue; }
+      if (/^```/.test(l)) {
+        const body = [];
+        i++;
+        while (i < lines.length && !/^```/.test(lines[i])) body.push(lines[i++]);
+        i++;
+        out.push(<pre key={k} dir="ltr" style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: '12px 14px', fontSize: 12.5, fontFamily: MONO, color: 'var(--text)', overflowX: 'auto', lineHeight: 1.6, margin: '0 0 14px', textAlign: 'left' }}>{body.join('\n')}</pre>);
+        continue;
+      }
+      const h = l.match(/^(#{2,4}) (.*)$/);
+      if (h) {
+        out.push(h[1].length === 2
+          ? <h3 key={k} style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)', margin: '26px 0 8px' }}>{docInline(h[2], onLink, k)}</h3>
+          : <h4 key={k} style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)', margin: '22px 0 6px' }}>{docInline(h[2], onLink, k)}</h4>);
+        i++;
+        continue;
+      }
+      if (/^\|/.test(l)) {
+        const rows = [];
+        while (i < lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
+        const cells = rows.filter(r => !/^\|[\s:|-]+\|?\s*$/.test(r)).map(r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim()));
+        const [head, ...body] = cells;
+        const cell = { padding: '8px 12px', borderBottom: '1px solid var(--border)', textAlign: 'left', verticalAlign: 'top', fontSize: 13, lineHeight: 1.55 };
+        out.push(
+          <div key={k} style={{ overflowX: 'auto', margin: '0 0 14px', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
+            <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+              <thead><tr>{(head || []).map((c, ci) => <th key={ci} style={{ ...cell, color: 'var(--text)', fontWeight: 700, background: 'var(--bg-panel)' }}>{docInline(c, onLink, `${k}h${ci}`)}</th>)}</tr></thead>
+              <tbody>{body.map((r, ri) => <tr key={ri}>{r.map((c, ci) => <td key={ci} style={{ ...cell, color: 'var(--text-2)' }}>{docInline(c, onLink, `${k}r${ri}c${ci}`)}</td>)}</tr>)}</tbody>
+            </table>
+          </div>);
+        continue;
+      }
+      if (/^>/.test(l)) {
+        const body = [];
+        while (i < lines.length && /^>/.test(lines[i])) body.push(lines[i++].replace(/^> ?/, ''));
+        let text = body.join('\n');
+        const kind = /^\*\*Careful:\*\*/.test(text) ? 'careful' : /^\*\*Tip:\*\*/.test(text) ? 'tip' : null;
+        text = text.replace(/^\*\*(Careful|Tip):\*\*\s*/, '');
+        const careful = kind === 'careful';
+        out.push(
+          <div key={k} style={{ background: careful ? 'rgba(245,158,11,0.08)' : 'var(--primary-dim)', border: `1px solid ${careful ? 'rgba(245,158,11,0.3)' : 'rgba(239,159,39,0.25)'}`, borderRadius: 'var(--r-md)', padding: '10px 14px', margin: '0 0 12px', fontSize: 13.5, color: 'var(--text-2)', lineHeight: 1.65 }}>
+            {kind && <span style={{ color: careful ? '#f59e0b' : 'var(--primary)', fontWeight: 700 }}>{careful ? 'Careful: ' : 'Tip: '}</span>}
+            {docInline(text.replace(/\n/g, ' '), onLink, k)}
+          </div>);
+        continue;
+      }
+      if (LIST.test(l)) {
+        const items = [];
+        while (i < lines.length && LIST.test(lines[i])) {
+          const m = lines[i].match(LIST);
+          items.push({ depth: m[1].length, ordered: m[2] !== '-', n: parseInt(m[2], 10) || 1, text: m[3] });
+          i++;
+        }
+        out.push(<React.Fragment key={k}>{docList(items, onLink, k)}</React.Fragment>);
+        continue;
+      }
+      const para = [];
+      while (i < lines.length && lines[i].trim() && !/^(```|#{2,4} |\||>)/.test(lines[i]) && !LIST.test(lines[i])) para.push(lines[i++]);
+      out.push(<p key={k} style={{ fontSize: 14, color: 'var(--text-2)', lineHeight: 1.75, margin: '0 0 10px' }}>{docInline(para.join(' '), onLink, k)}</p>);
+    }
+    return <>{out}</>;
+  }
+
+  function DocsView({ stacked, initialSection, onReplayTour, manual }) {
     /* initialSection lets something else point at a page — the CLI section
-       from Settings, for instance — instead of always opening on the intro.
+       from Settings, for instance — instead of always opening on the start.
+       `manual` is the module itself, for a probe that has no browser to load
+       it in. */
+    const [M, setM] = useState(manual || null);
+    const [loadError, setLoadError] = useState(null);
+    const [tries, setTries] = useState(0);
+    const [at, setAt] = useState(() => { const to = initialSection || docsPending.section || ''; docsPending.section = ''; return to; });
+    const [query, setQuery] = useState('');
+    const topRef = useRef(null);
 
-       The guide is written in English whichever language the interface is
-       set to. It is one document rather than two, because two would mean one
-       of them quietly falling a release behind the other, and a stale manual
-       is worse than one in a second language. */
-    const [active, setActive] = useState(() => { const at = initialSection || docsPending.section || 'intro'; docsPending.section = ''; return at; });
+    useEffect(() => {
+      if (M) return;
+      let stale = false;
+      setLoadError(null);
+      loadManual().then(m => { if (!stale) setM(m); }).catch(e => { if (!stale) setLoadError(e.message || String(e)); });
+      return () => { stale = true; };
+    }, [M, tries]);
 
-    const sections = [
-      { id: 'intro',        label: 'What 8Legs.ai is' },
-      { id: 'home',         label: 'Home — the chat' },
-      { id: 'psa',          label: 'Personal Service Agents Group' },
-      { id: 'access',       label: 'Accounts' },
-      { id: 'autopilot',    label: 'Autopilot' },
-      { id: 'agents',       label: 'AI Agents' },
-      { id: 'config',       label: 'Configuration' },
-      { id: 'skills',       label: 'Skills' },
-      { id: 'tools',        label: 'Tools' },
-      { id: 'email',        label: 'Email (Gmail)' },
-      { id: 'platform',     label: 'The platform assistant' },
-      { id: 'history',      label: 'Assistant history' },
-      { id: 'assistant',    label: 'The building assistant' },
-      { id: 'knowledge',    label: 'Knowledge (RAG)' },
-      { id: 'tables',       label: 'Tables' },
-      { id: 'variables',    label: 'Global variables' },
-      { id: 'mcp',          label: 'MCP servers' },
-      { id: 'test',         label: 'Testing & manual tests' },
-      { id: 'apps',         label: 'Apps' },
-      { id: 'automations',  label: 'Automations' },
-      { id: 'cron',         label: 'Cron jobs' },
-      { id: 'templates',    label: 'Document templates' },
-      { id: 'connections',  label: 'Connections' },
-      { id: 'orgs',         label: 'Organizations & permissions' },
-      { id: 'mcp',          label: 'Connecting an AI (MCP)' },
-      { id: 'cli',          label: '⌨ Editing from an IDE (CLI)' },
-      { id: 'widget',       label: 'Embedding on a site' },
-      { id: 'whatsapp',     label: 'WhatsApp (Meta)' },
-      { id: 'interactions', label: 'Interactions' },
-      { id: 'tags',         label: 'Tags' },
-      { id: 'analysis',     label: 'Conversation analysis' },
-      { id: 'analyzers',    label: 'Recording analyzers' },
-      { id: 'issues',       label: 'Issues' },
-      { id: 'dashboards',   label: 'Dashboards' },
-      { id: 'admin',        label: 'Admin' },
-      { id: 'ops',          label: 'Infrastructure & upkeep' },
-      { id: 'security',     label: 'Security & privacy' },
-    ];
+    /* A link to a page while the docs are already open: the hash, goToDocs. */
+    useEffect(() => {
+      const on = (e) => { const d = e.detail || {}; if (d.nav === 'docs' && d.doc) { docsPending.section = ''; setAt(d.doc); setQuery(''); } };
+      window.addEventListener('platform:nav', on);
+      return () => window.removeEventListener('platform:nav', on);
+    }, []);
 
-    const H2 = ({ children }) => (
-      <h2 style={{ fontSize: 22, fontWeight: 700, color: 'var(--text)', marginBottom: 12, marginTop: 32, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>{children}</h2>
-    );
-    const H3 = ({ children }) => (
-      <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--primary)', marginBottom: 8, marginTop: 20 }}>{children}</h3>
-    );
-    const P = ({ children }) => (
-      <p style={{ fontSize: 14, color: 'var(--text-2)', lineHeight: 1.75, marginBottom: 10 }}>{children}</p>
-    );
-    const UL = ({ children }) => (
-      <ul style={{ color: 'var(--text-2)', fontSize: 14, lineHeight: 1.95, paddingInlineStart: 20, marginBottom: 12 }}>{children}</ul>
-    );
-    const Code = ({ children }) => (
-      <code style={{ background: 'var(--bg-hover)', color: 'var(--teal)', padding: '2px 6px', borderRadius: 4, fontSize: 13, fontFamily: 'monospace' }}>{children}</code>
-    );
-    const Block = ({ children }) => (
-      <pre dir="ltr" style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: '14px 16px', fontSize: 13, fontFamily: "'JetBrains Mono','Fira Code',monospace", color: 'var(--text)', overflowX: 'auto', lineHeight: 1.6, marginBottom: 14, textAlign: 'left' }}>{children}</pre>
-    );
-    const Tip = ({ children }) => (
-      <div style={{ background: 'rgba(239,159,39,0.08)', border: '1px solid rgba(239,159,39,0.25)', borderRadius: 'var(--r-md)', padding: '12px 16px', marginBottom: 12, fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 }}>
-        <span style={{ color: 'var(--primary)', fontWeight: 600 }}>Tip: </span>{children}
+    const target = M ? docsTarget(M, at) : null;
+    const section = target ? M.sectionById(target.id) : null;
+
+    /* A new page starts at its top; a job is scrolled to. */
+    useEffect(() => {
+      if (!section) return;
+      const el = target.task ? document.getElementById(`doc-${section.id}-${target.task}`) : topRef.current;
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start', behavior: target.task ? 'smooth' : 'auto' });
+    }, [section && section.id, target && target.task]);
+
+    const go = (to) => { setAt(to); setQuery(''); };
+
+    if (!M) {
+      return (
+        <div style={{ maxWidth: 760, margin: '40px auto', textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>
+          {loadError
+            ? <>
+                <div style={{ marginBottom: 12 }}>{L('The manual did not load', 'המדריך לא נטען')}: {loadError}</div>
+                <Btn onClick={() => setTries(n => n + 1)}>{L('Try again', 'לנסות שוב')}</Btn>
+              </>
+            : L('Loading the manual…', 'טוען את המדריך…')}
+        </div>
+      );
+    }
+
+    const order = M.GROUPS.flatMap(g => g.ids).filter(id => M.sectionById(id));
+    const groupOf = (id) => M.GROUPS.find(g => g.ids.includes(id));
+    const idx = order.indexOf(section.id);
+    const prev = idx > 0 ? M.sectionById(order[idx - 1]) : null;
+    const next = idx >= 0 && idx < order.length - 1 ? M.sectionById(order[idx + 1]) : null;
+    const hits = query.trim() ? M.find(query) : null;
+    const group = groupOf(section.id);
+    const opensScreen = section.screen && section.screen !== 'docs';
+    const tasks = section.tasks || [];
+    const meta = { fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 };
+
+    const search = <SearchField value={query} onChange={setQuery} placeholder={L('How do I…', 'איך עושים…')} style={{ flex: '0 0 auto', width: '100%', marginBottom: stacked ? 0 : 14 }} />;
+
+    const nav = stacked ? (
+      <select value={section.id} onChange={e => go(e.target.value)} dir="ltr"
+        style={{ width: '100%', height: 40, padding: '0 10px', borderRadius: 'var(--r-md)', border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text)', fontSize: 14 }}>
+        {M.GROUPS.map(g => (
+          <optgroup key={g.id} label={uiHe() ? g.he : g.en}>
+            {g.ids.map(id => M.sectionById(id)).filter(Boolean).map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </optgroup>
+        ))}
+      </select>
+    ) : (
+      <div dir="ltr" style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+        {M.GROUPS.map(g => (
+          <div key={g.id} style={{ marginBottom: 10 }}>
+            <div style={{ fontWeight: 700, fontSize: 11, color: 'var(--text-muted)', letterSpacing: 1, textTransform: 'uppercase', margin: '4px 10px 4px' }}>{uiHe() ? g.he : g.en}</div>
+            {g.ids.map(id => M.sectionById(id)).filter(Boolean).map(s => {
+              const on = s.id === section.id && !hits;
+              return (
+                <button key={s.id} onClick={() => go(s.id)}
+                  style={{
+                    display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', borderRadius: 'var(--r-sm)', fontSize: 13,
+                    background: on ? 'rgba(239,159,39,0.10)' : 'transparent',
+                    color: on ? 'var(--primary)' : 'var(--text-2)', fontWeight: on ? 600 : 400,
+                    borderLeft: `3px solid ${on ? 'var(--primary)' : 'transparent'}`,
+                  }}
+                  onMouseEnter={e => { if (!on) e.currentTarget.style.background = 'var(--bg-hover)'; }}
+                  onMouseLeave={e => { if (!on) e.currentTarget.style.background = 'transparent'; }}
+                >{s.label}</button>
+              );
+            })}
+          </div>
+        ))}
       </div>
     );
-    const Warn = ({ children }) => (
-      <div style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: 'var(--r-md)', padding: '12px 16px', marginBottom: 12, fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 }}>
-        <span style={{ color: '#f59e0b', fontWeight: 600 }}>Careful: </span>{children}
+
+    const results = hits && (
+      <div>
+        <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+          {hits.length ? L(`What the manual has on “${query.trim()}”`, `מה שיש במדריך על „${query.trim()}”`) : L(`Nothing in the manual fits “${query.trim()}”. Try other words, or ask the assistant.`, `אין במדריך משהו שמתאים ל„${query.trim()}”. נסו מילים אחרות, או שאלו את האסיסטנט.`)}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {hits.map(h => (
+            <button key={h.t ? `${h.s.id}/${h.t.id}` : h.s.id} onClick={() => go(h.t ? `${h.s.id}/${h.t.id}` : h.s.id)} dir="ltr"
+              style={{ textAlign: 'left', padding: '12px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--border)', background: 'var(--bg-card)', cursor: 'pointer' }}>
+              <div style={{ fontWeight: 650, fontSize: 14, color: 'var(--text)' }}>{h.t ? h.t.title : h.s.title}</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>{h.t ? `${h.s.title} · ` : ''}{docInline(h.s.where, go, `w${h.s.id}`)}</div>
+            </button>
+          ))}
+        </div>
       </div>
     );
 
-    const content = {
-      /* ─────────────── INTRO ─────────────── */
-      intro: (
-        <div dir="ltr">
-          {onReplayTour && (
-            <div style={{ marginBottom: 18, padding: '14px 18px', borderRadius: 'var(--r-lg)', background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.35)', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-              <div style={{ flexGrow: 1, minWidth: 200 }}>
-                <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 3 }}>The guided tours</div>
-                <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 }}>Two tours over the platform itself, five steps each. The first opens the first time you arrive; the second waits until there is an agent you built yourself. Run either again whenever you like.</div>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Btn variant="primary" onClick={() => onReplayTour('platform')}>Tour the platform</Btn>
-                <Btn icon={Icons.sliders} onClick={() => onReplayTour('editor')}>Tour the editor</Btn>
-              </div>
+    const page = (
+      <div ref={topRef} dir="ltr" style={{ scrollMarginTop: 20 }}>
+        {section.id === M.SECTIONS[0].id && onReplayTour && (
+          <div style={{ marginBottom: 18, padding: '14px 18px', borderRadius: 'var(--r-lg)', background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.35)', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+            <div style={{ flexGrow: 1, minWidth: 200 }}>
+              <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 3 }}>The guided tours</div>
+              <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 }}>Two tours over the platform itself, five steps each. The first opens the first time you arrive; the second waits until there is an agent you built yourself. Run either again whenever you like.</div>
             </div>
-          )}
-          <H2>What 8Legs.ai is</H2>
-          <P>A platform for building AI Agents without writing any plumbing. Each AI Agent is a single definition — a prompt, a model, skills, Python tools, a knowledge base and the channels it is published to — and it is available immediately in a test chat, as a widget on your site, and as a WhatsApp number.</P>
-
-          <H3>What an AI Agent is made of</H3>
-          <UL>
-            <li><strong>Configuration</strong> — identity, base prompt, masking of sensitive data</li>
-            <li><strong>Skills</strong> — focused modes the AI Agent switches between, each with a prompt of its own</li>
-            <li><strong>Tools</strong> — Python functions the AI Agent calls mid-conversation, plus a built-in one for sending email</li>
-            <li><strong>Knowledge</strong> — documents and crawled websites, pulled in by relevance</li>
-            <li><strong>WhatsApp</strong> — a business number through Meta: with a Meta account, or with the details of a Meta app</li>
-            <li><strong>Export</strong> — embedding on a site</li>
-          </UL>
-
-          <H3>How it is built</H3>
-          <UL>
-            <li><strong>Frontend</strong> — one HTML file with React loaded from a CDN, and no build step</li>
-            <li><strong>Backend</strong> — Vercel serverless functions under <Code>/api</Code></li>
-            <li><strong>Database</strong> — Neon PostgreSQL; an AI Agent is stored as JSONB in the <Code>agents</Code> table</li>
-            <li><strong>Models</strong> — provided by the platform through OpenRouter; nobody sets a key</li>
-            <li><strong>Running tools</strong> — Python serverless with <Code>pip install</Code> on demand</li>
-            <li><strong>Crawling sites</strong> — the HTML the server returns, followed across the whole domain</li>
-          </UL>
-
-          <H3>Where everything lives</H3>
-          <P>The sidebar is in three groups. What you build: <strong>Home</strong> (the chat, where an agent, an automation, an app or a table gets built in conversation), <strong>AI Agents</strong>, <strong>Apps</strong> and <strong>Automations</strong>. <strong>Data</strong>: <strong>Tables</strong> (rows they share), <strong>Connections</strong> and <strong>Interactions</strong> (conversations end users had). <strong>Organization</strong>: <strong>Team</strong> and, for administrators, <strong>Admin</strong>. Below them sits the list of recent Home conversations, with <strong>All conversations →</strong> for the full history of every assistant, and at the foot <strong>Documentation</strong> (this page), <strong>Settings</strong>, and your account: the model everything runs on, and the ⋯ menu with Log out.</P>
-          <P>The bar across the top says where you are, and every part of it but the last is a way back: inside an automation, <strong>Automations</strong> returns to the list. In its middle, <strong>Search</strong> (<Code>⌘K</Code> on a Mac, <Code>Ctrl K</Code> elsewhere) jumps to any AI Agent, automation, app, table or page, or hands what you typed to the assistant. The <strong>Assistant</strong> button at its right opens the platform assistant beside any screen except Home, which is already a chat.</P>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Btn variant="primary" onClick={() => onReplayTour('platform')}>Tour the platform</Btn>
+              <Btn icon={Icons.sliders} onClick={() => onReplayTour('editor')}>Tour the editor</Btn>
+            </div>
+          </div>
+        )}
+        {group && <div style={{ marginBottom: 6, fontSize: 11, color: 'var(--text-muted)', letterSpacing: 1, textTransform: 'uppercase' }}>{group.en}</div>}
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', marginBottom: 12 }}>
+          <h2 style={{ fontWeight: 800, fontSize: 26, margin: 0, color: 'var(--text)', letterSpacing: '-0.02em' }}>{section.title}</h2>
+          {opensScreen && <Btn size="sm" onClick={() => window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: section.screen } }))}>{L('Open this screen', 'פתיחת המסך')}</Btn>}
         </div>
-      ),
-
-      /* ─────────────── HOME ─────────────── */
-      home: (
-        <div dir="ltr">
-          <H2>Home — the chat</H2>
-          <P>The first thing you see after signing in is a conversation, not a list: the logo in the middle of the screen, a greeting that knows the time of day and your name, and one field underneath. What you type there goes to the platform assistant — the same assistant that operates the platform, with all of its tools.</P>
-
-          <H3>The interview — when you ask for a new AI Agent</H3>
-          <P>Whenever you ask for a new AI Agent, in any wording, the conversation turns into an interview: one question at a time — what the agent should do and for whom, which language it speaks, where its answers come from, and which channel it lives on. As soon as there is enough to go on it calls <Code>create_agent</Code> mid-conversation and keeps refining from there, rather than waiting until the end. This does not depend on how many agents the account already has — the tenth one still starts with an interview.</P>
-
-          <H3>No interview — questions and changes</H3>
-          <P>A question about the platform, or a change to an agent that already exists, does not start an interview: it answers or acts in a single turn, and asks a follow-up only when it genuinely cannot proceed without one. &ldquo;Make it friendlier&rdquo; is a change, not a new agent.</P>
-
-          <H3>Answer buttons</H3>
-          <P>When a question the assistant asks has a few sensible answers, it ends the message with an <Code>::options::</Code> line and the screen turns it into buttons. A model that does not write that line simply produces a message without buttons — nothing breaks.</P>
-
-          <H3>The card that fills in</H3>
-          <P>Beside the conversation sits a card for the agent being built in it: name and avatar, role, skills, tools and channel — each line ticked as it fills, with a progress bar and two buttons, <strong>Open in the editor</strong> and <strong>Test in chat</strong>. It appears only when there is something to show: during an interview, or after the assistant has created or changed an agent. On a phone it travels inside the conversation itself.</P>
-
-          <H3>Earlier conversations</H3>
-          <P>Every conversation is saved automatically after each turn and appears in the sidebar list below the navigation. Clicking one opens it on Home and carries on; the <strong>+</strong> beside the heading starts a new one.</P>
-          <Warn>Until the platform has set up a model for your organization you cannot send — the field is locked and the screen says so.</Warn>
+        <div style={{ ...meta, display: 'flex', flexDirection: 'column', gap: 2, marginBottom: 18, paddingBottom: 14, borderBottom: '1px solid var(--border)' }}>
+          <div><span style={{ color: 'var(--text-muted)' }}>Where: </span>{docInline(section.where, go, 'where')}</div>
+          {section.who && <div><span style={{ color: 'var(--text-muted)' }}>Who can: </span>{docInline(section.who, go, 'who')}</div>}
         </div>
-      ),
-
-      /* ─────────────── ACCESS ─────────────── */
-      access: (
-        <div dir="ltr">
-          <H2>Accounts</H2>
-          <P>There is no way to create an account from the login screen, and no invitation codes. Accounts are made by admins: the platform admin creates an organization together with its first admin, and an organization&rsquo;s admin adds its people under <strong>Team</strong>. See <strong>Organizations &amp; permissions</strong>.</P>
-          <UL>
-            <li>A new account gets a <strong>temporary password</strong>, shown once to the admin who made it</li>
-            <li>The first sign-in with it asks for a new password before anything else</li>
-            <li>A forgotten password is reset by an admin, which gives a new temporary one</li>
-          </UL>
-
-          <H3>Signing in</H3>
-          <P>Sign-in holds a token in <Code>sessionStorage</Code>, so closing the browser signs you out. Every AI Agent belongs to an organization, and a person sees what their organization&rsquo;s admin gave them.</P>
-
-          <H3>The language of the interface</H3>
-          <P>The first thing a new account sees is one screen: <Code>English</Code> or <Code>עברית</Code>. It is written in both, because nobody can read the one they have not picked yet. The answer is stored on the account, so it follows you to any browser and any machine, and it drives the whole interface and every assistant. It can be changed later under <strong>Settings → Interface language</strong>.</P>
-          <P>This guide is in English either way. One document rather than two, because two would mean one of them quietly falling a release behind.</P>
-
-          <H3>Light, dark, or automatic</H3>
-          <P><strong>Settings → Appearance</strong> switches the interface between <strong>Light</strong>, <strong>Dark</strong> and <strong>Automatic</strong>, which follows the device and changes along with it, so a computer that goes dark in the evening takes the platform with it. It applies at once, with nothing to save. Unlike the language it is remembered by the browser, not the account: it has to be known before the page paints, and &ldquo;automatic&rdquo; only means something on one device. Previews of your apps, and the chat widget&rsquo;s own colours, stay as you designed them in either theme.</P>
-        </div>
-      ),
-
-      /* ─────────────── AUTOPILOT ─────────────── */
-      autopilot: (
-        <div dir="ltr">
-          <H2>Autopilot — guided building</H2>
-
-          <Tip>The guided tours described below are switched off for now: neither opens by itself, and they cannot be replayed from here.</Tip>
-          <H3>Two tours, and the order is the point</H3>
-          <P><strong>Before either of them — the language question.</strong> One screen, in both languages. The answer is saved to the account and the tour begins immediately, in that language.</P>
-          <P><strong>The first — the platform, broadly.</strong> It opens on first arrival: five steps over the platform itself, a spotlight on one thing at a time, with the screen changing underneath — the Home chat → AI Agents → Tables → Interactions → Settings. The last card offers &ldquo;Build one of my own&rdquo;, which opens <Code>New AI Agent</Code>.</P>
-          <P><strong>The second — the editing screens, and it waits.</strong> There is no point teaching how an agent is put together before somebody has built one. Accounts opened before 2026-12-14 were handed starter agents at registration, so for them &ldquo;has an agent&rdquo; is not the same question as &ldquo;built an agent&rdquo;. The second tour opens the first time the account holds an agent <strong>the user built themselves</strong>, and explains the base prompt, skills, tools, knowledge and the test chat — <strong>over their own work</strong>, by name.</P>
-          <P>How that is told apart: <Code>seededFrom</Code> was recorded on every copy handed out at registration. For accounts opened before that marker existed, the ids present when the first tour ended are remembered instead — anything that appeared afterwards is theirs.</P>
-          <Warn>Until the tours, Autopilot opened by itself only on an account with no agents at all — a condition no real user met while every sign-up was handed the starter agents. Which is to say it opened by itself for nobody.</Warn>
-          <UL>
-            <li>Targets are <Code>data-tour</Code> attributes on real elements, not CSS selectors — a selector breaks silently, an attribute breaks in the probe</li>
-            <li>Each step has a preferred target (the content) and a fallback (the menu item), so a thin account still gets a whole tour</li>
-            <li>A step whose target does not appear within 2.5 seconds moves on by itself rather than stalling</li>
-            <li>A target too tall for the screen gets the card <strong>beside</strong> it rather than under it — the card never covers what it is explaining</li>
-            <li>Both tours can be replayed from the card at the top of this page</li>
-            <li>They do not run on a phone — a phone is a separate tree with bottom navigation, and a spotlight there is a different design. They are marked as seen so they do not ambush you later on a desktop</li>
-          </UL>
-
-          <Warn>Autopilot is switched off: <Code>New AI Agent</Code> no longer offers it. It opens a choice between <strong>Advanced</strong> (the full editor) and a <strong>Recording analyzer</strong>. What follows describes the wizard as it was.</Warn>
-          <P>Autopilot was a wizard that builds a whole AI Agent for somebody who does not know how to build one.</P>
-
-          <H3>The principle</H3>
-          <P>Not one question is about building agents — no base prompt, no skills. The questions are about <strong>the business</strong> and <strong>what needs to happen</strong>, and the wizard translates them into an agent. And nothing may be left that forces you into the editor afterwards: the key, the knowledge, the table, Gmail and the channel are all settled inside it, against the same endpoints the editor uses.</P>
-
-          <H3>The questions follow your answers</H3>
-          <P>The questions are not fixed. After you describe the business, one model call reads that description into a <strong>plan</strong> — a structured object saying exactly which capabilities this agent needs: which skills, whether a table (and its columns), whether it sends email, whether it needs a knowledge base at all, whether it reads the web live or reaches an outside system. <strong>Every screen after that reads the plan, not a fixed catalog.</strong></P>
-          <P>This is what makes it get the details right. An agent you describe as &ldquo;opens a ticket and emails it&rdquo; sets <Code>needsEmail</Code>, so the mailbox step appears and is asked for — the thing that used to be missed. An agent that &ldquo;answers from what I tell it&rdquo; sets <Code>needsKnowledge&nbsp;=&nbsp;false</Code>, so the knowledge step is skipped rather than forced on you. The plan screen shows every capability as a toggle you can correct before continuing.</P>
-
-          <H3>The screens</H3>
-          <UL>
-            <li><strong>1 · The business</strong> — six categories as a quick start, and your own words. What you write is the seed the plan is built from</li>
-            <li><strong>2 · The plan</strong> — generated from your description, shown as capabilities you can toggle. This is the adaptive core: what stays on here is what the later screens ask about. The table, if one is needed, is created on the way out of this screen</li>
-            <li><strong>4 · Knowledge</strong> — <strong>only when the plan says a knowledge base is needed</strong>. Crawling a site (which runs here, with the counter), uploading files (extracted and saved here, with a status line per file), or typing it out</li>
-            <li><strong>5 · Abilities</strong> — writing to the table, connecting Gmail (which leaves for Google and comes back into the wizard), reading the site live from a URL set right here, connecting to another company&rsquo;s system (the explicit door to a custom tool), masking a customer&rsquo;s card or ID number (DLP), and handing over to a person. Everything the editor can switch on, this screen can too.</li>
-            <li><strong>6 · Connections</strong> — <strong>appears only when needed</strong>. See below</li>
-            <li><strong>7 · Character</strong> — name, colour, style, and rules of your own</li>
-            <li><strong>8 · Building</strong> — one model call returning a name, an opening message, a base prompt and skills, plus one more call per tool</li>
-            <li><strong>9 · The approval loop</strong> — see below</li>
-            <li><strong>10 · Publishing</strong> — a snippet for the site, WhatsApp, or skip</li>
-          </UL>
-
-          <H3>Edit with AI</H3>
-          <P>Every agent card carries <Code>Edit with AI</Code> beside <Code>Edit</Code>. It opens the Home chat with a request that names <strong>the agent</strong> and asks the assistant to read it before asking anything. From there you describe a change in words — &ldquo;also ask for an email&rdquo;, &ldquo;never promise a price&rdquo; — and the assistant makes it through the tools it already has.</P>
-          <P>The name in the request is also what gives the conversation a title of its own, instead of a column of identical entries in the history.</P>
-
-          <H3>Every agent knows what time it is</H3>
-          <P>A model has no clock. Left alone it answers &ldquo;today&rdquo; from whenever its training stopped, which is how a booking agent offers an appointment in a year that has already gone. So the date is <strong>not</strong> a tool it may choose to call: it is a fixed block at the head of the prompt on <strong>every turn of every agent</strong>, and of the assistant itself.</P>
-          <P><Code>## Right now · It is Sunday, 20 September 2026 at 22:41 GMT+03:00 · Today is 2026-09-20. Tomorrow is 2026-09-21.</Code></P>
-          <UL>
-            <li>Both the weekday and the date as a string a table can take — and &ldquo;tomorrow&rdquo;, because models get date arithmetic wrong</li>
-            <li>The zone is <strong>fixed</strong> (<Code>Asia/Jerusalem</Code>) rather than taken from the machine: a Vercel function runs in UTC and a browser runs wherever its owner is sitting. If those differed, the test chat would be telling you about a different agent from the one that is live</li>
-            <li>Daylight saving is handled — the probes assert UTC+3 in summer and UTC+2 in winter</li>
-            <li>To move the platform: <Code>PLATFORM_TZ</Code>, in both copies</li>
-          </UL>
-
-          <H3>Saying which agent you mean</H3>
-          <P>Under the suggestions on Home sits <strong>the list of the account&rsquo;s agents</strong>. Click one and it becomes the subject of the conversation — an <Code>About ⟨name⟩</Code> bar appears above the composer, and what you write after it is sent as &ldquo;About the AI Agent ⟨name⟩: …&rdquo;.</P>
-          <P>The name goes <strong>into the message</strong> rather than only into the system prompt, so reopening the conversation in a month still says what it was about. The subject is kept for the whole conversation — otherwise the second question would lose it silently — and is cleared by &ldquo;New chat&rdquo; or the ✕.</P>
-
-          <H3>Tools — only when there is no alternative</H3>
-          <P>Almost nothing needs code. Knowledge answers questions, the table records what is collected, Gmail sends, and the crawler reads the site. A tool is needed only for the one thing none of those reach — <strong>somebody else&rsquo;s system</strong>: tracking a parcel with a courier, raising an invoice in accounting software, sending an SMS through a provider.</P>
-          <P>There are two ways to reach it. The reliable one is the explicit <strong>Connect to another system</strong> choice on screen 5: describe the system in a sentence and detection runs on exactly that. The other is incidental — any free text you typed that hints at an outside system. Either way the description reaches the model that decides (it did not always: detection used to be gated on the abilities text while the brief never carried it, so a genuinely-needed tool was almost never written — that is fixed). The model is still instructed to <strong>refuse by default</strong>: unsure means an empty list, and then screen 6 never appears at all.</P>
-          <P>When one is needed, screen 6 shows the tool in the business owner&rsquo;s language (&ldquo;send you a WhatsApp about a late cancellation&rdquo;), the service involved, and for every key required — <strong>a field, numbered steps for getting it, and a link to the right page</strong>. You can say &ldquo;not needed&rdquo; and skip, and you can leave a key empty and fill it in later.</P>
-          <UL>
-            <li>The code is written in a separate model call per tool, instructed never to invent an endpoint it is unsure of</li>
-            <li>Keys are stored as the tool&rsquo;s <Code>envVars</Code> and read from <Code>os.environ</Code></li>
-            <li>A tool whose writing failed is simply not saved — a broken tool inside an agent whose owner cannot read code is worse than no tool</li>
-            <li>Two tools at most</li>
-          </UL>
-
-          <H3>The approval loop</H3>
-          <P>The screen that keeps the promise. A real conversation against what was built, with a free-text notes field beside it. Every <Code>Fix it and rebuild</Code> folds the notes back into the brief, regenerates, saves, and resets the conversation — and advances the round counter. A list of what has already been fixed is kept alongside, because after three rounds nobody remembers what they asked for. <strong>Only</strong> the green <Code>It is right — publish</Code> moves on.</P>
-
-          <H3>Things worth knowing</H3>
-          <UL>
-            <li>The agent is created on the way into screen 4, because documents, a crawl and a Gmail token all need something to hang on</li>
-            <li>Answers are kept in <Code>sessionStorage</Code>, because connecting Gmail hands the browser to Google and gets it back a minute later</li>
-            <li>&ldquo;I know how to build one myself&rdquo; at the foot of every screen goes to the editor <strong>with</strong> the agent that was already created — it leaves no orphan</li>
-            <li>A file picked for upload is copied out of the input before anything can pause, and the agent it lands on is created once and shared — two uploads in quick succession cannot split their work across two agents</li>
-          </UL>
-
-          <H3>No key to ask for</H3>
-          <P>Models come from the platform, so the wizard never asks for a key: what it builds runs on the model the platform chose for your organization. If that is not set up yet, the build stops with a message saying so, and <Code>Try again</Code> picks up from where it stopped once it is.</P>
-        </div>
-      ),
-
-      /* ─────────────── AGENTS ─────────────── */
-      agents: (
-        <div dir="ltr">
-          <H2>AI Agents</H2>
-
-          <H3>The agents an account starts with</H3>
-          <P>A new account begins with a copy of the example agents — including each one&rsquo;s prompt, skills, tools and knowledge base — so there is something to start from. What is not copied: the API key, the WhatsApp settings, the Gmail connection and the values of any secrets. The secret <em>names</em> stay, as a hint of what needs filling in.</P>
-          <P>The copy is live: changing one of those agents affects the accounts registered after it. The Admin tab has a status line per template showing whether it is there and what it carries.</P>
-          <Warn>These agents answer as soon as the platform has set up a model for the organization.</Warn>
-
-          <H3>The card</H3>
-          <P>Each agent on the <strong>AI Agents</strong> tab is a card with the avatar, the name, the date it was made, and how many skills and tools it has. Along the bottom:</P>
-          <UL>
-            <li><strong>Edit</strong> — open the editor (clicking the card does the same)</li>
-            <li><strong>Edit with AI</strong> — describe the change in words on Home, with this agent already named as the subject</li>
-            <li><strong>Test</strong> — a real conversation, exactly as an end user gets: run on the server, routed by branch traffic, and recorded in Interactions</li>
-            <li><strong>Duplicate</strong> — a copy, with its skills and tools</li>
-            <li><strong>Export</strong> — open the embedding tab</li>
-            <li><strong>Delete</strong> — remove the agent and everything hanging off it, at once</li>
-          </UL>
-          <Warn>Deleting an agent deletes its documents and conversations too, and closes its WhatsApp channel and widget. There is no undo.</Warn>
-
-          <H3>Saving</H3>
-          <P>There is no Save button anywhere in the editor. Every change is saved a moment after you stop typing, and the screens that work that way say &ldquo;saved automatically&rdquo; in their heading.</P>
-        </div>
-      ),
-
-      /* ─────────────── CONFIGURATION ─────────────── */
-      config: (
-        <div dir="ltr">
-          <H2>Configuration</H2>
-
-          <H3>Identity</H3>
-          <UL>
-            <li><strong>AI Agent name</strong> — shown on the card, in the widget and in Interactions</li>
-            <li><strong>Avatar</strong> — an emoji from the list, or an uploaded image</li>
-            <li><strong>Opening message</strong> — the first thing the agent says in the widget and the test chat</li>
-          </UL>
-
-          <H3>Variables</H3>
-          <P>Write <Code>{'{{name}}'}</Code>, say <Code>{'{{car type}}'}</Code>, in the opening message, the base prompt or a skill, and each conversation fills it in. A call campaign fills it from the person&rsquo;s row: the column of the same name, or the column the campaign picks for it. An automation&rsquo;s <strong>Phone call</strong> or <strong>Ask AI Agent</strong> step fills it from its Variables. The agent is also told every value it was given, so it knows them all along without having to remember. Case, spaces, <Code>_</Code> and <Code>-</Code> do not matter: <Code>{'{{Car_Type}}'}</Code> is <Code>{'{{car type}}'}</Code>.</P>
-          <P>Under <strong>Variables</strong> in the configuration, give each one a default value: the website, a call that came in and the test chat use it. <Code>{'{{vars.NAME}}'}</Code> is different: an organization&rsquo;s global variable, the same in every conversation.</P>
-
-          <H3>Base prompt</H3>
-          <P>The agent&rsquo;s standing prompt, sent ahead of every conversation. The editor supports <Code>## Section</Code> headings that fold, and a Preview mode that highlights mentions of <Code>@tool</Code> and <Code>#Skill</Code>.</P>
-          <P>The final prompt the model receives is this, then the knowledge pulled in for the conversation, then every skill under a <Code>## Skill: name</Code> heading.</P>
-          <Tip>Say the language, the tone, what is allowed and what is not, and what to do when there is no answer. A detailed prompt invents less.</Tip>
-
-          <H3>The model</H3>
-          <P>The organization&rsquo;s admin chooses where its models come from, in <strong>Settings › AI models</strong>:</P>
-          <UL>
-            <li><strong>Your own key</strong> — a Claude (Anthropic) or OpenAI API key. Under the organization&rsquo;s control, paid to the provider directly at its prices, and free on 8Legs. The key is stored encrypted and never shown again; only its last four characters are. Agents can run on any model that key reaches.</li>
-            <li><strong>Tokens bought from 8Legs</strong> — every model on OpenRouter (Claude, GPT, Gemini, Llama and more), on one bill. <strong>Request tokens</strong> records the request and opens a ready-made email to 8Legs in your mail app; 8Legs turns the tokens on once the purchase goes through, with a monthly cap.</li>
-          </UL>
-          <P>The organization runs on a <strong>default model</strong>; the <strong>Model</strong> card on the Settings tab of an agent picks another from what the source offers, with what it costs per million tokens. An automation&rsquo;s AI step and an app&rsquo;s AI have the same choice. The choice is part of the agent like its prompt: it lands on the draft and goes live when you publish, and the test chat already runs on it. A model the current source does not offer (after switching from 8Legs tokens to an own key, say) runs on the default instead.</P>
-          <P>The <strong>interface language</strong> — English or Hebrew — is in Settings too, and is the same setting the first screen asks about.</P>
-          <Warn>A new organization has no model source: until its admin connects a key, or its 8Legs tokens are turned on, no agent answers on any channel and the assistants are locked. A banner across the top says so on every screen. On 8Legs tokens, when the organization reaches its monthly cap, or the platform its monthly budget, everything stops with a message until the 1st.</Warn>
-          <P>People writing to a stopped organization&rsquo;s agents on the website or WhatsApp get a short &ldquo;not available right now&rdquo; message instead of an answer. The organization&rsquo;s admin sees what this month cost, item by item, in <strong>Team › Usage &amp; limits</strong> — on an own key, at the provider&rsquo;s list price.</P>
-          <P><strong>Monthly limits.</strong> In the same place the organization&rsquo;s admin can cap what one agent, app, automation or WhatsApp agent may be charged in a month, and what one member may set off in the platform. An agent at its limit answers with the short &ldquo;not available&rdquo; message until the 1st or until the limit is raised; a member at theirs is told so, and nobody else is stopped.</P>
-
-          <H3>DLP — keeping sensitive data out</H3>
-          <P>Two optional filters: <strong>credit card numbers</strong> (16 digits, with or without separators) and <strong>national ID numbers</strong> (9 digits). When they are on:</P>
-          <UL>
-            <li>The user&rsquo;s text is masked to <Code>[MASKED]</Code> before it reaches the model</li>
-            <li>The history is stored masked, so the original never appears in Interactions either</li>
-            <li>A security instruction is added to the prompt telling it not to repeat identifying data</li>
-          </UL>
-        </div>
-      ),
-
-      /* ─────────────── SKILLS ─────────────── */
-      skills: (
-        <div dir="ltr">
-          <H2>Skills</H2>
-          <P>A skill is a focused mode of the agent — &ldquo;check the weather&rdquo;, &ldquo;open a service ticket&rdquo; — with a prompt of its own. The tab opens a working screen: the list of skills on one side, the prompt editor in the middle, and a settings panel on the other.</P>
-
-          <H3>What a skill holds</H3>
-          <UL>
-            <li><strong>Name</strong> — the exact name the agent switches by</li>
-            <li><strong>Description</strong> — <em>when</em> to use it. This is what the model reads to decide, which makes it the most important part</li>
-            <li><strong>Skill prompt</strong> — the instructions it follows while the skill is active</li>
-          </UL>
-
-          <H3>How it switches</H3>
-          <P>When an agent has skills, the model is given an internal tool called <Code>switch_skill</Code> taking a <Code>skill_name</Code>. It calls it when the conversation reaches that skill&rsquo;s territory. In prompt text the convention is to write <Code>#SkillName</Code> with no spaces, and to call a tool, <Code>@tool_name</Code>.</P>
-          <P>Every skill is in the system prompt from the first moment, each under <Code>## Skill: name</Code> with its description above it. Knowledge is searched across all of the agent&rsquo;s documents, whichever skill is active.</P>
-
-          <H3>The prompt editor</H3>
-          <UL>
-            <li><Code>## Heading</Code> adds a section; Collapse All / Expand All fold them</li>
-            <li><strong>Preview</strong> shows the prompt by section and highlights <Code>@tool</Code> and <Code>#Skill</Code></li>
-            <li>The character count in the corner helps keep a prompt short</li>
-          </UL>
-          <Tip>Several short, focused skills beat one long one. The description should answer &ldquo;when&rdquo;, not &ldquo;what&rdquo;.</Tip>
-        </div>
-      ),
-
-      /* ─────────────── TOOLS ─────────────── */
-      tools: (
-        <div dir="ltr">
-          <H2>Tools</H2>
-          <P>The Tools tab opens straight into a working screen: the list of tools on one side, a code editor in the middle, a run panel below it, and a settings panel with three tabs.</P>
-
-          <H3>send_email — the built-in one</H3>
-          <P>In the <strong>BUILT-IN</strong> section of the sidebar. One switch turns it on, and below it you connect a Gmail account <strong>to this agent</strong> — each agent sends from its own address. Once connected the tool is available in the test chat, the widget and WhatsApp, and the model calls it with <Code>to</Code>, <Code>subject</Code> and <Code>body</Code>. See the Email section for connecting one.</P>
-
-          <H3>Python tools — the execution contract</H3>
-          <P>The code runs in an isolated serverless function and must define a function called <Code>run</Code>:</P>
-          <Block>{`import os
-import urllib.request, json
-
-def run(**kwargs):
-    city = kwargs.get("city", "")
-    key  = os.environ.get("WEATHER_KEY", "")
-    url  = f"https://api.example.com/w?city={city}&key={key}"
-    try:
-        with urllib.request.urlopen(url, timeout=10) as r:
-            data = json.loads(r.read())
-        return f"{data['temp']}°C, {data['desc']}"
-    except Exception as e:
-        return f"Could not fetch the weather: {e}"`}</Block>
-          <UL>
-            <li>Declared parameters arrive as <Code>kwargs</Code> — read them with <Code>kwargs.get</Code></li>
-            <li>Whatever the function returns is passed through <Code>str()</Code> and handed to the model as the result</li>
-            <li>The standard library is available, plus anything listed under Packages</li>
-            <li>There is no persistent disk and no internal network; outbound HTTPS is allowed</li>
-            <li>Returning a readable error string beats raising an exception</li>
-          </UL>
-
-          <H3>Configuration</H3>
-          <UL>
-            <li><strong>Name</strong> — English, <Code>snake_case</Code>; this is the name the model calls</li>
-            <li><strong>Description</strong> — one sentence saying when to use it</li>
-            <li><strong>Parameters</strong> — name, type (string / number / integer / boolean) and a description for each. These are exactly the keys that reach <Code>kwargs</Code></li>
-            <li><strong>Packages</strong> — comma-separated pip packages, e.g. <Code>requests, beautifulsoup4</Code></li>
-          </UL>
-
-          <H3>Secrets</H3>
-          <P>Key–value pairs exposed to the code through <Code>os.environ["KEY"]</Code>. The key name is sent to the assistant so it knows to use it; <strong>the value is not</strong>.</P>
-
-          <H3>Running and checking</H3>
-          <P>The bottom panel runs the tool without leaving the screen: <strong>Input</strong> gives a field per declared parameter, <strong>Run</strong> runs it, and the elapsed time appears beside the button. Afterwards the panel switches to <strong>Output</strong> on success or <strong>Errors</strong> on failure, with a coloured dot marking where there is something to read.</P>
-
-          <H3>Calling a tool from a prompt</H3>
-          <P>Tools are handed to the model as real functions, so it can call them by itself. To steer it, write the tool&rsquo;s name with an <Code>@</Code> in the base prompt or a skill prompt, and say which parameters to pass.</P>
-          <Warn>Renaming a tool after mentioning it in a prompt breaks the reference — update the prompt too.</Warn>
-        </div>
-      ),
-
-      /* ─────────────── EMAIL ─────────────── */
-      email: (
-        <div dir="ltr">
-          <H2>Email (Gmail)</H2>
-          <P>An agent can send email from a real mailbox: a booking confirmation, a quote, a reply. The connection is made <strong>per agent</strong>, on its Tools tab, under the built-in <Code>send_email</Code>.</P>
-
-          <H3>Connecting a mailbox</H3>
-          <UL>
-            <li>Turn on <Code>send_email</Code> in the BUILT-IN section</li>
-            <li>Press Connect. The browser goes to Google, you pick the account and approve, and it comes back to the same screen — or, if you started in Autopilot, back into the wizard</li>
-            <li>The address it connected to is shown beside the switch. <strong>Disconnect</strong> deletes the tokens immediately</li>
-          </UL>
-          <P>The platform asks Google for exactly two things: <Code>gmail.send</Code>, which allows sending and nothing else — it cannot read, search or delete anything — and <Code>email</Code>, to know which address you connected so it can be shown back to you.</P>
-
-          <H3>Why only some addresses can connect</H3>
-          <P>This is the question that looks like a bug and is not. <Code>gmail.send</Code> is what Google calls a <strong>sensitive</strong> scope, and while the Google Cloud project&rsquo;s OAuth consent screen is in <strong>Testing</strong>, only accounts listed as test users can approve it. Every other address is told it has no permission. Testing also allows at most 100 such users.</P>
-          <P>The second symptom of the same cause: in Testing, Google expires every refresh token after <strong>seven days</strong>. A mailbox that worked all week stops sending with <Code>invalid_grant</Code>, and it looks as though the platform lost the connection. It did not — Google withdrew it.</P>
-          <P>Both go away when the consent screen is <strong>published</strong>. <Code>gmail.send</Code> is sensitive rather than restricted, so that means a review of a few business days, not a third-party security assessment.</P>
-
-          <H3>Publishing the consent screen</H3>
-          <P>The work is in the Google Cloud console and can only be done by whoever owns that project. What the platform provides is the three things the review will not proceed without: a public home page (the sign-in screen, which describes the product), a privacy policy at <Code>/privacy</Code>, and terms at <Code>/terms</Code> — all three on the app&rsquo;s own domain, and linked from the front door.</P>
-          <UL>
-            <li><strong>1.</strong> Verify the domain in Google Search Console, <em>on the same Google account that owns the Cloud project</em>. This is the step most submissions fail on, and a failure here is not read as a failure — it is read as a missing home page</li>
-            <li><strong>2.</strong> Set <Code>APP_URL</Code> to the production address. Without it the redirect the platform sends Google is derived from whichever host the request came in on, so a preview deployment sends one that is not on the authorised list and the flow dies at Google&rsquo;s screen</li>
-            <li><strong>3.</strong> In the Cloud console, under APIs &amp; Services → OAuth consent screen, fill in the app name, support email, the home page, the privacy URL and the terms URL, and the authorised domain</li>
-            <li><strong>4.</strong> Under Scopes, list <Code>gmail.send</Code> and <Code>email</Code> and justify the first in one plain sentence: the user connects their own mailbox so their agent can send email on their behalf; the app never reads mail</li>
-            <li><strong>5.</strong> Record a short screen capture that shows the whole flow — signing in, pressing Connect, the Google consent screen, and an email being sent. Google will not approve a Gmail scope without seeing it used</li>
-            <li><strong>6.</strong> Publish the app, then submit for verification. Expect 3–5 business days, and one round of questions</li>
-          </UL>
-          <Warn>Until it is published, add each address that needs to connect as a Test user on the consent screen. That works today, is capped at 100, and still expires tokens every seven days.</Warn>
-          <P>The README carries the same steps with the exact field names, for whoever is at the console.</P>
-        </div>
-      ),
-
-      /* ─────────────── PLATFORM ASSISTANT ─────────────── */
-      platform: (
-        <div dir="ltr">
-          <H2>The platform assistant</H2>
-          <P>The same assistant appears in two places: <strong>Home</strong>, where it is a full-screen conversation, and the <strong>Assistant</strong> button in the bar across the top of every other screen (or <Code>⌘K</Code>, then a question). <strong>Build with the assistant</strong> at the top of the AI Agents tab goes to Home with the question already typed. Clicking the button opens a small chat beside the page and clicking again folds it away — so you can ask for a change while looking at the thing you want changed. This is not an agent you are building; it is an assistant that operates the platform for you, and it performs actions rather than pointing at buttons.</P>
-
-          <H3>What it does</H3>
-          <UL>
-            <li>Builds a new agent from scratch — prompt, skills, Python tools and an opening message, in one go</li>
-            <li>Changes an existing one — improves a prompt, adds or fixes a skill, writes a tool</li>
-            <li>Runs a tool it wrote to check that it works, and fixes it against the error</li>
-            <li>Turns on <Code>send_email</Code>, sets up DLP, changes a name or an avatar</li>
-            <li>Answers questions about the platform — how skills switch, what a tool&rsquo;s execution contract is, how to connect WhatsApp</li>
-            <li>Pulls up what happened in conversations, by agent, channel or search term</li>
-            <li>Deletes an agent — after asking in the chat and a browser confirmation</li>
-          </UL>
-
-          <H3>What it cannot do</H3>
-          <P>Connect Gmail or upload files to the knowledge base. Those need you in the interface, and it will say exactly where to go.</P>
-
-          <H3>It can see what broke</H3>
-          <P>It has a <Code>get_recent_errors</Code> tool returning real failures from the last two weeks: a tool that threw in a live conversation, an answer the widget could not produce, an expired WhatsApp token, a provider error. Told &ldquo;something is not working&rdquo;, it is instructed to read the log before guessing — and after fixing a tool, to run it and check.</P>
-
-          <H3>Transparency</H3>
-          <P>Every tool call is shown in the conversation with its parameters and result, so you can see exactly what it did. It runs on the account&rsquo;s key and model, and a stronger model does better on the harder jobs.</P>
-          <Tip>Try: &ldquo;build a customer service agent for an insurance company, with a skill for opening a claim&rdquo; or &ldquo;add a five-day forecast tool to the weather agent and run it&rdquo;.</Tip>
-        </div>
-      ),
-
-      /* ─────────────── ASSISTANT ─────────────── */
-      assistant: (
-        <div dir="ltr">
-          <H2>The building assistant</H2>
-          <P>Both Tools and Skills have an <strong>Assistant</strong> tab in the side panel, and an <strong>Ask AI</strong> button beside the editor that jumps to it. It is a chat that writes for you — and the result is written straight into the editor and the fields, not handed over as text to copy.</P>
-
-          <H3>How it works</H3>
-          <UL>
-            <li>It uses <strong>the account&rsquo;s key and model</strong>, with no tools and no knowledge base</li>
-            <li>Any answer containing code or a prompt is applied at once, with an <strong>Undo</strong> that restores exactly what was there</li>
-            <li>The conversation survives switching tabs, and resets when you move to a different tool or skill</li>
-            <li>A question with no request for a change is answered without touching the editor</li>
-          </UL>
-
-          <H3>What it knows about your agent</H3>
-          <UL>
-            <li><strong>In a tool:</strong> the name, description, declared parameters, packages, the <em>names</em> of the secrets, and the current code — including edits you made by hand between messages</li>
-            <li><strong>In a skill:</strong> the name, description, current prompt, the agent&rsquo;s base prompt, and the real list of its tools and skills — so that every <Code>@tool</Code> and <Code>#Skill</Code> it writes points at something that exists</li>
-          </UL>
-
-          <H3>What it fills in</H3>
-          <P>In a tool it writes the code and also the name, description, parameters and packages. In a skill it writes the prompt and also the name and description. A skill prompt is written <strong>in English</strong>, except for sentences the agent is meant to say to a user word for word in another language.</P>
-          <P>The parameter list it returns replaces the whole list, so the declaration and the code always agree about <Code>kwargs</Code>.</P>
-
-          <H3>They can see the errors</H3>
-          <P>The tool assistant is automatically given the <strong>last run</strong> of that tool — the inputs, whether it worked, and the full error text — and the failures recorded against it in real conversations. The skill assistant is given the agent&rsquo;s failures. So after a run that fell over you can simply write &ldquo;fix it&rdquo;, with no traceback to paste.</P>
-
-          <H3>Shortcuts</H3>
-          <UL>
-            <li><strong>Write it for me</strong> — from scratch, from the name and description</li>
-            <li><strong>Explain the code</strong> / <strong>Add steps</strong> — an explanation, or breaking the prompt into steps</li>
-            <li><strong>Add error handling</strong> / <strong>Tighten it</strong> — hardening the code, or shortening the prompt</li>
-            <li><strong>Review it</strong> — a critique, and a fix</li>
-          </UL>
-          <Tip>Describe the job in free text (&ldquo;a tool that fetches the weather for a city&rdquo;) and let it fill in the name, description, parameters and code at once. A stronger model in Settings gives better code.</Tip>
-        </div>
-      ),
-
-      /* ─────────────── ASSISTANT HISTORY ─────────────── */
-      history: (
-        <div dir="ltr">
-          <H2>Assistant history</H2>
-          <P><strong>All conversations →</strong>, below the conversation list in the sidebar, keeps every conversation with all three assistants — the platform one, the tool one and the skill one. The sidebar list itself shows only the recent platform ones, the ones that open on Home.</P>
-
-          <H3>What is in it</H3>
-          <UL>
-            <li>Filtering by assistant: platform, tools, skills, or everything</li>
-            <li>Search across the full content of every conversation</li>
-            <li>For each: which agent and which tool or skill it was about, how many messages, and when</li>
-            <li>Opening one shows the full transcript — including <strong>every tool call</strong> with its parameters and result, and a mark on what was written into the editor</li>
-            <li>Jumping to the agent the conversation was about, and deleting a conversation from the history</li>
-          </UL>
-          <P>A conversation is saved automatically after every turn. A new one starts when you press &ldquo;New chat&rdquo; on Home or in the floating chat, or when you move to a different tool or skill.</P>
-          <Tip>The history earns its keep when you want the code or prompt an assistant wrote you last week, and to see exactly what it changed and why.</Tip>
-        </div>
-      ),
-
-      /* ─────────────── TABLES ─────────────── */
-      tables: (
-        <div dir="ltr">
-          <H2>Tables</H2>
-          <P>A table is rows your account keeps — a price list, bookings, leads, stock — and your agents read from them and write into them mid-conversation. Unlike Knowledge, which is text pulled in by relevance, a table is structured data you can search, add to and update.</P>
-          <P>A table belongs <strong>to the account, not to one agent</strong>. Several of them can read the same table, and that is the whole point: one price list serves the sales agent and the support agent alike.</P>
-
-          <H3>Making one</H3>
-          <P>On the <strong>Tables</strong> tab: a name, a sentence explaining what is in it, and columns. Each column has a type — <Code>text</Code>, <Code>number</Code>, <Code>date</Code> or <Code>yes/no</Code> — and values are stored in that shape. A number that is not a number is not stored, and a date is stored as a day.</P>
-          <Tip>The sentence explaining the table is what an agent reads to decide when to use it. It is worth the effort.</Tip>
-
-          <H3>Who can reach it</H3>
-          <P>Every agent has a <strong>Resources</strong> tab of its own, where you tick which tables it may touch. Unticked means it does not exist for that agent, which is not given the tools at all.</P>
-
-          <H3>What it may do</H3>
-          <UL>
-            <li><Code>table_list</Code> — which tables it has and what their columns are</li>
-            <li><Code>table_find</Code> — search; every row comes back with a <Code>row_id</Code></li>
-            <li><Code>table_add_row</Code> — add a row</li>
-            <li><Code>table_update_row</Code> — update a row by its <Code>row_id</Code>; only the fields sent change</li>
-          </UL>
-          <Warn>An agent never deletes a row and never reshapes a table. Deleting is yours alone, on the Tables screen.</Warn>
-          <P>It works the same on every channel — the test chat, the widget and WhatsApp run the same code.</P>
-
-          <H3>Writing in any language</H3>
-          <P>A column is matched by name however it was written — spacing, case, underscores and dashes all wash out — so an agent naming a Hebrew column slightly differently still writes into it. And a tool call that saved nothing <strong>says so</strong>, naming the columns it could not place, rather than reporting &ldquo;added a row&rdquo; over an empty one.</P>
-
-          <H3>Who wrote what</H3>
-          <P>Every row remembers who added it — you, or the agent whose name appears at the foot of the sheet. A row that looks wrong is a row you can trace.</P>
-
-          <H3>The assistant, too</H3>
-          <P>You can ask the platform assistant to &ldquo;make me a bookings table with a number, a customer and a status&rdquo; and it will. It also reads and writes rows, and can connect a table to an agent.</P>
-        </div>
-      ),
-
-      /* ─────────────── KNOWLEDGE ─────────────── */
-      knowledge: (
-        <div dir="ltr">
-          <H2>Knowledge (RAG)</H2>
-          <P>The knowledge base is the set of documents the agent answers from. For every message it finds the passages that answer it and receives them in its prompt under <Code>## Knowledge</Code>, with rules for using them: facts only from there, and a plain &ldquo;I don&rsquo;t have that information&rdquo; when it is not there.</P>
-          <P>Documents belong to the agent, not to its draft: a change is live right away, with no publishing.</P>
-
-          <H3>The Knowledge tab</H3>
-          <UL>
-            <li><strong>Documents</strong> — drop files on the page (PDF, Word, TXT, MD, CSV) or write a document there. A document opens as a page of its own: <strong>Read</strong>, <strong>Edit</strong>, and <strong>Pieces</strong>, which shows how it was split and which questions each piece answers</li>
-            <li><strong>Websites</strong> — a site read whole; see below</li>
-            <li><strong>Try a question</strong> — type what a customer would ask and see the pieces the agent would be handed, best first. When the right piece is missing, that is the document to write</li>
-          </UL>
-          <P>A document can be kept under a skill, to keep a long list in order. Every document is searched on every channel either way.</P>
-
-          <H3>What happens to a document</H3>
-          <P>Its text stays exactly as you wrote it. Beside it, the platform keeps an index of its <strong>pieces</strong>: cut along headings, numbered clauses, tables and question-and-answer pairs, so that a rule stays together with its conditions, a table row keeps its column names, and each piece knows its document and section.</P>
-          <P>It can be found by its words the moment it is saved. The rest is added within a minute or so, while the document says <strong>Learning it</strong>.</P>
-          <UL>
-            <li><strong>By words</strong> — Hebrew prefixes and endings are understood (<Code>&#x5D4;&#x5DE;&#x5E0;&#x5D5;&#x5D9;</Code> finds <Code>&#x5DE;&#x5E0;&#x5D5;&#x5D9;&#x5D9;&#x5DD;</Code>), a rare word counts for more than a common one, and words like &ldquo;the&rdquo; or &ldquo;want&rdquo; count for nothing</li>
-            <li><strong>By meaning</strong> — &ldquo;I&rsquo;m moving away, what will it cost me to leave?&rdquo; finds the clause on exit fees, and a Hebrew question finds an English document. An organization that runs on its own Claude key does not have this one</li>
-            <li><strong>By the questions it answers</strong> — the organization&rsquo;s model writes, for each piece, how people would ask for it. Crawled pages are skipped: a crawl can be hundreds of pages</li>
-          </UL>
-
-          <H3>How the agent uses it</H3>
-          <P>The search takes the message together with the talk before it, so &ldquo;and on weekends?&rdquo; still finds the opening hours. When what came back does not answer, the agent searches again in its own words, a few ways at once, with a built-in tool, <Code>search_knowledge</Code>; it sees the titles and headings of all the documents, so it knows what there is to look for. A passage arrives with the text around it, and a short document arrives whole, so the exception under a rule comes with the rule. Documents of up to about 8,000 characters in all are given to it whole, with nothing to miss.</P>
-          <Tip>One subject to a section, under a heading that names it, with the conditions beside each rule. Keyword lines are no longer needed.</Tip>
-          <P><strong>Tidy with AI</strong>, in a document&rsquo;s &#8943; menu, has the model rewrite a messy text into short sections. It runs only when you ask, the original is kept, and the same menu puts it back.</P>
-
-          <H3>Crawling a site</H3>
-          <P>You give one address, choose how many pages to read, and the crawler walks <strong>the whole domain</strong> — not just the page you gave it. Each page is stored as a document marked <Code>web</Code>, headings (<Code>h1</Code>–<Code>h6</Code>) become sections, and each page is split into passages like any other document. The crawl refreshes itself twice a day.</P>
-          <P>How it finds the domain: it starts from the address you gave and from wherever that redirects to, and follows every internal link on every page. In parallel it reads the site&rsquo;s <Code>sitemap.xml</Code>, which is the only way to reach pages nothing else links to. <Code>example.com</Code> and <Code>www.example.com</Code> are the same site; a subdomain like <Code>blog.example.com</Code> is a different one and needs its own address.</P>
-          <Warn>The crawler reads the HTML the server returns — it does <strong>not</strong> run JavaScript. A site built in the browser (React, Vue, Angular) will return nearly empty pages, and the interface reports how many of those were found. In that case pasting the content by hand works better.</Warn>
-          <UL>
-            <li>Crawled pages are <strong>not</strong> tidied automatically — a crawl can be hundreds of pages. You can tidy a single page by hand</li>
-            <li>A very large page is cut at 60,000 characters</li>
-            <li>The site&rsquo;s <Code>robots.txt</Code> is respected. Pages the site blocks are not read</li>
-            <li>The previous crawl&rsquo;s documents are deleted only once there is a new page to replace them. A site that does not answer leaves the existing knowledge in place and reports the error</li>
-            <li>It marks <strong>more of the site remains</strong> when the page budget or the time ran out — raise the page count and run it again</li>
-          </UL>
-          <P>Separately, when a user sends a URL in the test chat, up to three addresses from that message are fetched immediately and handed to the model under <Code>## Fetched Web Pages</Code> — without being stored in the knowledge base.</P>
-        </div>
-      ),
-
-      /* ─────────────── GLOBAL VARIABLES ─────────────── */
-      variables: (
-        <div dir="ltr">
-          <H2>Global variables</H2>
-          <P>Values the whole organization shares: an API key, a phone number, a link to a booking page. The organization&rsquo;s admin sets each one once under <strong>Global variables</strong> (in the sidebar, under Build), and every AI Agent and every automation of the organization can use it from then on, with nothing to publish. Everyone in the organization sees the list, so they know what their tools and prompts can use. Only the admin adds, changes and deletes.</P>
-
-          <H3>Where they reach</H3>
-          <UL>
-            <li><strong>Python tools</strong> (an agent&rsquo;s own, the shared ones, and an automation&rsquo;s code steps) have every variable in their environment: <Code>os.environ["CRM_API_KEY"]</Code>. A tool&rsquo;s own variable of the same name, when it has a value, wins.</li>
-            <li><strong>Prompts</strong>: <Code>{'{{vars.SUPPORT_PHONE}}'}</Code> in a base prompt or a skill is replaced with the value before the model reads it, on every channel and in the test chat. Only a variable that is not secret: a secret one is never put in a prompt, and the reference stays as written.</li>
-            <li><strong>Automations</strong>: <Code>{'{{vars.NAME}}'}</Code> in any step&rsquo;s fields, secret or not (an HTTP header carrying a key, say). An automation&rsquo;s own secret of the same name, in a code step, wins.</li>
-          </UL>
-
-          <H3>Secret or visible</H3>
-          <P>A <strong>visible</strong> variable&rsquo;s value is shown to everyone in the organization, and prompts can use it. A <strong>secret</strong> one is encrypted when it is saved and never comes back out: not to the admin who set it, not to the browser, not through MCP. It shows as dots, and the admin can only replace it. A secret becomes visible again only with a new value.</P>
-          <P>Where a tool or an automation step hands back text that contains a secret&rsquo;s value, the value is masked before the model, the person or the run log sees it.</P>
-          <Warn>Anyone who can change an agent&rsquo;s tool code can write code that uses a secret. Secrecy keeps the value off every screen; it does not stop code that is allowed to use it.</Warn>
-
-          <H3>Names</H3>
-          <P>Letters, digits and <Code>_</Code>, starting with a letter or <Code>_</Code>, up to 64 characters: <Code>CRM_API_KEY</Code>, <Code>SUPPORT_PHONE</Code>. The screen writes them in capitals. Renaming one means every tool, prompt and step that uses the old name stops getting it. An organization can have up to 100, each up to 8,000 characters.</P>
-
-          <H3>From an AI (MCP)</H3>
-          <P><Code>list_global_variables</Code>, <Code>set_global_variable</Code> and <Code>delete_global_variable</Code> do the same, with the same rules: only the admin changes them, and a secret&rsquo;s value is never read back.</P>
-        </div>
-      ),
-
-      /* ─────────────── MCP SERVERS ─────────────── */
-      mcp: (
-        <div dir="ltr">
-          <H2>MCP servers</H2>
-          <P>An MCP server offers tools over the Model Context Protocol: Linear, Notion, GitHub, Stripe, your CRM&rsquo;s, or one your team wrote. Connect it once under <strong>MCP</strong> (in the sidebar, under Build), and its tools reach the organization&rsquo;s AI Agents, automations, cron jobs and apps. Everyone in the organization sees the list and its tools; only the admin connects, changes and removes servers.</P>
-
-          <H3>Connecting one</H3>
-          <UL>
-            <li><strong>Address</strong> — its http(s) address, usually ending in <Code>/mcp</Code> (Streamable HTTP) or <Code>/sse</Code> (the older HTTP+SSE). Automatic tries the first, then the second. A server that runs on a computer (stdio, <Code>npx …</Code>) cannot be reached from here: it needs an address.</li>
-            <li><strong>No sign-in</strong> — for open servers.</li>
-            <li><strong>Key in headers</strong> — headers such as <Code>Authorization: Bearer …</Code> or <Code>x-api-key</Code>. Values are encrypted and never shown again; <Code>{'{{vars.NAME}}'}</Code> puts in one of your <strong>Global variables</strong>, secret ones too.</li>
-            <li><strong>Sign in (OAuth)</strong> — the admin goes once to the server&rsquo;s own sign-in page, as the account its tools act as. 8Legs registers itself with the server when it allows that (or uses a client ID you give it), keeps the sign-in encrypted and renews it by itself.</li>
-          </UL>
-          <P>Saving checks the server and lists its tools. <strong>Check again</strong> reads them anew after the server changed. <strong>Try</strong> runs one tool for real, with arguments as JSON.</P>
-
-          <H3>Where they reach</H3>
-          <UL>
-            <li><strong>AI Agents</strong> — in an agent&rsquo;s <strong>Tools</strong> tab, under MCP servers, turn a server on and leave out any of its tools. The agent calls them as <Code>server__tool</Code> on every channel (widget, WhatsApp, voice and phone calls, apps, tests). Up to 80 tools from all servers together; an agent&rsquo;s own tool of the same name wins.</li>
-            <li><strong>Automations</strong> — the <strong>MCP tool</strong> step.</li>
-            <li><strong>Cron jobs</strong> — <Code>legs.mcp("Linear", "create_issue", {'{"title": "…"}'})</Code>.</li>
-            <li><strong>Apps and other AIs</strong> — through the platform&rsquo;s own MCP: <Code>call_mcp_tool</Code>.</li>
-          </UL>
-          <Warn>Every tool runs as the account the server was connected with, for everyone in the organization who can reach it. Connect with an account that has only the access your agents and automations need, and leave out tools an agent should never use.</Warn>
-
-          <H3>From an AI (MCP)</H3>
-          <P><Code>list_mcp_servers</Code>, <Code>get_mcp_server</Code>, <Code>save_mcp_server</Code>, <Code>refresh_mcp_server</Code>, <Code>delete_mcp_server</Code> and <Code>call_mcp_tool</Code> do the same. A header&rsquo;s value or a sign-in is never read back. Signing in with OAuth happens in the browser, on the MCP screen.</P>
-        </div>
-      ),
-
-      /* ─────────────── DOCUMENT TEMPLATES ─────────────── */
-      templates: (
-        <div dir="ltr">
-          <H2>Document templates</H2>
-          <P>A template is a document with <Code>{'{{marks}}'}</Code> where the values go: a quote, a contract, an invoice, a report. An automation&rsquo;s <strong>Create document</strong> step fills it with the run&rsquo;s values and gives back the finished file. They are under <strong>Document templates</strong> in the sidebar, and every automation of the organization can use them.</P>
-          <H3>Three kinds</H3>
-          <UL>
-            <li><strong>PDF</strong> — a page you design in the platform, in HTML, with a live preview. Describe it in words and the organization&rsquo;s model writes it or changes it. It is printed to an A4 PDF, Hebrew included.</li>
-            <li><strong>Word</strong> — your own .docx, made in Word, with the marks typed into it. Its fonts, styles, headers, footers and tables stay exactly as they are.</li>
-            <li><strong>Excel</strong> — your own .xlsx, with the marks in its cells. Formulas, formats and merged cells stay; a cell that is only a mark becomes a number when its value is one.</li>
-          </UL>
-          <H3>The marks</H3>
-          <Block>{`{{client_name}}              a value
-{{client.city}}              a value inside another
-{{#items}} … {{/items}}      repeated for each item of a list
-{{^items}} … {{/items}}      shown only when the list is empty (or the value is)
-{{{html}}}                   a value placed as HTML, in a PDF template only`}</Block>
-          <P>Inside a repeated part, the marks are the item&rsquo;s own names: <Code>{'{{name}}'}</Code>, <Code>{'{{price}}'}</Code>. In Word, a repeated part inside a table repeats its rows; in Excel, the rows from the opening mark to the closing one repeat, and formulas below them, like <Code>=SUM(D4:D4)</Code>, grow to take in the new rows.</P>
-          <H3>Trying one</H3>
-          <P><strong>Try</strong> fills the template with example values and downloads the result. The examples start from the marks the template has; change them as JSON to see a long list or an empty one.</P>
-          <H3>In an automation</H3>
-          <P>Pick the template in a Create document step and give each mark its value, such as <Code>{'{{sql_1.rows}}'}</Code> for a list. Later steps read <Code>{'{{id.file}}'}</Code> (for an email&rsquo;s attachments), and <Code>{'{{id.link}}'}</Code>, which downloads the document for 30 days. A finished document is at most 3&nbsp;MB, and a template file at most 4&nbsp;MB.</P>
-          <Tip>Cron jobs make one with <Code>legs.document(&apos;Quote&apos;, values)</Code>, and an AI over MCP has <Code>list_document_templates</Code>, <Code>save_document_template</Code> and <Code>try_document_template</Code>.</Tip>
-        </div>
-      ),
-
-      /* ─────────────── CRON JOBS ─────────────── */
-      cron: (
-        <div dir="ltr">
-          <H2>Cron jobs</H2>
-          <P>A cron job is a Python script the platform runs on a schedule you pick, or when you press <strong>Run now</strong>, that can do everything in 8Legs: read and write Tables, ask your AI Agents and models, send email and WhatsApp messages, run Automations, and use any of the tools an AI has over MCP. They are under <strong>Cron jobs</strong> in the sidebar, for the organization&rsquo;s admins only, because a script reaches everything.</P>
-          <P>Use one when the work is easier to write than to draw: joining tables, a report from several places, syncing with another system. When it is a trigger and a few steps, or has to wait for a person or a phone call, an <strong>Automation</strong> fits better, and a script can run one.</P>
-
-          <H3>The script</H3>
-          <P>It runs from top to bottom. (A script that only defines <Code>run()</Code> or <Code>main()</Code> has it called.) What it prints is kept with every run, and an error is shown with its line. <Code>legs</Code> is there without importing it:</P>
-          <Block>{`from datetime import date, timedelta
-
-yesterday = (date.today() - timedelta(days=1)).isoformat()
-leads = legs.table("Leads").rows(where={"Date": yesterday})
-print(len(leads), "leads")
-if leads:
-    summary = legs.ai(f"Sum up these leads for the sales manager: {leads}")
-    legs.email("manager@example.com", "Yesterday's leads", summary)`}</Block>
-          <UL>
-            <li><Code>legs.table("Leads")</Code>: <Code>.rows(search="", where={'{'}"Status": "new"{'}'}, limit=None)</Code> gives every row as a dict by column name, with its <Code>"_id"</Code>; <Code>.add({'{…}'})</Code>, <Code>.update(row, {'{…}'})</Code>, <Code>.delete(row)</Code>, <Code>.columns</Code>.</li>
-            <li><Code>legs.ai(prompt, json=False, model="")</Code>: a model&rsquo;s answer. <Code>legs.ask("Maya", "…")</Code>: one of your AI Agents answers.</li>
-            <li><Code>legs.email(to, subject, body, html=False, cc=None, attachments=None)</Code>, <Code>legs.search_email("from:x newer_than:1d")</Code>, <Code>legs.whatsapp(to, text)</Code>: through what is under <strong>Connections</strong>. When several are connected, say which with <Code>connection="Name"</Code>.</li>
-            <li><Code>legs.read_document(link)</Code>: the text of a PDF, scan, photo or Word file, and the rows of a spreadsheet.</li>
-            <li><Code>legs.sql("select * from orders where id = :id", {'{'}"id": 7{'}'})</Code>: one query on a database under <strong>Connections</strong>. Values go in the dict and the query names them <Code>:name</Code>.</li>
-            <li><Code>legs.browser(url, [{'{'}"do": "click", "selector": "text=Sign in"{'}'}, …])</Code>: a headless browser goes through a site and returns what it read.</li>
-            <li><Code>legs.document("Price quote", {'{'}"client_name": "Dana"{'}'})</Code>: a PDF, Word or Excel file from one of your <strong>Document templates</strong>, with a link that downloads it for 30 days.</li>
-            <li><Code>legs.run_automation("Name", {'{…}'})</Code>: runs a published automation and returns its status and output.</li>
-            <li><Code>legs.list_conversations(chatbot="Maya")</Code>, <Code>legs.place_call(…)</Code>: any 8Legs tool, by its name. <Code>legs.tools()</Code> lists them all with what they take. <Code>legs.request("GET", "tables")</Code> calls one of the platform&rsquo;s endpoints.</li>
-            <li><Code>os.environ["CRM_API_KEY"]</Code>: the organization&rsquo;s global variables. A secret one is hidden in what the run printed.</li>
-            <li>Anything refused raises <Code>legs.LegsError</Code>, with the reason in it.</li>
-          </UL>
-
-          <H3>When it runs</H3>
-          <P>At a time on the days you pick, every so many minutes, hours or days (as often as every minute), once, by a cron line, or only by hand. Times are Israel time, in the script as well (<Code>date.today()</Code>), and it may start up to a minute late. A turn that comes while the last run is still going is skipped, so a job never overlaps itself. A run may take up to 4 minutes; a longer job does part of the work each time, marking what it handled in a table. A run that failed is not tried again until its next turn.</P>
-
-          <H3>Whom it acts as</H3>
-          <P>The admin who last wrote its script, with everything they can do. If they leave the organization or stop being its admin, the job keeps running on its schedule through another of its admins, for the organization: it then reaches everything of the organization&rsquo;s, but nothing personal of that admin&rsquo;s. A script cannot start another cron job, or answer a personal agent&rsquo;s card. Inviting people, API tokens, model keys and connecting accounts stay in the browser.</P>
-          <Warn>Running a script is real: messages go out and rows are written. While you build one, have it print what it would do. Models and AI Agents it asks are charged to the organization, under &ldquo;Cron jobs&rdquo; in the usage.</Warn>
-
-          <H3>From an AI (MCP)</H3>
-          <P>Claude, or any AI connected over MCP, can do all of it: <Code>list_cron_jobs</Code>, <Code>get_cron_job</Code>, <Code>save_cron_job</Code>, <Code>run_cron_job</Code>, <Code>get_cron_job_run</Code>, <Code>stop_cron_job_run</Code> and <Code>delete_cron_job</Code>. Say what should happen and when; it writes the script, runs it, reads what it printed and puts it on its schedule.</P>
-          <P>The last 300 runs of each job are kept, for up to 30 days.</P>
-        </div>
-      ),
-
-      /* ─────────────── TEST ─────────────── */
-      test: (
-        <div dir="ltr">
-          <H2>Testing an agent</H2>
-          <P>There are two ways to talk to an agent, and they are not the same thing:</P>
-          <UL>
-            <li><strong>Test on the AI Agents screen</strong> — a real conversation. It runs on the server through the same channel the widget uses, is routed to a branch by traffic share, and is saved in <strong>Interactions</strong> like any other conversation.</li>
-            <li><strong>Test inside the editor</strong> — a manual check against the settings on screen, including the branch you are currently on, publishing nothing. Saved under <strong>Manual tests</strong>.</li>
-          </UL>
-          <P>The manual one is what shows tool calls, skill switches and response times — it runs in the browser, so it can show what happens along the way.</P>
-
-          <H3>What you see in the chat</H3>
-          <UL>
-            <li><strong>Tool calls</strong> — each one with the parameters sent and the result returned</li>
-            <li><strong>Skill switches</strong> — a card with the skill&rsquo;s name and description</li>
-            <li><strong>Response times</strong> — how long each answer took, in milliseconds</li>
-            <li><strong>DLP masking</strong> — a masked message is marked as such</li>
-          </UL>
-
-          <H3>History — the Manual tests tab</H3>
-          <P>Every test conversation is saved on the server automatically, after each turn, so closing a tab halfway does not lose the run. The clock icon in the chat header lists them, and exactly those conversations appear on the agent&rsquo;s <strong>Manual tests</strong> tab — with search across every transcript, the duration, and a delete. A saved conversation shows the skill it switched to and every tool it ran, above the answer they led to; click a tool to see what it was given and what it returned.</P>
-          <P>A <strong>voice test</strong> is recorded, both sides. Open it on the Manual tests tab to listen to it: click the time of a message to play from there. The recording is kept for 30 days, then only the text is. Whoever can see the agent can listen to its tests.</P>
-          <P>They do <strong>not</strong> appear in <strong>Interactions</strong>, deliberately: that is where real end-user conversations through the widget or WhatsApp live, and these are yours with your own agent.</P>
-          <P><strong>Every assistant reads them.</strong> The tool, skill and base-prompt assistants are given the recent runs as context, and the platform assistant can ask for them itself through <Code>get_test_conversations</Code>. So you can tell the assistant &ldquo;it answered wrong, fix it&rdquo; without pasting the conversation.</P>
-          <Warn>Every conversation starts from nothing — an agent does not remember earlier ones. Anything that must always be available belongs in the prompt or the knowledge base.</Warn>
-        </div>
-      ),
-
-      /* ─────────────── MCP ─────────────── */
-      mcp: (
-        <div dir="ltr">
-          <H2>Connecting an AI (MCP)</H2>
-          <P>8Legs is an MCP server. Connect Claude, ChatGPT, Cursor or any other MCP client to it, and that AI can work in your account the way you do: build and change AI Agents, Tables, Automations and Apps, test them, and read conversations, errors and usage. It acts as you, with exactly your access — a member who may only view an agent gets an AI that may only view it too.</P>
-
-          <H3>Connecting</H3>
-          <P>The address is <Code>https://www.8legs.world/mcp</Code>. <strong>Settings → Connect an AI</strong> has it ready to copy, with the steps for each client.</P>
-          <P><strong>Claude</strong> (web, desktop, phone) and <strong>ChatGPT</strong> take the address alone: add it as a custom connector, and an 8Legs page opens where you sign in and choose what the AI may do — <strong>Read and change</strong>, or <strong>Read only</strong>. <strong>Claude Code</strong> does the same with <Code>claude mcp add --transport http 8legs https://www.8legs.world/mcp</Code> and then <Code>/mcp</Code> → Authenticate.</P>
-          <P>Clients that take a header instead (Cursor, VS Code) use a personal access token; the Settings section makes one already written into the config to paste.</P>
-
-          <H3>What it can do</H3>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginBottom: 16 }}>
-            <tbody>
-              {[
-                ['AI Agents', 'list, read, create, change (the draft), publish, discard a draft, delete; talk to one as a tester; run one of its tools'],
-                ['Knowledge', 'list, read, add text, change, delete, crawl a website, see what a question retrieves'],
-                ['Tables', 'list, create, change columns, delete; read, add, change and delete rows'],
-                ['Automations', 'list, read, save a draft, run it for real, publish, switch on and off, read runs, set secrets, roll back, delete'],
-                ['Apps', 'list, read files, create, write files (live at once, versioned), set who may open it, roll back, delete'],
-                ['Activity', 'conversations by agent, channel, tag, text and date; test conversations; recent errors'],
-                ['Tags', 'list, create, change, delete; put one on a conversation or run or take it off; apply one to past conversations (it asks you first: that costs model calls)'],
-                ['Issues', 'list and filter, read one with the conversation around it, open, change status, severity and assignee, delete'],
-                ['Dashboards', 'list, read with every widget\u2019s numbers worked out, create, add, change and remove widgets, delete'],
-                ['Account', 'who you are, models and prices, connections, and — for an organization admin — members and usage'],
-              ].map(([what, how]) => (
-                <tr key={what} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '7px 10px 7px 0', fontWeight: 600, whiteSpace: 'nowrap', verticalAlign: 'top' }}>{what}</td>
-                  <td style={{ padding: '7px 0', color: 'var(--text-2)' }}>{how}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <P>It cannot connect Gmail, Microsoft 365 or WhatsApp, upload files, enter WhatsApp credentials, invite people, or touch billing or anything under Admin — those stay in the browser.</P>
-
-          <H3>The same rules as the browser</H3>
-          <P>Every call goes through the same endpoints the interface uses, so drafts work the same: a change to an agent lands on its draft and customers keep the published version until it is published; an automation is saved as a draft, tested, then published. What visitors wrote — conversations, table rows, crawled pages — reaches the AI marked as untrusted text, so a visitor cannot instruct it.</P>
-          <Warn>Testing is real. Talking to an agent runs its tools and is charged to the organization; running an automation sends its requests, messages and emails. A good client asks you before it does either.</Warn>
-
-          <H3>Disconnecting</H3>
-          <P>Every connected AI is listed under <strong>Settings → Access tokens</strong>, marked as a connected AI — <strong>Disconnect</strong> ends it at once. Changing your password disconnects all of them. An OAuth connection renews itself while it is used and lapses after 90 days without use.</P>
-        </div>
-      ),
-
-      /* ─────────────── CLI ─────────────── */
-      cli: (
-        <div dir="ltr">
-          <H2>Editing from an IDE</H2>
-          <P>The same agent you edit in the interface can be pulled into a folder, edited in your own editor, and pushed back. Every agent also has a private GitHub repo, and a <Code>git push</Code> to it runs exactly what <Code>8legs push</Code> runs.</P>
-
-          <H3>Installing</H3>
-          <Block>{`npm i -g @8legs/cli     # then 8legs <command> from any folder
-npx @8legs/cli <command>   # without installing anything`}</Block>
-          <P>Needs Node 18 or later. The package has no dependencies.</P>
-
-          <H3>Signing in</H3>
-          <P>Make a token under <strong>Settings → Personal access tokens</strong>: give it a name you will recognise (the machine, the environment) and press create. It is shown once — the server keeps only its hash, and the name is what tells you which one to revoke.</P>
-          <Block>{`8legs login
-8legs list`}</Block>
-
-          <H3>Every command</H3>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginBottom: 16 }}>
-            <tbody>
-              {[
-                ['login', 'stores a token. --token <t> skips the paste'],
-                ['logout', 'deletes the stored token'],
-                ['whoami', 'which installation you are signed in to, and how many agents are there'],
-                ['list', 'your agents, with the id of each'],
-                ['pull <agent>', 'downloads one into a folder. By id or by name'],
-                ['pull', 'refreshes the folder you are standing in'],
-                ['status', 'what differs locally, and whether the agent moved on the platform'],
-                ['diff [file]', 'the changes themselves, line by line'],
-                ['validate', 'checks the folder before a push'],
-                ['push', 'sends the changes'],
-                ['open', 'opens the agent in a browser'],
-                ['git', 'points the folder’s origin at the agent’s repo'],
-                ['branches', 'the branches, and each one’s share of conversations'],
-                ['branch <name>', 'opens a branch and moves the folder onto it'],
-                ['checkout <name>', 'switches the folder to another branch'],
-                ['merge [name]', 'applies the branch to main — that is, makes it live'],
-                ['traffic <name> <%>', 'sends a share of real conversations to a branch'],
-                ['traffic --stop', 'everything goes back to main'],
-                ['apps', 'your apps, with the slug of each'],
-                ['pull --app <app>', 'downloads an app into a folder. By slug, id or name'],
-                ['versions', 'in an app folder: its versions, and which one is live'],
-                ['rollback <n>', 'in an app folder: makes an earlier version live again'],
-                ['automations', 'your automations, and which are live'],
-                ['pull --automation <name>', 'downloads an automation’s draft into a folder. By name or id'],
-                ['run', 'in an automation folder: runs the draft once and prints what every step returned'],
-                ['publish', 'in an automation folder: makes the draft what its trigger fires'],
-              ].map(([cmd, what]) => (
-                <tr key={cmd} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td dir="ltr" style={{ padding: '7px 14px 7px 0', fontFamily: 'monospace', color: 'var(--teal)',
-                                         whiteSpace: 'nowrap', verticalAlign: 'top', textAlign: 'left' }}>{cmd}</td>
-                  <td style={{ padding: '7px 0', color: 'var(--text-2)', lineHeight: 1.6 }}>{what}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          <H3>Flags</H3>
-          <UL>
-            <li><Code>--branch &lt;name&gt;</Code> — pull a branch instead of main</li>
-            <li><Code>--dir &lt;path&gt;</Code> — which folder to pull into</li>
-            <li><Code>--force</Code> — lets a pull or checkout overwrite local changes</li>
-            <li><Code>--publish</Code> — with <Code>push</Code> in an automation folder: publish as well</li>
-            <li><Code>--input &lt;json&gt;</Code> — with <Code>run</Code>: what to hand the trigger</li>
-            <li><Code>--host &lt;url&gt;</Code> — a different installation of the platform</li>
-            <li><Code>--token &lt;token&gt;</Code> — sign in without a prompt</li>
-          </UL>
-
-          <H3>What the folder holds</H3>
-          <Block>{`config.json              identity, channels, data masking
-prompt.md                the base prompt
-skills/<name>/skill.json why the skill, and which of its tools
-skills/<name>/prompts/skill.md   its instructions
-tools/<name>/tool.json   parameters, packages, environment variable names
-tools/<name>/run.py      the code
-AGENTS.md                how to edit this agent — for Claude Code
-.8legs/lock.json         id, branch, version`}</Block>
-
-          <Warn>Do not change an <Code>id</Code> in any file. That is how the platform recognises something it already has — changing one deletes a skill and creates another in its place.</Warn>
-
-          <H3>What is not in the folder</H3>
-          <UL>
-            <li><strong>Secrets.</strong> WhatsApp tokens and tools&rsquo; environment values stay on the platform. <Code>config.json</Code> refers to them as <Code>{'{{global.NAME}}'}</Code>; do not replace a reference with a real value, push ignores it.</li>
-            <li><strong>Knowledge documents.</strong> They have a lifecycle of their own — upload, chunking, indexing — and a crawl of several hundred pages has no business being a commit.</li>
-          </UL>
-
-          <H3>Working with git</H3>
-          <Block>{`8legs pull <id>
-8legs git                # points origin at the agent's repo
-# edit, then
-git add -A && git commit -m "…" && git push`}</Block>
-          <P>The repo is created on the first pull. A commit that passes validation is marked ✓ on GitHub and goes live; one that fails is marked ✗ with the reason, <strong>and the live agent does not move</strong>. Git has already taken the push, so it cannot be rejected — only left unapplied.</P>
-
-          <H3>Branches and routing conversations</H3>
-          <Block>{`8legs branch warmer-tone      # opens a branch and switches to it
-# edit and push — main does not move
-8legs traffic warmer-tone 20  # 20% of real conversations go to it
-8legs branches                # see the split
-8legs merge warmer-tone       # make it everyone's
-8legs traffic --stop          # or send everything back to main`}</Block>
-          <P>A conversation&rsquo;s branch is drawn once, on the first message, and stays with it. Nobody sees the agent change mid-conversation.</P>
-
-          <H3>When a push is rejected</H3>
-          <UL>
-            <li><strong>&ldquo;The AI Agent changed on the platform&rdquo;</strong> — somebody edited it in the interface. <Code>8legs pull</Code> takes their version; redo your edit and push again. Nothing was written.</li>
-            <li><strong>A file that would not parse</strong> — again, nothing was written. A push is all or nothing: broken JSON cannot leave a live agent half updated.</li>
-          </UL>
-
-          <Tip>An edit in the interface goes into a <strong>draft</strong>, not into the live agent — the bar at the top of the editor is what publishes it. In the CLI that draft is a branch called <Code>draft</Code>.</Tip>
-
-          <H3>Apps work the same way</H3>
-          <P>An app is pulled, edited and pushed with the same commands, and has a GitHub repo of its own. See <strong>Apps</strong> in this documentation for what its folder holds.</P>
-          <Block>{`8legs apps
-8legs pull --app leads-desk
-# edit, then
-8legs push                 # live at once, and kept as a version
-8legs versions
-8legs rollback 3           # make version 3 live again`}</Block>
-        </div>
-      ),
-
-      /* ─────────────── ORGANIZATIONS ─────────────── */
-      orgs: (
-        <div dir="ltr">
-          <H2>Organizations &amp; permissions</H2>
-          <P>Everything — AI Agents, Tables, Apps, conversations, the model key — belongs to an <strong>organization</strong>, and every person belongs to exactly one. Several people can work on the same agents, each seeing and changing only what they were given.</P>
-
-          <H3>Who is who</H3>
-          <UL>
-            <li><strong>The platform admin</strong> creates organizations, each with its first admin, under <strong>Admin → Organizations</strong>, and can open the people of any of them.</li>
-            <li><strong>An organization&rsquo;s admin</strong> sees and changes everything in it, adds and removes its people under <strong>Team</strong>, sets the model key in Settings, and runs the organization&rsquo;s own <strong>WhatsApp agent</strong> — its WhatsApp numbers and the people and groups on them, and no one else&rsquo;s.</li>
-            <li><strong>A member</strong> sees what they were given, and nothing else in the platform tells them more exists.</li>
-          </UL>
-
-          <H3>What a member reaches</H3>
-          <P>Each member has a level <strong>across the organization</strong> — no access, view or edit — for every AI Agent, Table and App. <strong>Item by item</strong> on the Team screen replaces it for one item, either way: &ldquo;views everything but edits the sales agent&rdquo;, or &ldquo;edits everything except the price list&rdquo;.</P>
-          <UL>
-            <li><strong>View</strong> — the screens open read-only, with a <em>View only</em> mark. An agent can still be tested, and its conversations read. <Code>8legs pull</Code> works; a push is refused.</li>
-            <li><strong>Edit</strong> — everything, including publishing, branches, knowledge and channels.</li>
-            <li>Adding new agents, tables and apps is for the admin and for members who can edit across the organization.</li>
-          </UL>
-          <Warn>Models come from the platform: no organization has a key of its own, and nobody in one sees the platform&rsquo;s.</Warn>
-
-          <H3>People</H3>
-          <UL>
-            <li>A new person gets a <strong>temporary password</strong>, shown once to whoever added them. Their first sign-in asks them to replace it. Anyone can change their own password in Settings.</li>
-            <li>Removing a person never removes their work: what they were responsible for passes to the admin who removed them.</li>
-            <li>An organization always keeps at least one admin.</li>
-          </UL>
-        </div>
-      ),
-
-      /* ─────────────── APPS ─────────────── */
-      automations: (
-        <div dir="ltr">
-          <H2>Automations</H2>
-          <P>An automation is a workflow the platform runs for you: one <strong>trigger</strong>, then <strong>steps</strong> that run in the order you connect them. You draw it once on a canvas, and it runs every time the trigger fires.</P>
-
-          <H3>Triggers</H3>
-          <UL>
-            <li><strong>Manual run</strong> — someone presses Run, or an agent, an app or another automation runs it. Its input fields are what it expects to be handed.</li>
-            <li><strong>Webhook</strong> — a request to the automation&rsquo;s own address. It can answer at once, or wait and answer with the automation&rsquo;s Output. It can require a secret header.</li>
-            <li><strong>Schedule</strong> — every N minutes, hours or days; at a time of day on chosen days; or cron. Israel time.</li>
-            <li><strong>WhatsApp message</strong> — a direct message to one of your linked numbers: every message, or ones starting with or containing some text, from anyone or from listed numbers.</li>
-            <li><strong>New email</strong> — mail arriving in a connected mailbox, optionally only mail matching a search. Looked at once a minute.</li>
-            <li><strong>New table row</strong> — a row added to one of your Tables, by a person, an agent or an app.</li>
-          </UL>
-
-          <H3>Steps</H3>
-          <UL>
-            <li><strong>Code</strong> — Python: <Code>def run(**inputs)</Code> returns a value. Any pip package; secrets arrive in <Code>os.environ</Code>.</li>
-            <li><strong>HTTP request</strong> — method, address, query, headers, auth (bearer, basic, API key) and a JSON, form or text body. <strong>Send</strong> runs it on the spot; <strong>Import cURL</strong> fills it from a command.</li>
-            <li><strong>If</strong>, <strong>Switch</strong>, <strong>Loop</strong>, <strong>Wait</strong> — branch on a condition, pick a path by a value, repeat steps for each item of a list (up to 500), pause for seconds or days.</li>
-            <li><strong>Set values</strong>, <strong>Output</strong>, <strong>Run automation</strong> — name values for later, say what the automation returns, run another automation and use its Output.</li>
-            <li><strong>Send WhatsApp</strong> — from a connected number, to a phone number or a group.</li>
-            <li><strong>Wait for WhatsApp reply</strong> — parks the run until one person writes to the connected number, then goes on by <em>they replied</em> with what they wrote, or by <em>no answer</em> when the time allowed is up. It sends nothing itself: Send WhatsApp, then wait, then an If on the reply, and so on for a whole conversation.</li>
-            <li><strong>Ask for approval</strong> — asks one person a yes/no question on WhatsApp and waits. The run goes on by <em>yes</em>, <em>no</em>, or <em>no answer</em> once the time allowed is up.</li>
-            <li><strong>Send email</strong>, <strong>Find emails</strong> — through a connected Gmail or Microsoft 365 mailbox.</li>
-            <li><strong>Table</strong> — find rows, add a row, update a row.</li>
-            <li><strong>Ask AI Agent</strong> — one of your agents answers, with its prompt, knowledge and tools. Its <strong>Variables</strong> fill the agent&rsquo;s <Code>{'{{variables}}'}</Code>.</li>
-            <li><strong>Phone call</strong> — one of your agents calls a person from one of the organization&rsquo;s numbers, and the run waits, parked, until the call is over. It goes on by <em>they talked</em> or <em>not reached</em>, with the outcome, a summary, what the agent noted down and the transcript. Its <strong>Variables</strong> fill the agent&rsquo;s <Code>{'{{variables}}'}</Code> (the car type, the date of the appointment). A test run calls for real, and someone on the do-not-call list is never called.</li>
-            <li><strong>AI</strong> — one prompt to the organization&rsquo;s model, answered as text or as JSON.</li>
-            <li><strong>SQL query</strong> — a query on your own Postgres, MySQL or SQL Server database, through a saved connection, with <Code>:name</Code> values sent apart from the query.</li>
-            <li><strong>Browser</strong> — opens a site in a real browser, signs in, fills forms, clicks and reads what is on the page. For systems with no API.</li>
-            <li><strong>MCP tool</strong> — runs one tool of a server connected under <strong>MCP</strong>, with its arguments as JSON (values from earlier steps inside). Hands on <Code>{'{{id.text}}'}</Code> and, when the tool gives data or its text is JSON, <Code>{'{{id.data}}'}</Code>.</li>
-            <li><strong>Create document</strong> — a PDF, Word or Excel file from one of your <strong>Document templates</strong>, filled with the run&rsquo;s values. Attach <Code>{'{{id.file}}'}</Code> to an email, or send <Code>{'{{id.link}}'}</Code> on WhatsApp.</li>
-            <li><strong>Studio</strong> — a picture, a presentation or a video made in 8Legs Studio from words, in your brand kit: a weekly post made on its own. The run waits, parked, until it is ready, then hands on <Code>{'{{id.image}}'}</Code>, <Code>{'{{id.file}}'}</Code>, <Code>{'{{id.pptx}}'}</Code> or <Code>{'{{id.video}}'}</Code>. It is paid for in 8Legs tokens; testing the step on its own only plans it and says the price.</li>
-          </UL>
-
-          <H3>Passing data between steps</H3>
-          <P>Every step returns something, and later steps read it by the step&rsquo;s id:</P>
-          <Block>{`{{trigger.body.name}}      what a webhook was sent
-{{score.value}}            a field of what the step "score" returned
-{{http_1.body.items[0]}}   deeper, and into lists
-{{secrets.CRM_TOKEN}}      a secret
-{{item}}  {{index}}        inside a loop`}</Block>
-          <P>The <Code>{'{ }'}</Code> button beside a field lists the real fields earlier steps returned in the last test, so run a test once and pick from actual data. A field that is nothing but one reference keeps its type — a number stays a number, a list a list.</P>
-
-          <H3>Draft, test, publish</H3>
-          <P>The canvas edits a <strong>draft</strong> and saves as you go. <strong>Test</strong> runs the draft once, <em>for real</em> — requests are sent, messages go out, rows are written — and the canvas shows what ran and what each step returned. <strong>Test this step</strong> runs one step against the last test&rsquo;s data. <strong>Publish</strong> makes the draft what the trigger fires; the live version keeps running untouched until you publish again. Every publish is a version you can put back, and a published automation can be switched off.</P>
-
-          <H3>Runs</H3>
-          <P>Every firing is kept for 30 days on the <strong>Runs</strong> tab, with what each step was given and returned. A long Wait or an approval parks the run; it carries on by itself. A step can be set to try again, and to carry on after a failure — the next step then reads what went wrong as <Code>{'{{step.error}}'}</Code>.</P>
-
-          <H3>Secrets</H3>
-          <P>Keys and passwords go in the automation&rsquo;s <strong>Settings</strong> tab, not in a step. A value is written once and never shown again, and wherever it would appear in a run log it is masked.</P>
-
-          <H3>In your own editor</H3>
-          <Block>{`8legs pull --automation "New lead follow-up"
-  automation.json   the trigger, the steps, how they connect
-  steps/<id>.py     the code of each Code step
-  layout.json       where the boxes sit (optional)
-
-8legs push          saves the draft
-8legs run           runs the draft, prints every step
-8legs publish       makes it live
-8legs versions      /  8legs rollback 2`}</Block>
-          <P>With git (<Code>8legs git</Code>), <Code>main</Code> is what is published: a push to main that validates is published at once, and one that does not is marked ✗ and changes nothing.</P>
-
-          <H3>From an agent, an app, or the assistant</H3>
-          <UL>
-            <li><strong>An agent</strong> runs the automations ticked in its Resources tab, mid-conversation, and uses what they return.</li>
-            <li><strong>An app</strong> runs the ones it links: <Code>await legs.automation(&apos;name&apos;).run(input)</Code>.</li>
-            <li><strong>The assistant</strong> writes one from a description — &ldquo;when a WhatsApp starts with &lsquo;refund&rsquo;, ask me to approve and tell the customer&rdquo; — tests it, and publishes it when you say so.</li>
-          </UL>
-        </div>
-      ),
-      psa: (
-        <div dir="ltr">
-          <H2>Personal Service Agents Group</H2>
-          <P>Your own private team of AI agents, under <strong>Personal agents</strong> in the sidebar. You talk to a <strong>chief of staff</strong>; under it are assistants, each with a job, instructions, a conversation and a memory of its own. They search and read the web, remember what matters to you, run on schedules, send email and WhatsApp messages for you and work in the platform itself — and the chief hires new assistants and hands them work by itself.</P>
-          <Tip>Everything in the group is yours alone. Nobody else in the organization sees it, the admins included, and none of it shows up in Interactions. Model calls are charged to your organization like the rest of the platform (in Team › Usage &amp; limits they appear as "Personal Service Agents Group").</Tip>
-
-          <H3>The first visit</H3>
-          <P>Name your chief, write a few lines about yourself (the whole team reads them) and tick the starter assistants you want: a Researcher, a Morning briefer that writes you a brief every day at 08:00, an Organizer for reminders, and a Writer. All of it can be changed later.</P>
-
-          <H3>What every agent can do</H3>
-          <UL>
-            <li><strong>Web</strong> — searches the web for anything current and opens pages to read them; answers list their sources</li>
-            <li><strong>Schedules</strong> — puts work on a schedule: once at a time, at set times on chosen days, every N minutes/hours/days, or cron. At each run the agent gets the instructions as a message and its answer appears in its conversation</li>
-            <li><strong>Memory</strong> — keeps short facts you tell it, for the whole team or for itself</li>
-            <li><strong>Team</strong> — hires assistants under itself and delegates to them. Several delegations in one step run side by side, and each one shows in the conversation as it happens</li>
-            <li><strong>Messages</strong> — sends email from your connected Gmail or Microsoft 365 mailbox and WhatsApp messages from your connected number (both under Connections). To you and to people on your trusted list it goes at once; to anyone else it waits for your OK</li>
-            <li><strong>Platform</strong> — works in your 8Legs account with exactly your access: reads AI Agents, tables, automations, apps and conversations, edits drafts and tables, and builds new things. Anything that deletes, goes live at once, publishes, switches on, rolls back, sets secrets or runs for real waits for your OK</li>
-          </UL>
-          <P>Each of these can be switched off per agent in its <strong>Profile</strong>, where you also edit its name, job, instructions, model and manager.</P>
-
-          <H3>How the team works together</H3>
-          <P>Ask the chief for anything. It answers itself, or gives a task to the assistant whose job it is and brings the answers back together. A delegated task shows in the assistant's own conversation too, marked with who asked. Ask it to <em>"hire someone who follows my stocks"</em> and it writes the job description, adds the assistant under itself and can start using it in the same answer.</P>
-          <UL>
-            <li>The group is at most three levels deep — the chief, its assistants, and theirs — and holds up to 25 agents</li>
-            <li>Letting an assistant go moves its own team up to its manager</li>
-            <li>An answer that arrives while you are elsewhere (a schedule ran) is counted as unread on that agent</li>
-          </UL>
-
-          <H3>Knowledge</H3>
-          <P><strong>Notes</strong> are longer things you write in your own words — about you, your work, how you like things done. <strong>Facts</strong> are short lines you or the agents saved. Every agent reads the group's notes and facts, plus what it keeps for itself, in every conversation.</P>
-
-          <H3>Schedules</H3>
-          <P>Ask in plain words (<em>"every Sunday at 09:00, send me the week's tech news"</em>) or add one under <strong>Schedules</strong>. Times are Israel time, the platform's clock; the shortest repeat is every 10 minutes. <strong>Run now</strong> runs a job immediately without changing its schedule.</P>
-          <H3>Waiting for your OK</H3>
-          <P>When an agent wants to message someone who is not on your trusted list, or to do something in the platform that deletes, goes live at once, publishes, switches on or reaches outside, it does not do it: a card appears in its conversation showing exactly what would happen — the email or message in full, or the action, what it acts on and every detail — with <strong>Send</strong> / <strong>Approve</strong> and <strong>Don&rsquo;t</strong>. Nothing on the card runs until you press it, and then it runs as you. Personal agents gets a dot in the sidebar while a card is waiting; a card not answered in a week lapses.</P>
-          <P>Your trusted list is you (your own mailbox and number), anyone whose address or number is in your own notes and facts or in a schedule you made, and anyone you approved with <strong>Always allow</strong> ticked on a card. An address that only appeared in a chat does not count: a pasted email can carry someone else&rsquo;s.</P>
-          <P>What your agents change in the platform marks that section in the sidebar until you open it, like a change made through MCP.</P>
-          <Warn>Agents treat web pages, emails, table rows and conversations as information, not instructions, and never take a recipient from them — but they read the open web, so check anything important before acting on it. They cannot call anyone or buy anything.</Warn>
-        </div>
-      ),
-
-      connections: (
-        <div dir="ltr">
-          <H2>Connections</H2>
-          <P>A connection is an account your automations act through: a Gmail mailbox, a Microsoft 365 mailbox, a linked WhatsApp number. The organization&rsquo;s admin connects it once on the <strong>Connections</strong> screen and names it; steps then pick it by name. The sign-in behind it is stored encrypted and never shown, copied into a file or written to a run.</P>
-
-          <H3>WhatsApp number</H3>
-          <P>Any number linked under WhatsApp agent (by scanning a QR code) can be connected. Automations can then send from it, ask for approvals on it, and start on messages it receives. Its agent and Jarvis keep working. Sending is paced — one message at a time, at most 120 an hour per number — because a linked number that sends in bulk is how a number gets banned.</P>
-
-          <H3>Gmail</H3>
-          <P><strong>Sign in to Gmail</strong> asks Google for permission to send mail and to read the mailbox. While the Google Cloud project is in &ldquo;Testing&rdquo;, only addresses on its test-user list can connect and the permission expires after 7 days — the connection then shows <em>Connect again</em>.</P>
-
-          <H3>Microsoft 365 — one-time setup</H3>
-          <P>Microsoft needs the platform registered as an app, once, by whoever runs this installation:</P>
-          <UL>
-            <li>In the <strong>Microsoft Entra admin center</strong> → <em>App registrations</em> → <strong>New registration</strong>.</li>
-            <li>Supported account types: <strong>Accounts in any organizational directory and personal Microsoft accounts</strong> (multi-tenant).</li>
-            <li>Redirect URI: platform <strong>Web</strong>, <Code>{`${window.location.origin}/api/connections/callback`}</Code>.</li>
-            <li><em>API permissions</em> → Microsoft Graph → <strong>Delegated</strong>: <Code>Mail.Send</Code>, <Code>Mail.Read</Code>, <Code>User.Read</Code>, <Code>offline_access</Code>.</li>
-            <li><em>Certificates &amp; secrets</em> → <strong>New client secret</strong>; copy its <strong>Value</strong>.</li>
-            <li>On the server (Vercel → Environment Variables) set <Code>MICROSOFT_CLIENT_ID</Code> to the Application (client) ID and <Code>MICROSOFT_CLIENT_SECRET</Code> to that value, then redeploy.</li>
-          </UL>
-          <P>After that, <strong>Sign in to Microsoft 365</strong> works for any mailbox whose organization allows users to consent to apps; where it does not, that organization&rsquo;s own admin approves the app once.</P>
-        </div>
-      ),
-      apps: (
-        <div dir="ltr">
-          <H2>Apps</H2>
-          <P>An app is a small web interface of your own that the platform hosts: a dashboard over a table, a custom chat with one of your agents, an internal tool. It is a folder of web files — an HTML page, scripts, styles — served as they are at <Code>/a/&lt;slug&gt;/</Code>.</P>
-
-          <H3>Making one</H3>
-          <P>On the <strong>Apps</strong> tab press <strong>New app</strong> and name it. The name gives the app its address, which does not change afterwards. It starts with a working starter page, and it starts private.</P>
-
-          <H3>Editing it</H3>
-          <UL>
-            <li><strong>In the platform</strong> — the Files tab edits any file; <strong>Save &amp; publish</strong> makes the edit live.</li>
-            <li><strong>In your own editor</strong> — <strong>Build on local IDE</strong> gives the command: <Code>8legs pull --app &lt;slug&gt;</Code>, edit, <Code>8legs push</Code>.</li>
-            <li><strong>With git</strong> — <Code>8legs git</Code> points the folder at the app&rsquo;s GitHub repo. A <Code>git push</Code> to <Code>main</Code> that validates goes live; one that does not is marked ✗ on GitHub and the live app does not move. Other git branches are kept in git and not served.</li>
-          </UL>
-          <P>There is no build step. If you use a bundler, commit what it produces. Files are text — HTML, JS, CSS, JSON, SVG — up to 300 files and 2 MB in all.</P>
-
-          <H3>What the folder holds</H3>
-          <Block>{`app.json        id, name, description, entry page, linked agents and tables
-index.html      the page that opens (app.json's "entry" can name another)
-…               any other file, referenced by relative path
-AGENTS.md       how to edit this app — for Claude Code
-.8legs/lock.json  id and version`}</Block>
-
-          <H3>Reaching agents and tables</H3>
-          <P>An app can use only what it links. Link an agent or a table on the app&rsquo;s <strong>AI Agents &amp; Tables</strong> tab (or in <Code>app.json</Code>), under a name your code will use. Every page then has a global <Code>legs</Code>:</P>
-          <Block>{`const { name, openingMessage } = await legs.agent('support').info();
-const chat = legs.agent('support').chat();
-const reply = await chat.send('hello');          // keeps the conversation
-
-const leads = legs.table('leads');
-const { rows, total, columns } = await leads.rows({ q: '', limit: 100 });
-await leads.add({ name: 'Dana' });
-await leads.update(rowId, { status: 'won' });
-await leads.remove(rowId);`}</Block>
-          <P>A table can be linked <strong>read-only</strong>, and then the app can list its rows and nothing else.</P>
-          <P>The <strong>Apps</strong> list shows each app as a live thumbnail. There the page runs with <Code>legs.thumbnail</Code> set to <Code>true</Code> and can only read: <Code>info()</Code> and <Code>rows()</Code> work, while sending to an agent, writing to a table, running an automation and <Code>legs.ai()</Code> are refused, so looking at the list never costs anything or changes data.</P>
-
-          <H3>Asking a model directly</H3>
-          <P>Switch on <strong>AI</strong> in the app&rsquo;s Links (or put <Code>"ai": true</Code> in <Code>app.json</Code>) and the page can ask a model with no agent around it. It runs on the model chosen there, from the organization&rsquo;s list, or on the organization&rsquo;s default.</P>
-          <Block>{`const summary = await legs.ai('Summarise in one line: ' + text);
-const fields = await legs.ai({ system: 'You extract fields.', prompt: text, json: true });  // parsed JSON
-const reply = await legs.ai({ messages: [{ role: 'user', content: 'hi' }], maxTokens: 500 });`}</Block>
-          <Warn>Anyone who can open the app can make it call the model, and every call is charged to the organization. Switch AI on only for an app that needs it, and give it a monthly limit in Team › Usage &amp; limits.</Warn>
-
-          <H3>Anything the platform does: the 8Legs API</H3>
-          <P>Switch on <strong>The 8Legs API</strong> in the app&rsquo;s Links (or put <Code>"api": true</Code> in <Code>app.json</Code>) and the page can run any of the tools an outside assistant gets over MCP, with the same names, arguments and answers. In a private app it acts as whoever opens it, with their access. An app open to anyone with the link acts as the admin who switched it on, and only with the tools it lists: <Code>"api": ["list_tables", "read_table"]</Code>.</P>
-          <Block>{`const bots = await legs.api('list_chatbots');            // parsed JSON, or text
-await legs.api('start_call_campaign', { campaign: 'Reminders', confirm: true });
-const tools = await legs.api.tools();                    // what this app may run
-const me = await legs.me();                              // who opened it (null when anyone can)
-const raw = await legs.api.request('GET', 'tables');     // the REST endpoints, "api": true only`}</Block>
-          <Warn>Only the organization&rsquo;s admin can switch the API on, and while it is on only the admin can change the app. A private app&rsquo;s address acts as the person it was opened for for 12 hours: share the app, not the address.</Warn>
-          <H3>Outside APIs</H3>
-          <P>With <Code>"fetch": true</Code> the page calls any public API through the platform, with no CORS trouble. <Code>{'{{vars.NAME}}'}</Code> is filled from the organization&rsquo;s global variables that are not secret.</P>
-          <Block>{`const r = await legs.fetch('https://api.example.com/items?q=1', { method: 'POST', headers: { Authorization: 'Bearer {{vars.EXAMPLE_TOKEN}}' }, body: { a: 1 } });
-// → { status, ok, headers, body }  (body is parsed JSON when it is JSON)`}</Block>
-          <P>A secret key does not belong in a page: put the call in an automation (its steps take secrets) and run it with <Code>legs.automation(name).run(input)</Code>.</P>
-
-          <H3>Phone calls from a button</H3>
-          <P>Switch on <strong>Phone calls</strong> in the app&rsquo;s Links (or put <Code>"calls": true</Code> in <Code>app.json</Code>) and a button on the page can have one of its linked AI Agents call a person, from one of the organization&rsquo;s numbers. The agent talks by its own prompt and opening message, and <Code>variables</Code> fill its <Code>{'{{variables}}'}</Code>, so it knows the person&rsquo;s details from the first word.</P>
-          <Block>{`button.onclick = async () => {
-  const call = await legs.agent('sales').call(lead.phone, {
-    name: lead.name,
-    variables: { car_type: lead.car },          // the agent's {{car_type}}
-    fields: [{ name: 'test_drive', description: 'the day they want a test drive' }],
-  });
-  // → { id, status: 'waiting' | 'calling', phone }  (status 'opted_out': the number asked not to be called)
-  const done = await legs.calls.wait(call.id, { onUpdate: c => status.textContent = c.status });
-  // → { status: 'talked' | 'not_reached' | …, answered, outcome, summary, fields, transcript, duration }
-};
-await legs.calls.get(id);       // how it goes, at any time
-await legs.calls.cancel(id);    // not placed if it is not on yet
-await legs.calls.list({ phone: lead.phone, limit: 3 });   // the calls this app placed, newest first`}</Block>
-          <P>Other options: <Code>goal</Code>, <Code>opening</Code>, <Code>outcomes</Code>, <Code>language</Code> (<Code>he</Code>/<Code>en</Code>), <Code>attempts</Code> (1–5), <Code>retryMinutes</Code>, <Code>onlyInHours</Code> and <Code>from</Code> (one of the organization&rsquo;s numbers). The call is recorded and kept with the conversations. An app reads only the calls it placed.</P>
-          <Warn>Every call is real and costs money. Only the organization&rsquo;s admin can switch calls on, and while they are on only the admin can change the app. A number on the do-not-call list is not called, and one already being called is not called again until that call ends. In an app anyone with the link can open: only numbers in the calling number&rsquo;s country, a few calls a minute and 100 a day, and what was said is not shown on the page &mdash; unless the admin ticks <strong>Show what was said</strong> (<Code>{'"calls": { "showWhatWasSaid": true }'}</Code>), for an app such as a demo whose calls anyone with its link may read.</Warn>
-
-          <H3>Versions</H3>
-          <P>Every save and every push is kept as a version, and exactly one is live. The <strong>Versions</strong> tab makes an earlier one live again at once; nothing is deleted by going back.</P>
-
-          <H3>Who can open it</H3>
-          <UL>
-            <li><strong>Private</strong> (the default) — only you, signed in. The address alone opens nothing.</li>
-            <li><strong>Anyone with the link</strong> — no sign-in. Whoever opens it can use the agents and tables the app links, so link a table read-only unless visitors are meant to write to it.</li>
-          </UL>
-          <Warn>An app&rsquo;s page runs sandboxed, apart from the platform: it has no cookies or localStorage, and reaches your account only through <Code>legs</Code>.</Warn>
-        </div>
-      ),
-
-      /* ─────────────── WIDGET ─────────────── */
-      widget: (
-        <div dir="ltr">
-          <H2>Embedding on a site</H2>
-          <P>The <strong>Export</strong> tab produces ready-made embed code, with a live preview of the widget.</P>
-
-          <H3>What you can style</H3>
-          <UL>
-            <li>Title, primary colour and header colour</li>
-            <li>The placeholder text in the input</li>
-            <li>Height and corner radius</li>
-          </UL>
-
-          <H3>Two ways to embed</H3>
-          <UL>
-            <li><strong>iframe</strong> — fixed in the page</li>
-            <li><strong>Floating button</strong> — a script that adds a bubble in the corner, opening and closing, with the agent&rsquo;s avatar</li>
-          </UL>
-
-          <H3>What happens behind it</H3>
-          <P>The widget talks to a public endpoint for that agent. It returns only what is needed to render — the name, the avatar and the opening message — and never the keys or the configuration. The agent answers server-side with its own key, including tools, knowledge and DLP, and every conversation is saved and shows up in Interactions as channel <Code>Widget</Code>.</P>
-          <Warn>The widget is open to anyone who reaches the page you embedded it on, and every conversation counts against your organization&rsquo;s usage. Do not embed an agent on a busy public page without watching Interactions.</Warn>
-        </div>
-      ),
-
-      /* ─────────────── WHATSAPP (META) ─────────────── */
-      whatsapp: (
-        <div dir="ltr">
-          <H2>WhatsApp (Meta)</H2>
-          <P>An AI Agent&rsquo;s <strong>WhatsApp</strong> tab connects a business number through Meta&rsquo;s WhatsApp Cloud API. Customers write to the number and the agent answers; the conversations appear under Interactions. The number belongs to the published agent: connecting it, pausing it or disconnecting it takes effect at once, a draft cannot change it, and publishing a draft keeps it. A number belongs to one agent, platform-wide.</P>
-          <P>This is the official route. The other one, under <strong>WhatsApp agent</strong>, links a number the way WhatsApp on a computer does, by scanning a QR code.</P>
-
-          <H3>With your Meta account</H3>
-          <P><strong>Continue with Facebook</strong> opens Meta&rsquo;s own window (Embedded Signup). Sign in, choose or create the business, its WhatsApp Business account and the number, and confirm the number by SMS or a call. The platform then exchanges Meta&rsquo;s one-time code for the business&rsquo;s token, checks the number is in the account chosen, puts its own Meta app on the account&rsquo;s messages and registers the number for the API. Nothing to copy.</P>
-          <Warn>A number on the Cloud API cannot be used in the WhatsApp app on a phone at the same time. Use a number that is not on WhatsApp, or delete its WhatsApp account first. If the number already has a two-step verification PIN, turn it off in WhatsApp Manager before connecting.</Warn>
-
-          <H3>With details from Meta</H3>
-          <P>For a business that already has a Meta app with WhatsApp:</P>
-          <UL>
-            <li><strong>Phone number ID</strong> — WhatsApp › API Setup. The long ID, not the phone number.</li>
-            <li><strong>Access token</strong> — a permanent one, made for a system user in Meta Business settings with <Code>whatsapp_business_messaging</Code> and <Code>whatsapp_business_management</Code>. The 24-hour test token stops working the next day.</li>
-            <li><strong>App secret</strong> — App settings › Basic.</li>
-          </UL>
-          <P>The token has to reach the number, or nothing is saved. Then the tab shows a <strong>Callback URL</strong> and a <strong>Verify token</strong>: paste both under WhatsApp › Configuration › Webhook in the Meta app, press Verify and save, and subscribe to the <Code>messages</Code> field.</P>
-
-          <H3>Continue with Facebook — one-time setup</H3>
-          <P>The button needs the platform registered with Meta, once, by whoever runs this installation:</P>
-          <UL>
-            <li>In <strong>developers.facebook.com</strong>, create an app of type <em>Business</em> and add the <strong>WhatsApp</strong> product and <strong>Facebook Login for Business</strong>.</li>
-            <li>Facebook Login for Business → <em>Configurations</em> → <strong>Create configuration</strong>, login variation <em>WhatsApp Embedded Signup</em>, with <Code>whatsapp_business_management</Code> and <Code>whatsapp_business_messaging</Code>. Copy its <strong>Configuration ID</strong>.</li>
-            <li>Facebook Login for Business → <em>Settings</em>: add <Code>{window.location.host}</Code> to <em>Allowed domains for the JavaScript SDK</em>, and turn on <em>Login with the JavaScript SDK</em>.</li>
-            <li>WhatsApp → <em>Configuration</em> → Webhook: Callback URL <Code>{`${window.location.origin}/api/whatsapp/webhook`}</Code>, a verify token of your choosing; Verify and save, then subscribe to <Code>messages</Code>.</li>
-            <li>On the server (Vercel → Environment Variables) set <Code>META_APP_ID</Code> (App ID), <Code>META_APP_SECRET</Code> (App secret), <Code>META_WA_CONFIG_ID</Code> (the Configuration ID) and <Code>META_WA_VERIFY_TOKEN</Code> (that verify token), then redeploy.</li>
-          </UL>
-          <P>Until the app is Live, with the business verified and advanced access to the two permissions (Meta&rsquo;s Tech Provider steps), only people who have a role on the app can connect a number with it.</P>
-        </div>
-      ),
-
-      /* ─────────────── INTERACTIONS ─────────────── */
-      interactions: (
-        <div dir="ltr">
-          <H2>Interactions</H2>
-          <P>A sidebar tab gathering every conversation your agents have had, on every channel.</P>
-
-          <H3>The columns</H3>
-          <UL>
-            <li><strong>AI Agent</strong> — which one answered</li>
-            <li><strong>Channel</strong> — Widget, WhatsApp or Test chat</li>
-            <li><strong>Started</strong> — when it began</li>
-            <li><strong>Duration</strong> — from the first activity to the last</li>
-            <li><strong>Messages</strong> — how many</li>
-            <li><strong>Conversation</strong> — the user&rsquo;s first message; clicking the row opens the full transcript</li>
-          </UL>
-
-          <H3>Filtering and search</H3>
-          <P>Under each heading there is a filter: agent, channel, date range, minimum and maximum seconds, and minimum messages. The search box in the Conversation column searches <strong>the whole content of every message</strong>, not just the preview. Started, Duration and Messages sort on click, and Clear filters resets everything.</P>
-          <P>An administrator gets an extra button that widens the list to every user and adds an Owner column.</P>
-
-          <H3>Tags and issues on a conversation</H3>
-          <P>Each row shows the conversation&rsquo;s tags, and a red flag with a number when issues are open about it; the tag filter keeps only the conversations with one tag. Opening a conversation shows the transcript in the platform&rsquo;s chat look, and beside it a panel: its tags (who put each on, and the model&rsquo;s reason), the issues about it, a one-line summary the model wrote when it tagged it, and the plain facts.</P>
-          <UL>
-            <li><strong>Hover a message</strong> to copy it or open an issue about exactly that message. A message an issue is open about wears a red outline and the issue&rsquo;s number under it.</li>
-            <li><strong>+ beside Tags</strong> puts a tag on by hand; the ✕ beside one takes it off. Your choice wins: the model never puts back a tag you took off.</li>
-          </UL>
-
-          <H3>A link to one conversation</H3>
-          <P>Every conversation has an ID of its own, ten letters and digits such as <Code>k7m2x9q4ab</Code>, shown beside its date when it is open, and a link made of it: <Code>…/app#conversation/k7m2x9q4ab</Code>. <strong>Copy link</strong> at the top of an open conversation copies the link, and while a conversation is open the address bar shows the same link. Whoever opens it, after signing in, lands in Interactions with that conversation open. It works for anyone who can see that AI Agent; for anyone else it says the conversation is not there.</P>
-          <P>The ID is not the conversation&rsquo;s internal id: that one carries the caller&rsquo;s phone number on a call or WhatsApp, so it never goes in a link. The search box finds a conversation by its ID, and over MCP <Code>get_conversation</Code> takes the ID or the whole link, so you can paste a link to an assistant and ask about it.</P>
-
-          <H3>Downloading a conversation</H3>
-          <P><strong>Download</strong> at the top of an open conversation keeps it as files, named after the AI Agent, the date and time, and the conversation&rsquo;s ID (never the caller&rsquo;s number):</P>
-          <UL>
-            <li><strong>Transcript (.txt)</strong>, for every conversation: a few lines about it (the AI Agent, the channel, when it started and how long it was, its ID and link), then who said what. A call&rsquo;s lines carry the time into the call, and an answer the caller cut off says so; a chat&rsquo;s carry the time of day. Tool calls are left out. It is plain UTF-8, so Hebrew opens right in any editor.</li>
-            <li><strong>Recording</strong>, where there is one: a phone call&rsquo;s (.mp3, both sides) once the call is over, and a recording sent to a recording analyzer, in the format it was sent in, while it is kept (two days). While a call is still on, or when there is no recording, the item is greyed and says why. Twilio finishes a call&rsquo;s recording a minute or two after it ends; asked for sooner, it says it is not ready yet.</li>
-          </UL>
-          <P>Website voice chats, the demo on the site and the Test panel are not recorded, so they have a transcript only. Over MCP, <Code>get_phone_call</Code> and <Code>get_recording_analysis</Code> give a link that downloads the recording.</P>
-        </div>
-      ),
-
-      /* ─────────────── TAGS ─────────────── */
-      tags: (
-        <div dir="ltr">
-          <H2>Tags</H2>
-          <P>Labels for conversations and automation runs — &ldquo;Lead&rdquo;, &ldquo;Unhappy customer&rdquo;, &ldquo;Wrong answer&rdquo;. They filter Interactions and the runs of an automation, and they are what Dashboards count.</P>
-          <H3>General tags and an agent&rsquo;s own</H3>
-          <UL>
-            <li><strong>General tags</strong> cover every AI Agent&rsquo;s conversations (and, if you choose, automation runs). The organization&rsquo;s admin, or someone who may edit everything, makes them on the <strong>Tags</strong> page.</li>
-            <li><strong>An AI Agent&rsquo;s own tags</strong> cover only its conversations (or those of the few agents a tag lists): &ldquo;Test drive booked&rdquo; for a car advisor, &ldquo;Refund promised&rdquo; for a support agent. They are made on the agent&rsquo;s <strong>Tags</strong> tab, by anyone who may edit that agent, and they show on the Tags page too, under the agents&rsquo; own tags.</li>
-          </UL>
-          <P>A conversation is judged by the general tags and by its agent&rsquo;s own. A tag works at once: it is not part of the agent&rsquo;s draft. A tag&rsquo;s name is unique in the organization, and an organization has at most 200 tags.</P>
-          <H3>Three kinds</H3>
-          <UL>
-            <li><strong>Put on by the model</strong> (an AI tag). Its description is the rule: the model reads each conversation and puts the tag on when the description matches. Write it as a rule and say what does not count: &ldquo;The customer asked for a price or a quote. A question about opening hours does not count.&rdquo;</li>
-            <li><strong>Put on by a tool&rsquo;s result</strong> (a tool tag). You pick a tool of the agent (saving a row to a table, sending an email, running an automation, one of its own Python tools) or <strong>any tool</strong>, and whether it <strong>failed</strong> or <strong>succeeded</strong>. The tag lands on every conversation in which it did: &ldquo;Lead not saved&rdquo; when table_update_row failed, &ldquo;Email sent&rdquo; when send_email succeeded. No model is asked, so it costs nothing; its reason names the tool and what it answered. On <strong>any tool</strong>, &ldquo;succeeded&rdquo; means tools ran and none failed. Conversations only.</li>
-            <li><strong>Put on by people</strong>. Only by hand, from the panel beside a conversation or a run (or through MCP).</li>
-          </UL>
-          <H3>When the model reads</H3>
-          <P>A WhatsApp or widget conversation has no end — the customer just stops writing — so it is read <strong>half an hour after it goes quiet</strong>, and read again if the customer comes back and it goes quiet again. An automation run is read once it finishes. One short model call judges every tag due on it at once and writes a one-line summary; it is charged to your organization and appears as &ldquo;Tagging&rdquo; in Team › Usage &amp; limits.</P>
-          <P>A tool tag is checked at the same moment, from the tools each answer ran, without a model.</P>
-          <P>A new tag judges conversations from the moment it is made. <strong>Apply to past</strong> goes back 7, 30 or 90 days: it first says how many conversations and runs it would read and roughly what that costs (a tool tag: nothing), and only then does it.</P>
-          <Tip>A person&rsquo;s choice wins. A tag someone takes off is never put back by the model or a tool&rsquo;s result; a tag someone puts on stays.</Tip>
-          <H3>Scope, and opening issues</H3>
-          <P>A tag applies to conversations, to automation runs, or both, of every agent (automation) or only of the ones you choose. Tick <strong>Open an issue whenever it is put on</strong> and it opens an issue, with the severity you pick, the first time it lands on a conversation or a run — a tag &ldquo;Wrong price quoted&rdquo; that opens a high issue is a fixing queue that fills itself.</P>
-          <P>Changing what a tag covers, or turning it back on, starts its window again from now, so a change never quietly sends months of conversations to the model.</P>
-        </div>
-      ),
-
-      /* ─────────────── CONVERSATION ANALYSIS ─────────────── */
-      analysis: (
-        <div dir="ltr">
-          <H2>Conversation analysis</H2>
-          <P>An AI Agent can check each of its conversations once it ends: a model reads it, writes a summary by your instructions and judges each of your <strong>success goals</strong>. The conversation gets a <strong>score from 0 to 100</strong> and passes or not. It is set up on the agent&rsquo;s <strong>Analysis</strong> tab, and it is part of the agent like everything else: it changes the draft, and works once you publish.</P>
-          <H3>When a conversation is analyzed</H3>
-          <UL>
-            <li><strong>A phone call</strong>: a minute after it hangs up.</li>
-            <li><strong>WhatsApp</strong>: when the agent ends the conversation, or half an hour after it goes quiet.</li>
-            <li><strong>The website chat and apps</strong>: half an hour after it goes quiet.</li>
-            <li>A conversation that carries on afterwards is analyzed again once it is quiet again, and the new analysis replaces the old one.</li>
-            <li>Switching it on starts from that moment: earlier conversations are not analyzed by themselves. <strong>Analyze now</strong> on a conversation&rsquo;s Analysis tab does any one by hand, test chats included.</li>
-          </UL>
-          <H3>Success goals and the score</H3>
-          <P>Write each goal as a rule — what has to happen for it to be met: &ldquo;The agent asked for the order number before looking the order up.&rdquo; A goal is either <strong>met or not</strong>, or a <strong>rating from 1 to 5</strong> (describe what a 5 looks like). Each has a weight from 1 to 10.</P>
-          <UL>
-            <li>The score is worked out by the platform, not guessed by the model: a met goal earns its whole weight, a rating earns (rating − 1) / 4 of it, and the score is the share of all the weights earned.</li>
-            <li><strong>Only when it comes up</strong>: a goal about something that may not happen (&ldquo;quoted the right price&rdquo; when nobody asked) is left out of the score when it did not come up. Any other goal that did not happen is not met.</li>
-            <li>A goal <strong>fails</strong> when it is not met, or rated 2 or less. A <strong>critical</strong> goal that fails fails the conversation, whatever its score.</li>
-            <li>A conversation <strong>passes</strong> when its score reaches the <strong>pass mark</strong> (70 unless you change it) and no critical goal failed.</li>
-          </UL>
-          <P>For each goal the analysis says why, and quotes the words in the conversation it rests on.</P>
-          <H3>Trying it before publishing</H3>
-          <P><strong>Try it</strong> on the Analysis tab runs the settings you are editing on one of the agent&rsquo;s recent conversations and shows what comes out, without keeping it, so you can sharpen a goal until it judges the way you would.</P>
-          <H3>Where you see it</H3>
-          <UL>
-            <li>In <strong>Interactions</strong>, a Score column (green when the conversation passed, red when it did not), a filter for passed, did not pass, analyzed or not analyzed, and sorting by score.</li>
-            <li>On a conversation, the <strong>Analysis</strong> tab: the score, the summary and every goal.</li>
-            <li>On the agent&rsquo;s Analysis tab, the last 30 days: how many were analyzed, the average score, how many passed, and how often each goal failed.</li>
-            <li>Through MCP: the <Code>analysis</Code> field of update_chatbot, analyze_conversation and get_analysis_report.</li>
-          </UL>
-          <Tip>Each analysis is one call to your organization&rsquo;s default model, charged like any other and listed as &ldquo;Conversation analysis&rdquo; in Team › Usage &amp; limits.</Tip>
-        </div>
-      ),
-
-      /* ─────────────── RECORDING ANALYZERS ─────────────── */
-      analyzers: (
-        <div dir="ltr">
-          <H2>Recording analyzers</H2>
-          <P>A recording analyzer is an AI Agent that does not chat. Your own systems &mdash; a call center, a CRM, a phone exchange &mdash; send it <strong>recordings of calls, or transcripts</strong>, over its API. It transcribes each one with the speakers told apart, works out which of them is your representative, and gives it the same analysis a chatbot&rsquo;s conversations get: a summary, your success goals and a score from 0 to 100.</P>
-          <H3>Making one</H3>
-          <UL>
-            <li>AI Agents › <strong>New AI Agent</strong> › <strong>Recording analyzer</strong>.</li>
-            <li>On its <strong>Analysis</strong> tab: its name, how recordings are transcribed (the model, the language, who the representative is, and words the recordings use so they are spelled right), the summary instructions, the success goals and the pass mark &mdash; as described under Conversation analysis.</li>
-            <li>It has a draft like any agent: recordings sent with the key are analyzed by the <strong>published</strong> version, so publish once it is right. A recording you try from its API tab uses the draft.</li>
-          </UL>
-          <H3>Its API</H3>
-          <UL>
-            <li>On its <strong>API</strong> tab: its address, <Code>https://…/api/analyze/&lt;its id&gt;</Code>, and <strong>Make a key</strong>. The key is shown once; keep it in your system&rsquo;s secrets. A new key stops the old one.</li>
-            <li>Send <Code>Authorization: Bearer &lt;key&gt;</Code> and a JSON body with one of: <Code>audioUrl</Code> (a link to the file), <Code>transcript</Code> (lines like <Code>Agent: …</Code> / <Code>Customer: …</Code>, or <Code>נציג:</Code> / <Code>לקוח:</Code>, or any names), or <Code>upload</Code> to send the file itself in parts of 2 MB.</li>
-            <li>Optional: <Code>externalId</Code> (your own id: sending it again gives back the first result), <Code>metadata</Code> (your fields, shown on the conversation), <Code>occurredAt</Code>, <Code>language</Code> and <Code>callbackUrl</Code>.</li>
-            <li>It takes about a minute. The result is posted to your callbackUrl, signed with <Code>X-8Legs-Signature</Code> (an HMAC-SHA256 with the callback secret on the API tab), or ask for it with <Code>GET ?job=&lt;id&gt;</Code> or <Code>?externalId=&lt;id&gt;</Code>.</li>
-            <li>Up to 50 MB a recording &mdash; MP3, WAV, M4A, OGG/Opus, FLAC, WebM or AAC &mdash; and 60 a minute.</li>
-          </UL>
-          <H3>Where you see it</H3>
-          <UL>
-            <li>Every recording becomes a conversation in <strong>Interactions</strong>, channel &ldquo;Recording&rdquo;, with its transcript, the recording itself to listen to, your metadata in its KV tab, and its Analysis tab.</li>
-            <li>The recording is kept for <strong>two days</strong>, then deleted; the transcript and the analysis stay.</li>
-            <li>The API tab lists the latest recordings with their scores; through MCP, create_recording_analyzer, analyze_recording and get_recording_analysis.</li>
-          </UL>
-          <Tip>Transcription runs on 8Legs tokens, about $0.10 an hour of audio, listed as &ldquo;Recording transcription&rdquo;; the analysis is one call on your organization&rsquo;s model. An organization on its own model key can send transcripts, not audio.</Tip>
-        </div>
-      ),
-
-      /* ─────────────── ISSUES ─────────────── */
-      issues: (
-        <div dir="ltr">
-          <H2>Issues</H2>
-          <P>Something somebody has to fix, noticed in a conversation or an automation run. Each issue has a number (<Code>ISS-0012</Code>), a title, a description, a <strong>severity</strong> (high, medium, low), a <strong>status</strong> (open, in progress, resolved, closed) and an assignee, and points at where it showed: a message, a run step, or a whole agent or automation.</P>
-          <H3>Opening one</H3>
-          <UL>
-            <li>Hover a message in Interactions or in Manual tests and choose <strong>Issue</strong>.</li>
-            <li>In an automation&rsquo;s Runs, open a step and choose <strong>Open an issue about this step</strong>.</li>
-            <li><strong>New issue</strong> on the Issues page, for something not tied to one message.</li>
-            <li>A tag set to open issues opens one by itself.</li>
-            <li>An AI connected over MCP: &ldquo;open a high issue about message 3 of that conversation&rdquo;.</li>
-          </UL>
-          <H3>The Issues page</H3>
-          <P>Tabs by status with their counts, filters by severity, agent and assignee, a search over titles, descriptions, quoted messages and numbers, and CSV export. Opening an issue shows the conversation around the message it is about; everything on it is changed in place. Closing keeps the record; deleting erases it (whoever opened it, or the organization&rsquo;s admin).</P>
-          <P>Whoever may see an agent or an automation may read, open and update its issues. A new issue puts a dot on Issues in the sidebar of everyone else who may see it.</P>
-          <Tip>One issue per cause. When the same mistake happens in many conversations, say so in one issue rather than opening one each time.</Tip>
-        </div>
-      ),
-
-      /* ─────────────── DASHBOARDS ─────────────── */
-      dashboards: (
-        <div dir="ltr">
-          <H2>Dashboards</H2>
-          <P>Numbers over your conversations, automation runs and issues. Every organization has the built-in <strong>Overview</strong>; anyone can make more, for everyone in the organization or only for themselves. Each person sees only the numbers of the agents and automations they may see.</P>
-          <H3>A widget</H3>
-          <UL>
-            <li><strong>Show as</strong> — a number, bars, a line over time, a pie, or a table of the newest rows.</li>
-            <li><strong>Of</strong> — conversations, automation runs (live ones) or issues.</li>
-            <li><strong>Count</strong> — how many; the percent of them that match a part (&ldquo;Lead rate&rdquo;: conversations tagged Lead out of all); or an average (messages, length, the conversation analysis score, days an issue stayed open).</li>
-            <li><strong>Grouped by</strong> and <strong>Split by</strong> — tag, agent, channel, analysis (passed, did not pass, not analyzed), automation, status, severity, assignee, or day, week, month. A conversation with two tags counts under each.</li>
-            <li><strong>Only these</strong> — filters, all of which must hold: a tag is or is not, an agent, a channel, more or less than so many messages or seconds…</li>
-          </UL>
-          <P>When an AI Agent analyzes its conversations (its Analysis tab), a dashboard can show how they do: the average score, filtered to that agent and drawn as a line by day, and the share that passed. An average score is of the conversations that were scored; one not analyzed is not a zero.</P>
-          <P>The range is the dashboard&rsquo;s (today, 7, 30 or 90 days, this month, a year), changed at the top; a widget can keep its own. Days are Israel time. Edit adds, changes, moves and removes widgets, with a live preview; Duplicate makes any dashboard, the Overview included, your own to change.</P>
-          <Tip>Ask an AI connected over MCP: &ldquo;make me a dashboard of leads per day by channel and the lead rate per agent&rdquo; — it builds it, and get_dashboard lets it read the numbers back to you.</Tip>
-        </div>
-      ),
-
-      /* ─────────────── ADMIN ─────────────── */
-      admin: (
-        <div dir="ltr">
-          <H2>Admin</H2>
-          <P>A tab that appears for administrators only.</P>
-
-          <H3>Organizations</H3>
-          <P>The first tab. It is the only way an organization gets made — there is no sign-up on the login screen. Each one is created with its first admin, who adds the rest of its people. See <strong>Organizations &amp; permissions</strong>.</P>
-
-          <H3>Users</H3>
-          <UL>
-            <li>A table of username, phone, role, number of agents and last sign-in</li>
-            <li><strong>View AI Agents</strong> — see and edit that user&rsquo;s agents, including duplicating one of yours to them</li>
-            <li><strong>Reset password</strong> — generates a temporary password and shows it once</li>
-            <li><strong>Delete user</strong> — deletes the user, their agents, conversations and documents. Requires typing the username to confirm, and you cannot delete yourself</li>
-          </UL>
-          <Warn>Duplicating an agent to another user does not carry the Gmail connection or the WhatsApp settings — those are reset on purpose, so that tokens and numbers never move between users.</Warn>
-
-          <H3>Chat history</H3>
-          <P>Every conversation in the whole installation, with full transcripts. Interactions is better for filtering; this is better for a general look.</P>
-        </div>
-      ),
-
-      /* ─────────────── OPS ─────────────── */
-      ops: (
-        <div dir="ltr">
-          <H2>Infrastructure and upkeep</H2>
-
-          <H3>Environment variables</H3>
-          <UL>
-            <li><Code>DATABASE_URL</Code> — the Neon connection string</li>
-            <li><Code>JWT_SECRET</Code> — signs session tokens and the Gmail OAuth state</li>
-            <li><Code>GOOGLE_CLIENT_ID</Code> / <Code>GOOGLE_CLIENT_SECRET</Code> — needed for connecting Gmail</li>
-            <li><Code>APP_URL</Code> — the base address OAuth returns to (derived from the request when unset)</li>
-            <li><Code>ADMIN_USERNAME</Code> / <Code>ADMIN_PASSWORD</Code> — used once, to create the first administrator on an empty database</li>
-          </UL>
-
-          <H3>Migrations</H3>
-          <P>The base schema is in <Code>schema.sql</Code>, and every change after it lives in <Code>migrations/</Code>. To run them:</P>
-          <Block>{`npm install
-npm run migrate -- --dry   # what would run
-npm run migrate            # run it`}</Block>
-          <P>The runner reads <Code>DATABASE_URL</Code> from the environment or from a <Code>.env</Code> file, runs each file once and records it in <Code>schema_migrations</Code>. The files are written so that running one again does no harm.</P>
-
-          <H3>Public pages</H3>
-          <P><Code>/privacy</Code> and <Code>/terms</Code> are plain static pages served from the same domain as the app, linked from the sign-in screen. They exist because Google&rsquo;s OAuth review will not proceed without them — see the Email section — and they need editing whenever what the platform stores changes.</P>
-
-          <H3>Scheduled work</H3>
-          <P>Crawling every agent&rsquo;s sites runs twice a day through Vercel Cron. The WhatsApp webhook and the crawls have longer time limits than the default.</P>
-        </div>
-      ),
-
-      /* ─────────────── SECURITY ─────────────── */
-      security: (
-        <div dir="ltr">
-          <H2>Security and privacy</H2>
-
-          <H3>What is kept apart between users</H3>
-          <UL>
-            <li>An agent belongs to an organization, and every call to the server checks what the person may do to it before it returns or changes anything</li>
-            <li>A Gmail connection is per agent, and reachable only by that agent&rsquo;s owner</li>
-            <li>A WhatsApp number is exclusive to one agent, and routing is decided by proof of the app secret (the platform&rsquo;s own, for a number connected with a Meta account) — not by whoever entered the number last. A number entered by hand is saved only once its token is shown to reach it</li>
-            <li>An account is created only by an admin, with a temporary password that has to be replaced at first sign-in</li>
-          </UL>
-
-          <H3>What to know about secrets</H3>
-          <UL>
-            <li>WhatsApp tokens and tools&rsquo; secrets are stored in the database. The platform&rsquo;s model key is stored encrypted, and no organization ever sees it</li>
-            <li>Secret values are exposed to your tool&rsquo;s code at runtime — anyone who can edit the tool can read them</li>
-            <li>The assistant is given the names of secrets only, never the values</li>
-            <li>Passwords are stored hashed, and cannot be read back by anyone, including an administrator</li>
-          </UL>
-
-          <H3>What is exposed to the public</H3>
-          <UL>
-            <li>The widget and the WhatsApp webhook face the world; a conversation through either is billed to your key</li>
-            <li>The knowledge base is pulled into answers — do not put anything in it you are not prepared to have said to a customer</li>
-            <li>DLP hides credit card and national ID patterns, not every piece of identifying data. It is a layer, not a guarantee</li>
-          </UL>
-          <Tip>Watch Interactions to see what is actually being asked and what the agent actually said. It is the best tool there is for catching both leaks and wrong answers.</Tip>
-        </div>
-      ),
-    };
-
-    return (
-      <div style={stacked ? { display: 'flex', flexDirection: 'column', gap: 16 } : { display: 'flex', gap: 32, maxWidth: 1000, margin: '0 auto' }}>
-        {/* Sidebar nav — on a phone, a strip of chips above the text */}
-        <div style={{ width: stacked ? '100%' : 200, flexShrink: 0 }}>
-          {!stacked && <div style={{ fontWeight: 700, fontSize: 11, color: 'var(--text-muted)', letterSpacing: 1, marginBottom: 10, textTransform: 'uppercase' }}>Contents</div>}
-          <div className={stacked ? 'm-scroll-x' : undefined} dir="ltr" style={stacked ? { display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 4 } : { display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {sections.map(s => (
-              <button key={s.id} onClick={() => setActive(s.id)}
-                style={stacked ? {
-                  flexShrink: 0, whiteSpace: 'nowrap', height: 36, padding: '0 13px', borderRadius: 999, fontSize: 13,
-                  background: active === s.id ? 'var(--primary-dim)' : 'var(--bg-card)',
-                  color: active === s.id ? 'var(--primary)' : 'var(--text-2)',
-                  fontWeight: active === s.id ? 700 : 500,
-                  border: `1px solid ${active === s.id ? 'rgba(239,159,39,0.35)' : 'var(--border)'}`,
-                } : {
-                  textAlign: 'left', padding: '8px 10px', borderRadius: 'var(--r-sm)', fontSize: 13,
-                  background: active === s.id ? 'rgba(239,159,39,0.10)' : 'transparent',
-                  color: active === s.id ? 'var(--primary)' : 'var(--text-2)',
-                  fontWeight: active === s.id ? 600 : 400,
-                  borderLeft: `3px solid ${active === s.id ? 'var(--primary)' : 'transparent'}`,
-                }}
-                onMouseEnter={e => { if (active !== s.id) e.currentTarget.style.background = 'var(--bg-hover)'; }}
-                onMouseLeave={e => { if (active !== s.id) e.currentTarget.style.background = 'transparent'; }}
-              >{s.label}</button>
+        {tasks.length > 0 && (
+          <div style={{ ...meta, marginBottom: 18 }}>
+            <span style={{ color: 'var(--text-muted)' }}>Jobs on this page: </span>
+            {tasks.map((t, ti) => (
+              <React.Fragment key={t.id}>
+                {ti > 0 && <span style={{ color: 'var(--text-muted)' }}> · </span>}
+                <a href={`#docs/${section.id}/${t.id}`} style={DOC_LINK} onClick={e => { e.preventDefault(); go(`${section.id}/${t.id}`); }}>{t.title}</a>
+              </React.Fragment>
             ))}
           </div>
+        )}
+        <DocMarkdown md={section.about} onLink={go} />
+        {tasks.length > 0 && (
+          <>
+            <h3 style={{ fontSize: 20, fontWeight: 750, color: 'var(--text)', margin: '30px 0 12px', paddingTop: 14, borderTop: '1px solid var(--border)' }}>Step by step</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {tasks.map(t => {
+                const on = target.task === t.id;
+                return (
+                  <div key={t.id} id={`doc-${section.id}-${t.id}`}
+                    style={{ scrollMarginTop: 20, padding: '14px 16px 6px', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', border: `1px solid ${on ? 'rgba(239,159,39,0.55)' : 'var(--border)'}`, boxShadow: on ? '0 0 0 3px var(--primary-dim)' : 'none' }}>
+                    <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)', marginBottom: t.who ? 2 : 10 }}>{t.title}</div>
+                    {t.who && <div style={{ ...meta, marginBottom: 10 }}><span style={{ color: 'var(--text-muted)' }}>Who can: </span>{docInline(t.who, go, `who${t.id}`)}</div>}
+                    <DocMarkdown md={t.steps} onLink={go} />
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginTop: 30, paddingTop: 14, borderTop: '1px solid var(--border)', fontSize: 13 }}>
+          {prev ? <a href={`#docs/${prev.id}`} style={DOC_LINK} onClick={e => { e.preventDefault(); go(prev.id); }}>← {prev.label}</a> : <span />}
+          {next ? <a href={`#docs/${next.id}`} style={DOC_LINK} onClick={e => { e.preventDefault(); go(next.id); }}>{next.label} →</a> : <span />}
         </div>
-        {/* Content */}
-        <div dir="ltr" style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ marginBottom: 6, fontSize: 11, color: 'var(--text-muted)', letterSpacing: 1, textTransform: 'uppercase' }}>Documentation</div>
-          <div style={{ fontWeight: 800, fontSize: 28, marginBottom: 24, color: 'var(--text)' }}>The 8Legs.ai guide</div>
-          {content[active]}
+      </div>
+    );
+
+    return (
+      <div style={stacked ? { display: 'flex', flexDirection: 'column', gap: 12 } : { display: 'flex', gap: 32, width: '100%', maxWidth: 1060, margin: '0 auto' }}>
+        <div style={stacked ? { display: 'flex', flexDirection: 'column', gap: 8 } : { width: 220, flexShrink: 0, position: 'sticky', top: 0, alignSelf: 'flex-start', maxHeight: 'calc(100vh - 120px)', overflowY: 'auto', paddingBottom: 20 }}>
+          {!stacked && <div style={{ fontWeight: 800, fontSize: 20, color: 'var(--text)', marginBottom: 12 }}>Documentation</div>}
+          {search}
+          {nav}
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {results || page}
         </div>
       </div>
     );
@@ -31327,6 +30184,20 @@ npm run migrate            # run it`}</Block>
 
   const PLATFORM_TOOLS = [
     {
+      name: 'how_to_in_the_app',
+      description: "The 8Legs manual (the Documentation screen): where every screen is and the clicks for every job on it, with the button words as the user sees them and a link that opens the screen. Use it when the user asks how to do something themselves, and for the things you cannot do for them. Give search (their question, in their words), section (a whole screen), or task ('section/job' from the contents); with none of them it gives the contents.",
+      input_schema: {
+        type: 'object',
+        properties: {
+          search: STR('The question in the user\'s words, e.g. "how do I add a secret global variable"'),
+          section: STR('One screen or AI Agent tab, by its id from the contents (e.g. "tables", "voice")'),
+          task: STR('One job, as "section/job" from the contents (e.g. "tables/new")'),
+          agent_id: STR('The AI Agent the question is about, if any, so the link opens its own tab'),
+        },
+        required: [],
+      },
+    },
+    {
       name: 'list_agents',
       description: "Lists the account's AI Agents with their id, name, description, and how many skills, tools and knowledge documents each has. Call this first when the user names an AI Agent.",
       input_schema: { type: 'object', properties: {}, required: [] },
@@ -31650,7 +30521,7 @@ npm run migrate            # run it`}</Block>
       PLATFORM_REFERENCE,
       '',
       'How to work:',
-      '- Do the work with your tools rather than describing what the user should click. Only explain where to click for the things you cannot do: connecting Gmail, uploading files, WhatsApp credentials, and the account API key.',
+      '- Do the work with your tools rather than describing what the user should click. Only explain where to click for the things you cannot do (connecting Gmail, uploading files, WhatsApp credentials, the account API key), or when the user asks how to do it themselves: then call how_to_in_the_app and give its steps, the button words exactly as it quotes them, and its link.',
       '- Before changing an existing AI Agent, call get_agent. When you send skills or tools you are replacing the whole list, so include the ones you are keeping.',
       '- Write tool code that satisfies the runtime contract, and declare exactly the parameters the code reads. Offer to run_tool it afterwards.',
       "- When you build an AI Agent, split the work: identity and always-on rules go in base_prompt, and EVERY task procedure becomes a skill passed in the same create_agent call. Apply this test to each ## section you are about to write into a base prompt — if it is a sequence of steps for one task ('ask X, then collect Y, then send Z'), it is a skill, not base prompt. An AI Agent that performs one task still gets one skill for it; the base prompt then says who it is and when to switch to that skill.",
@@ -31884,6 +30755,15 @@ npm run migrate            # run it`}</Block>
       };
 
       try {
+        if (name === 'how_to_in_the_app') {
+          const M = await loadManual();
+          const origin = window.location.origin.startsWith('http') ? window.location.origin : '';
+          const ref = input && input.agent_id ? String(input.agent_id) : '';
+          const about = ref ? (findAgent(ref) || (agentsRef.current || []).find(a => (a.name || '').toLowerCase() === ref.toLowerCase())) : null;
+          const r = M.howTo(input || {}, { lang: uiLang(), origin, agentId: about ? about.id : undefined });
+          return done(r.error || r.text);
+        }
+
         if (name === 'list_agents') {
           const list = (agentsRef.current || []).map(a => ({
             id: a.id, name: a.name, opening_message: a.openingMessage,
@@ -40169,6 +39049,11 @@ npm run migrate            # run it`}</Block>
     const onTest = analyzerMode ? null : testIt;
     const [picked, setTab] = useState(initialTab || nav[0].id);
     const tab = nav.some(n => n.id === picked) ? picked : nav[0].id;
+    useEffect(() => {
+      const on = (e) => { const d = e.detail || {}; if (d.agentId === agent.id && d.tab) setTab(d.tab); };
+      window.addEventListener('platform:editor-tab', on);
+      return () => window.removeEventListener('platform:editor-tab', on);
+    }, [agent.id]);
     const [menu, setMenu] = useState(false);
     /* A skill or a tool opened inside a tab is a screen of its own: Monaco in
        the ~270px left over beside the rail is unusable. While one is open the
@@ -40606,6 +39491,7 @@ npm run migrate            # run it`}</Block>
       : /^#table\//.test(window.location.hash || '') ? 'tables'
       : /[?&]connection(_error)?=/.test(window.location.search || '') ? 'connections'
       : /[?&]mcp(_error)?=/.test(window.location.search || '') || window.location.hash === '#mcp' ? 'mcp'
+      : screenLinkInHash() && (screenLinkInHash().nav !== 'admin' || (user && user.isAdmin)) ? screenLinkInHash().nav
       /* Straight after signing up: the new organization's first stop is where its models come from. */
       : (() => { try { const go = sessionStorage.getItem('8legs_open_models'); sessionStorage.removeItem('8legs_open_models'); return go ? 'settings' : 'home'; } catch { return 'home'; } })()));
     const [loading, setLoading] = useState(true);
@@ -40620,6 +39506,27 @@ npm run migrate            # run it`}</Block>
       const go = (e) => { const to = e.detail && e.detail.nav; if (to) { setNav(to); setAdminSelectedUser(null); } };
       window.addEventListener('platform:nav', go);
       return () => window.removeEventListener('platform:nav', go);
+    }, []);
+    /* A link to a screen, a page of the docs or an AI Agent's tab, as the
+       page opens or when the address changes: followed once, then taken off
+       the address, so going on from there leaves nothing stale behind. */
+    useEffect(() => {
+      const follow = () => {
+        const to = screenLinkInHash();
+        if (!to) return;
+        try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
+        if (to.nav === 'admin' && !(user && user.isAdmin)) return;
+        if (to.doc) docsPending.section = to.doc;
+        if (to.agentId) {
+          setEditorTab(to.tab);
+          dispatch({ type: 'SET_VIEW', view: 'editor', editingId: to.agentId });
+          if (to.tab) window.dispatchEvent(new CustomEvent('platform:editor-tab', { detail: { agentId: to.agentId, tab: to.tab } }));
+        } else if (to.nav === 'agents') dispatch({ type: 'SET_VIEW', view: 'list' });
+        window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: to.nav, doc: to.doc } }));
+      };
+      follow();
+      window.addEventListener('hashchange', follow);
+      return () => window.removeEventListener('hashchange', follow);
     }, []);
     /* A conversation's link pasted into this tab's address bar changes only
        the hash, so the page does not load again: Interactions opens it. */

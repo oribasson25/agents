@@ -21,6 +21,7 @@
 import crypto from 'crypto';
 import { sql } from './_db.js';
 import { GUIDES, GUIDE_TOPICS } from './_mcpGuide.js';
+import { SECTIONS as MANUAL, howTo as manualHowTo } from '../manual/index.js';
 import { appBaseUrl } from './_agentRunner.js';
 import { heldTurn } from './_handoffTurn.js';
 import { cleanLinks, keepHandoff, replyMessages, HANDOFF_TOOL, CONSULT_TOOL } from './_handoff.js';
@@ -1046,6 +1047,35 @@ def('get_platform_guide', 'Read a platform guide', R,
     const g = GUIDES[a.topic];
     if (!g) throw new ToolError(`No guide called "${a.topic}". There is: ${GUIDE_TOPICS.join(', ')}.`);
     return g.text;
+  });
+
+/* The manual (manual/index.js) is the one the Documentation screen shows:
+   what each screen is for and the clicks for every job on it. */
+const MANUAL_IDS = MANUAL.map(s => s.id);
+
+def('how_to_in_the_app', 'How to do it by hand in 8Legs', R,
+  'The 8Legs manual: where every screen is and the clicks for every job on it, with the words on each button as the person sees them (in Hebrew with the English beside it, when their interface is Hebrew) and a link that opens the screen. '
+  + 'Use it when someone asks how to do something themselves in 8Legs, rather than asking you to do it. Answer with the steps and the link, in their language, quoting the button words exactly. '
+  + 'Give search for a question in their words (English or Hebrew), section for a whole screen, task for one job ("section/job"), or nothing for the contents.',
+  input({
+    search: S('The question in the person\'s words, e.g. "how do I add a secret global variable"'),
+    section: S('One screen or AI Agent tab, whole', { enum: MANUAL_IDS }),
+    task: S('One job, as "section/job" from the contents (e.g. "tables/new")'),
+    language: S('The interface language to quote the buttons in. Leave it out to use the person\'s own.', { enum: ['en', 'he'] }),
+    chatbot: S('An AI Agent (name or id) the question is about, so the link opens its own tab'),
+  }),
+  async (ctx, a) => {
+    let lang = a.language;
+    if (lang !== 'en' && lang !== 'he') {
+      const settings = await ctx.call('GET', 'settings').catch(() => ({}));
+      lang = settings && settings.assistantLanguage === 'he' ? 'he' : 'en';
+    }
+    const opts = { lang, origin: ctx.baseUrl };
+    /* An AI Agent that is not found still gets the steps, with the link to the list. */
+    if (a.chatbot) opts.agentId = await findChatbot(ctx, a.chatbot).then(b => b.id, () => undefined);
+    const r = manualHowTo(a, opts);
+    if (r.error) throw new ToolError(r.error);
+    return r.text;
   });
 
 /* ── AI Chatbots ── */
