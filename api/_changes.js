@@ -26,8 +26,9 @@ const AREA_OF = {
   tags: 'tags',
   issues: 'issues',
   dashboards: 'dashboards',
+  'cron-jobs': 'cron',
 };
-export const CHANGE_AREAS = ['agents', 'apps', 'automations', 'tables', 'connections', 'settings', 'team', 'tags', 'issues', 'dashboards'];
+export const CHANGE_AREAS = ['agents', 'apps', 'automations', 'tables', 'connections', 'settings', 'team', 'tags', 'issues', 'dashboards', 'cron'];
 
 const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const ACTIONS = { POST: 'create', DELETE: 'delete' };
@@ -47,6 +48,7 @@ function changesNothing([head, second, action], req) {
   return (head === 'agents' && action === 'retrieve')
       || (head === 'automations' && (action === 'run' || action === 'test-step'))
       || (head === 'dashboards' && second === 'preview')
+      || (head === 'cron-jobs' && req && !!req.op)
       || (head === 'tags' && req && req.action === 'backfill' && req.dryRun !== false);
 }
 
@@ -76,7 +78,8 @@ export function changeOf(method, path, reqBody, resBody) {
   /* A POST to one thing (tags/<id>: put it on, take it off) acts on it; only a POST to the list makes one. */
   const action = whole ? (m === 'POST' && segs.length > 1 ? 'update' : (ACTIONS[m] || 'update')) : 'update';
   if (!itemId && area === 'issues' && m === 'POST') itemId = text(res.key);
-  const itemName = text(res.name) || text(res.data && res.data.name) || text(req.name)
+  if (!itemId && area === 'cron') itemId = text(res.job && res.job.id) || text(res.deleted);
+  const itemName = text(res.name) || text(res.data && res.data.name) || text(res.job && res.job.name) || text(req.name)
     || (area === 'issues' ? [text(res.key), text(res.title)].filter(Boolean).join(' ') : '');
   return { area, itemId: itemId.slice(0, 200), itemName: itemName.slice(0, 120), action };
 }

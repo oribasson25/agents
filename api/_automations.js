@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 import { sql } from './_db.js';
 import { agentVersion } from './_agentFiles.js';
 import { accessTo, allows, member, visible, ReadOnlyError } from './_access.js';
-import { checkAutomation, blankAutomation, LIMITS, TRIGGER_ID } from './_automationSpec.js';
+import { checkAutomation, blankAutomation, LIMITS, TRIGGER_ID, triggersOf, triggersOfType, branchesOf } from './_automationSpec.js';
 import { advance, freshState, clip, maskSecrets } from './_automationEngine.js';
 import { fillConfig, runStep } from './_automationSteps.js';
 import { nextRun, nextRunAfter } from './_schedule.js';
@@ -102,6 +102,7 @@ export async function listAutomations(user) {
     name: r.data.name || '',
     description: r.data.description || '',
     trigger: (r.data.trigger || {}).type || 'manual',
+    triggers: 1 + (Array.isArray(r.data.moreTriggers) ? r.data.moreTriggers.length : 0),
     steps: (r.data.steps || []).length,
     stepTypes: [...new Set((r.data.steps || []).map(s => s.type))],
     enabled: !!r.enabled,
@@ -183,17 +184,35 @@ async function recordVersion({ automationId, user, data, source, commitSha = nul
 
 const freshTriggerState = () => ({ since: new Date().toISOString() });
 
-/** When a published automation's schedule fires next; null if it has none or is off. */
-function scheduleFor(def, enabled, after = new Date()) {
-  if (!enabled || !def || !def.trigger || def.trigger.type !== 'schedule') return null;
-  try { return nextRun(def.trigger.config, after); } catch { return null; }
+/**
+ * When each of a published automation's schedules fires next:
+ * `{ next, schedules: { triggerId: ISO } }` — `next` the soonest (null if it
+ * has none or is off). An automation with one schedule keeps only `next`.
+ */
+function schedulesFor(def, enabled, after = new Date()) {
+  const out = { next: null, schedules: {} };
+  if (!enabled || !def) return out;
+  for (const t of triggersOfType(def, 'schedule')) {
+    let at = null;
+    try { at = nextRun(t.config, after); } catch { at = null; }
+    if (!at) continue;
+    out.schedules[t.id] = new Date(at).toISOString();
+    if (!out.next || new Date(at) < new Date(out.next)) out.next = at;
+  }
+  return out;
 }
 
-/** The connections a definition names (its trigger's and its steps'). */
+/** What a polling trigger starts from, and when each schedule fires next. */
+function freshTriggerStateFor(def, enabled) {
+  const { next, schedules } = schedulesFor(def, enabled);
+  return { next, state: { ...freshTriggerState(), ...(Object.keys(schedules).length > 1 ? { schedules } : {}) } };
+}
+
+/** The connections a definition names (its triggers' and its steps'). */
 function connectionsNamed(def) {
   const names = new Set();
   const add = (v) => { const n = typeof v === 'string' ? v.trim() : ''; if (n && !n.includes('{{')) names.add(n); };
-  if (def && def.trigger && def.trigger.config) add(def.trigger.config.connection);
+  for (const t of triggersOf(def)) add(t.config && t.config.connection);
   for (const step of (def && def.steps) || []) add(step.config && step.config.connection);
   return [...names];
 }
@@ -236,13 +255,13 @@ export async function publish({ id, user, source = 'ui', commitSha, message }) {
   if (changed) made = await recordVersion({ automationId: loaded.row.id, user, data: def, source, commitSha, message });
   /* The first publish switches it on: publishing is how an automation goes live. */
   const enabled = loaded.row.published ? loaded.row.enabled : true;
-  const next = scheduleFor(def, enabled);
+  const { next, state: triggerState } = freshTriggerStateFor(def, enabled);
   /* A polling trigger starts from now: publishing must not fire for mail
      that arrived while the automation was a draft. */
   const [row] = await sql`
     update automations
     set published = ${JSON.stringify(def)}::jsonb, enabled = ${enabled}, next_run_at = ${next},
-        trigger_state = ${JSON.stringify(freshTriggerState())}::jsonb,
+        trigger_state = ${JSON.stringify(triggerState)}::jsonb,
         published_by = coalesce(${publisherOf(user)}, published_by, user_id),
         active_version_id = coalesce(${made ? made.id : null}, active_version_id), updated_at = now()
     where id = ${loaded.row.id} returning *
@@ -254,10 +273,10 @@ export async function setEnabled({ id, user, enabled }) {
   const loaded = await loadAutomation({ id, user, need: 'edit' });
   if (!loaded) return null;
   if (enabled && !loaded.row.published) throw fail('Publish the automation before switching it on.', 'NOT_PUBLISHED', 409);
-  const next = scheduleFor(loaded.row.published, !!enabled);
+  const { next, state: triggerState } = freshTriggerStateFor(loaded.row.published, !!enabled);
   const [row] = await sql`
     update automations set enabled = ${!!enabled}, next_run_at = ${next},
-           trigger_state = ${JSON.stringify(freshTriggerState())}::jsonb, updated_at = now()
+           trigger_state = ${JSON.stringify(triggerState)}::jsonb, updated_at = now()
     where id = ${loaded.row.id} returning *
   `;
   return shape(row, loaded.access);
@@ -284,13 +303,13 @@ export async function activateVersion({ id, user, versionId }) {
   `;
   if (!v) throw fail('No such version', 'NO_VERSION', 404);
   await assertConnectionsUsable(v.data, loaded.row.org_id, user);
-  const next = scheduleFor(v.data, loaded.row.enabled);
+  const { next, state: triggerState } = freshTriggerStateFor(v.data, loaded.row.enabled);
   const [row] = await sql`
     update automations
     set data = ${JSON.stringify(v.data)}::jsonb, published = ${JSON.stringify(v.data)}::jsonb,
         published_by = coalesce(${publisherOf(user)}, published_by, user_id),
         active_version_id = ${v.id}, next_run_at = ${next},
-        trigger_state = ${JSON.stringify(freshTriggerState())}::jsonb, updated_at = now()
+        trigger_state = ${JSON.stringify(triggerState)}::jsonb, updated_at = now()
     where id = ${loaded.row.id} returning *
   `;
   return { automation: shape(row, loaded.access), versionNumber: v.number };
@@ -359,11 +378,12 @@ const rememberHost = (host) => (host && host !== process.env.VERCEL_URL ? host :
  * each other — through a table, a chatbot, a Run automation step or their
  * own webhook — cannot go round forever.
  */
-export async function startRun({ row, mode = 'live', source = 'manual', input = null, userId = null, host = null, depth = 0, parentRunId = null }) {
+export async function startRun({ row, mode = 'live', source = 'manual', input = null, userId = null, host = null, depth = 0, parentRunId = null, triggerId = null }) {
   const draft = mode === 'test';
   const { automation: def, errors } = checkAutomation(draft ? row.data : row.published);
   if (!draft && !row.published) throw fail('This automation has not been published yet.', 'NOT_PUBLISHED', 409);
   if (errors.length) throw Object.assign(fail(errors[0], 'INVALID', 422), { errors });
+  const fired = pickTrigger(def, triggerId, source);
   const scope = runScope.getStore();
   const deep = Math.max(Math.max(0, Math.floor(Number(depth) || 0)), scope ? scope.depth + 1 : 0);
   if (deep > LIMITS.callDepth) {
@@ -374,10 +394,25 @@ export async function startRun({ row, mode = 'live', source = 'manual', input = 
   await sql`
     insert into automation_runs (id, automation_id, org_id, mode, source, status, definition, input, state, resume_at, host, started_by, depth, parent_run_id)
     values (${id}, ${row.id}, ${row.org_id}, ${mode}, ${source}, 'queued', ${JSON.stringify(def)}::jsonb,
-            ${JSON.stringify(input === undefined ? null : input)}::jsonb, ${JSON.stringify(freshState())}::jsonb,
+            ${JSON.stringify(input === undefined ? null : input)}::jsonb, ${JSON.stringify(fired === TRIGGER_ID ? freshState() : { ...freshState(), trigger: fired })}::jsonb,
             now(), ${rememberHost(host)}, ${userId}, ${deep}, ${parent})
   `;
   return id;
+}
+
+/**
+ * Which trigger a run starts by: the one asked for when the automation has it;
+ * otherwise, for a run a person, a chatbot, an app or another automation
+ * starts, its Manual trigger when it has one; else its first.
+ */
+export function pickTrigger(def, triggerId, source = 'manual') {
+  const all = triggersOf(def);
+  if (triggerId && all.some((t) => t.id === triggerId)) return triggerId;
+  if (['manual', 'call', 'agent', 'app'].includes(source)) {
+    const manual = all.find((t) => t.type === 'manual');
+    if (manual) return manual.id;
+  }
+  return TRIGGER_ID;
 }
 
 /**
@@ -415,12 +450,33 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
           error = ${`The run stopped answering ${run.reclaims} times in a row, so it is not tried again.`}
       where id = ${run.id} and claim_id = ${claim} and status = 'running' returning *
     `;
+    if (gaveUp) {
+      await stopPasses(run.id, null, 'The run it belongs to stopped.').catch(() => {});
+      await wakeParent(run, gaveUp.status);
+    }
     return gaveUp || null;
   }
-  const [auto] = await sql`select id, org_id, user_id, published_by, secrets, samples from automations where id = ${run.automation_id}`;
+  const [auto] = await sql`select id, org_id, user_id, published_by, secrets, samples, coalesce(published->>'name', data->>'name', '') as name from automations where id = ${run.automation_id}`;
   if (!auto) return null;
 
   const started = Date.now();
+  /* A pass (one item of a Loop, one branch of a Parallel, api/_automationEngine.js)
+     keeps none of its own: the steps, what started the run and the results
+     before its container are its parent runs'. */
+  let definition = run.definition;
+  let input = run.input;
+  let outer = null;
+  if (run.source === 'pass') {
+    const line = await lineageOf(run);
+    if (!line) {
+      const [gone] = await sql`
+        update automation_runs set status = 'failed', finished_at = now(), resume_at = null, error = 'The run it belongs to is gone.'
+        where id = ${run.id} and claim_id = ${claim} and status = 'running' returning *
+      `;
+      return gone || null;
+    }
+    ({ definition, input, outer } = line);
+  }
   const secrets = auto.secrets || {};
   /* The organization's global variables: {{vars.NAME}}, and code steps' environment. */
   const vars = await orgVarsOf(auto.org_id);
@@ -434,7 +490,7 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
   const small = (st) => JSON.stringify({ nodes: st.nodes || {}, edges: st.edges || {}, wait: st.wait ?? null,
                                          output: st.output ?? null, inflight: st.inflight ?? null });
   let savedWhole = false;
-  const saveState = async (st, { stepId = null } = {}) => {
+  const saveState = async (st, { stepId = null, stepIds = null } = {}) => {
     let rows;
     if (!savedWhole) {
       rows = await sql`
@@ -443,7 +499,8 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
       `;
       savedWhole = !!(rows && rows.length);
     } else {
-      const patch = stepId ? JSON.stringify({ [stepId]: st.outputs[stepId] === undefined ? null : st.outputs[stepId] }) : '{}';
+      const ids = stepIds || (stepId ? [stepId] : []);
+      const patch = JSON.stringify(Object.fromEntries(ids.map(id => [id, st.outputs[id] === undefined ? null : st.outputs[id]])));
       rows = await sql`
         update automation_runs
         set state = jsonb_set(state, '{outputs}', coalesce(state->'outputs', '{}'::jsonb) || ${patch}::jsonb) || ${small(st)}::jsonb,
@@ -462,6 +519,7 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
     /* Who the run acts for: whoever is testing it, or whoever published what runs. */
     actorId: run.mode === 'test' ? (run.started_by || auto.user_id) : (auto.published_by || auto.user_id),
     automationId: auto.id,
+    automationName: auto.name || '',
     depth,
     secrets,
     vars: vars.values,
@@ -485,12 +543,14 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
     onSample: run.mode === 'test' ? (id, value) => { samples[id] = value; } : null,
     callAutomation: (targetId, input) => callAutomation({ targetId, input, orgId: auto.org_id, parent: run, host,
                                                           budgetMs: Math.max(5000, started + budgetMs - Date.now()) }),
+    outer,
+    passes: passesOf(run, { host, deadline: started + budgetMs, definition }),
   };
 
   let result;
   try {
     result = await runScope.run({ runId: run.id, depth, orgId: auto.org_id },
-      () => advance({ definition: run.definition, input: run.input, state, ctx }));
+      () => advance({ definition, input, state, ctx }));
   } catch (err) {
     result = { status: 'failed', error: `The run stopped unexpectedly: ${err.message}` };
   }
@@ -500,21 +560,30 @@ export async function workRun(runId, { host = null, budgetMs = WORK_BUDGET_MS, h
     const finished = result.status === 'done' || result.status === 'failed';
     const output = JSON.stringify(clip(maskSecrets(result.output ?? null, masks), LIMITS.outputBytes));
     const resumeAt = result.status === 'waiting' ? new Date(result.resumeAt) : result.status === 'queued' ? new Date() : null;
+    /* A pass that ended while this worker had the run left a poke: look again at once. */
+    const waiting = result.status === 'waiting';
     [after] = savedWhole
       ? await sql`
           update automation_runs
-          set status = ${result.status}, state = state || ${small(state)}::jsonb, output = ${output}::jsonb,
-              error = ${result.error || null}, resume_at = ${resumeAt}, finished_at = ${finished ? new Date() : null},
-              heartbeat_at = now()
+          set status = ${result.status}, state = (state - 'poke') || ${small(state)}::jsonb, output = ${output}::jsonb,
+              error = ${result.error || null},
+              resume_at = case when ${waiting} and state->>'poke' = 'true' then now() else ${resumeAt}::timestamptz end,
+              finished_at = ${finished ? new Date() : null}, heartbeat_at = now()
           where id = ${run.id} and claim_id = ${claim} and status = 'running' returning *
         `
       : await sql`
           update automation_runs
           set status = ${result.status}, state = ${JSON.stringify(state)}::jsonb, output = ${output}::jsonb,
-              error = ${result.error || null}, resume_at = ${resumeAt}, finished_at = ${finished ? new Date() : null},
-              heartbeat_at = now()
+              error = ${result.error || null},
+              resume_at = case when ${waiting} and state->>'poke' = 'true' then now() else ${resumeAt}::timestamptz end,
+              finished_at = ${finished ? new Date() : null}, heartbeat_at = now()
           where id = ${run.id} and claim_id = ${claim} and status = 'running' returning *
         `;
+    if (after && finished) {
+      /* Its passes go with it; and a pass that ended wakes its container. */
+      if (result.status === 'failed') await stopPasses(run.id, null, 'The run it belongs to failed.').catch(() => {});
+      await wakeParent(run, after.status);
+    }
   }
   /* Stopped meanwhile (or taken over): what the run is now, untouched. */
   if (!after) [after] = await sql`select * from automation_runs where id = ${run.id}`;
@@ -532,6 +601,126 @@ function masksOf(secrets, vars) {
   const out = { ...(secrets || {}) };
   ((vars && vars.secrets) || []).forEach((v, i) => { out[`\u0000var${i}`] = v; });
   return out;
+}
+
+/* ─────────────────── passes ─────────────────── */
+
+/*
+ * A Loop or Parallel whose steps can wait runs each item or branch as a pass:
+ * a run of its own (source 'pass', parent_run_id its container's run), whose
+ * state.scope says which container, port and item it is. A held pass
+ * (state.held, status 'waiting' with no resume_at) waits its turn; the
+ * container hands them out to keep `concurrency` going. A pass carries a copy
+ * of the steps (what finds a waiting run reads them) but not the run's input
+ * or results, which it reads from above. Passes are not listed as runs; their
+ * steps show in their run's log.
+ */
+const PASS_TREE_DEPTH = 8;
+
+/** What a pass runs on: its top run's steps and input, and the results its ancestors have. */
+async function lineageOf(run) {
+  const chain = await sql`
+    with recursive up as (
+      select id, parent_run_id, source, 0 as d from automation_runs where id = ${run.parent_run_id}
+      union all
+      select r.id, r.parent_run_id, r.source, up.d + 1
+      from automation_runs r join up on r.id = up.parent_run_id
+      where up.source = 'pass' and up.d < ${PASS_TREE_DEPTH}
+    )
+    select a.id, a.source, a.definition, a.input, a.state->'outputs' as outputs, up.d
+    from up join automation_runs a on a.id = up.id
+    order by up.d desc
+  `;
+  if (!chain || !chain.length || chain[0].source === 'pass') return null;
+  const outer = {};
+  for (const link of chain) Object.assign(outer, link.outputs || {});
+  return { definition: chain[0].definition, input: chain[0].input, outer };
+}
+
+/** Stops the unfinished passes of a run (of one of its steps, or all), and theirs. */
+async function stopPasses(runId, stepId = null, why = 'Its container no longer needs it.') {
+  await sql`
+    with recursive tree as (
+      select id, 0 as d from automation_runs
+      where parent_run_id = ${runId} and source = 'pass'
+        and (${stepId}::text is null or state->'scope'->>'containerId' = ${stepId})
+      union all
+      select r.id, t.d + 1 from automation_runs r join tree t on r.parent_run_id = t.id
+      where r.source = 'pass' and t.d < ${PASS_TREE_DEPTH}
+    )
+    update automation_runs set status = 'stopped', error = ${why}, finished_at = now(), resume_at = null
+    where id in (select id from tree) and status in ('queued', 'waiting', 'running')
+  `;
+}
+
+/** A pass that ended wakes the run waiting for it (or pokes it, if it is being worked). */
+async function wakeParent(run, status) {
+  if (run.source !== 'pass' || !run.parent_run_id || (status !== 'done' && status !== 'failed')) return;
+  await sql`
+    update automation_runs
+    set state = state || '{"poke": true}'::jsonb,
+        resume_at = case when status = 'waiting' then now() else resume_at end
+    where id = ${run.parent_run_id} and status in ('waiting', 'running')
+  `.catch((err) => console.error('[automations] waking', run.parent_run_id, err.message));
+}
+
+/** What the engine uses to make, see, hand out, work and stop a run's passes. */
+function passesOf(run, { host, deadline, definition }) {
+  const ofStep = (stepId) => sql`
+    select id, state->'scope'->>'key' as key, state->'scope'->'index' as index, status,
+           coalesce(state->>'held', '') = 'true' as held, output, error, finished_at as "finishedAt"
+    from automation_runs
+    where parent_run_id = ${run.id} and source = 'pass' and state->'scope'->>'containerId' = ${stepId}
+  `;
+  return {
+    async create(stepId, list, { limit, trigger = null }) {
+      const rows = list.map((p, i) => {
+        const held = i >= limit;
+        return {
+          id: crypto.randomUUID(), held,
+          state: { ...freshState(), ...(trigger ? { trigger } : {}), ...(held ? { held: true } : {}),
+                   scope: { containerId: stepId, key: p.key, port: p.port, branch: p.branch || null, index: p.index ?? null, extra: p.extra || {} } },
+        };
+      });
+      if (JSON.stringify(rows).length > 8 * 1024 * 1024) throw new Error('was handed more than 8 MB of items to wait on');
+      await sql`
+        insert into automation_runs (id, automation_id, org_id, mode, source, status, definition, input, state, resume_at, host, started_by, depth, parent_run_id)
+        select x->>'id', ${run.automation_id}, ${run.org_id}, ${run.mode}, 'pass',
+               case when (x->>'held')::boolean then 'waiting' else 'queued' end, ${JSON.stringify(definition)}::jsonb, null, x->'state',
+               case when (x->>'held')::boolean then null else now() end, ${run.host}, ${run.started_by}, ${Number(run.depth) || 0}, ${run.id}
+        from jsonb_array_elements(${JSON.stringify(rows)}::jsonb) x
+      `;
+    },
+    async list(stepId) {
+      const rows = await ofStep(stepId);
+      return (rows || []).map(r => ({ ...r, index: r.index === null || r.index === undefined ? null : Number(r.index) }));
+    },
+    async release(stepId, n) {
+      if (!(n > 0)) return [];
+      const rows = await sql`
+        update automation_runs set status = 'queued', resume_at = now(), state = state - 'held'
+        where id in (
+          select id from automation_runs
+          where parent_run_id = ${run.id} and source = 'pass' and state->'scope'->>'containerId' = ${stepId}
+            and status = 'waiting' and state->>'held' = 'true'
+          order by (state->'scope'->>'index')::numeric nulls last, id
+          limit ${n}
+        )
+        and status = 'waiting' and state->>'held' = 'true'
+        returning id
+      `;
+      return (rows || []).map(r => r.id);
+    },
+    /* Works passes now, inside this function's time; the rest the clock picks up. */
+    async work(ids, { limit = 5 } = {}) {
+      const left = deadline - Date.now();
+      if (left < 5000 || !ids.length) return;
+      await eachLimited(ids, Math.max(1, Math.min(LIMITS.loopConcurrency, limit)), (id) =>
+        workRun(id, { host, budgetMs: Math.max(5000, deadline - Date.now()) })
+          .catch((err) => console.error('[automations] pass', id, err.message)));
+    },
+    stop: (stepId) => stopPasses(run.id, stepId),
+  };
 }
 
 /** A Run automation step: the other automation's published steps, run in place. */
@@ -586,6 +775,9 @@ export async function testStep({ id, user, stepId, host }) {
       result = { output: { count: items.length, firstItem: items[0] ?? null,
                            note: 'Testing a loop on its own shows the list; run the automation to run its steps.' }, port: 'done' };
       if (items.length) { samples.item = clip(items[0], LIMITS.sampleBytes); samples.index = 0; }
+    } else if (step.type === 'parallel') {
+      result = { output: { branches: branchesOf(step).map(b => b.name || b.id),
+                           note: 'Testing a Parallel on its own shows its branches; run the automation to run them.' }, port: 'done' };
     } else {
       result = await runStep(step, filled, {
         secrets, vars: vars.values, masks, baseUrl: publicBase(host), mode: 'test', single: true,
@@ -622,7 +814,7 @@ export async function listRuns({ id, user, limit = 50, mode = null, tagId = null
   const rows = await sql`
     select id, mode, source, status, error, started_at, finished_at, resume_at
     from automation_runs
-    where automation_id = ${loaded.row.id} and (${mode}::text is null or mode = ${mode})
+    where automation_id = ${loaded.row.id} and source <> 'pass' and (${mode}::text is null or mode = ${mode})
       and (${tagId}::text is null or exists (select 1 from run_tags rt where rt.run_id = automation_runs.id and rt.tag_id = ${tagId} and rt.state = 'on'))
     order by started_at desc limit ${Math.max(1, Math.min(200, Number(limit) || 50))}
   `;
@@ -633,15 +825,23 @@ export async function listRuns({ id, user, limit = 50, mode = null, tagId = null
 /** One run with every step it took, if the caller may see its automation. */
 export async function getRun({ runId, user }) {
   const [run] = await sql`
-    select id, automation_id, mode, source, status, input, output, error, started_at, finished_at, resume_at, definition
+    select id, automation_id, mode, source, status, input, output, error, started_at, finished_at, resume_at, definition,
+           coalesce(state->>'trigger', 'trigger') as trigger
     from automation_runs where id = ${runId}
   `;
   if (!run) return null;
   const loaded = await loadAutomation({ id: run.automation_id, user });
   if (!loaded) return null;
+  /* With the steps of its passes (the items and branches that waited by themselves). */
   const steps = await sql`
+    with recursive tree as (
+      select ${run.id}::text as id, 0 as d
+      union all
+      select r.id, t.d + 1 from automation_runs r join tree t on r.parent_run_id = t.id
+      where r.source = 'pass' and t.d < ${PASS_TREE_DEPTH}
+    )
     select step_id, step_type, step_name, status, port, iteration, input, output, error, ms, created_at
-    from automation_run_steps where run_id = ${run.id} order by id
+    from automation_run_steps where run_id in (select id from tree) order by id
   `;
   const [tags, issues] = await Promise.all([tagsFor('run', [run.id]), listIssues(user, { runId: run.id, limit: 50 })]);
   return { ...run, input: maskSecrets(run.input, loaded.row.secrets), steps, tags: tags.get(run.id) || [], issues: issues.issues };
@@ -657,6 +857,7 @@ export async function stopRun({ runId, user }) {
     update automation_runs set status = 'stopped', error = 'Stopped by a person.', finished_at = now(), resume_at = null
     where id = ${run.id} and status in ('queued', 'waiting', 'running')
   `;
+  await stopPasses(run.id, null, 'Stopped by a person.');
   return { ok: true };
 }
 
@@ -693,21 +894,37 @@ export async function fireDueSchedules(now = new Date()) {
   const started = [];
   await eachLimited(due || [], 10, async (row) => {
     const scheduledFor = row.next_run_at;
-    const trigger = (row.published && row.published.trigger) || {};
-    let next = null;
-    try { next = trigger.type === 'schedule' ? nextRunAfter(trigger.config, scheduledFor, now) : null; } catch { next = null; }
+    const schedules = triggersOfType(row.published, 'schedule');
+    /* Several schedules: each keeps its own next time in trigger_state, and
+       the automation's next_run_at is the soonest of them. */
+    const kept = (row.trigger_state && row.trigger_state.schedules) || {};
+    const firing = [];
+    const times = {};
+    for (const t of schedules) {
+      const at = schedules.length > 1 && kept[t.id] ? new Date(kept[t.id]) : new Date(scheduledFor);
+      let next = at;
+      if (at <= now) {
+        firing.push({ id: t.id, at });
+        try { next = nextRunAfter(t.config, at, now); } catch { next = null; }
+      }
+      if (next) times[t.id] = new Date(next).toISOString();
+    }
+    const soonest = Object.values(times).sort()[0] || null;
+    const nextState = { ...(row.trigger_state || {}), ...(schedules.length > 1 ? { schedules: times } : {}) };
     const [claimed] = await sql`
-      update automations set next_run_at = ${next}
+      update automations set next_run_at = ${soonest ? new Date(soonest) : null}, trigger_state = ${JSON.stringify(nextState)}::jsonb
       where id = ${row.id} and next_run_at = ${scheduledFor} returning id
     `;
     if (!claimed) return;
-    try {
-      started.push(await startRun({
-        row, mode: 'live', source: 'schedule', host: row.last_host || null,
-        input: { scheduledFor: new Date(scheduledFor).toISOString(), firedAt: now.toISOString() },
-      }));
-    } catch (err) {
-      console.error(`[automations] schedule for ${row.id} did not start:`, err.message);
+    for (const f of firing) {
+      try {
+        started.push(await startRun({
+          row, mode: 'live', source: 'schedule', host: row.last_host || null, triggerId: f.id,
+          input: { scheduledFor: new Date(f.at).toISOString(), firedAt: now.toISOString() },
+        }));
+      } catch (err) {
+        console.error(`[automations] schedule for ${row.id} did not start:`, err.message);
+      }
     }
   });
   return started;

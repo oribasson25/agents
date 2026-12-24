@@ -17,6 +17,8 @@
  * `readDocument` then gets the text out:
  *
  *   Word (.docx)         its text, by api/extract_file.py
+ *   Excel (.xlsx), CSV   its rows (api/_sheets.js): `rows`, objects by column
+ *                        name, and `columns`, besides the text
  *   PDF                  its own text when it has some (extract_file.py: free,
  *                        and exactly what is written). A scan, or a step set to
  *                        read everything with AI, goes to the model.
@@ -31,6 +33,8 @@
  * layer; the model), so a probe can stand in for all of it.
  */
 
+import { sheetKind, readSheet, sheetText, XLSX, CSV, XLS } from './_sheets.js';
+
 const MB = 1024 * 1024;
 
 export const OCR_LIMITS = {
@@ -39,6 +43,7 @@ export const OCR_LIMITS = {
   textLayerBytes: 3 * MB,  /* what extract_file.py can be sent (a function's request is at most 4.5 MB, base64 included) */
   documents: 5,            /* in one list */
   textChars: 250_000,      /* what the step hands on (a list hands it on twice, and a step hands on at most 1 MB) */
+  sheetChars: 60_000,      /* a spreadsheet's text: its rows are handed on as rows too */
   answerTokens: 8_000,     /* what the model may write: about 10 dense pages, inside a call's 2 minutes */
 };
 
@@ -68,11 +73,12 @@ export function sniff(bytes, name = '', declared = '') {
     /* A zip's file names are plain text in it; a Word file always has this one. */
     if (/\.docx$/i.test(name) || declared === DOCX || b.includes('word/document.xml')) return DOCX;
   }
-  return null;
+  /* A spreadsheet: an .xlsx by its bytes, a CSV by its name or type (text has no first bytes of its own). */
+  return sheetKind(b, name, declared);
 }
 
 const KIND_WORDS = {
-  [PDF]: 'PDF', [DOCX]: 'Word', 'image/jpeg': 'JPEG', 'image/png': 'PNG', 'image/gif': 'GIF', 'image/webp': 'WebP',
+  [PDF]: 'PDF', [DOCX]: 'Word', [XLSX]: 'Excel', [CSV]: 'CSV', [XLS]: 'Excel (.xls)', 'image/jpeg': 'JPEG', 'image/png': 'PNG', 'image/gif': 'GIF', 'image/webp': 'WebP',
 };
 
 /* ─────────────────── what the step was handed ─────────────────── */
@@ -107,8 +113,8 @@ function fromBase64(text, name, mime) {
 /** Could a file of this name and type be one this reads? (Unsure counts as yes: the bytes decide.) */
 export function mightRead(name, mime) {
   const m = String(mime || '').split(';')[0].trim().toLowerCase();
-  if (m === PDF || m === DOCX || IMAGES.has(m)) return true;
-  if (/\.(pdf|docx|jpe?g|png|gif|webp)$/i.test(String(name || ''))) return true;
+  if (m === PDF || m === DOCX || IMAGES.has(m) || m === XLSX || m === XLS || m === 'text/csv' || m === 'text/tab-separated-values') return true;
+  if (/\.(pdf|docx|jpe?g|png|gif|webp|xlsx|xlsm|xls|csv|tsv)$/i.test(String(name || ''))) return true;
   return !m || m === 'application/octet-stream' || m === 'binary/octet-stream';
 }
 
@@ -242,9 +248,16 @@ export async function readDocument(doc, { mode = 'auto', io }) {
   const name = doc.name || '';
   if (!mime) {
     const said = doc.mime || (/\.([a-z0-9]{1,6})$/i.exec(name) || [])[1] || 'unknown';
-    throw fail(`"${name || 'the document'}" is not a file this step reads (${said}). It reads PDF, Word (.docx) and pictures (JPEG, PNG, WebP, GIF).`);
+    throw fail(`"${name || 'the document'}" is not a file this step reads (${said}). It reads PDF, Word (.docx), Excel (.xlsx), CSV and pictures (JPEG, PNG, WebP, GIF).`);
   }
   const base = { name, mime, size };
+
+  if (mime === XLSX || mime === CSV || mime === XLS) {
+    /* Its rows as they are: no model, nothing to pay. */
+    const sheet = readSheet(doc.bytes, { name, mime: doc.mime || mime });
+    return { ...base, text: clipText(sheetText(sheet.columns, sheet.rows, OCR_LIMITS.sheetChars)), method: 'sheet', pages: null,
+             sheet: sheet.sheet, columns: sheet.columns, rows: sheet.rows, total: sheet.total, ...(sheet.cut ? { cut: true } : {}) };
+  }
 
   if (mime === DOCX) {
     if (size > OCR_LIMITS.textLayerBytes) throw fail(`"${name || 'the Word file'}" is ${mb(size)}; a Word file is read up to ${mb(OCR_LIMITS.textLayerBytes)}. Save it as a PDF to read a larger one.`);
@@ -308,15 +321,25 @@ export async function readDocuments(value, { name = '', mode = 'auto', io }) {
   if (!read.length) {
     const why = [
       ...failed.map(f => `"${f.name}": ${f.error}`),
-      ...(skipped.length ? [`${skipped.map(n => `"${n}"`).join(', ')} ${skipped.length === 1 ? 'is not' : 'are none of them'} a PDF, a Word file or a picture`] : []),
+      ...(skipped.length ? [`${skipped.map(n => `"${n}"`).join(', ')} ${skipped.length === 1 ? 'is not' : 'are none of them'} a PDF, a Word file, a spreadsheet or a picture`] : []),
     ];
     throw fail(`found nothing it could read: ${why.join('; ')}`);
   }
   const describe = (r) => ({ name: r.name, type: KIND_WORDS[r.mime] || r.mime, pages: r.pages, method: r.method, size: r.size,
-                             ...(r.cut ? { cut: true } : {}), text: r.text });
+                             ...(r.cut ? { cut: true } : {}), text: r.text,
+                             ...(r.rows ? { sheet: r.sheet, columns: r.columns, rows: r.rows, total: r.total } : {}) });
   if (read.length === 1 && !Array.isArray(value) && !skipped.length) return describe(read[0]);
   const text = read.length === 1 ? read[0].text : read.map(r => `=== ${r.name || 'document'} ===\n${r.text}`).join('\n\n');
-  return { text: clipText(text), count: read.length, documents: read.map(describe), skipped, failed };
+  const out = { text: clipText(text), count: read.length, documents: read.map(describe), skipped, failed };
+  /* The spreadsheets' rows together, so a list of people is {{step.rows}} however many files it came in. */
+  const sheets = read.filter(r => r.rows);
+  if (sheets.length) {
+    out.columns = [...new Set(sheets.flatMap(r => r.columns))];
+    out.rows = sheets.flatMap(r => r.rows);
+    /* Handed on once: each document's own copy is dropped. */
+    for (const d of out.documents) if (d.rows) { d.rowCount = d.rows.length; delete d.rows; }
+  }
+  return out;
 }
 
 /**

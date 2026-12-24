@@ -210,14 +210,15 @@ const MUST_CHANGE_MESSAGE = 'Replace your temporary password first.';
  * What the database says about a signed-in person now. A token is a claim
  * made when it was signed; this is what decides whether it still stands:
  * the account must exist, its token_version must be the one the token was
- * signed with, and is_admin is read here, never from the token.
+ * signed with, and is_admin is read here, never from the token. A token may
+ * only take it away (forOrg, minted in _mcpDispatch.js).
  */
 async function sessionState(user) {
   const { personRow } = await import('./_access.js');
   const row = await personRow(user.userId);
   if (!row) return null;
   if ((Number(row.token_version) || 0) !== (Number(user.tv) || 0)) return null;
-  return { isAdmin: !!row.is_admin, mustChangePassword: !!row.must_change_password };
+  return { isAdmin: !!row.is_admin && !user.forOrg, mustChangePassword: !!row.must_change_password };
 }
 
 /**

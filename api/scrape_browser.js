@@ -8,42 +8,8 @@
 import chromium from '@sparticuz/chromium';
 import { chromium as playwright } from 'playwright-core';
 import { checkInternalOrAuth } from './_auth.js';
-import { checkPublicUrl, safeFetch } from './_netGuard.js';
-
-const INSIDE = 'That address is inside the platform\'s network and cannot be read.';
-
-/**
- * Whether the browser may load `url`, decided by the same check every other
- * outbound fetch uses (_netGuard.js): the name is resolved and every address
- * must be public. One verdict per host, so a page with a hundred images does
- * not cost a hundred lookups.
- */
-function makeGate() {
-  const verdicts = new Map();
-  const pending = [];
-  let firstRefused = null;
-  const allowed = (url) => {
-    let parsed;
-    try { parsed = new URL(url); } catch { return Promise.resolve(false); }
-    if (parsed.protocol === 'data:' || parsed.protocol === 'blob:' || parsed.protocol === 'about:') return Promise.resolve(true);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return Promise.resolve(false);
-    const key = `${parsed.protocol}//${parsed.host}`;
-    if (!verdicts.has(key)) verdicts.set(key, checkPublicUrl(url).then(() => true, () => false));
-    return verdicts.get(key);
-  };
-  return {
-    allowed,
-    /* Every request the page makes — redirect hops included, which a route
-       handler is not shown — is checked; one that went inside spoils the
-       answer even if Chromium already followed it. */
-    watch(url) {
-      const p = allowed(url).then(ok => { if (!ok && !firstRefused) firstRefused = url; });
-      pending.push(p);
-    },
-    refuse(url) { if (!firstRefused) firstRefused = url; },
-    async refused() { await Promise.all(pending); return firstRefused; },
-  };
-}
+import { checkPublicUrl } from './_netGuard.js';
+import { makeGate, guard, settle, INSIDE, browserArgs, addFonts } from './_browserGuard.js';
 
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
@@ -66,49 +32,24 @@ export default async function handler(req, res) {
   const gate = makeGate();
   let browser;
   try {
+    const executablePath = await chromium.executablePath();
+    await addFonts();
     browser = await playwright.launch({
-      args: chromium.args,
-      executablePath: await chromium.executablePath(),
+      args: browserArgs(chromium.args),
+      executablePath,
       headless: chromium.headless,
     });
 
     const page = await browser.newPage();
     await page.setExtraHTTPHeaders({ 'Accept-Language': 'he,en-US,en;q=0.9' });
-    /* Chromium never opens a connection of its own: every http(s) request
-       the page makes is fetched here through safeFetch (checked, pinned to
-       the checked address) and handed back. Otherwise Chromium resolves the
-       name again after our check (DNS rebinding), and a redirect hop is not
-       shown to a route handler at all. Redirects go back to the page as they
-       are, so the next hop comes through here and is checked too. Images,
-       media and fonts are not needed to read a page's text. */
-    await page.route('**/*', async (route) => {
-      const request = route.request();
-      const target = request.url();
-      let parsed;
-      try { parsed = new URL(target); } catch { return route.abort('blockedbyclient'); }
-      if (parsed.protocol === 'data:' || parsed.protocol === 'blob:') return route.continue();
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') { gate.refuse(target); return route.abort('blockedbyclient'); }
-      if (['image', 'media', 'font'].includes(request.resourceType())) return route.abort('blockedbyclient');
-      try {
-        const sent = { ...request.headers() };
-        for (const k of ['host', 'content-length', 'accept-encoding', 'connection']) delete sent[k];
-        const answer = await safeFetch(target, {
-          method: request.method(), headers: sent, body: request.postDataBuffer() || undefined,
-          redirect: 'manual', timeoutMs: 15000, maxBytes: 5 * 1048576, truncate: true,
-        });
-        const headers = {};
-        answer.headers.forEach((v, k) => { if (k !== 'set-cookie') headers[k] = v; });
-        return route.fulfill({ status: answer.status, headers, body: Buffer.from(await answer.arrayBuffer()) });
-      } catch (err) {
-        if (/inside the platform|user name or password|Only http/.test(String(err && err.message))) gate.refuse(target);
-        return route.abort('failed');
-      }
-    });
-    /* Nor through a WebSocket, which a route handler does not see. */
-    if (typeof page.routeWebSocket === 'function') await page.routeWebSocket(/.*/, (ws) => ws.close());
+    /* Every request goes through safeFetch, checked and pinned; redirects
+       and WebSockets cannot slip past (api/_browserGuard.js). Images, media
+       and fonts are not needed to read a page's text. */
+    await guard(page, gate, { skip: ['image', 'media', 'font'] });
     page.on('request', (request) => gate.watch(request.url()));
 
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+    await settle(page, 10000);
 
     // Give JS time to render
     await page.waitForTimeout(2500);

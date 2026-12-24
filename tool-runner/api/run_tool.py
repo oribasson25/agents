@@ -6,6 +6,12 @@ returned.
     { "code": "...", "inputs": {...}, "packages": ["requests"], "env_vars": {"KEY": "..."} }
     → { "result": "<str(return value)>" }  or  { "error": "..." }
 
+A cron job's script (api/_cronJobs.js) runs longer than a tool and is read by
+the person who wrote it, so it also sends:
+    "timeout_seconds": 240   how long it may run (up to MAX_RUN_TIMEOUT)
+    "logs": true             → "logs": the end of what it printed, also when it
+                               failed or ran out of time
+
 This file exists twice, byte for byte: here (the platform's own deployment)
 and as tool-runner/api/run_tool.py (a deployment of its own). A probe holds
 them equal. See tool-runner/README.md.
@@ -22,6 +28,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 # ─── who may run code here ─────────────────────────────────────────────────
@@ -84,21 +91,40 @@ def _beside_platform_secrets() -> bool:
 # and the tool's own env_vars. `-I` keeps PYTHON* variables and the current
 # folder off its import path; `-B` keeps it from writing bytecode.
 #
-# What a child process does NOT stop: on Linux a process can read
-# /proc/<pid>/environ of any process running as the same user, its parent
-# included, and the runtime runs everything as one user. So on a deployment
-# that holds secrets, this narrows the door but does not shut it. The door is
-# shut only by running this file in a deployment that holds no secrets but
-# TOOL_RUNNER_SECRET (tool-runner/README.md). For the same reason, code from
-# two customers that land on one warm instance can see each other's processes;
-# per-run isolation needs a sandbox per run (Vercel Sandbox, Firecracker).
+# On Linux a process can read /proc/<pid>/environ and /proc/<pid>/mem of any
+# process running as the same user, and the runtime runs everything as one
+# user. So this process, and every child before it is handed anything, asks
+# the kernel to be closed to the others (_close_to_others): two customers'
+# runs on one warm instance cannot read each other's memory, where a cron
+# job's script holds the key it calls the platform with.
+#
+# What that does NOT stop: the variables a child was started with are readable
+# for the moment until it closes, files under /tmp are shared, and so are the
+# package folders. So this narrows the door but does not shut it: this file
+# belongs in a deployment that holds no secrets but TOOL_RUNNER_SECRET
+# (tool-runner/README.md), and full isolation needs a sandbox per run (Vercel
+# Sandbox, Firecracker).
 
 RUN_TIMEOUT = int(os.environ.get("TOOL_RUN_TIMEOUT_SECONDS") or 60)
 PIP_TIMEOUT = int(os.environ.get("TOOL_PIP_TIMEOUT_SECONDS") or 120)
+MAX_RUN_TIMEOUT = 240      # what timeout_seconds may ask for
+MAX_TOTAL_SECONDS = 270    # installing packages and running, together (vercel.json maxDuration is 300)
+MAX_LOGS = 64 * 1024
 MAX_BODY = 2 * 1024 * 1024
 MAX_RESULT = 5 * 1024 * 1024
 
-CHILD = r'''
+CLOSE = '''
+def _close_to_others():
+    try:
+        import ctypes
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)      # PR_SET_DUMPABLE, off
+    except Exception:
+        pass                                        # not Linux
+_close_to_others()
+'''
+exec(CLOSE)
+
+CHILD = CLOSE + r'''
 import json, sys
 payload = json.loads(sys.stdin.read())
 for path in reversed(payload.get("paths") or []):
@@ -257,7 +283,27 @@ def _packages_dir(packages):
 
 # ─── one run ───────────────────────────────────────────────────────────────
 
-def _run(code, inputs, packages, env_vars) -> dict:
+def _seconds(asked) -> int:
+    """How long a run may take: RUN_TIMEOUT, or what the platform asked for within MAX_RUN_TIMEOUT."""
+    if isinstance(asked, bool) or not isinstance(asked, (int, float)) or not asked > 0:
+        return RUN_TIMEOUT
+    return max(1, int(min(asked, MAX_RUN_TIMEOUT)))
+
+
+def _tail(path: str, limit: int) -> str:
+    """The end of a file, from the first whole line in it."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            fh.seek(max(0, size - limit))
+            text = fh.read().decode("utf-8", "replace")
+        whole = text.split("\n", 1)[1] if size > limit and "\n" in text else ""
+        return whole or text
+    except Exception:
+        return ""
+
+
+def _run(code, inputs, packages, env_vars, timeout_seconds=None, logs=False) -> dict:
     """
     Execute the tool code and call its run(**kwargs) function.
 
@@ -265,6 +311,8 @@ def _run(code, inputs, packages, env_vars) -> dict:
     Packages are installed before execution. env_vars are available via
     os.environ — and they are the only variables there.
     """
+    began = time.monotonic()
+    seconds = _seconds(timeout_seconds)
     if not isinstance(code, str) or not code.strip():
         return {"error": "Tool has no code"}
 
@@ -272,9 +320,16 @@ def _run(code, inputs, packages, env_vars) -> dict:
     if err:
         return {"error": err}
 
+    if seconds > RUN_TIMEOUT:
+        seconds = max(RUN_TIMEOUT, min(seconds, int(MAX_TOTAL_SECONDS - (time.monotonic() - began))))
+
     work = tempfile.mkdtemp(prefix="8legs-run-")
     result_path = os.path.join(work, ".result.json")
     log_path = os.path.join(work, ".output.log")
+
+    def answer(out: dict) -> dict:
+        return {**out, "logs": _tail(log_path, MAX_LOGS)} if logs else out
+
     proc = None
     try:
         payload = {
@@ -290,27 +345,23 @@ def _run(code, inputs, packages, env_vars) -> dict:
                 env=_child_env(work, env_vars), cwd=work, start_new_session=True,
             )
             try:
-                proc.communicate(json.dumps(payload).encode("utf-8"), timeout=RUN_TIMEOUT)
+                proc.communicate(json.dumps(payload).encode("utf-8"), timeout=seconds)
             except subprocess.TimeoutExpired:
-                return {"error": f"Runtime error: the tool did not finish within {RUN_TIMEOUT} seconds"}
+                return answer({"error": f"Runtime error: the tool did not finish within {seconds} seconds"})
         try:
             if os.path.getsize(result_path) > MAX_RESULT:
-                return {"error": "The tool returned more than 5 MB"}
+                return answer({"error": "The tool returned more than 5 MB"})
             with open(result_path, encoding="utf-8") as fh:
                 out = json.load(fh)
             if isinstance(out, dict) and ("result" in out or "error" in out):
-                return {k: out[k] for k in ("result", "error") if k in out}
+                return answer({k: out[k] for k in ("result", "error") if k in out})
         except FileNotFoundError:
             pass
         except Exception as e:
-            return {"error": f"Runtime error: unreadable result ({e})"}
-        tail = ""
-        try:
-            with open(log_path, "rb") as fh:
-                fh.seek(max(0, os.path.getsize(log_path) - 1500))
-                tail = fh.read().decode("utf-8", "replace").strip()
-        except Exception:
-            pass
+            return answer({"error": f"Runtime error: unreadable result ({e})"})
+        if logs:
+            return answer({"error": "Runtime error: the tool stopped without returning"})
+        tail = _tail(log_path, 1500).strip()
         return {"error": "Runtime error: the tool stopped without returning" + (f"\n{tail}" if tail else "")}
     finally:
         if proc is not None:
@@ -344,7 +395,8 @@ class handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             return self._reply(400, {"error": "the body is not a JSON object"})
 
-        result = _run(body.get("code", ""), body.get("inputs", {}), body.get("packages", []), body.get("env_vars", {}))
+        result = _run(body.get("code", ""), body.get("inputs", {}), body.get("packages", []), body.get("env_vars", {}),
+                      body.get("timeout_seconds"), body.get("logs") is True)
         return self._reply(200, result)
 
     def log_message(self, *args):

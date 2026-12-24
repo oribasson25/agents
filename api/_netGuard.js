@@ -303,3 +303,119 @@ export async function safeFetch(rawUrl, {
     throw err;
   }
 }
+
+/* ─────────────────── answers that arrive bit by bit ─────────────────── */
+
+/* One request over a connection pinned to `address`, handed back as soon as its headers are in. */
+function pinnedStream(url, { method, headers, body, address, family, signal }) {
+  return new Promise((resolve, reject) => {
+    const mod = url.protocol === 'https:' ? https : http;
+    const payload = body === undefined || body === null ? null
+      : (typeof body === 'string' || Buffer.isBuffer(body) || body instanceof Uint8Array ? body : String(body));
+    const hdrs = { 'user-agent': 'node', accept: '*/*', 'accept-encoding': 'gzip, deflate, br', ...headers };
+    if (payload !== null) hdrs['content-length'] = String(typeof payload === 'string' ? Buffer.byteLength(payload) : payload.length);
+    else if (!['GET', 'HEAD', 'OPTIONS', 'DELETE'].includes(method)) hdrs['content-length'] = '0';
+    const req = mod.request(url, {
+      method,
+      headers: hdrs,
+      signal,
+      lookup: (_host, opts, cb) => {
+        if (opts && opts.all) cb(null, [{ address, family }]);
+        else cb(null, address, family);
+      },
+    }, (res) => {
+      const encoding = String(res.headers['content-encoding'] || '').toLowerCase();
+      let stream = res;
+      if (encoding === 'gzip' || encoding === 'x-gzip') stream = res.pipe(zlib.createGunzip());
+      else if (encoding === 'br') stream = res.pipe(zlib.createBrotliDecompress());
+      else if (encoding === 'deflate') stream = res.pipe(zlib.createInflate());
+      if (stream !== res) res.on('error', (err) => stream.destroy(err));
+      const out = { ...res.headers };
+      if (stream !== res) { delete out['content-encoding']; delete out['content-length']; }
+      resolve({ status: res.statusCode, headers: out, stream, close: () => { res.destroy(); req.destroy(); } });
+    });
+    req.on('error', reject);
+    if (payload !== null) req.write(payload);
+    req.end();
+  });
+}
+
+/* The same, through an injected fetch-like transport (probes). */
+async function streamViaTransport(transport, url, { method, headers, body, signal }) {
+  const r = await transport(url.toString(), { method, headers, body, redirect: 'manual', signal });
+  const out = {};
+  if (r.headers && typeof r.headers.entries === 'function') for (const [k, v] of r.headers.entries()) out[k.toLowerCase()] = v;
+  let stream;
+  if (r.body && typeof r.body[Symbol.asyncIterator] === 'function') stream = r.body;
+  else {
+    const text = typeof r.text === 'function' ? await r.text() : '';
+    stream = (async function* once() { if (text) yield Buffer.from(text); })();
+  }
+  return { status: r.status, headers: out, stream, close: () => { try { if (r.body && typeof r.body.cancel === 'function') r.body.cancel().catch(() => {}); } catch { /* gone */ } } };
+}
+
+/**
+ * fetch() for an answer that is read as it arrives, such as a stream of
+ * Server-Sent Events that stays open (an MCP server's). Every hop is checked
+ * and pinned as in safeFetch; 307 and 308 send the request again, 301-303
+ * turn it into a GET, and credentials stay behind when a redirect leaves the
+ * origin. Nothing waits for the answer to end: the caller reads `chunks()`
+ * until it has what it needs, then calls `close()`.
+ *
+ * Returns `{ status, headers, url, chunks(), text(), close() }`. `headers` is
+ * a plain object with lower-case names. Everything read, past `maxBytes`,
+ * throws (code TOO_LARGE). The caller's `signal` bounds the whole exchange.
+ */
+export async function safeStream(rawUrl, {
+  method = 'GET', headers, body, signal, maxBytes = 5 * 1048576, maxRedirects = 5,
+  fetch: transport, allowPrivate = false,
+} = {}) {
+  let current = String(rawUrl);
+  let verb = String(method || 'GET').toUpperCase();
+  let payload = body;
+  let hdrs = headerObject(headers);
+  const via = transport || netGuardTesting.transport;
+  for (let hop = 0; ; hop++) {
+    const target = await checkPublicUrl(current, { allowPrivate });
+    const opts = { method: verb, headers: hdrs, body: payload, signal };
+    const got = via
+      ? await streamViaTransport(via, target.url, opts)
+      : await pinnedStream(target.url, { ...opts, address: target.address, family: target.family });
+    const location = got.status >= 300 && got.status < 400 && got.headers.location;
+    if (location) {
+      got.close();
+      if (hop >= maxRedirects) throw new Error('Too many redirects');
+      const next = new URL(Array.isArray(location) ? location[0] : location, target.url);
+      if (next.origin !== target.url.origin) hdrs = Object.fromEntries(Object.entries(hdrs).filter(([k]) => !CREDENTIAL_HEADERS.test(k)));
+      if (got.status !== 307 && got.status !== 308 && verb !== 'GET' && verb !== 'HEAD') {
+        verb = 'GET';
+        payload = undefined;
+        delete hdrs['content-type'];
+        delete hdrs['content-length'];
+      }
+      current = next.toString();
+      continue;
+    }
+    let read = 0;
+    async function* chunks() {
+      for await (const chunk of got.stream) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        read += buf.length;
+        if (maxBytes && read > maxBytes) { got.close(); throw tooLarge(maxBytes); }
+        yield buf;
+      }
+    }
+    return {
+      status: got.status,
+      headers: got.headers,
+      url: target.url.toString(),
+      chunks,
+      close: got.close,
+      async text() {
+        const parts = [];
+        try { for await (const c of chunks()) parts.push(c); } finally { got.close(); }
+        return Buffer.concat(parts).toString('utf8');
+      },
+    };
+  }
+}

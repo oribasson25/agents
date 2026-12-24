@@ -18,8 +18,10 @@ export const SERVER_INSTRUCTIONS = [
   '- AI Chatbots (the product\'s word for agents): base prompt, skills, Python tools, knowledge, tables, automations, and channels (website widget, WhatsApp, voice and phone calls, where they can transfer a call). A chatbot can pass a conversation to another chatbot of the organization, with everything it knew (transfer_to_agent), or ask one in the background (ask_agent).',
   '- Shared tools: Python tools the organization keeps once and every chatbot of it has (live at once, no draft).',
   '- Global variables: values the organization\'s admin sets once (an API key, a phone number) that every chatbot and automation can use; a secret one is never shown again.',
+  '- MCP servers: other companies\' (or the organization\'s own) MCP servers its admin connects on the MCP screen; their tools reach chatbots that pick them (update_chatbot mcp_servers), automations (an mcp step), cron jobs, apps and you (call_mcp_tool). list_mcp_servers, get_mcp_server.',
   '- Tables: rows the organization keeps (leads, orders, prices), shared by its chatbots, apps and automations.',
-  '- Automations: a trigger and steps the platform runs (webhook, schedule, WhatsApp, email, table rows; HTTP, code, AI, approvals…).',
+  '- Automations: triggers and steps the platform runs (webhook, schedule, WhatsApp, email, table rows, and the platform\'s own events: a conversation ended, a tag was added, a conversation was analyzed, a campaign finished, an issue was opened; HTTP, code, AI, approvals…).',
+  '- Cron jobs: Python scripts the organization\'s admin puts on a schedule (or runs by hand) that can do everything here through a `legs` object: tables, models, email, WhatsApp, chatbots, automations, any of these tools (save_cron_job, run_cron_job).',
   '- Apps: small web pages the platform hosts that talk to the chatbots, tables, automations and models through a `legs` object.',
   '- Conversations (real users, by channel), test conversations, phone numbers and calls, outbound call campaigns (a number calls a list of people and a chatbot talks to each), errors, and model usage with monthly limits.',
   '- Personal agents: the person\'s own group of agents (a chief and a team) with schedules and memory; only they reach it.',
@@ -29,7 +31,7 @@ export const SERVER_INSTRUCTIONS = [
   '- 8Legs Studio: presentations, videos and pictures made from words, on models picked for the job, in the organization\'s brand kits and design skills; it reads the chatbots, automations, apps and tables a creation is about.',
   '',
   'How to work:',
-  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, apps, monitoring for tags, conversation analysis, issues and dashboards, analyzers for recording analyzers, or studio for presentations, videos and pictures) unless you already did in this conversation.',
+  '- Before building or reshaping something, call get_platform_guide for it (chatbots, tables, automations, cron_jobs, apps, monitoring for tags, conversation analysis, issues and dashboards, analyzers for recording analyzers, or studio for presentations, videos and pictures) unless you already did in this conversation.',
   '- Tools take a name or an id wherever they take a chatbot, table, automation or app.',
   '- Chatbot edits land on a draft. Customers keep talking to the published version until publish_chatbot. test_chatbot talks to the draft. A named branch (create_chatbot_branch) is a second version to try, or to run as an experiment with a share of conversations.',
   '- save_automation saves a draft; test_automation runs it for real (requests are sent, messages go out, rows are written); publish_automation makes it what the trigger fires. Ask the person before running anything that contacts people or spends money, before publishing, and before deleting anything.',
@@ -57,8 +59,11 @@ connected you.
 - **Table** — rows the organization keeps, shared by its chatbots, apps and
   automations. A chatbot reaches a table only once the table is in its
   \`tables\` list. See the \`tables\` guide.
-- **Automation** — one trigger and a graph of steps the platform runs. Draft,
-  test, publish. See the \`automations\` guide.
+- **Automation** — one or more triggers and a graph of steps the platform
+  runs. Draft, test, publish. See the \`automations\` guide.
+- **Cron job** — a Python script on a schedule, or run by hand, that can do
+  everything here as the admin who wrote it, through a \`legs\` object. See the
+  \`cron_jobs\` guide.
 - **App** — a small web interface the platform hosts at its own address, which
   talks to chatbots, tables, automations and models through \`legs\`, and,
   when its app.json allows, to the whole 8Legs API (\`legs.api\`, the same tools
@@ -69,6 +74,14 @@ connected you.
   in Python tools, \`{{vars.NAME}}\` in prompts (visible ones only) and in
   automation steps. A secret one is never shown again, to anyone
   (list_global_variables, set_global_variable, delete_global_variable).
+- **MCP servers** — other companies' MCP servers (Linear, Notion, a CRM's) or
+  the organization's own, connected once on the MCP screen by its admin, with a
+  key in headers or a sign-in (OAuth). Their tools reach chatbots that pick the
+  server (\`mcp_servers\` in update_chatbot), automations (an \`mcp\` step),
+  cron jobs (\`legs.mcp\`), apps and you (call_mcp_tool). Only servers with an
+  http(s) address: one that runs on a computer (stdio) cannot be reached
+  (list_mcp_servers, get_mcp_server, save_mcp_server, refresh_mcp_server,
+  delete_mcp_server).
 - **Connections** — Gmail, Microsoft 365 and WhatsApp numbers, linked once per
   organization by its admin, and used by name in automations. You cannot add
   one; list_connections shows what exists, and its admin can rename, share or
@@ -79,8 +92,10 @@ connected you.
 - **Call campaigns** — a number calls a list of people (a table, or numbers of
   its own), and a chatbot talks to each as it is set up, its \`{{variables}}\`
   filled from each person's row (create_call_campaign, start_call_campaign…;
-  see "Outbound call campaigns" in the \`chatbots\` guide). One call at a time
-  from an automation: its \`phone_call\` step (the \`automations\` guide). One
+  see "Outbound call campaigns" in the \`chatbots\` guide). From an
+  automation: its \`campaign\` step starts one with a list it got (an Excel
+  file that came by email, say) and waits for it to finish, then hands on the
+  report; its \`phone_call\` step calls one person (the \`automations\` guide). One
   call to one person, now: place_call (then get_placed_call), or from an app's
   button with \`legs.agent(name).call\` (the \`apps\` guide).
 - **Conversations** — every conversation real users had, by channel
@@ -271,6 +286,17 @@ chatbot at once, so ask the person first. A chatbot can switch some off
 (\`shared_tools_off\` in update_chatbot), and its own tool of the same name wins.
 Put a tool here when several chatbots need the same thing (a CRM lookup, a
 booking system); keep it on the chatbot when only one does.
+
+## MCP servers
+
+A chatbot can use the tools of the organization's MCP servers (list_mcp_servers;
+its admin connects them on the MCP screen): \`mcp_servers: [{ server: "Linear" }]\`
+in update_chatbot gives it every tool of that server, and \`tools_off\` leaves
+some out. The model calls each one \`<prefix>__<tool>\` (get_mcp_server lists
+them), on every channel, and the draft's test chat runs them for real. Give a
+chatbot only the servers it needs, and say in its prompt or a skill when to
+use them; a tool that sends or changes something on the other side does it
+for real. A server that is not connected yet gives nothing until it is.
 
 ## Global variables
 
@@ -497,6 +523,78 @@ The guide below is the one the CLI writes into a pulled folder. Here:
   person, and test with their own number). test_automation_step does not call;
   it gives an example result. get_automation_runs shows the step waiting while
   the call is on, and get_phone_call (or list_phone_calls) the call itself.
+- A \`campaign\` step starts a real call campaign when the run reaches it
+  (test_automation too: ask first, and test with a list holding only the
+  person's own number). test_automation_step calls nobody: it reads the list
+  and shows whom it would call, which phone and name columns it took, and the
+  columns it found, which is how to check a spreadsheet before going live.
+  While it runs, get_call_campaign shows each call; the run waits, then goes
+  on with the report (\`html\`, \`text\`, \`file\`, the counts). To email it:
+  a Send email step with \`html: true\`, \`body\` \`{{id.html}}\` and
+  \`attachments\` \`{{id.file}}\`.
+- More than one trigger: \`moreTriggers\` in save_automation (ids \`trigger_2\`,
+  \`trigger_3\` …), each connected by edges from its id. test_automation takes
+  \`trigger\` to say which one starts the test, with \`input\` shaped like
+  what that trigger hands in.
+- Platform event triggers take ids: chatbots from list_chatbots
+  (\`agentIds\`), tags from list_tags (\`tagIds\`), campaigns from
+  list_call_campaigns (\`campaignIds\`). To test one, give test_automation an
+  \`input\` like the event's (e.g. \`{ "event": "analysis_done", "analysis":
+  { "score": 40 }, "conversation": { "ref": "…", "summary": "…" },
+  "transcript": "…" }\`). For "tell me when a conversation went badly": an
+  \`analysis_done\` trigger with \`when: "below"\`, then an email or WhatsApp
+  step with \`{{trigger.conversation.link}}\` and \`{{trigger.analysis.summary}}\`.
+- An \`approval\` step asks by WhatsApp, email or in the app (\`channel\`), with
+  \`fields\` the person may change before approving. list_approvals shows the
+  ones waiting in the app for the person you act for; answer_approval answers
+  one, only with their decision.
+- A \`wait\` step waits for a while, until a date (\`mode: "until"\`, a day
+  before an appointment: \`offsetAmount: 1, offsetUnit: "days"\`), or until a
+  table row holds a condition (\`mode: "condition"\`, ways out met / timeout).
+- A \`parallel\` step runs its \`branches\` (each a port of its own) at the same
+  time and goes on from \`done\` when all have finished (\`wait: "all"\`) or the
+  first has (\`"any"\`, the rest stopped); after it, every branch step's result
+  is there. A \`loop\` takes \`concurrency\` (items at once, 1–20).
+- Steps that wait (approval, wa_reply, phone_call, campaign, a long wait) may
+  sit inside a loop or a branch: each item or branch then waits by itself, as a
+  pass. A loop of approvals over \`{{trigger.rows}}\` with \`concurrency: 5\`
+  asks five at a time. get_automation_runs shows the run waiting on the loop,
+  and its log every item's steps.
+- A \`sql\` step queries a database under Connections (add_database_connection,
+  list_connections): \`query\` names values \`:name\`, \`params\` gives them
+  (\`[{ key: "phone", value: "{{trigger.from}}" }]\`); never \`{{ }}\` inside the
+  query. It returns \`rows\`, \`first\`, \`count\`, \`rowCount\`. Testing the step
+  alone undoes what it changed; test_automation does not.
+- A \`browser\` step goes through a site with no API: \`url\`, then \`actions\`
+  (\`fill\`/\`click\`/\`select\`/\`check\`/\`press\`/\`wait\`/\`goto\`, and
+  \`read\`/\`read_table\`/\`screenshot\` with a \`name\`). Selectors are CSS or
+  \`text=…\`; passwords come from \`{{secrets.X}}\` or \`{{vars.X}}\`. What it
+  read is \`{{id.data.<name>}}\`. Ask before testing one that submits a form.
+- A \`document\` step makes a PDF, Word or Excel file from a document template
+  (list_document_templates; save_document_template makes one): \`template\`,
+  and \`fields\` giving each of its marks a value (a list for \`{{#items}}\`).
+  It hands on \`file\` (attach it: \`attachments: "{{document_1.file}}"\`) and
+  \`link\` (30 days, for a WhatsApp message).
+- A \`studio\` step makes a picture, a presentation or a video in 8Legs Studio
+  (a weekly post made on its own): \`kind\` ("image", "presentation",
+  "video"), \`words\` (what it shows, for whom, in which language; references
+  welcome), \`brandKit\` (a brand kit's name; empty: the default one; "none"),
+  \`aspect\`, \`count\` (pictures, 1–4), \`slides\`, \`seconds\`. The run waits,
+  parked, until it is made, then hands on \`image\`, \`images\`, \`file\` (a
+  picture, to attach), \`pptx\`, \`video\` (links for a week) and \`link\` (its
+  page in the Studio). Media costs 8Legs tokens: testing the step on its own
+  only plans it and says the price; ask before running the automation.
+- An \`mcp\` step runs one tool of one of the organization's MCP servers
+  (list_mcp_servers; get_mcp_server gives each tool's parameters): \`server\`
+  (its name), \`tool\`, \`arguments\` (JSON text, references welcome:
+  \`{"title": "{{trigger.body.subject}}"}\`). It hands on \`text\`, \`data\` (its
+  structured answer, or its text read as JSON) and \`isError\`; a tool that
+  says it failed fails the step unless \`failOnError\` is false. It acts on the
+  other side for real, in a test too.
+- An email trigger's spreadsheet is \`{{trigger.attachments}}\`: a Read document
+  (\`ocr\`) step gives its \`rows\`, and a \`campaign\` step reads it by itself.
+  Give the trigger a \`query\` (Gmail search words, e.g. \`subject:לידים
+  has:attachment\`) so that only the emails meant for it start a run.
 
 ---
 
@@ -626,7 +724,8 @@ so a link someone pasted goes straight to get_conversation.
 To hand the person a conversation as files: get_conversation is its transcript;
 get_phone_call's recording_download and get_recording_analysis's
 recording.download are links that save the recording itself (they work for 6
-hours). In 8Legs, Download at the top of an open conversation does the same.
+hours). A voice test made in the editor is recorded too, and kept for 30 days:
+get_conversation gives its link. In 8Legs, Download at the top of an open conversation does the same.
 
 ## Conversation details (KV)
 
@@ -921,12 +1020,111 @@ analysis is one call on the organization's model, "Conversation analysis".
 Both are charged to the organization: ask the person before analyze_recording.
 `;
 
+const CRON_JOBS = `# Cron jobs
+
+A cron job is a Python script the platform runs on a schedule, or when someone
+runs it, that can do everything in 8Legs. Use one when the work is easier to
+write as code than to draw: joining tables, a report built from several places,
+syncing with another system every hour, cleaning up. When the work is a trigger
+and a few steps, or has to wait for a person or a call, build an automation
+instead (the \`automations\` guide); a script can run one.
+
+## The script
+
+It runs from top to bottom, as a program does. A script that only defines
+\`run()\` or \`main()\` has it called, and what that returns is kept as the run's
+result. What it prints is kept too (the last 64 KB): print what was done, so a
+run can be read later. An exception fails the run and is shown with its line.
+
+\`\`\`python
+# Every morning: yesterday's new leads, summed up and emailed.
+from datetime import date, timedelta
+
+yesterday = (date.today() - timedelta(days=1)).isoformat()
+leads = legs.table("Leads").rows(where={"Date": yesterday})
+print(len(leads), "leads")
+if leads:
+    summary = legs.ai(f"Sum up these leads for the sales manager, in Hebrew: {leads}")
+    legs.email("manager@example.com", "לידים מאתמול", summary)
+\`\`\`
+
+## What \`legs\` can do
+
+It is there without importing it (\`import legs\` works too).
+
+| | |
+|---|---|
+| \`legs.<tool>(**args)\` | Any of these MCP tools by its name, with its arguments: \`legs.list_chatbots()\`, \`legs.place_call(…)\`, \`legs.list_conversations(chatbot="Maya")\`. \`legs.api("tool_name", **args)\` is the same, and \`legs.tools()\` lists them. The answer comes parsed (dicts and lists) when it is JSON, as text otherwise. |
+| \`legs.table("Leads")\` | \`.rows(search="", where={"Status": "new"}, limit=None)\`: every row, as dicts by column name, each with its \`"_id"\`. \`.add({…})\` (or a list of rows), \`.update(row, {"Status": "called"})\`, \`.delete(row)\`, \`.columns\`. |
+| \`legs.ai(prompt, json=False, model="")\` | A model's answer as text, or as the parsed value with \`json=True\`. |
+| \`legs.ask("Maya", "…", variables={})\` | One of the organization's AI Agents answers a message. |
+| \`legs.email(to, subject, body, html=False, cc=None, attachments=None)\` | From a connected mailbox. Attachments: file paths, or \`("report.csv", data)\` pairs, 3 MB together. |
+| \`legs.search_email("from:x newer_than:1d", limit=10)\` | Messages in a connected mailbox, with their attachments. |
+| \`legs.whatsapp(to, text)\` | From a connected WhatsApp number, to a phone number with its country code or a group's id. |
+| \`legs.read_document(link_or_path)\` | \`{"text": …}\` of a PDF, scan, photo or Word file; \`"rows"\` too for a spreadsheet. Takes an attachment \`search_email\` found. |
+| \`legs.sql("select * from orders where id = :id", {"id": 7})\` | One query on a database under Connections: \`{"rows", "first", "count", "rowCount", "columns"}\`. Values go in the dict, named \`:name\` in the query. \`connection="Name"\` when there are several. |
+| \`legs.browser(url, [{"do": "fill", "selector": "#user", "value": "…"}, {"do": "click", "selector": "text=Sign in"}, {"do": "read", "selector": ".balance", "name": "balance"}])\` | A headless browser goes through a site: \`{"url", "title", "text", "data"}\`, what each read got under its name in \`data\`. The same actions as an automation's Browser step. |
+| \`legs.document("Price quote", {"client_name": "Dana", "items": [{"desc": "Chair", "qty": 2}]})\` | A document from a template under Document templates (PDF, Word or Excel): \`{"file", "name", "size", "link"}\`; \`file\` goes straight into \`legs.email(..., attachments=[doc["file"]])\`, and the link downloads it for 30 days. |
+| \`legs.run_automation("Name", {…})\` | Runs a published automation: \`{"status", "output", "run_id"}\`; output is what its Output step gave. |
+| \`legs.mcp("Linear", "list_issues", {"limit": 5})\` | A tool of one of the organization's MCP servers (list_mcp_servers): \`{"text", "data", "isError", …}\`; \`data\` is its structured answer, or its text read as JSON. |
+| \`legs.request("GET", "tables")\` | One of the platform's own endpoints, for what no tool covers. |
+| \`legs.job\` | \`{"id", "name", "run_id", "source", "scheduled_for"}\` of this run. |
+
+- \`connection="Name"\` on email, search_email and whatsapp says which one, when
+  several are connected (list_connections).
+- Anything refused raises \`legs.LegsError\`; \`str(e)\` says why.
+- The organization's global variables are in the environment:
+  \`os.environ["CRM_API_KEY"]\`. Never write a key into a script: a secret global
+  variable is hidden in what the run printed.
+- The internet is open to it (\`urllib\`, or \`requests\` from \`packages\`).
+- Its folder is emptied after each run. Keep what the next run needs in a table.
+
+## Whom it acts as
+
+The admin who last wrote its script, with everything they can do. It outlives
+them: if they leave the organization or stop being its admin, it keeps running
+on its schedule through another of its admins, for the organization. It then
+reaches everything of the organization's, but nothing personal of that admin's
+(personal agents, their conversations with the assistant, their settings).
+Whoever changes the script next becomes the one it acts as. Only admins see, write and run cron jobs. A script cannot start
+another cron job, or answer a personal agent's card.
+
+## When it runs
+
+\`when\` in save_cron_job, in Israel time: daily at a time on chosen weekdays,
+every N minutes, hours or days (as often as every minute), a cron line, once,
+or only by hand (\`manual\`). The script's own clock is Israel time too
+(\`date.today()\`). It may start up to a minute late. A turn that comes while the
+last run is still going is skipped, so a job never overlaps itself.
+
+A run may take 4 minutes. For more than that, do part of the work each time
+(mark rows as done in a table) or have an automation do the long part.
+A failed run is not tried again; the next one is the next turn. Write a script
+so that running it twice does no harm: mark what was handled before moving on.
+
+## Building one
+
+1. Read what it works with first (list_tables, read_table, list_connections…).
+2. save_cron_job with \`enabled: false\`.
+3. run_cron_job does it for real: messages go out, rows are written. Ask the
+   person first when it contacts people or spends money, or have the script
+   print what it would do until they are happy with it.
+4. Read the output, fix, run again. Then save_cron_job with \`when\` and
+   \`enabled: true\`.
+5. get_cron_job shows the latest runs; get_cron_job_run what one printed.
+
+Model calls and AI Agents it asks are charged to the organization ("Cron
+jobs" in usage), so a job that runs every minute should call a model only when
+there is something new.
+`;
+
 export const GUIDES = {
   overview: { title: 'The platform', text: OVERVIEW },
   chatbots: { title: 'Building AI Chatbots', text: CHATBOTS },
   tables: { title: 'Tables', text: TABLES },
   automations: { title: 'Automations', text: AUTOMATIONS },
   apps: { title: 'Apps', text: APPS },
+  cron_jobs: { title: 'Cron jobs', text: CRON_JOBS },
   monitoring: { title: 'Tags, conversation analysis, issues and dashboards', text: MONITORING },
   analyzers: { title: 'Recording analyzers', text: ANALYZERS },
   studio: { title: '8Legs Studio', text: STUDIO },

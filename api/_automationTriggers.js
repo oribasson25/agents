@@ -9,6 +9,7 @@
 import crypto from 'crypto';
 import { sql } from './_db.js';
 import { startRun, workRun, eachLimited } from './_automations.js';
+import { triggersOfType } from './_automationSpec.js';
 import { useConnection } from './_connections.js';
 import { pollMailbox } from './_mail.js';
 import { normalizePhone } from './_waControl.js';
@@ -28,7 +29,7 @@ function workSoon(runId, host) {
 export const WA_FILE_MAX_BYTES = 5 * 1024 * 1024;
 
 /** Does this definition have a step that reads files (Read document)? */
-export const readsFiles = (def) => !!def && Array.isArray(def.steps) && def.steps.some(s => s && s.type === 'ocr');
+export const readsFiles = (def) => !!def && Array.isArray(def.steps) && def.steps.some(s => s && (s.type === 'ocr' || s.type === 'campaign'));
 
 /**
  * The file a message brought (a photo, a PDF), kept for a run that will read
@@ -145,24 +146,31 @@ export async function onWhatsAppMessage({ numberId, message, baseUrl, triggers =
   /* Live automations listening on this number — only those whose publisher
      may use its connection. */
   const listening = await sql`
-    select a.*
+    select a.*, lower(c.name) as conn_name
     from automations a
     join connections c
       on c.org_id = a.org_id and c.kind = 'whatsapp' and c.data->>'numberId' = ${numberId}
-     and lower(c.name) = lower(a.published->'trigger'->'config'->>'connection')
+     and exists (select 1 from jsonb_array_elements(jsonb_build_array(a.published->'trigger') || coalesce(a.published->'moreTriggers', '[]'::jsonb)) t
+                 where t->>'type' = 'whatsapp' and lower(t->'config'->>'connection') = lower(c.name))
     left join users pu on pu.id = coalesce(a.published_by, a.user_id)
-    where a.enabled and a.published->'trigger'->>'type' = 'whatsapp'
+    where a.enabled
       and (c.shared is not false or c.created_by = coalesce(a.published_by, a.user_id)
            or coalesce(pu.is_admin, false) or (pu.org_role = 'admin' and pu.org_id = c.org_id))
   `;
   let consumed = false;
   const started = [];
+  const seenAutos = new Set();
   for (const row of listening || []) {
-    const config = (row.published.trigger && row.published.trigger.config) || {};
-    if (!whatsappMatches(config, message)) continue;
+    if (seenAutos.has(row.id)) continue;
+    /* The first of its WhatsApp triggers on this number that the message matches. */
+    const hit = triggersOfType(row.published, 'whatsapp')
+      .find((t) => String((t.config || {}).connection || '').trim().toLowerCase() === row.conn_name && whatsappMatches(t.config || {}, message));
+    if (!hit) continue;
+    seenAutos.add(row.id);
+    const config = hit.config || {};
     try {
       const runId = await startRun({
-        row, mode: 'live', source: 'whatsapp', host,
+        row, mode: 'live', source: 'whatsapp', host, triggerId: hit.id,
         input: { from: phone, name: message.senderName || '', text: String(message.text || ''),
                  kind: message.kind || 'text', at: new Date(message.ts || Date.now()).toISOString(),
                  ...(readsFiles(row.published) ? { file: await fileFor(row.org_id) } : {}) },
@@ -196,18 +204,20 @@ export async function onRowAdded({ table, row, writtenBy }) {
         where r.automation_id = a.id and r.host is not null order by r.started_at desc limit 1
       ) h on true
       where a.enabled and a.org_id = ${table.org_id}
-        and a.published->'trigger'->>'type' = 'table'
-        and a.published->'trigger'->'config'->>'table' = ${table.id}
+        and jsonb_path_exists(jsonb_build_array(a.published->'trigger') || coalesce(a.published->'moreTriggers', '[]'::jsonb),
+                              '$[*] ? (@.type == "table" && @.config.table == $t)', jsonb_build_object('t', ${table.id}::text))
     `) || [];
     const started = [];
     for (const auto of watching) {
       if (writtenBy === `automation:${auto.id}`) continue;
+      const hit = triggersOfType(auto.published, 'table').find((t) => String((t.config || {}).table || '') === String(table.id));
+      if (!hit) continue;
       /* A row written by another automation's run starts this one a level
          deeper (see startRun), so two that feed each other through a table
          stop after LIMITS.callDepth rounds instead of running forever. */
       try {
         started.push(await startRun({
-          row: auto, mode: 'live', source: 'table', host: auto.last_host || null,
+          row: auto, mode: 'live', source: 'table', host: auto.last_host || null, triggerId: hit.id,
           input: { table: { id: table.id, name: table.name }, rowId: row.id, row: { id: row.id, ...(row.data || {}) }, addedBy: writtenBy },
         }));
       } catch (err) {
@@ -244,7 +254,8 @@ export async function pollEmailTriggers({ budgetMs = 90 * 1000, concurrency = 8 
   const watching = await sql`
     select a.id
     from automations a
-    where a.enabled and a.published is not null and a.published->'trigger'->>'type' = 'email'
+    where a.enabled and a.published is not null
+      and (a.published->'trigger'->>'type' = 'email' or coalesce(a.published->'moreTriggers', '[]'::jsonb) @> '[{"type":"email"}]'::jsonb)
     order by (a.trigger_state->>'polledAt') nulls first
     limit 100
   `;
@@ -262,33 +273,44 @@ export async function pollEmailTriggers({ budgetMs = 90 * 1000, concurrency = 8 
       ) as last_host
     `;
     if (!row) return;
-    const config = (row.published && row.published.trigger && row.published.trigger.config) || {};
     const prior = row.trigger_state || {};
-    const save = (next) => sql`
-      update automations set trigger_state = ${JSON.stringify(next)}::jsonb where id = ${row.id}
+    /* Only what changed is written, so a schedule's times kept beside it stay. */
+    const save = (patch) => sql`
+      update automations set trigger_state = coalesce(trigger_state, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb where id = ${row.id}
     `.catch(() => {});
-    if (!prior.since) {
-      await save({ since: new Date().toISOString(), polledAt: new Date().toISOString() });
-      return;
-    }
-    let since = prior.since;
-    try {
-      const conn = await useConnection({ orgId: row.org_id, name: config.connection, kinds: ['gmail', 'microsoft'],
-                                         userId: row.published_by || row.user_id });
-      const { messages, cursor } = await pollMailbox(conn, { since, query: config.query });
-      for (const m of messages) {
-        await startRun({ row, mode: 'live', source: 'email', host: row.last_host || null,
-                         input: { id: m.id, from: m.from, fromName: m.fromName, to: m.to, subject: m.subject, text: m.text, date: m.date,
-                                  attachments: m.attachments || [] } });
-        since = m.date;
-        started++;
-        await save({ since, polling: new Date().toISOString() });
+    /* The first email trigger keeps its place at the top of trigger_state (as
+       it always has); any other keeps its own under mail.<its id>. */
+    const mail = { ...(prior.mail || {}) };
+    const placeOf = (t) => (t.id === 'trigger' ? prior : mail[t.id] || {});
+    const keep = async (t, next, extra = {}) => {
+      if (t.id === 'trigger') return save({ ...next, ...extra });
+      mail[t.id] = next;
+      return save({ mail, ...extra });
+    };
+    for (const t of triggersOfType(row.published, 'email')) {
+      const config = t.config || {};
+      const place = placeOf(t);
+      if (!place.since) { await keep(t, { since: new Date().toISOString() }); continue; }
+      let since = place.since;
+      try {
+        const conn = await useConnection({ orgId: row.org_id, name: config.connection, kinds: ['gmail', 'microsoft'],
+                                           userId: row.published_by || row.user_id });
+        const { messages, cursor } = await pollMailbox(conn, { since, query: config.query });
+        for (const m of messages) {
+          await startRun({ row, mode: 'live', source: 'email', host: row.last_host || null, triggerId: t.id,
+                           input: { id: m.id, from: m.from, fromName: m.fromName, to: m.to, subject: m.subject, text: m.text, date: m.date,
+                                    attachments: m.attachments || [] } });
+          since = m.date;
+          started++;
+          await keep(t, { since }, { polling: new Date().toISOString() });
+        }
+        if (cursor && new Date(cursor) > new Date(since)) since = cursor;
+        await keep(t, { since, error: null });
+      } catch (err) {
+        await keep(t, { since, error: String(err.message || err).slice(0, 300) });
       }
-      if (cursor && new Date(cursor) > new Date(since)) since = cursor;
-      await save({ since, polledAt: new Date().toISOString() });
-    } catch (err) {
-      await save({ since, polledAt: new Date().toISOString(), error: String(err.message || err).slice(0, 300) });
     }
+    await save({ polledAt: new Date().toISOString(), polling: null });
   });
   return started;
 }

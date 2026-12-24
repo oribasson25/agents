@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import {
-  checkAutomation, resolve, resolveJsonText, compare, loopBodies, ownerOf, portsOf, blankAutomation,
+  checkAutomation, resolve, resolveJsonText, compare, loopBodies, ownerOf, portsOf, blankAutomation, parkedContainers,
 } from '../api/_automationSpec.js';
 import { advance, freshState, maskSecrets, clip } from '../api/_automationEngine.js';
 import { buildRequest, fillConfig, assertPublicUrl } from '../api/_automationSteps.js';
@@ -562,11 +562,12 @@ await check('an approval parks the run, and the answer decides the way out', asy
   assert.deepEqual(late.log.map(l => l.stepId), ['ask', 'late']);
 });
 
-await check('an approval inside a loop is refused', () => {
-  const { errors } = checkAutomation(auto(
+await check('an approval inside a loop asks for each item: the loop runs its items as passes', () => {
+  const { errors, automation } = checkAutomation(auto(
     [step('l', 'loop', { items: '{{trigger.x}}' }), step('ask', 'approval', { connection: 'c', to: '1', text: 't' })],
     [edge('trigger', 'l'), edge('l', 'ask', 'each')]));
-  assert.ok(errors.some(e => e.includes('cannot sit inside a loop')));
+  assert.ok(!errors.some(e => e.includes('inside a loop')), errors.join('; '));
+  assert.deepEqual(parkedContainers(automation), { l: true });
 });
 
 /* ─────────────────── connections, mail, WhatsApp ─────────────────── */
@@ -650,7 +651,7 @@ await check('"mail since" gives only what is newer, oldest first', async () => {
   assert.deepEqual(fresh.map(m => m.id), ['new1', 'new2']);
 });
 
-await check('waiting for a WhatsApp reply: two ways out, never in a loop, and it says what it needs', () => {
+await check('waiting for a WhatsApp reply: two ways out, a pass for each item in a loop, and it says what it needs', () => {
   const w = step('wait', 'wa_reply', { connection: 'Office', from: '{{trigger.from}}', amount: 30, unit: 'minutes' });
   assert.deepEqual(portsOf(w), ['reply', 'timeout']);
   assert.deepEqual(checkAutomation(auto([w], [edge('trigger', 'wait')])).errors, []);
@@ -658,7 +659,8 @@ await check('waiting for a WhatsApp reply: two ways out, never in a loop, and it
   assert.equal(empty.errors.length, 3);
   assert.deepEqual(empty.structural, [], 'an unfinished one is still a draft that can be saved');
   const looped = checkAutomation(auto([step('l', 'loop', { items: '{{trigger.x}}' }), w], [edge('trigger', 'l'), edge('l', 'wait', 'each')]));
-  assert.ok(looped.errors.some(e => e.includes('cannot sit inside a loop')));
+  assert.ok(!looped.errors.some(e => e.includes('inside a loop')), looped.errors.join('; '));
+  assert.deepEqual(parkedContainers(looped.automation), { l: true });
 });
 
 await check('a reply wakes the wait with what was written; silence leaves by timeout', async () => {
@@ -717,14 +719,15 @@ await check('a conversation: ask, wait, look at the answer, ask again', async ()
   assert.deepEqual(silent.result.output, { gave_up: true });
 });
 
-await check('a phone call: two ways out, never in a loop, and it says what it needs', () => {
+await check('a phone call: two ways out, a pass for each item in a loop, and it says what it needs', () => {
   const c = step('call', 'phone_call', { agentId: 'a1', to: '{{trigger.row.phone}}', variables: [{ key: 'car type', value: '{{trigger.row.car}}' }] });
   assert.deepEqual(portsOf(c), ['answered', 'no_answer']);
   assert.deepEqual(checkAutomation(auto([c], [edge('trigger', 'call')])).errors, []);
   const empty = checkAutomation(auto([step('call', 'phone_call', { agentId: '', to: '' })], [edge('trigger', 'call')]));
   assert.equal(empty.errors.length, 2, empty.errors.join('; '));
   const looped = checkAutomation(auto([step('l', 'loop', { items: '{{trigger.x}}' }), c], [edge('trigger', 'l'), edge('l', 'call', 'each')]));
-  assert.ok(looped.errors.some(e => e.includes('cannot sit inside a loop')));
+  assert.ok(!looped.errors.some(e => e.includes('inside a loop')), looped.errors.join('; '));
+  assert.deepEqual(parkedContainers(looped.automation), { l: true });
 });
 
 await check('a phone call parks the run, looks again by itself, and goes on with how the call went', async () => {
@@ -797,6 +800,180 @@ await check('the real phone call step: an example when tested alone, the call\'s
     const timeout = await CONNECTED_RUNNERS.phone_call({}, { parked, now: () => 2_000_001 });
     assert.deepEqual([timeout.port, timeout.output.status, dropped], ['no_answer', 'timeout', ['t1']], 'given up on, the call is not placed any more');
   } finally { globalThis.__db = prev; }
+});
+
+await check('a call campaign: one way out, a pass for each item in a loop, and it says what it needs', () => {
+  const c = step('camp', 'campaign', { agentId: 'a1', people: '{{trigger.attachments}}' });
+  assert.deepEqual(portsOf(c), ['out']);
+  assert.deepEqual(checkAutomation(auto([c], [edge('trigger', 'camp')])).errors, []);
+  const empty = checkAutomation(auto([step('camp', 'campaign', { agentId: '', people: '' })], [edge('trigger', 'camp')]));
+  assert.equal(empty.errors.length, 2, empty.errors.join('; '));
+  const marketing = checkAutomation(auto([step('camp', 'campaign', { agentId: 'a1', people: '{{x}}', kind: 'marketing' })], [edge('trigger', 'camp')]));
+  assert.ok(marketing.errors.some(e => e.includes('agreed in writing')), marketing.errors.join('; '));
+  const long = checkAutomation(auto([step('camp', 'campaign', { agentId: 'a1', people: '{{x}}', waitDays: 45 })], [edge('trigger', 'camp')]));
+  assert.ok(long.errors.some(e => e.includes('30 days')), long.errors.join('; '));
+  const looped = checkAutomation(auto([step('l', 'loop', { items: '{{trigger.x}}' }), c], [edge('trigger', 'l'), edge('l', 'camp', 'each')]));
+  assert.ok(!looped.errors.some(e => e.includes('inside a loop')), looped.errors.join('; '));
+  assert.deepEqual(parkedContainers(looped.automation), { l: true });
+});
+
+await check('a call campaign\'s people: the phone and name columns found by themselves, the row kept whole', async () => {
+  const { contactsFromRows, cleanContacts } = await import('../api/_campaigns.js');
+  const rows = [
+    { 'שם': 'דנה לוי', 'טלפון': '050-1234567', 'רכב מבוקש': 'קיה נירו', 'תקציב': 160000 },
+    { 'שם': 'רון', 'טלפון': 541112222, 'רכב מבוקש': 'MG ZS EV' },
+    { 'שם': 'כפול', 'טלפון': '+972501234567' },
+    { 'שם': 'בלי טלפון', 'טלפון': 'אין' },
+  ];
+  const got = contactsFromRows(rows);
+  assert.deepEqual([got.phoneColumn, got.nameColumn], ['טלפון', 'שם']);
+  assert.deepEqual(got.contacts[0], { ...rows[0], phone: '050-1234567', name: 'דנה לוי' });
+  const { people, bad } = cleanContacts(got.contacts);
+  assert.deepEqual(people.map(p => [p.phone, p.name]), [['+972501234567', 'דנה לוי'], ['+972541112222', 'רון']], 'each number once; a number cell lost its leading zero');
+  assert.equal(bad, 1);
+  assert.deepEqual(people[0].context, { 'שם': 'דנה לוי', 'טלפון': '050-1234567', 'רכב מבוקש': 'קיה נירו', 'תקציב': '160000' },
+    'the whole row goes to the agent: {{טלפון}} keeps the number as the file wrote it');
+
+  const byValues = contactsFromRows([{ 'לקוח': 'א', 'מס': '0521112222' }, { 'לקוח': 'ב', 'מס': '0533334444' }]);
+  assert.deepEqual([byValues.phoneColumn, byValues.nameColumn], ['מס', 'לקוח'], 'no column says phone: the one whose values are numbers');
+  const split = contactsFromRows([{ 'שם פרטי': 'דנה', 'שם משפחה': 'לוי', 'נייד': '0501112222' }]);
+  assert.equal(split.contacts[0].name, 'דנה לוי', 'a first and a last name put together');
+  const named = contactsFromRows([{ 'Mobile ': '0501112222', 'Office': '039999999' }], { phoneColumn: 'office' });
+  assert.equal(named.phoneColumn, 'Office', 'the column asked for, by a looser match');
+  assert.throws(() => contactsFromRows(rows, { phoneColumn: 'פקס' }), /no column "פקס"/);
+  assert.throws(() => contactsFromRows([{ 'שם': 'א', 'עיר': 'חיפה' }]), /found no phone number column \(its columns: שם, עיר\)/);
+  assert.deepEqual(contactsFromRows(['0501112222', '0502223333']).contacts, [{ phone: '0501112222' }, { phone: '0502223333' }], 'a list of numbers');
+});
+
+await check('the real Call campaign step tested alone: reads the Excel file and shows whom it would call, calling nobody', async () => {
+  const { CONNECTED_RUNNERS } = await import('../api/_automationConnected.js');
+  const { writeXlsx } = await import('../api/_sheets.js');
+  const book = writeXlsx({ columns: ['שם', 'טלפון', 'רכב מבוקש'], rows: [{ 'שם': 'דנה', 'טלפון': '050-1234567', 'רכב מבוקש': 'קיה נירו' }, { 'שם': 'רון', 'טלפון': '052-7654321' }] });
+  const prev = globalThis.__db;
+  globalThis.__db = (text) => { throw new Error('the database is not touched: ' + String(text).slice(0, 60)); };
+  try {
+    const out = await CONNECTED_RUNNERS.campaign({ agentId: 'a1', people: { data: book.toString('base64'), name: 'leads.xlsx' } }, { single: true, orgId: 'o1' });
+    assert.equal(out.port, 'out');
+    assert.equal(out.output.wouldCall, 2);
+    assert.deepEqual([out.output.phoneColumn, out.output.nameColumn], ['טלפון', 'שם']);
+    assert.deepEqual(out.output.columns, ['שם', 'טלפון', 'רכב מבוקש']);
+    assert.deepEqual(out.output.firstPeople[0], { name: 'דנה', phone: '+972501234567', 'שם': 'דנה', 'טלפון': '050-1234567', 'רכב מבוקש': 'קיה נירו' });
+    const rows = await CONNECTED_RUNNERS.campaign({ agentId: 'a1', people: { rows: [{ phone: '0501112222' }], text: '' } }, { single: true });
+    assert.equal(rows.output.wouldCall, 1, 'a Read document step\'s whole output: its rows');
+    await assert.rejects(CONNECTED_RUNNERS.campaign({ agentId: 'a1', people: '' }, { single: true }), /has nobody to call/);
+    await assert.rejects(CONNECTED_RUNNERS.campaign({ agentId: 'a1', people: { data: Buffer.from('%PDF-1.7\nx').toString('base64'), name: 'a.pdf' } }, { single: true, baseUrl: '' }),
+      /could not read the list of people|found no spreadsheet/);
+  } finally { globalThis.__db = prev; }
+});
+
+await check('the real Call campaign step woken: waits while it runs, then hands on the report (text, HTML, Excel)', async () => {
+  const { CONNECTED_RUNNERS } = await import('../api/_automationConnected.js');
+  const { readSheet } = await import('../api/_sheets.js');
+  const prev = globalThis.__db;
+  const campaign = { id: 'c1', org_id: 'o1', name: 'לידים <מייל>', status: 'running', kind: 'service', note: '', started_at: '2026-12-22T08:00:00Z', finished_at: null,
+                     settings: { source: 'list', language: 'he', fields: [{ name: 'שלב הבא', description: '' }], run: { runId: 'r1' } } };
+  const targets = [
+    { status: 'done', name: 'דנה', phone: '+972501234567', outcome: 'מעוניין', summary: 'רוצה <b>נסיעת מבחן</b>', details: { 'שלב הבא': 'נסיעת מבחן' }, attempts: 1, duration: 95, ref: 'abc23', context: { 'רכב מבוקש': 'קיה נירו', 'טלפון': '050-1234567' } },
+    { status: 'failed', name: 'רון', phone: '+972527654321', outcome: '', summary: '', details: {}, attempts: 3, duration: null, ref: null, context: {} },
+    { status: 'skipped', name: '', phone: '+972531112222', outcome: 'opted_out', summary: '', details: {}, attempts: 0, duration: null, ref: null, context: {} },
+  ];
+  const detached = [];
+  globalThis.__db = (text, p) => {
+    const t = String(text).replace(/\s+/g, ' ').trim();
+    if (t.startsWith('select * from call_campaigns where id')) return p[0] === 'c1' ? [campaign] : [];
+    if (t.startsWith('select t.*, cs.ref from call_campaign_targets t')) return targets;
+    if (t.startsWith('update call_campaigns set settings = settings - \'run\'')) { detached.push(p[0]); return []; }
+    throw new Error('unrouted: ' + t.slice(0, 80));
+  };
+  try {
+    const parked = { kind: 'campaign', campaignId: 'c1', until: 2_000_000_000 };
+    const still = await CONNECTED_RUNNERS.campaign({}, { parked, orgId: 'o1', now: () => 1_000_000_000 });
+    assert.deepEqual(still, { park: { ...parked, checkAt: 1_000_000_000 + 15 * 60e3 } }, 'still calling: it waits, and looks again within the quarter hour');
+
+    Object.assign(campaign, { status: 'done', finished_at: '2026-12-22T12:00:00Z' });
+    const done = await CONNECTED_RUNNERS.campaign({}, { parked, orgId: 'o1', baseUrl: 'https://www.8legs.world', now: () => 1_000_000_000 });
+    const r = done.output;
+    assert.equal(done.port, 'out');
+    assert.deepEqual([r.finished, r.total, r.talked, r.notReached, r.optedOut, r.reachRate, r.minutes], [true, 3, 1, 1, 1, 33, 2]);
+    assert.deepEqual(r.outcomes, { 'מעוניין': 1 });
+    assert.deepEqual(r.people[0], { name: 'דנה', phone: '050-1234567', status: 'talked', statusText: 'דיבר', outcome: 'מעוניין', summary: 'רוצה <b>נסיעת מבחן</b>',
+                                    fields: { 'שלב הבא': 'נסיעת מבחן' }, attempts: 1, duration: 95, link: 'https://www.8legs.world/app#conversation/abc23' });
+    assert.equal(r.people[2].statusText, 'ביקש לא להתקשר');
+    assert.equal(r.people[2].outcome, '', 'an internal word is not an outcome');
+    assert.match(r.text, /^דוח קמפיין: לידים <מייל>\nמצב: הסתיים/);
+    assert.match(r.text, /1\. דנה \(050-1234567\): דיבר · מעוניין\n {3}רוצה <b>נסיעת מבחן<\/b>\n {3}שלב הבא: נסיעת מבחן\n {3}https:\/\/www\.8legs\.world\/app#conversation\/abc23/);
+    assert.ok(r.html.startsWith('<div dir="rtl"'), 'a Hebrew report reads right to left');
+    assert.ok(r.html.includes('לידים &lt;מייל&gt;') && r.html.includes('רוצה &lt;b&gt;נסיעת מבחן&lt;/b&gt;'), 'what people said is escaped');
+    assert.ok(!r.html.includes('<b>נסיעת'), 'nothing a caller said becomes HTML');
+    assert.equal(r.file.mime, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    assert.equal(r.file.name, 'דוח קמפיין - לידים מייל.xlsx');
+    const sheet = readSheet(Buffer.from(r.file.data, 'base64'), { name: r.file.name });
+    assert.deepEqual(sheet.columns, ['שם', 'טלפון', 'סטטוס', 'תוצאה', 'סיכום', 'שלב הבא', 'ניסיונות', 'משך (שניות)', 'קישור לשיחה', 'רכב מבוקש']);
+    assert.deepEqual(sheet.rows[0]['רכב מבוקש'], 'קיה נירו', 'what the list said of them comes after the results');
+    assert.equal(sheet.rows.length, 3);
+
+    Object.assign(campaign, { status: 'running', finished_at: null });
+    const late = await CONNECTED_RUNNERS.campaign({}, { parked, orgId: 'o1', now: () => 2_000_000_001 });
+    assert.deepEqual([late.port, late.output.finished, late.output.timedOut, detached], ['out', false, true, ['c1']], 'given up on: the report so far, and the campaign goes on by itself');
+    await assert.rejects(CONNECTED_RUNNERS.campaign({}, { parked: { ...parked, campaignId: 'gone' }, orgId: 'o1', now: () => 1 }), /deleted before it finished/);
+  } finally { globalThis.__db = prev; }
+});
+
+await check('the dialler wakes the run when its campaign is done, and pauses a campaign whose run was stopped', async () => {
+  const calls = await import('../api/_campaigns.js');
+  const prev = globalThis.__db;
+  const env = { sid: process.env.TWILIO_ACCOUNT_SID, token: process.env.TWILIO_AUTH_TOKEN };
+  process.env.TWILIO_ACCOUNT_SID = `AC${'0'.repeat(32)}`;
+  process.env.TWILIO_AUTH_TOKEN = 'x';
+  const finished = { id: 'c-done', org_id: 'o1', status: 'running', settings: { source: 'list', run: { runId: 'r1' } } };
+  const orphan = { id: 'c-orphan', org_id: 'o1', status: 'running', settings: { source: 'list', run: { runId: 'r2' } } };
+  const writes = [];
+  globalThis.__db = (text, p) => {
+    const t = String(text).replace(/\s+/g, ' ').trim();
+    if (t.startsWith('select t.*, c.settings, c.org_id')) return [];
+    if (t.startsWith('select * from call_campaigns where status = \'running\'')) return [finished, orphan];
+    if (t.startsWith('select count(*) filter')) return p[0] === 'c-done' ? [{ pending: 0, calling: 0 }] : [{ pending: 4, calling: 0 }];
+    if (t.startsWith('select status, state->\'wait\'->>\'campaignId\'')) return p[0] === 'r2' ? [{ status: 'stopped', campaign: 'c-orphan' }] : [];
+    if (t.startsWith('update')) { writes.push([t, p]); return []; }
+    throw new Error('unrouted: ' + t.slice(0, 80));
+  };
+  try {
+    const report = await calls.tick({ baseUrl: 'https://x' });
+    assert.equal(report.done, 1);
+    assert.ok(writes.some(([t, p]) => t.startsWith('update call_campaigns set status = \'done\'') && p[0] === 'c-done'));
+    assert.ok(writes.some(([t, p]) => t.startsWith('update automation_runs set resume_at = now()') && p.includes('r1') && p.includes('c-done')), 'the run waiting for it is woken');
+    const paused = writes.find(([t]) => t.startsWith('update call_campaigns set status = \'paused\', settings = settings - \'run\''));
+    assert.ok(paused && paused[1].includes('c-orphan'), 'its run was stopped: it is paused, and is its own from now on');
+    assert.equal(report.placed, 0, 'and calls nobody');
+  } finally {
+    globalThis.__db = prev;
+    if (env.sid === undefined) delete process.env.TWILIO_ACCOUNT_SID; else process.env.TWILIO_ACCOUNT_SID = env.sid;
+    if (env.token === undefined) delete process.env.TWILIO_AUTH_TOKEN; else process.env.TWILIO_AUTH_TOKEN = env.token;
+  }
+});
+
+await check('Send email: HTML, and the report attached as Excel', async () => {
+  const { mailFiles } = await import('../api/_mail.js');
+  const data = Buffer.from('PK\x03\x04 a workbook').toString('base64');
+  assert.deepEqual(mailFiles(''), []);
+  const [one] = mailFiles({ name: 'דוח קמפיין.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data });
+  assert.equal(one.name, 'דוח קמפיין.xlsx');
+  assert.equal(one.bytes.toString(), 'PK\x03\x04 a workbook');
+  assert.equal(mailFiles(`data:text/csv;base64,${Buffer.from('a,b').toString('base64')}`)[0].mime, 'text/csv');
+  assert.equal(mailFiles(JSON.stringify([{ name: 'a.txt', data }, { name: 'b\r\nBcc: x@y.z', data }]))[1].name, 'b Bcc: x@y.z', 'a name cannot start a header');
+  assert.throws(() => mailFiles('just words'), /can attach a file/);
+  assert.throws(() => mailFiles({ name: 'big', data: Buffer.alloc(3.5 * 1048576).toString('base64') }), /more than 3 MB/);
+  const sent = [];
+  const fetchImpl = async (url, init) => { sent.push({ url, body: JSON.parse(init.body) }); return new Response(JSON.stringify({ id: 'm1' }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+  const { sendMail } = await import('../api/_mail.js');
+  const { seal } = await import('../api/_connections.js');
+  const conn = { kind: 'gmail', account: 'me@example.com', data: { sealed: seal({ access_token: 't', expires_at: Date.now() + 3600e3 }) } };
+  const out = await sendMail(conn, { to: 'boss@example.com', subject: 'דוח', body: '<div dir="rtl">שלום</div>', html: true, attachments: { name: 'דוח.xlsx', mime: 'application/vnd.ms-excel', data } }, { fetchImpl });
+  const raw = Buffer.from(sent[0].body.raw, 'base64url').toString('utf8');
+  assert.match(raw, /Content-Type: multipart\/mixed; boundary="8legs-/);
+  assert.match(raw, /Content-Type: text\/html; charset=utf-8/);
+  assert.match(raw, /Content-Disposition: attachment; filename\*=UTF-8''%D7%93%D7%95%D7%97\.xlsx/);
+  assert.deepEqual(out.attached, ['דוח.xlsx']);
 });
 
 await check('one call asked for directly (an app\'s button, place_call): only what a call may be given, and refused plainly', async () => {

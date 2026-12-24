@@ -70,6 +70,20 @@ export function cleanIssueInput(input = {}, { partial = false } = {}) {
  * opened it. `via` is 'tag' when a tag opened it by itself.
  */
 async function noteNewIssue({ orgId, issueId, number, title, agentId, automationId, createdBy, via }) {
+  /* The automations listening for new issues (api/_automationEvents.js, loaded only now). */
+  await import('./_automationEvents.js').then(async (m) => {
+    const [r] = await sql`select severity, status, description, session_id from issues where id = ${issueId}`;
+    if (!r) return;
+    await m.emitEvent({
+      orgId, type: 'issue_opened', skipAutomationId: automationId || null,
+      ev: { severity: r.severity },
+      input: async () => ({
+        issue: { key: issueKey(number), title, description: r.description || '', severity: r.severity, status: r.status, openedBy: via || 'user' },
+        ...(r.session_id ? (await m.conversationById(r.session_id)) || {} : {}),
+        ...(agentId ? { agentId } : {}), ...(automationId ? { automationId } : {}),
+      }),
+    });
+  }).catch(() => {});
   try {
     const people = await sql`select id, is_admin, org_role, org_access from users where org_id = ${orgId}`;
     const kind = agentId ? 'agent' : automationId ? 'automation' : null;

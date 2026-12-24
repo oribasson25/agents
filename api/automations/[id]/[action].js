@@ -42,7 +42,8 @@ export default async function handler(req, res) {
       const mode = body.mode === 'live' ? 'live' : 'test';
       const loaded = await loadAutomation({ id, user, need: 'edit' });
       if (!loaded) return notFound();
-      const runId = await startRun({ row: loaded.row, mode, source: 'manual', input: body.input ?? {}, userId: user.userId, host });
+      const runId = await startRun({ row: loaded.row, mode, source: 'manual', input: body.input ?? {}, userId: user.userId, host,
+                                     triggerId: typeof body.trigger === 'string' ? body.trigger : null });
       const run = await workRun(runId, { host });
       return res.json({ runId, status: run ? run.status : 'queued', output: run ? run.output : null, error: run ? run.error : null });
     }

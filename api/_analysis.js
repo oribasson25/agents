@@ -630,6 +630,16 @@ export async function runAnalysisTick({ fetchImpl = fetch, limit = ANALYSIS_LIMI
       const result = await judge({ session: row, settings: agent.settings, agentName: agent.name, ownerId: agent.ownerId, orgId: agent.orgId, fetchImpl });
       await keepAnalysis({ sessionId: row.id, agentId: row.agent_id, orgId: agent.orgId, result, through: row.updated_at_exact });
       report.analyzed++;
+      /* The automations listening for analyzed conversations (api/_automationEvents.js, loaded only now). */
+      await import('./_automationEvents.js').then((m) => m.emitEvent({
+        orgId: agent.orgId, type: 'analysis_done',
+        ev: { agentId: row.agent_id, score: result.score, passed: result.passed },
+        input: async () => ({
+          analysis: { score: result.score, passed: result.passed, passScore: result.passScore ?? null, summary: result.summary || '',
+                      goals: Array.isArray(result.goals) ? result.goals : [] },
+          ...((await m.conversationById(row.id)) || {}),
+        }),
+      })).catch(() => {});
     } catch (err) {
       report.failed++;
       const stop = isStopped(err) || err.status === 402;

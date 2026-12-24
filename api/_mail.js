@@ -14,6 +14,7 @@
  * Only the reference travels; the file is fetched from the mailbox when a
  * step reads it (`mailAttachment`).
  */
+import crypto from 'node:crypto';
 import { accessToken } from './_connections.js';
 
 const fail = (message) => new Error(message);
@@ -201,42 +202,121 @@ async function graphWithAttachments(messages, token, connectionName, fetchImpl) 
 
 /* ─────────────────── the three things a step does ─────────────────── */
 
-export async function sendMail(connection, { to, subject, body, cc }, { fetchImpl = fetch } = {}) {
+/* What files one email may carry, together: Microsoft takes a 4 MB request at most. */
+export const ATTACH_LIMIT_BYTES = 3 * 1024 * 1024;
+const DATA_URL = /^data:([^;,]*)(;[^,]*)?,(.*)$/s;
+
+/**
+ * The files to attach, from what a step was handed: one file or a list, each
+ * `{ name, mime, data }` with data in base64 (what a Call campaign step's
+ * report is, as `file`), or a data: address. Nothing at all → [].
+ */
+export function mailFiles(value) {
+  let v = value;
+  if (typeof v === 'string' && /^\s*[[{]/.test(v)) { try { v = JSON.parse(v); } catch { /* not a file written as JSON */ } }
+  if (v === null || v === undefined || v === '') return [];
+  const list = Array.isArray(v) ? v : [v];
+  const out = [];
+  let total = 0;
+  for (const x of list) {
+    if (x === null || x === undefined || x === '') continue;
+    let name = '';
+    let mime = '';
+    let data = '';
+    if (typeof x === 'string') {
+      const m = DATA_URL.exec(x.trim());
+      if (!m || !/;base64/i.test(m[2] || '')) throw fail('can attach a file ({ name, mime, data } in base64, such as a Call campaign\'s {{step.file}}) or a data: address, not plain text');
+      mime = m[1]; data = m[3];
+    } else if (typeof x === 'object' && typeof x.data === 'string') {
+      name = String(x.name || ''); mime = String(x.mime || x.type || ''); data = x.data;
+      const m = DATA_URL.exec(data.trim());
+      if (m) { mime = mime || m[1]; data = m[3]; }
+    } else if (typeof x === 'object' && typeof x.link === 'string' && x.link) {
+      /* A made document too large to hand on inside the run (the Create document step). */
+      throw fail(`"${String(x.name || 'the document')}" is too large to attach here: put its link in the email instead ({{step.link}})`);
+    } else {
+      throw fail('can attach a file ({ name, mime, data } in base64, such as a Call campaign\'s {{step.file}}), not this');
+    }
+    const clean = String(data).replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(clean)) throw fail(`"${name || 'the attachment'}" is not base64`);
+    const bytes = Buffer.from(clean.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    total += bytes.length;
+    if (total > ATTACH_LIMIT_BYTES) throw fail(`the attachments come to more than ${ATTACH_LIMIT_BYTES / 1048576} MB, more than one email carries here`);
+    const safeName = String(name || 'attachment').replace(/[\r\n\u0000"\\/]+/g, ' ').trim().slice(0, 150) || 'attachment';
+    out.push({ name: safeName, mime: /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : 'application/octet-stream', bytes });
+  }
+  return out;
+}
+
+const b64lines = (buf) => buf.toString('base64').replace(/(.{76})/g, '$1\r\n');
+
+/** A file name in a MIME header: plain when it is ASCII, RFC 2231 when it is not. */
+const mimeName = (key, name) => (/^[\x20-\x7e]*$/.test(name) ? `${key}="${name}"` : `${key}*=UTF-8''${encodeURIComponent(name)}`);
+
+/**
+ * Sends one email. `html: true` sends the body as HTML; `attachments` are
+ * files as mailFiles() takes them.
+ */
+export async function sendMail(connection, { to, subject, body, cc, html = false, attachments = null }, { fetchImpl = fetch } = {}) {
   const recipients = addresses(to);
   if (!recipients.length) throw fail('needs someone to send to');
   const copies = addresses(cc);
+  const files = mailFiles(attachments);
+  const asHtml = html === true || html === 'true';
   const token = await accessToken(connection, { fetchImpl });
 
   if (connection.kind === 'gmail') {
     let from = '';
     try { from = addresses(connection.account)[0] || ''; } catch { /* Gmail fills in the mailbox's own address */ }
+    const textPart = [
+      `Content-Type: ${asHtml ? 'text/html' : 'text/plain'}; charset=utf-8`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      b64lines(Buffer.from(String(body || ''), 'utf8')),
+    ];
+    const boundary = `8legs-${crypto.randomUUID()}`;
+    const content = files.length
+      ? [
+        `Content-Type: multipart/mixed; boundary="${boundary}"`,
+        '',
+        `--${boundary}`,
+        ...textPart,
+        ...files.flatMap((f) => [
+          `--${boundary}`,
+          `Content-Type: ${f.mime}; ${mimeName('name', f.name)}`,
+          `Content-Disposition: attachment; ${mimeName('filename', f.name)}`,
+          'Content-Transfer-Encoding: base64',
+          '',
+          b64lines(f.bytes),
+        ]),
+        `--${boundary}--`,
+      ]
+      : textPart;
     const raw = [
       ...(from ? [`From: ${from}`] : []),
       `To: ${recipients.join(', ')}`,
       ...(copies.length ? [`Cc: ${copies.join(', ')}`] : []),
       `Subject: ${header(String(subject || ''))}`,
       'MIME-Version: 1.0',
-      'Content-Type: text/plain; charset=utf-8',
-      'Content-Transfer-Encoding: base64',
-      '',
-      Buffer.from(String(body || ''), 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n'),
+      ...content,
     ].join('\r\n');
     const sent = await call(`${GMAIL}/messages/send`, token, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url') }),
     }, fetchImpl);
-    return { id: sent.id || null, from: connection.account, to: recipients };
+    return { id: sent.id || null, from: connection.account, to: recipients, ...(files.length ? { attached: files.map((f) => f.name) } : {}) };
   }
 
   const person = (address) => ({ emailAddress: { address } });
   await call(`${GRAPH}/sendMail`, token, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message: {
-      subject: String(subject || ''), body: { contentType: 'Text', content: String(body || '') },
+      subject: String(subject || ''), body: { contentType: asHtml ? 'HTML' : 'Text', content: String(body || '') },
       toRecipients: recipients.map(person), ccRecipients: copies.map(person),
+      ...(files.length ? { attachments: files.map((f) => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: f.name, contentType: f.mime, contentBytes: f.bytes.toString('base64') })) } : {}),
     }, saveToSentItems: true }),
   }, fetchImpl);
-  return { id: null, from: connection.account, to: recipients };
+  return { id: null, from: connection.account, to: recipients, ...(files.length ? { attached: files.map((f) => f.name) } : {}) };
 }
 
 export async function searchMail(connection, { query, limit = 10 }, { fetchImpl = fetch } = {}) {

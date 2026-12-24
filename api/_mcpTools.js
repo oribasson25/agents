@@ -33,6 +33,7 @@ import { redactAgentSecrets } from './_agentFiles.js';
 import { cleanTransfer, cleanPronunciation, cleanGenderWords, genderWordsOf, PRONUNCIATION_MAX, INTERRUPT, THINKING_SOUNDS, BACKGROUND_LEVELS } from './_voice.js';
 import { cleanVideo, cleanSite } from './_video.js';
 import { validZone, PLATFORM_TZ } from './_now.js';
+import { describeSchedule, localTime } from './_schedule.js';
 import { avatarSvg, markColor } from './_mark.js';
 import { kvKeysOf, KV_KEY_LIMITS } from './_sessionMeta.js';
 import { readAnalysis, checkAnalysis, CHANNELS as ANALYSIS_CHANNELS, PASS_SCORE, SUMMARY_DEFAULT } from './_analysis.js';
@@ -223,6 +224,14 @@ const CALL_FIELDS = {
   transfer_enabled: Bo('Its transfer_call tool: on phone calls it may pass the call to one of transfer_destinations'),
   transfer_destinations: Arr(DESTINATION_ITEM, 'The complete list of where it may transfer a phone call. It picks one by its description and tells the caller first. If nobody answers or the line is busy, the caller comes back to it.'),
   shared_tools_off: Arr(S('A shared tool\'s name or id'), 'The complete list of the organization\'s shared tools (list_shared_tools) this chatbot does NOT get. [] gives it all of them.'),
+  mcp_servers: Arr({
+    type: 'object',
+    properties: {
+      server: S('One of the organization\'s MCP servers (list_mcp_servers): its name or id'),
+      tools_off: Arr(S('A tool\'s name, as get_mcp_server lists it'), 'Its tools this chatbot does NOT get. Leave out or [] for all of them (and any it adds later).'),
+    },
+    required: ['server'],
+  }, 'The complete list of the organization\'s MCP servers whose tools this chatbot gets. [] for none. Give it only the servers it needs: every tool is one more for the model to choose from.'),
   call_gender: S('On calls it speaks as a woman or a man (in Hebrew it also speaks of itself in that form, in chats too)', { enum: ['female', 'male'] }),
   call_voice: S('The voice it speaks with: a voice id of call_speech_model, from list_voices; "" for that model\'s first voice of call_gender'),
   call_speech_model: S('The text-to-speech model, from list_voices; "" for the platform\'s default'),
@@ -791,6 +800,22 @@ async function applyCallFields(ctx, a, cur, next, touched) {
     if (next.video.enabled && !next.video.restrict) notes.push('Any website can show this video call: set video_only_listed_sites and video_sites to the organization\'s own sites to allow only them.');
     else if (next.video.enabled && !next.video.sites.length) notes.push('Only listed websites may show this video call, and none are listed: it opens only from its own link. Add sites with video_sites.');
   }
+  if (a.mcp_servers !== undefined) {
+    if (!Array.isArray(a.mcp_servers)) throw new ToolError('mcp_servers is a list of { server, tools_off }.');
+    const servers = (await mcpServersOf(ctx)).servers || [];
+    const picked = [];
+    for (const m of a.mcp_servers) {
+      const s = pick(servers, m && typeof m === 'object' ? m.server : m, 'MCP server', (x) => x.name, (x) => [x.slug]);
+      if (picked.some((p) => p.server === s.id)) continue;
+      const off = m && Array.isArray(m.tools_off) ? m.tools_off.map(String) : [];
+      const unknown = off.filter((t) => !(s.tools || []).some((x) => x.name === t || x.modelName === t));
+      if (unknown.length) throw new ToolError(`${s.name} has no tool called ${unknown.map((t) => `"${t}"`).join(', ')}. Its tools: ${(s.tools || []).map((x) => x.name).join(', ') || 'none yet'}.`);
+      picked.push({ server: s.id, off: off.map((t) => ((s.tools || []).find((x) => x.modelName === t) || {}).name || t) });
+      if (s.status !== 'ok') notes.push(`${s.name} does not work right now (${s.problem || s.status}): the chatbot gets its tools once it does.`);
+    }
+    next.mcp = picked;
+    touched.push('MCP servers');
+  }
   if (a.shared_tools_off !== undefined) {
     if (!Array.isArray(a.shared_tools_off)) throw new ToolError('shared_tools_off is a list of shared tool names or ids.');
     const shared = await sharedToolsOf(ctx);
@@ -810,6 +835,7 @@ async function describeChatbot(ctx, data) {
   const transfer = cleanTransfer(voice.transfer);
   const shared = await sharedToolsOf(ctx).catch(() => []);
   const globals = ((await ctx.call('GET', 'org/variables').catch(() => null)) || {}).variables || [];
+  const mcpList = Array.isArray(safe.mcp) && safe.mcp.length ? await mcpServersOf(ctx).catch(() => null) : null;
   const off = new Set(Array.isArray(safe.orgToolsOff) ? safe.orgToolsOff : []);
   const gmail = data.id ? await ctx.call('GET', 'gmail/status', { query: { agentId: data.id } }).catch(() => null) : null;
   const bots = (safe.handoff || safe.consult) ? await chatbots(ctx).catch(() => []) : [];
@@ -905,6 +931,15 @@ async function describeChatbot(ctx, data) {
       };
     })(),
     shared_tools: shared.map(t => ({ name: t.name, on: !off.has(t.id) })),
+    mcp_servers: Array.isArray(safe.mcp) && safe.mcp.length ? (() => {
+      const servers = (mcpList && mcpList.servers) || [];
+      return safe.mcp.map((m) => {
+        const s = servers.find((x) => x.id === m.server);
+        if (!s) return { server: m.server, note: 'not there any more' };
+        const off = new Set(Array.isArray(m.off) ? m.off : []);
+        return drop({ server: s.name, status: s.status === 'ok' ? undefined : s.status, tools: (s.tools || []).filter((t) => !off.has(t.name)).map((t) => t.modelName), tools_off: off.size ? [...off] : undefined });
+      });
+    })() : undefined,
     other_agents: {
       note: 'transfer_to_agent passes the conversation to one of handoff.chatbots, which takes it over with everything known; ask_agent asks one of consult.chatbots a question in the background.',
       handoff: describeLinks(safe.handoff, bots),
@@ -994,11 +1029,11 @@ def('get_organization', 'Organization: members and usage', R,
   });
 
 def('list_connections', 'List connections', R,
-  'The organization\'s connections — Gmail, Microsoft 365 and WhatsApp numbers — by name. Automations use them by name. Only the organization\'s admin adds them, in 8Legs under Connections.',
+  'The organization\'s connections — Gmail, Microsoft 365, WhatsApp numbers and databases (PostgreSQL, MySQL, SQL Server, for SQL steps) — by name. Automations use them by name. Only the organization\'s admin adds them, in 8Legs under Connections. `problem` is what went wrong the last time it was used or checked.',
   input(),
   async (ctx) => {
     const d = await ctx.call('GET', 'connections');
-    const list = (d.connections || []).map(c => drop({ id: c.id, name: c.name, kind: c.kind, account: c.account, shared: c.shared }));
+    const list = (d.connections || []).map(c => drop({ id: c.id, name: c.name, kind: c.kind, account: c.account, shared: c.shared, problem: c.problem || undefined }));
     const free = (d.numbers || []).filter(n => n.linked && !n.connected).map(n => drop({ number_id: n.id, label: n.label || undefined, phone: n.phone ? `+${n.phone}` : undefined }));
     const extra = free.length ? `\n\nLinked WhatsApp numbers not yet connected for automations (add_whatsapp_connection):\n${json(free)}` : '';
     return (list.length ? json(list) : 'The organization has no connections yet. Its admin adds them in 8Legs under Connections.') + extra;
@@ -1474,8 +1509,133 @@ def('delete_global_variable', 'Delete a global variable', D,
     return `Deleted the global variable ${v.name}. No chatbot or automation has it any more.`;
   });
 
+/* ── the organization's MCP servers (someone else's MCP servers, connected on the MCP screen) ── */
+
+const MCP_SERVER = S('The MCP server: its name or id');
+const MCP_USE = 'Its tools reach: AI Chatbots that pick the server (update_chatbot mcp_servers; the model calls each as <slug>__<tool>), automations (an "mcp" step: { server, tool, arguments }), cron jobs and apps (call_mcp_tool), and this connection (call_mcp_tool).';
+const mcpServersOf = async (ctx) => ctx.call('GET', 'org/mcp-servers');
+
+/** A server as a model reads it. With `full`, each tool's parameters too. */
+function describeMcpServer(s, { full = false } = {}) {
+  return drop({
+    id: s.id,
+    name: s.name,
+    url: s.url,
+    tool_prefix: s.slug,
+    status: s.status === 'ok' ? 'connected' : s.status === 'needs_sign_in' ? 'needs a sign-in (an admin signs in on the MCP screen in 8Legs)' : s.status === 'off' ? 'switched off' : s.status === 'error' ? 'failing' : 'not checked yet',
+    problem: s.problem || undefined,
+    signs_in_with: s.auth === 'headers' ? `a key in headers (${(s.headers || []).map(h => h.key).join(', ')}; values never shown)` : s.auth === 'oauth' ? (s.oauth && s.oauth.signedIn ? `OAuth, signed in${s.oauth.signedInBy ? ` by ${s.oauth.signedInBy}` : ''}` : 'OAuth, not signed in') : 'nothing',
+    transport: s.info && s.info.transport ? (s.info.transport === 'sse' ? 'HTTP+SSE' : 'Streamable HTTP') : undefined,
+    server_says: s.info && s.info.instructions ? clip(s.info.instructions, 1500) : undefined,
+    tools: (s.tools || []).map(t => full
+      ? drop({ name: t.name, chatbots_call_it: t.modelName, description: clip(t.description, 600), parameters: t.inputSchema, read_only: t.annotations && t.annotations.readOnlyHint ? true : undefined, destructive: t.annotations && t.annotations.destructiveHint ? true : undefined })
+      : `${t.name}${t.description ? `: ${clip(t.description, 140)}` : ''}`),
+    checked: s.checkedAt || undefined,
+  });
+}
+
+def('list_mcp_servers', 'List MCP servers', R,
+  `The MCP servers the organization connected (its MCP screen): other companies' or its own MCP servers, reached over HTTP. ${MCP_USE} Gives each one's address, status, how it signs in (never a key or token), and its tools. get_mcp_server gives one server's tools with their parameters. Says whether you may change them (only the organization's admin may).`,
+  input(),
+  async (ctx) => {
+    const d = await mcpServersOf(ctx);
+    const list = d.servers || [];
+    if (!list.length) return `The organization has no MCP servers yet.${d.canEdit ? ' Add one with save_mcp_server, or on the MCP screen in 8Legs.' : ' Its admin adds them on the MCP screen.'}`;
+    return json({ you_can_change_them: !!d.canEdit, how_they_are_used: MCP_USE, servers: list.map(s => describeMcpServer(s)) });
+  });
+
+def('get_mcp_server', 'Read an MCP server', R,
+  'One of the organization\'s MCP servers, with each of its tools: its name, the name an AI Chatbot calls it by, what it does and its parameters (JSON Schema). Read it before call_mcp_tool, before an automation\'s mcp step, and before giving a chatbot the server.',
+  input({ server: MCP_SERVER }, ['server']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    const s = pick(d.servers || [], a.server, 'MCP server', (x) => x.name, (x) => [x.slug]);
+    return untrusted(`MCP server ${s.name}`, describeMcpServer(s, { full: true }));
+  });
+
+def('save_mcp_server', 'Connect or change an MCP server', W,
+  `Connects one of the organization's MCP servers, or changes the one with that name, then connects to it and reads its tools. ${MCP_USE} Only servers with an http(s) address (Streamable HTTP or the older HTTP+SSE); one that runs on a computer (stdio, npx …) cannot be reached. A server that takes an API key takes it in headers ("Authorization: Bearer …"; "{{vars.NAME}}" puts in one of the organization's global variables): when the person has not already given you the key, ask them to type it on the MCP screen in 8Legs, or keep it as a secret global variable and use {{vars.NAME}}. A server that asks people to sign in (OAuth) is signed in to by an admin on the MCP screen, in the browser: save it with auth "oauth", then send them there. Live at once: ask the person first. Only the organization's admin may.`,
+  input({
+    name: S('What people call it ("Linear", "Our CRM"). For an existing server, the one to change.'),
+    url: S('Its address, e.g. https://mcp.linear.app/mcp. Leave out to keep it.'),
+    auth: S('"none": it needs no sign-in; "headers": a key sent in headers; "oauth": an admin signs in to it in the browser. Leave out to keep it.', { enum: ['none', 'headers', 'oauth'] }),
+    headers: Arr({ type: 'object', properties: { name: S('The header, e.g. Authorization'), value: S('Its value, e.g. "Bearer {{vars.LINEAR_KEY}}". Leave out to keep the value it has.') }, required: ['name'] },
+      'With auth "headers": the complete list of headers it is sent. One left out is removed.'),
+    transport: S('"auto" (default: Streamable HTTP, else HTTP+SSE), "http" or "sse"', { enum: ['auto', 'http', 'sse'] }),
+    oauth_client_id: S('With auth "oauth", only when the server lets no app register itself: the client ID its maker gave. "" to stop using one.'),
+    oauth_scope: S('With auth "oauth": the scopes to ask for, space separated. Leave out for what the server offers.'),
+    enabled: Bo('false: no chatbot, automation or script can use it until it is switched on again.'),
+    rename_to: S('A new name for an existing server. The names chatbots call its tools by change with it.'),
+  }, ['name']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    if (!d.canEdit) throw new ToolError('Only the organization\'s admin can change its MCP servers.');
+    const name = String(a.name || '').trim();
+    const was = (d.servers || []).find(s => s.id === name || lower(s.name) === lower(name)) || null;
+    if (!was && !a.url) throw new ToolError('A new MCP server needs its url.');
+    if (a.headers !== undefined && !Array.isArray(a.headers)) throw new ToolError('headers is a list of { name, value }.');
+    const server = drop({
+      id: was ? was.id : undefined,
+      name: a.rename_to !== undefined && String(a.rename_to).trim() ? String(a.rename_to).trim() : (was ? was.name : name),
+      url: a.url !== undefined ? String(a.url) : undefined,
+      auth: a.auth,
+      transport: a.transport,
+      headers: a.headers !== undefined ? a.headers.map(h => ({ key: String((h && (h.name ?? h.key)) || ''), value: h && h.value !== undefined && h.value !== null ? String(h.value) : '' })) : undefined,
+      clientId: a.oauth_client_id,
+      scope: a.oauth_scope,
+      enabled: a.enabled,
+    });
+    const out = await ctx.call('PUT', 'org/mcp-servers', { body: { server } });
+    const s = out.server;
+    const where = `${ctx.baseUrl}/app#mcp`;
+    const said = s.auth === 'oauth' && !(s.oauth && s.oauth.signedIn)
+      ? `Saved. It signs in with OAuth: an admin signs in to it on the MCP screen in 8Legs (${where}), in the browser; its tools are read then.`
+      : s.status === 'ok'
+        ? `Connected: ${s.tools.length} tool${s.tools.length === 1 ? '' : 's'}${s.tools.length ? ` (${s.tools.slice(0, 15).map(t => t.name).join(', ')}${s.tools.length > 15 ? ', …' : ''})` : ''}.`
+        : `Saved, but it does not work yet: ${s.problem || 'it could not be reached'}.`;
+    return `${was ? 'Changed' : 'Added'} the MCP server ${s.name}. ${said} ${MCP_USE}`;
+  });
+
+def('refresh_mcp_server', 'Read an MCP server\'s tools again', WI,
+  'Connects to one of the organization\'s MCP servers again and reads its tools, after it changed or failed. Only the organization\'s admin may.',
+  input({ server: MCP_SERVER }, ['server']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    const s0 = pick(d.servers || [], a.server, 'MCP server', (x) => x.name, (x) => [x.slug]);
+    const s = (await ctx.call('POST', 'org/mcp-servers', { body: { op: 'refresh', id: s0.id } })).server;
+    return s.status === 'ok'
+      ? `${s.name} answered: ${s.tools.length} tool${s.tools.length === 1 ? '' : 's'}.`
+      : `${s.name} does not work: ${s.problem || s.status}.`;
+  });
+
+def('delete_mcp_server', 'Remove an MCP server', D,
+  'Removes one of the organization\'s MCP servers, with its key or sign-in: chatbots lose its tools at once and automation steps that use it fail. Cannot be undone. Ask the person first, naming it. Only the organization\'s admin may.',
+  input({ server: MCP_SERVER }, ['server']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    if (!d.canEdit) throw new ToolError('Only the organization\'s admin can change its MCP servers.');
+    const s = pick(d.servers || [], a.server, 'MCP server', (x) => x.name, (x) => [x.slug]);
+    await ctx.call('DELETE', 'org/mcp-servers', { query: { id: s.id } });
+    return `Removed the MCP server ${s.name}.`;
+  });
+
+def('call_mcp_tool', 'Run an MCP server\'s tool', OUT,
+  'Runs one tool of one of the organization\'s MCP servers with the arguments you give, and returns what it answered: for a cron job or an app that needs a server\'s tool, or to check a tool before a chatbot or an automation uses it. It really runs on the other side, as the organization\'s account there: ask the person before anything that changes or sends something. get_mcp_server says each tool\'s parameters. The organization\'s admin and its editors may.',
+  input({
+    server: MCP_SERVER,
+    tool: S('The tool\'s name (as get_mcp_server lists it)'),
+    arguments: Obj('Its arguments, as its parameters say'),
+  }, ['server', 'tool']),
+  async (ctx, a) => {
+    const d = await mcpServersOf(ctx);
+    const s = pick(d.servers || [], a.server, 'MCP server', (x) => x.name, (x) => [x.slug]);
+    const out = await ctx.call('POST', 'org/mcp-servers', { body: { op: 'call', id: s.id, tool: String(a.tool || ''), arguments: a.arguments && typeof a.arguments === 'object' ? a.arguments : {} } });
+    const r = out.result || {};
+    return untrusted(`MCP server ${s.name}, tool ${out.tool || a.tool}${r.isError ? ' (it failed)' : ''}`, r.data !== null && r.data !== undefined ? r.data : r.text);
+  });
+
 def('list_test_conversations', 'Read test conversations', R,
-  'The builders\' own test conversations with an AI Chatbot (its Manual tests tab, and test_chatbot\'s), as transcripts with the tools it called. Read them before changing a chatbot someone says misbehaves.',
+  'The builders\' own test conversations with an AI Chatbot (its Manual tests tab, and test_chatbot\'s), as transcripts with the tools it called. Read them before changing a chatbot someone says misbehaves. A voice test is marked "recorded" while its recording is kept: get_conversation gives the link to it.',
   input({ chatbot: CHATBOT, search: S('Only conversations containing this text'), limit: I('How many (default 5, max 20)') }, ['chatbot']),
   async (ctx, a) => {
     const bot = await findChatbot(ctx, a.chatbot);
@@ -1483,7 +1643,7 @@ def('list_test_conversations', 'Read test conversations', R,
     const rows = d.sessions || [];
     if (!rows.length) return `No test conversations with "${bot.name}" yet.`;
     return untrusted('test conversations', rows.map(s =>
-      `── ${s.id} · ${s.started_at} · ${s.message_count} messages\n${transcript(s.messages)}`).join('\n\n'));
+      `── ${s.id} · ${s.started_at} · ${s.message_count} messages${s.recorded ? ' · recorded' : ''}\n${transcript(s.messages)}`).join('\n\n'));
   });
 
 /* ── knowledge ── */
@@ -1730,10 +1890,11 @@ def('get_automation', 'Read an automation', R,
     return json(drop({
       id: full.id, name: full.name, description: full.description || undefined,
       trigger: { type: full.trigger && full.trigger.type, config: full.trigger && full.trigger.config },
+      more_triggers: (full.moreTriggers || []).length ? full.moreTriggers.map(({ position, ...t }) => t) : undefined,
       steps: (full.steps || []).map(({ position, ...st }) => st),
       edges: full.edges,
       state: stateOf(full), unpublished_changes: (full.published && full.unpublished) || undefined,
-      webhook_url: full.trigger && full.trigger.type === 'webhook' && full.hookKey ? `${ctx.baseUrl}/api/hook/${full.hookKey}` : undefined,
+      webhook_url: full.hookKey && [full.trigger, ...(full.moreTriggers || [])].some((t) => t && t.type === 'webhook') ? `${ctx.baseUrl}/api/hook/${full.hookKey}` : undefined,
       next_run: full.nextRunAt || undefined,
       secrets: full.secretNames,
       to_fix: full.errors && full.errors.length ? full.errors : undefined,
@@ -1748,20 +1909,22 @@ def('save_automation', 'Create or change an automation', W,
   input({
     name: S('The automation\'s name. An existing one with this name has its draft replaced.'),
     description: S('One sentence: what it is for'),
-    trigger: Obj('{ type, config } — manual, webhook, schedule, whatsapp, email or table'),
+    trigger: Obj('{ type, config } — manual, webhook, schedule, whatsapp, email, table, or a platform event: conversation_end, tag_added, analysis_done, campaign_done, issue_opened'),
+    moreTriggers: Arr(Obj('{ id: "trigger_2", type, config } — more ways the automation starts; edges leave them like a step'), 'Optional: more triggers (at most 7)'),
     steps: Arr(Obj('{ id, type, name, config } — a code step\'s Python goes in config.code'), 'The steps'),
-    edges: Arr(Obj('{ from, to, port } — from is "trigger" or a step id'), 'How the steps connect'),
+    edges: Arr(Obj('{ from, to, port } — from is "trigger", another trigger\'s id, or a step id'), 'How the steps connect'),
   }, ['name', 'trigger', 'steps', 'edges']),
   async (ctx, a) => {
     const all = await automationsOf(ctx);
     const hit = all.find(x => x.id === a.name) || all.find(x => lower(x.name) === lower(a.name));
     const old = hit ? await ctx.call('GET', `automations/${seg(hit.id)}`) : null;
     /* A step that keeps its id keeps its place on the canvas; a new one is placed by the platform. */
-    const places = Object.fromEntries(((old && old.steps) || []).map(st => [st.id, st.position]));
+    const places = Object.fromEntries([...((old && old.steps) || []), ...((old && old.moreTriggers) || [])].map(st => [st.id, st.position]));
     const data = {
       name: old ? old.name : String(a.name),
       description: a.description !== undefined ? String(a.description) : (old ? old.description || '' : ''),
       trigger: { ...(a.trigger || {}), position: old && old.trigger ? old.trigger.position : undefined },
+      moreTriggers: (Array.isArray(a.moreTriggers) ? a.moreTriggers : []).map(t => ({ ...t, position: places[t && t.id] })),
       steps: (Array.isArray(a.steps) ? a.steps : []).map(st => ({ ...st, position: places[st && st.id] })),
       edges: Array.isArray(a.edges) ? a.edges : [],
     };
@@ -1792,14 +1955,17 @@ def('test_automation', 'Run an automation\'s draft', OUT,
   'Runs an automation\'s draft once, for real — requests are sent, messages and emails go out, rows are written — and returns what every step did. Ask the person before running one that contacts people.',
   input({
     automation: AUTOMATION,
-    input: Obj('What the trigger hands in: for a webhook the request body; whatsapp { from, name, text }; email { from, subject, text }; table { row: {...} }; manual the fields'),
+    input: Obj('What the trigger hands in: for a webhook the request body; whatsapp { from, name, text }; email { from, subject, text }; table { row: {...} }; manual the fields; an event what it hands in (see the guide)'),
+    trigger: S('Which trigger the test run starts by, when it has several: "trigger", "trigger_2" …'),
   }, ['automation']),
   async (ctx, a) => {
     const hit = await findAutomation(ctx, a.automation);
     const full = await ctx.call('GET', `automations/${seg(hit.id)}`);
     let payload = a.input && typeof a.input === 'object' ? a.input : {};
-    if (full.trigger && full.trigger.type === 'webhook' && payload.body === undefined) payload = { method: 'POST', query: {}, headers: {}, body: payload };
-    const started = await ctx.call('POST', `automations/${seg(hit.id)}/run`, { body: { mode: 'test', input: payload } });
+    const by = [full.trigger && { id: 'trigger', ...full.trigger }, ...(full.moreTriggers || [])].filter(Boolean)
+      .find((t) => t.id === (a.trigger || 'trigger')) || full.trigger;
+    if (by && by.type === 'webhook' && payload.body === undefined) payload = { method: 'POST', query: {}, headers: {}, body: payload };
+    const started = await ctx.call('POST', `automations/${seg(hit.id)}/run`, { body: { mode: 'test', input: payload, trigger: a.trigger || undefined } });
     const run = await ctx.call('GET', `automation-runs/${seg(started.runId)}`);
     return untrusted(`test run of ${hit.name}`, runReport(run));
   });
@@ -1870,6 +2036,138 @@ def('delete_automation', 'Delete an automation', D,
     const hit = await findAutomation(ctx, a.automation);
     await ctx.call('DELETE', `automations/${seg(hit.id)}`);
     return `Deleted the automation "${hit.name}".`;
+  });
+
+/* ── cron jobs: Python scripts on a schedule ── */
+
+const CRON_JOB = S('The cron job: its id, or its name');
+const cronJobsOf = async (ctx) => (await ctx.call('GET', 'cron-jobs')).jobs || [];
+const findCronJob = async (ctx, ref) => pick(await cronJobsOf(ctx), ref, 'cron job');
+const CRON_ADMIN = 'Only the organization\'s admin may: a script reaches everything in it.';
+const CRON_WAIT_MS = 50 * 1000;
+
+const CRON_WHEN = {
+  type: 'object',
+  description: 'When it runs, in Israel time: { mode: "daily", time: "HH:MM", days: [0-6, Sunday is 0; [] for every day] } | { mode: "interval", every, unit: minutes|hours|days } (as often as every minute) | { mode: "cron", cron: "0 9 * * 1-5" } | { mode: "once", at: ISO time with offset } | { mode: "manual" } for only when someone runs it. Leave out to keep it (a new job without it runs only by hand).',
+  properties: {
+    mode: S('daily, interval, cron, once or manual', { enum: ['daily', 'interval', 'cron', 'once', 'manual'] }),
+    time: S('For daily, HH:MM on a 24-hour clock'), days: Arr({ type: 'integer' }, 'For daily: the weekdays, Sunday is 0; [] for every day'),
+    every: I('For interval'), unit: S('For interval', { enum: ['minutes', 'hours', 'days'] }), cron: S('For cron: five parts, minute hour day month weekday'), at: S('For once: ISO 8601 with the UTC offset'),
+  },
+  required: ['mode'],
+};
+
+const cronWhen = (job) => (job.schedule ? describeSchedule(job.schedule) : 'only when someone runs it');
+const cronTook = (r) => (r.startedAt && r.finishedAt ? `${Math.max(0, Math.round((new Date(r.finishedAt) - new Date(r.startedAt)) / 100) / 10)} s` : undefined);
+
+/** "admin", or who carries on for the organization once the script's author is gone. */
+const cronActor = (x) => (!x.runAs ? '(no admin can act right now: they hold a temporary password)' : x.forOrg ? `${x.runAs}, for the organization (its author is no longer an admin)` : x.runAs);
+
+function cronJobLine(j) {
+  return drop({
+    id: j.id, name: j.name, description: j.description || undefined, when: cronWhen(j), on: j.enabled,
+    next_run: j.nextRunAt ? `${localTime(j.nextRunAt)} (${PLATFORM_TZ})` : undefined,
+    acts_as: cronActor(j),
+    last_run: j.lastRun ? drop({ run_id: j.lastRun.id, status: j.lastRun.status, started: j.lastRun.startedAt, took: cronTook(j.lastRun), error: j.lastRun.error || undefined }) : undefined,
+  });
+}
+
+/** One run in words, with what it printed and returned fenced: a script prints what it read. */
+function cronRunText(run) {
+  const head = {
+    running: 'It is still running.', done: 'It finished.', failed: 'It FAILED.', stopped: 'It was stopped.',
+  }[run.status] || `Status: ${run.status}.`;
+  const facts = json(drop({ run_id: run.id, job: run.jobName, status: run.status, started_by: run.startedBy || run.source, acted_as: run.runAs ? cronActor(run) : undefined, started: run.startedAt, took: cronTook(run), calls_to_8legs: run.calls }));
+  const parts = [run.error ? `Error:\n${run.error}` : '', run.result ? `Returned:\n${run.result}` : '', run.output ? `Printed:\n${run.output}` : ''].filter(Boolean).join('\n\n');
+  return `${head}\n${facts}${parts ? `\n\n${untrusted('what the script printed and returned', parts)}` : run.status === 'done' ? '\n\nIt printed and returned nothing.' : ''}`;
+}
+
+def('list_cron_jobs', 'List the cron jobs', R,
+  `The organization's cron jobs: Python scripts that run on a schedule (or by hand) and can do everything in 8Legs through a \`legs\` object. Each with when it runs, whether it is on, its next and last run. ${CRON_ADMIN}`,
+  input(),
+  async (ctx) => {
+    const list = await cronJobsOf(ctx);
+    return list.length ? json(list.map(cronJobLine)) : 'There are no cron jobs yet. Make one with save_cron_job (read the cron_jobs guide first).';
+  });
+
+def('get_cron_job', 'Read a cron job', R,
+  `One cron job: its Python script, packages, schedule, whom it acts as, and its latest runs. ${CRON_ADMIN}`,
+  input({ cron_job: CRON_JOB, runs: I('How many of its latest runs (default 10, max 50)') }, ['cron_job']),
+  async (ctx, a) => {
+    const found = await findCronJob(ctx, a.cron_job);
+    const { job, runs } = await ctx.call('GET', 'cron-jobs', { query: { id: found.id, runs: clamp(a.runs, 1, 50, 10) } });
+    return `${json({ ...cronJobLine(job), packages: job.packages, changed: job.updatedAt, changed_by: job.updatedBy || undefined })}\n\nIts script:\n\n\`\`\`python\n${job.code}\n\`\`\`\n\n`
+      + (runs.length ? `Its latest runs (get_cron_job_run shows what one printed):\n${json(runs.map(r => drop({ run_id: r.id, status: r.status, started: r.startedAt, took: cronTook(r), by: r.startedBy || r.source, error: r.error || undefined })))}` : 'It has not run yet.');
+  });
+
+def('save_cron_job', 'Create or change a cron job', W,
+  `Creates a cron job (a Python script on a schedule), or changes one (named by cron_job); what you leave out stays as it is. Read the cron_jobs guide before writing a script: it says what \`legs\` can do. The script acts as the person you act for, with everything they can do. A job that is on starts running by itself at its next time, so ask the person first when its script contacts people, spends money or deletes things. To check a new script, save it with enabled false, run_cron_job, read the output, then switch it on. ${CRON_ADMIN}`,
+  input({
+    cron_job: S('To change one: its id or name. Leave out to create one.'),
+    name: S('Its name'),
+    description: S('What it does, in a line or two, for the people who see it'),
+    code: S('The whole Python script. It runs from top to bottom (or its run() or main() is called when nothing calls it). `legs` is there without importing it: legs.table("Leads").rows(), legs.ai("…"), legs.email(…), legs.list_chatbots(), any 8Legs tool by its name. Global variables are in os.environ. What it prints is kept with the run.'),
+    packages: Arr(S('A pip package: requests, pandas==2.2.2'), 'The complete list of pip packages it needs beyond the standard library. [] for none.'),
+    when: CRON_WHEN,
+    enabled: Bo('Whether its schedule is on (a new job is on unless this is false). It can be run by hand either way.'),
+  }),
+  async (ctx, a) => {
+    const was = a.cron_job ? await findCronJob(ctx, a.cron_job) : null;
+    if (!was && (!a.name || !a.code)) throw new ToolError('A new cron job needs a name and its code.');
+    const when = a.when && typeof a.when === 'object' ? a.when : undefined;
+    const job = drop({
+      id: was ? was.id : undefined, name: a.name, description: a.description, code: a.code, packages: a.packages,
+      schedule: when ? (when.mode === 'manual' ? null : when) : undefined,
+      enabled: a.enabled === undefined ? undefined : a.enabled === true,
+    });
+    if (was && Object.keys(job).length === 1) return 'Nothing to change.';
+    const { job: j } = await ctx.call('PUT', 'cron-jobs', { body: { job } });
+    const next = !j.schedule ? 'It runs only when someone runs it (run_cron_job).'
+      : !j.enabled ? `Its schedule (${cronWhen(j)}) is off.`
+        : `It runs ${cronWhen(j)}${j.nextRunAt ? `; next: ${localTime(j.nextRunAt)} (${PLATFORM_TZ})` : ''}.`;
+    return `${was ? 'Changed' : 'Created'} the cron job "${j.name}" (${j.id}). ${next} It acts as ${cronActor(j)}. See it under Cron jobs in 8Legs.`;
+  });
+
+def('run_cron_job', 'Run a cron job now', OUT,
+  `Runs a cron job's script now, once, for real (messages go out, rows are written), whether or not its schedule is on; the schedule stays as it is. Waits up to ${CRON_WAIT_MS / 1000} seconds and returns what it printed and returned, or that it is still running (then get_cron_job_run). ${CRON_ADMIN}`,
+  input({ cron_job: CRON_JOB, wait: Bo('false: start it and return at once (default true)') }, ['cron_job']),
+  async (ctx, a) => {
+    const j = await findCronJob(ctx, a.cron_job);
+    const { run } = await ctx.call('POST', 'cron-jobs', { body: { op: 'run', id: j.id } });
+    if (a.wait === false) return `Started "${j.name}". Its run: ${run.id} (get_cron_job_run).`;
+    const until = Date.now() + CRON_WAIT_MS;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, cronPollMs));
+      /* Straight to the endpoint: ctx.call would answer from what it read a moment ago. */
+      const { status, data } = await ctx.api('GET', 'cron-jobs', { query: { run: run.id } });
+      if (status < 400 && data && data.run && data.run.status !== 'running') return `Ran "${j.name}". ${cronRunText(data.run)}`;
+      if (Date.now() >= until) return `"${j.name}" is still running after ${CRON_WAIT_MS / 1000} seconds. Read it later with get_cron_job_run: ${run.id}.`;
+    }
+  });
+let cronPollMs = 1500;
+/** For the probe: how often run_cron_job looks. */
+export const setCronPoll = (ms) => { cronPollMs = ms; };
+
+def('get_cron_job_run', 'Read a cron job\'s run', R,
+  `One run of a cron job: how it ended, what it printed and returned, and the error with its line when it failed. ${CRON_ADMIN}`,
+  input({ run_id: S('The run\'s id (get_cron_job lists them)') }, ['run_id']),
+  async (ctx, a) => cronRunText((await ctx.call('GET', 'cron-jobs', { query: { run: String(a.run_id) } })).run));
+
+def('stop_cron_job_run', 'Stop a cron job\'s run', W,
+  `Stops a run that is still going: its script can no longer reach 8Legs. What it already did stays done. ${CRON_ADMIN}`,
+  input({ run_id: S('The run\'s id') }, ['run_id']),
+  async (ctx, a) => {
+    await ctx.call('POST', 'cron-jobs', { body: { op: 'stop', run: String(a.run_id) } });
+    return 'Stopped it.';
+  });
+
+def('delete_cron_job', 'Delete a cron job', D,
+  `Deletes a cron job with its script and the record of its runs. Cannot be undone: to pause one, save_cron_job with enabled false. Ask the person first, naming it. ${CRON_ADMIN}`,
+  input({ cron_job: CRON_JOB }, ['cron_job']),
+  async (ctx, a) => {
+    const j = await findCronJob(ctx, a.cron_job);
+    await ctx.call('DELETE', 'cron-jobs', { query: { id: j.id } });
+    return `Deleted the cron job "${j.name}".`;
   });
 
 /* ── apps ── */
@@ -2085,7 +2383,7 @@ def('list_conversations', 'List conversations', R,
   });
 
 def('get_conversation', 'Read a conversation', R,
-  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), which chatbot wrote each answer and every time the conversation was passed to another chatbot (why, and the notes handed over), its tags (and why the model put each on), its one-line summary, its analysis (score, passed, the summary by the chatbot\'s instructions, and each success goal with why and the message it rests on), its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), the issues opened about it, and its link (it opens the conversation in Interactions, for whoever may see its chatbot). Each message is numbered [n]: that is the message_index create_issue takes. Takes the link someone shared as well.',
+  'One conversation in full, with the tools the chatbot called (and those that ran by themselves as it started), which chatbot wrote each answer and every time the conversation was passed to another chatbot (why, and the notes handed over), its tags (and why the model put each on), its one-line summary, its analysis (score, passed, the summary by the chatbot\'s instructions, and each success goal with why and the message it rests on), its details (key-value facts kept with it, such as caller_gender on a voice call; set_conversation_details changes them), the issues opened about it, its recording when it is a voice test (get_phone_call has the one of a phone call), and its link (it opens the conversation in Interactions, for whoever may see its chatbot). Each message is numbered [n]: that is the message_index create_issue takes. Takes the link someone shared as well.',
   input({ conversation_id: CONVERSATION('The conversation, from list_conversations or a link someone shared') }, ['conversation_id']),
   async (ctx, a) => {
     const { session: s } = await ctx.call('GET', 'chat-sessions', { query: { id: conversationKey(a.conversation_id) } });
@@ -2105,6 +2403,7 @@ def('get_conversation', 'Read a conversation', R,
     });
     return `${s.agent_name} · ${s.source} · started ${s.started_at} · ${s.message_count} messages\n`
       + `conversation_id: ${s.id}${s.ref ? ` · ref: ${s.ref} · link: ${conversationLink(ctx, s.ref)}` : ''}\n`
+      + (s.recording ? `recording: ${absolute(ctx, s.recording.url)} (both sides, MP3; the link works for 6 hours; add &download=1 for the file) · kept until ${s.recording.keptUntil}\n` : '')
       + untrusted('conversation', transcript(numbered, { perMessage: 4000, names: s.agents || null }))
       + (Object.keys(about).length ? `\n${untrusted('about this conversation', about)}` : '');
   });
@@ -3264,14 +3563,20 @@ def('add_do_not_call', 'Never call a number again', WI,
 const findConnection = async (ctx, ref) => pick((await ctx.call('GET', 'connections')).connections || [], ref, 'connection');
 
 def('update_connection', 'Rename or share a connection', W,
-  'Renames one of the organization\'s connections (Gmail, Microsoft 365, WhatsApp), or sets whether everyone who builds automations may use it (shared) or only whoever added it and the admins. The organization\'s admin only.',
-  input({ connection: S('The connection: its name or id'), name: S('A new name'), shared: Bo('true: everyone who builds automations may use it') }, ['connection']),
+  'Renames one of the organization\'s connections (Gmail, Microsoft 365, WhatsApp, database), sets whether everyone who builds automations may use it (shared) or only whoever added it and the admins, or gives a database connection new settings (`database`: only what changes; a password left out stays as it was), after which it is signed in to again. The organization\'s admin only.',
+  input({ connection: S('The connection: its name or id'), name: S('A new name'), shared: Bo('true: everyone who builds automations may use it'),
+          database: Obj('A database connection\'s new settings: { engine, host, port, database, user, password, ssl } or { url }') }, ['connection']),
   async (ctx, a) => {
     const c = await findConnection(ctx, a.connection);
     const done = [];
+    if (a.database !== undefined) {
+      if (c.kind !== 'database') throw new ToolError(`"${c.name}" is not a database connection.`);
+      const out = await ctx.call('PUT', `connections/${seg(c.id)}`, { body: { database: a.database } });
+      done.push(out.check && out.check.ok ? 'given its new settings, and the database answered' : `given its new settings, but signing in did not work: ${(out.check && out.check.error) || 'no answer'}`);
+    }
     if (a.name !== undefined) { await ctx.call('PUT', `connections/${seg(c.id)}`, { body: { name: String(a.name) } }); done.push(`renamed "${a.name}"`); }
     if (a.shared !== undefined) { await ctx.call('PUT', `connections/${seg(c.id)}`, { body: { shared: !!a.shared } }); done.push(a.shared ? 'shared with everyone who builds automations' : 'kept to whoever added it and the admins'); }
-    if (!done.length) return 'Nothing to change: pass name or shared.';
+    if (!done.length) return 'Nothing to change: pass name, shared or database.';
     return `The connection "${c.name}" is ${done.join(' and ')}.`;
   });
 
@@ -3711,6 +4016,32 @@ def('stop_automation_run', 'Stop a run', D,
     return `Stopped run ${a.run_id}${done && done.status ? ` (${done.status})` : ''}.`;
   });
 
+def('list_approvals', 'Approvals waiting for you', R,
+  'The Approval steps waiting in the app for this person to answer (an Approval step asking "in the app"): the automation, the question, and the values they may change before approving. Answer one with answer_approval.',
+  input({}),
+  async (ctx) => {
+    const d = await ctx.call('GET', 'approvals');
+    const list = (d && d.approvals) || [];
+    if (!list.length) return 'Nothing is waiting for your approval.';
+    return untrusted('approvals waiting', json(list.map((x) => drop({
+      run_id: x.runId, automation: x.automation, test: x.test || undefined, question: x.question, title: x.title || undefined,
+      values: Object.keys(x.fields || {}).length ? x.fields : undefined, waits_until: x.until || undefined,
+    }))));
+  });
+
+def('answer_approval', 'Approve or reject', W,
+  'Answers an Approval step a run waits for (list_approvals gives the run ids): the run goes on at once by "yes" or "no", with the values as given here (only the ones the step offered can change). Only for the person\'s own decision: ask them, and show them the question and the values first.',
+  input({
+    run_id: S('The run\'s id, from list_approvals'),
+    answer: S('"yes" to approve, "no" to reject', { enum: ['yes', 'no'] }),
+    values: Obj('The values to approve, changed: { "reply": "…" }. Leave out to approve them as they are'),
+    note: S('A note to go with the answer'),
+  }, ['run_id', 'answer']),
+  async (ctx, a) => {
+    await ctx.call('POST', 'approvals', { body: { runId: a.run_id, answer: a.answer, fields: a.values || {}, note: a.note || '' } });
+    return a.answer === 'yes' ? 'Approved: the run goes on by "yes".' : 'Rejected: the run goes on by "no".';
+  });
+
 /* ── WhatsApp numbers for automations ── */
 
 def('add_whatsapp_connection', 'Let automations send from a WhatsApp number', W,
@@ -3727,6 +4058,108 @@ def('add_whatsapp_connection', 'Let automations send from a WhatsApp number', W,
     if (n.connected) throw new ToolError(`${n.name} is already connected for automations.`);
     await ctx.call('POST', 'connections', { body: drop({ kind: 'whatsapp', numberId: n.id, name: a.name }) });
     return `Automations can now send from ${n.name}${a.name ? ` (as "${a.name}")` : ''}. It is kept to you and the admins: share it with update_connection.`;
+  });
+
+def('add_database_connection', 'Connect a database for SQL steps', W,
+  'For the organization\'s admin: adds a PostgreSQL, MySQL or SQL Server database that automations\' SQL steps (and cron scripts, legs.sql) query, then signs in to it and says whether that worked. The password is kept encrypted and never shown again — but it passes through this conversation, so first suggest the person adds it themselves in 8Legs under Connections › Database; use this tool when they give the details here anyway. The database must accept connections from the internet (8Legs does not reach private addresses); a user that may only read is best when the automations only read. It starts unshared: share it with update_connection.',
+  input({
+    engine: S('"postgres", "mysql" or "mssql" (SQL Server)', { enum: ['postgres', 'mysql', 'mssql'] }),
+    host: S('The server\'s address, e.g. db.example.com'), port: I('Leave out for the usual one (5432, 3306, 1433)'),
+    database: S('The database\'s name'), user: S('The user to sign in as'), password: S('Its password'),
+    ssl: S('"require" (encrypted; the default), "verify" (also checks the certificate) or "off" (a server without encryption)', { enum: ['require', 'verify', 'off'] }),
+    url: S('Instead of the fields: a connection string, postgres://user:password@host:5432/db, mysql://… or sqlserver://…'),
+    name: S('What automations call it; leave out for "<kind> <host>"'),
+  }),
+  async (ctx, a) => {
+    const d = await ctx.call('GET', 'connections');
+    if (!d.canManage) throw new ToolError('Only the organization\'s admin adds connections.');
+    const database = a.url ? drop({ url: a.url, engine: a.engine, ssl: a.ssl }) : drop({ engine: a.engine, host: a.host, port: a.port, database: a.database, user: a.user, password: a.password, ssl: a.ssl });
+    const out = await ctx.call('POST', 'connections', { body: drop({ kind: 'database', name: a.name, database }) });
+    const after = await ctx.call('GET', 'connections');
+    const c = (after.connections || []).find(x => x.id === out.id) || {};
+    const how = out.check && out.check.ok ? 'Signed in: the database answered.' : `It is saved, but signing in did not work: ${(out.check && out.check.error) || 'no answer'}. Fix it with update_connection (database), or check_database_connection once the database lets 8Legs in.`;
+    return `Added the database "${c.name || a.name || ''}" (${c.account || ''}). ${how} SQL steps pick it as their connection. It is kept to you and the admins: share it with update_connection.`;
+  });
+
+def('check_database_connection', 'Check a database connection', R,
+  'Signs in to one of the organization\'s database connections and runs `select 1`: whether SQL steps can reach it now, and if not, why. Changes nothing in the database. The organization\'s admin only.',
+  input({ connection: S('The connection: its name or id') }, ['connection']),
+  async (ctx, a) => {
+    const c = await findConnection(ctx, a.connection);
+    if (c.kind !== 'database') throw new ToolError(`"${c.name}" is not a database connection.`);
+    const out = await ctx.call('POST', `connections/${seg(c.id)}`, { body: { check: true } });
+    return out.ok ? `"${c.name}" answered: SQL steps can use it.` : `"${c.name}" could not be signed in to: ${out.error}`;
+  });
+
+/* ── document templates ── */
+
+const DOC_TEMPLATE = S('The template: its name or id');
+const MARKS = 'Marks: {{name}} for a value ({{client.name}} one inside another); {{#items}} … {{/items}} repeats for each item of a list (in a PDF page: around the row, {{#items}}<tr>…</tr>{{/items}}; in Word and Excel: put the two marks in the first and last cell of a table row and the row repeats; in different paragraphs, the paragraphs repeat), with the item\'s own {{desc}}, {{qty}} inside; {{^items}} … {{/items}} only when the list is empty; {{{logo}}} (PDF only) puts a value in as HTML. In Excel a cell that is one {{name}} and gets a number stays a number, and formulas under repeated rows (=SUM(D5:D5)) grow with them.';
+const templateLine = (t) => drop({ id: t.id, name: t.name, kind: t.kind, description: t.description || undefined, fields: t.fields, file: t.fileName || undefined, size: t.size, changed: t.updatedAt });
+async function findTemplate(ctx, ref) {
+  const { templates = [] } = await ctx.call('GET', 'doc-templates');
+  const key = String(ref || '').trim().toLowerCase();
+  const t = templates.find((x) => x.id === ref) || templates.find((x) => x.name.toLowerCase() === key);
+  if (!t) throw new ToolError(`No document template "${ref}". ${templates.length ? `There are: ${templates.map((x) => x.name).join(', ')}.` : 'There are none yet: make one with save_document_template.'}`);
+  return t;
+}
+
+def('list_document_templates', 'List the document templates', R,
+  'The organization\'s document templates: quotes, contracts, invoices, reports an automation\'s "Create document" step fills with values, as PDF (a page designed in 8Legs), Word or Excel (a file the organization uploaded). Each with the values it asks for.',
+  input(),
+  async (ctx) => {
+    const { templates = [] } = await ctx.call('GET', 'doc-templates');
+    return templates.length ? json(templates.map(templateLine)) : 'There are no document templates yet. Make one with save_document_template.';
+  });
+
+def('get_document_template', 'Read a document template', R,
+  'One document template: the values it asks for and, for a PDF template, its page (HTML). A Word or Excel template\'s file comes back in base64 only with include_file.',
+  input({ template: DOC_TEMPLATE, include_file: Bo('Also the Word or Excel file itself, in base64') }, ['template']),
+  async (ctx, a) => {
+    const found = await findTemplate(ctx, a.template);
+    const { template: t } = await ctx.call('GET', 'doc-templates', { query: { id: found.id } });
+    const head = json(templateLine(t));
+    if (t.kind === 'pdf') return `${head}\n\nIts page:\n\n\`\`\`html\n${t.html}\n\`\`\``;
+    return a.include_file ? `${head}\n\nThe file (${t.fileName}), base64:\n${t.file}` : head;
+  });
+
+def('save_document_template', 'Create or change a document template', W,
+  `Creates a document template, or changes one (named by template); what you leave out stays as it is. kind "pdf": a page you write in HTML (one document with its own <style>, no scripts; @page { size: A4; margin: 16mm } sets the page; <html dir="rtl" lang="he"> for Hebrew; Heebo is installed). kind "word" or "excel": the organization's own .docx or .xlsx with marks typed in it, sent in base64. ${MARKS} A change is live at once for every automation that uses the template, so ask the person first when one is published.`,
+  input({
+    template: S('To change one: its id or name. Leave out to create one.'),
+    name: S('Its name: a step picks the template by it'),
+    kind: S('"pdf", "word" or "excel" (only when creating)', { enum: ['pdf', 'word', 'excel'] }),
+    description: S('What it is for, in a line'),
+    html: S('The whole page, for a PDF template'),
+    file_base64: S('The .docx or .xlsx file in base64, for a Word or Excel template'),
+    file_name: S('The file\'s name, such as quote.docx'),
+  }),
+  async (ctx, a) => {
+    const was = a.template ? await findTemplate(ctx, a.template) : null;
+    if (!was && !a.name) throw new ToolError('A new template needs a name.');
+    const template = drop({ id: was ? was.id : undefined, name: a.name, kind: was ? undefined : a.kind, description: a.description, html: a.html,
+      file: a.file_base64 ? { name: a.file_name || '', data: a.file_base64 } : undefined });
+    const { template: t } = await ctx.call('POST', 'doc-templates', { body: { op: 'save', template } });
+    const asks = (t.fields || []).map((f) => (f.list ? `${f.name}[] (${(f.fields || []).map((x) => x.name).join(', ')})` : f.name)).join(', ');
+    return `${was ? 'Changed' : 'Created'} the ${t.kind === 'pdf' ? 'PDF' : t.kind === 'word' ? 'Word' : 'Excel'} template "${t.name}". It asks for: ${asks || 'nothing (it has no {{marks}})'}. Try it with try_document_template; an automation uses it with a "document" step { template: "${t.name}", fields: [{ key, value }] }.`;
+  });
+
+def('try_document_template', 'Make a document from a template', R,
+  'Makes one document from a template with the values given (or examples of them), to see how it comes out. Answers a link that downloads it for 30 days. Nothing is sent anywhere.',
+  input({ template: DOC_TEMPLATE, values: Obj('The values, by the names the template asks for; a list for a {{#list}}. Left out: examples.'), file_name: S('The file\'s name') }, ['template']),
+  async (ctx, a) => {
+    const t = await findTemplate(ctx, a.template);
+    const out = await ctx.call('POST', 'doc-templates', { body: { op: 'try', id: t.id, data: a.values && typeof a.values === 'object' ? a.values : undefined, fileName: a.file_name, keep: true } });
+    return `Made "${out.name}" (${Math.max(1, Math.round(out.size / 1024))} KB${a.values ? '' : ', with example values'}). Download it: ${out.link}`;
+  });
+
+def('delete_document_template', 'Delete a document template', D,
+  'Deletes a document template. An automation step that uses it fails until it is pointed at another. Cannot be undone: ask the person first, naming it.',
+  input({ template: DOC_TEMPLATE }, ['template']),
+  async (ctx, a) => {
+    const t = await findTemplate(ctx, a.template);
+    await ctx.call('DELETE', 'doc-templates', { query: { id: t.id } });
+    return `Deleted the document template "${t.name}".`;
   });
 
 /* ── the person's conversations with the 8Legs assistants ── */

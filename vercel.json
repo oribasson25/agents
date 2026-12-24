@@ -47,11 +47,33 @@
     {
       "path": "/api/cron/knowledge",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/jobs",
+      "schedule": "* * * * *"
     }
   ],
   "functions": {
     "api/scrape_browser.js": {
-      "maxDuration": 30
+      "maxDuration": 30,
+      "includeFiles": "fonts/**"
+    },
+    "api/automation-sql.js": {
+      "maxDuration": 150
+    },
+    "api/automation-browser.js": {
+      "maxDuration": 150,
+      "includeFiles": "fonts/**"
+    },
+    "api/automation-studio.js": {
+      "maxDuration": 300
+    },
+    "api/automation-document.js": {
+      "maxDuration": 90,
+      "includeFiles": "fonts/**"
+    },
+    "api/doc-templates.js": {
+      "maxDuration": 150
     },
     "api/llm.js": {
       "maxDuration": 300
@@ -59,16 +81,10 @@
     "api/agents/[id]/crawl.js": {
       "maxDuration": 300
     },
-    "api/cron/crawl-all.js": {
-      "maxDuration": 300
-    },
     "api/whatsapp/webhook.js": {
       "maxDuration": 90
     },
     "api/agents/[id]/documents.js": {
-      "maxDuration": 300
-    },
-    "api/cron/knowledge.js": {
       "maxDuration": 300
     },
     "api/documents/[docId].js": {
@@ -95,9 +111,6 @@
     "api/app-run.js": {
       "maxDuration": 90
     },
-    "api/cron/automations.js": {
-      "maxDuration": 300
-    },
     "api/hook/[key].js": {
       "maxDuration": 300
     },
@@ -107,6 +120,12 @@
     "api/agents/[id]/automations.js": {
       "maxDuration": 90
     },
+    "api/agents/[id]/mcp.js": {
+      "maxDuration": 90
+    },
+    "api/org/mcp-*.js": {
+      "maxDuration": 90
+    },
     "api/automations/[id]/files.js": {
       "maxDuration": 60
     },
@@ -114,7 +133,7 @@
       "maxDuration": 30
     },
     "api/run_tool.py": {
-      "maxDuration": 120
+      "maxDuration": 300
     },
     "api/tool-run.js": {
       "maxDuration": 120
@@ -129,9 +148,6 @@
       "maxDuration": 300
     },
     "api/psa/tasks.js": {
-      "maxDuration": 300
-    },
-    "api/cron/psa.js": {
       "maxDuration": 300
     },
     "api/cron/tagging.js": {
@@ -179,12 +195,6 @@
     "api/studio.js": {
       "maxDuration": 300
     },
-    "api/cron/studio.js": {
-      "maxDuration": 300
-    },
-    "api/cron/analysis.js": {
-      "maxDuration": 300
-    },
     "api/analysis.js": {
       "maxDuration": 120
     },
@@ -194,7 +204,10 @@
     "api/analyze/[id].js": {
       "maxDuration": 300
     },
-    "api/cron/analyzer.js": {
+    "api/cron-*.js": {
+      "maxDuration": 300
+    },
+    "api/cron/*.js": {
       "maxDuration": 300
     }
   },
@@ -414,6 +427,10 @@
     {
       "source": "/mcp",
       "destination": "/api/mcp"
+    },
+    {
+      "source": "/approve/:token",
+      "destination": "/api/approvals?t=:token"
     },
     {
       "source": "/video/:agentId",

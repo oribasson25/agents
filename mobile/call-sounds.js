@@ -39,8 +39,9 @@
     return files[name];
   }
 
-  function Sounds(ctx) {
+  function Sounds(ctx, out) {
     this.ctx = ctx;
+    this.out = out || ctx.destination;   // where the call is heard
     this.buffers = {};        // decoded, by name; null while on its way, or when it could not be had
     this.level = '';          // the office's, as it plays now
     this.office = null;
@@ -75,7 +76,7 @@
     gain.gain.setValueAtTime(0, now);
     gain.gain.linearRampToValueAtTime(volume, now + fade);
     src.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.out);
     src.start(now, PAD + at);
     return { src: src, gain: gain };
   };
@@ -168,7 +169,7 @@
   }
 
   window.EightLegsCallSounds = {
-    create: function (ctx) { return new Sounds(ctx); },
+    create: function (ctx, out) { return new Sounds(ctx, out); },
     preview: preview,
     THINK_AFTER: THINK_AFTER, THINKING_GAIN: THINKING_GAIN, BACKGROUND_GAIN: BACKGROUND_GAIN, LOOPS: LOOPS,
   };

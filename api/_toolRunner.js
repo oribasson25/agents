@@ -10,7 +10,8 @@
  * /api/run-tool, which accepts nothing but the internal secret.
  *
  * Callers: the agent runner (a chatbot calling a tool), the automation "code"
- * step, and POST /api/tool-run (a person testing a tool in the editor).
+ * step, POST /api/tool-run (a person testing a tool in the editor), and the
+ * organization's cron jobs (api/_cronJobs.js).
  */
 import { internalSecret } from './_auth.js';
 
@@ -47,13 +48,19 @@ export function toolRunnerTarget(baseUrl) {
  * Runs `code` (which defines run(**inputs)) and returns what the runner said:
  * { result } or { error }. Never throws for a failure inside the code; throws
  * only when the runner itself cannot be reached or answers nonsense.
+ *
+ * `timeoutSeconds` lets the code run longer than a tool may (the runner caps
+ * it), and `logs` asks for the end of what it printed, as `logs` in the answer.
  */
-export async function runToolCode({ code, inputs = {}, packages = [], envVars = {}, baseUrl, fetch: doFetch = fetch, timeoutMs = 60000 }) {
+export async function runToolCode({ code, inputs = {}, packages = [], envVars = {}, baseUrl, fetch: doFetch = fetch, timeoutMs = 60000, timeoutSeconds = null, logs = false }) {
   const target = toolRunnerTarget(baseUrl);
   const resp = await doFetch(target.url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': target.secret },
-    body: JSON.stringify({ code: String(code || ''), inputs: inputs || {}, packages: packages || [], env_vars: envVars || {} }),
+    body: JSON.stringify({
+      code: String(code || ''), inputs: inputs || {}, packages: packages || [], env_vars: envVars || {},
+      ...(timeoutSeconds ? { timeout_seconds: timeoutSeconds } : {}), ...(logs ? { logs: true } : {}),
+    }),
     signal: AbortSignal.timeout(timeoutMs),
   });
   let data;

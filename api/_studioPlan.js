@@ -135,7 +135,7 @@ async function automationBrief(user, me, id) {
   const a = (row && row.data) || {};
   const [runs] = await sql`
     select count(*)::int as n, count(*) filter (where status = 'done')::int as ok, count(*) filter (where status = 'failed')::int as failed
-    from automation_runs where automation_id = ${item.id} and mode = 'live' and started_at > now() - interval '30 days'
+    from automation_runs where automation_id = ${item.id} and mode = 'live' and source <> 'pass' and started_at > now() - interval '30 days'
   `.catch(() => [null]);
   return {
     kind: 'automation', id: item.id, name: a.name || 'Automation',

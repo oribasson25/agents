@@ -265,15 +265,23 @@ const NEEDS_OK = new Set([
   'create_app', 'write_app_files', 'update_app', 'rollback_app',
   'publish_chatbot', 'publish_automation', 'set_automation_enabled', 'set_automation_secrets', 'rollback_automation',
   'save_shared_tool', 'set_global_variable',
+  /* Every chatbot that picked the server gets what it now has, at once. */
+  'save_mcp_server',
+  /* A script on a schedule acts as the person with nobody watching. */
+  'save_cron_job',
+  /* Every automation that uses a template makes its documents from the change at once. */
+  'save_document_template',
   /* Real users meet the change at once: a copy goes live, a branch takes
      conversations or becomes main, a number answers or stops, a phone number
      reaches another chatbot, a connection is shared, a limit moves. */
   'duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch',
   'set_whatsapp_enabled', 'set_phone_number', 'update_connection',
   'set_spending_limit', 'set_interface_language',
-  'reorganize_knowledge', 'add_whatsapp_connection',
+  'reorganize_knowledge', 'add_whatsapp_connection', 'add_database_connection',
   /* A new key stops the one a system uses; a retry is charged again. */
   'make_recording_analyzer_key', 'retry_recording',
+  /* A run goes on, and does what comes after, in the person's name. */
+  'answer_approval',
 ]);
 
 /** Whether a platform tool always waits for the person's OK. (write_table_rows may too: see usePlatform.) */
@@ -329,7 +337,8 @@ export async function startsAutomations(tableId, orgId) {
   const [row] = await sql`
     select 1 as x from automations
     where enabled and org_id = ${orgId}
-      and published->'trigger'->>'type' = 'table' and published->'trigger'->'config'->>'table' = ${tableId}
+      and jsonb_path_exists(jsonb_build_array(published->'trigger') || coalesce(published->'moreTriggers', '[]'::jsonb),
+                            '$[*] ? (@.type == "table" && @.config.table == $t)', jsonb_build_object('t', ${tableId}::text))
     limit 1
   `;
   return !!row;
