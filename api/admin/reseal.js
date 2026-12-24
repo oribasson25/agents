@@ -12,8 +12,9 @@ import { workerAuthorized } from '../_waControl.js';
  *
  * Covers: connections (Gmail, Microsoft tokens), the platform's OpenRouter key,
  * organizations' own model keys, WhatsApp linked-device keys, the secret
- * global variables (org_variables), and the MCP servers' keys and tokens
- * (org_mcp_servers). Safe to run
+ * global variables (org_variables), the MCP servers' keys and tokens
+ * (org_mcp_servers), and organizations' own Twilio Auth Tokens
+ * (org_twilio_accounts). Safe to run
  * twice; what is already current is left as it is. Values are never returned.
  *
  * Vercel's cron also calls it (vercel.json, with CRON_SECRET), and then a GET
@@ -68,6 +69,10 @@ export default async function handler(req, res) {
     for (const row of await sql`select id, sealed from org_mcp_servers where sealed <> ''`) {
       await visit('org_mcp_servers', row.sealed, (next) =>
         sql`update org_mcp_servers set sealed = ${next} where id = ${row.id} and sealed = ${row.sealed}`);
+    }
+    for (const row of await sql`select id, auth_token from org_twilio_accounts where auth_token <> ''`) {
+      await visit('org_twilio_accounts', row.auth_token, (next) =>
+        sql`update org_twilio_accounts set auth_token = ${next} where id = ${row.id} and auth_token = ${row.auth_token}`);
     }
   } catch (err) {
     console.error('[reseal]', err);

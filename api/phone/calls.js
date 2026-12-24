@@ -5,7 +5,8 @@ import { checkAuthOrToken, jwtSecret } from '../_auth.js';
 import { sql } from '../_db.js';
 import { member, accessTo, allows, visible, isOrgAdmin } from '../_access.js';
 import { STALE_SECONDS } from '../_phoneLive.js';
-import { twilioAccount, callRecord, recordingAudio, callSidOf } from '../_twilio.js';
+import { callRecord, recordingAudio, callSidOf } from '../_twilio.js';
+import { accountOfCall } from '../_twilioAccounts.js';
 import { downloadName, attachmentHeader } from '../_download.js';
 
 /**
@@ -66,10 +67,11 @@ function shape(r, full) {
   };
 }
 
-/* Twilio's word on a call once it is over (its price comes a little after), kept once it is final. */
+/* Twilio's word on a call once it is over (its price comes a little after), kept once it is final.
+   From the account the call went through: the platform's, or the organization's own. */
 async function withTwilio(r) {
   const callSid = r.call_sid || callSidOf(r.id);
-  const account = twilioAccount();
+  const account = await accountOfCall(r);
   const over = r.status === 'ended' || Date.now() - new Date(r.updated_at).getTime() > STALE_SECONDS * 1000;
   const final = r.twilio && r.twilio.status === 'completed' && r.twilio.price !== null;
   const recent = Date.now() - new Date(r.started_at).getTime() < 7 * 86400_000;
@@ -92,9 +94,10 @@ async function sendAudio(req, res) {
   const id = String(req.query.audio || '').slice(0, 120);
   if (!audioAllowed(id, req.query.exp, req.query.sig)) return res.status(403).json({ error: 'This link has expired. Open the call again.' });
   const download = req.query.download === '1';
-  const [r] = await sql`select recording from phone_calls where id = ${id}`;
+  const [r] = await sql`select recording, twilio_account_id from phone_calls where id = ${id}`;
   const sid = r && r.recording && r.recording.sid;
-  const account = twilioAccount();
+  /* An organization's own account that was disconnected since: its recordings are no longer ours to fetch. */
+  const account = sid ? await accountOfCall(r) : null;
   if (!sid || !account) return res.status(404).json({ error: 'This call has no recording.' });
   let up = await recordingAudio(account, sid, download
     ? { timeoutMs: DOWNLOAD_MS }

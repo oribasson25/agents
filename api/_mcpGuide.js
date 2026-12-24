@@ -86,10 +86,13 @@ connected you.
   organization by its admin, and used by name in automations. You cannot add
   one; list_connections shows what exists, and its admin can rename, share or
   remove one (update_connection, delete_connection).
-- **Phone numbers** — numbers the platform's Twilio account holds. The
-  organization's admin adds and removes them (add_phone_number,
-  remove_phone_number) and picks which chatbot answers each
-  (list_phone_numbers, set_phone_number).
+- **Phone numbers** — from 8Legs (the platform's Twilio account: its admin
+  gives a number to the organization and takes it back), or from the
+  organization's own Twilio account, which its admin connects on the
+  Connections screen and adds and removes numbers from (list_twilio_numbers,
+  add_phone_number, remove_phone_number, disconnect_twilio_account). The
+  organization's admin picks which chatbot answers each (list_phone_numbers,
+  set_phone_number).
   list_phone_calls and get_phone_call show calls, live ones too.
 - **Call campaigns** — a number calls a list of people (a table, or numbers of
   its own), and a chatbot talks to each as it is set up, its \`{{variables}}\`

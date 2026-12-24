@@ -1,8 +1,10 @@
 import { appBaseUrl } from '../_agentRunner.js';
 import { logError } from '../_errorLog.js';
-import { twilioAccount, streamPass, streamTwiml, hangupTwiml, e164 } from '../_twilio.js';
-import { signed, xml } from './_webhook.js';
+import { streamPass, streamTwiml, hangupTwiml, e164 } from '../_twilio.js';
+import { signedBy, xml } from './_webhook.js';
 import { targetWithCampaign } from '../_campaigns.js';
+import { numberById } from '../_phoneNumbers.js';
+import { owns } from '../_twilioAccounts.js';
 import { sql } from '../_db.js';
 
 /**
@@ -15,21 +17,23 @@ import { sql } from '../_db.js';
  *       not the one the target is waiting on.
  *
  * Whether a person or a machine answered is told separately, while the call
- * goes on (api/phone/status.js), so a person does not wait for it.
+ * goes on (api/phone/status.js), so a person does not wait for it. The call is
+ * placed from the campaign's number, through the account the number is in, and
+ * the request must be signed by that account.
  */
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
-  const account = twilioAccount();
-  if (!account) return res.status(503).json({ error: 'Phone calls are not set up.' });
-  const p = signed(req, account);
-  if (!p) return res.status(403).json({ error: 'forbidden' });
+  const got = await signedBy(req);
+  if (!got) return res.status(403).json({ error: 'forbidden' });
+  const { p, account } = got;
 
   const callSid = String(p.CallSid || '');
   const targetId = String((req.query && req.query.t) || '');
   try {
     const t = await targetWithCampaign(targetId);
     if (!t || t.status !== 'calling' || e164(p.To) !== t.phone) return xml(res, hangupTwiml());
+    if (!owns(account, await numberById(t.campaign.number_id))) return xml(res, hangupTwiml());
     /* Twilio may ask before the dialler wrote the call's id: this call is the target's. */
     if (!t.call_sid) {
       const [row] = await sql`update call_campaign_targets set call_sid = ${callSid} where id = ${t.id} and call_sid is null returning call_sid`;

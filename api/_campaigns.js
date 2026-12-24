@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { sql } from './_db.js';
-import { twilioAccount, placeCall, e164 } from './_twilio.js';
+import { placeCall, e164 } from './_twilio.js';
+import { accountOfNumber } from './_twilioAccounts.js';
 import { numberById, callSetup } from './_phoneNumbers.js';
 import { normalizeColumns, findColumn, updateRow, shapeRowDetailed } from './_tables.js';
 import { llmFetch, replyText, voiceReady } from './_llm.js';
@@ -676,9 +677,7 @@ async function sweepStale() {
  */
 export async function tick({ baseUrl, now = Date.now(), budgetMs = 60000 } = {}) {
   const started = Date.now();
-  const account = twilioAccount();
   const report = { campaigns: 0, placed: 0, failed: 0, done: 0, stale: 0 };
-  if (!account) return report;
   report.stale = await sweepStale();
   const campaigns = await sql`select * from call_campaigns where status = 'running' order by updated_at limit 200`;
   report.campaigns = campaigns.length;
@@ -726,7 +725,11 @@ export async function tick({ baseUrl, now = Date.now(), budgetMs = 60000 } = {})
     /* The number and the chatbot as they are now: either may have changed, or the organization run out of tokens. */
     const number = await numberById(c.number_id);
     const setup = number && number.org_id === c.org_id ? await callSetup({ ...number, agent_id: c.agent_id }) : null;
-    const ready = setup ? await voiceReady(setup.cfg, setup.meta) : { ok: false, why: 'The number or the chatbot is no longer the organization\'s.' };
+    /* The calls go out through the Twilio account the number is in: the platform's, or the organization's own. */
+    const account = setup ? await accountOfNumber(number) : null;
+    const ready = !setup ? { ok: false, why: 'The number or the chatbot is no longer the organization\'s.' }
+      : !account ? { ok: false, why: 'The Twilio account the number is in is not set up, or no longer lets us in.' }
+        : await voiceReady(setup.cfg, setup.meta);
     if (!ready.ok) {
       await sql`update call_campaigns set status = 'paused', note = ${clip(ready.why, 300)}, updated_at = now() where id = ${c.id}`;
       await logError({ agentId: c.agent_id, source: 'phone', message: `Call campaign "${c.name}" was paused: ${ready.why}`, context: { campaign: c.id } });
@@ -1053,12 +1056,12 @@ const ALL_DAY = { tz: DEFAULT_HOURS.tz, days: Array(7).fill('00:00-24:00') };
 export async function createAutomationCall({ orgId, userId = null, automationId, runId, stepId, via = null, agentId, from, to, name = '', variables = {}, opening = '', goal = '', outcomes = [], fields = [], language = 'he', attempts = 1, retryMinutes = 30, onlyInHours = false, tz = '' }) {
   const phone = phoneOf(to);
   if (!phone) throw fail(String(to || '').trim() ? `"${clip(to, 40)}" is not a phone number that can be called` : 'has no phone number to call');
-  if (!twilioAccount()) throw fail('Phone calls are not set up on this platform.', 503);
   const ref = clip(from, 80);
   const [number] = ref
     ? await sql`select * from phone_numbers where org_id = ${orgId} and (id = ${ref} or number = ${e164(ref) || ref}) limit 1`
     : await sql`select * from phone_numbers where org_id = ${orgId} order by created_at limit 1`;
   if (!number) throw fail(ref ? `the organization has no phone number "${ref}"` : 'the organization has no phone number to call from');
+  if (!(await accountOfNumber(number))) throw fail('the Twilio account the number is in is not set up, or no longer lets us in', 503);
   const [agent] = await sql`select id, data ->> 'kind' as kind from agents where id = ${String(agentId || '')} and org_id = ${orgId}`;
   if (!agent) throw fail('the AI Agent no longer exists, or is not this organization\'s');
   if (agent.kind === 'analyzer') throw fail('a recording analyzer does not make calls');
@@ -1101,7 +1104,7 @@ export async function createAutomationCall({ orgId, userId = null, automationId,
 export async function dialAutomationCall(created, baseUrl) {
   const { campaign: c, number } = created;
   const s = cleanSettings({}, c.settings);
-  const account = twilioAccount();
+  const account = await accountOfNumber(number);
   if (!inHours(s)) {
     const at = nextWindow(s);
     await sql`update call_campaign_targets set next_at = ${new Date(at || Date.now()).toISOString()} where id = ${created.target.id} and status = 'pending'`;
@@ -1322,12 +1325,12 @@ export async function createRunCampaign({
   goal = '', opening = '', outcomes = [], fields = [], language = 'he', attempts = 3, retryMinutes = 120,
   maxConcurrent = 3, onlyInHours = true, variables = {},
 }) {
-  if (!twilioAccount()) throw fail('Phone calls are not set up on this platform.', 503);
   const ref = clip(from, 80);
   const [number] = ref
     ? await sql`select * from phone_numbers where org_id = ${orgId} and (id = ${ref} or number = ${e164(ref) || ref}) limit 1`
     : await sql`select * from phone_numbers where org_id = ${orgId} order by created_at limit 1`;
   if (!number) throw fail(ref ? `the organization has no phone number "${ref}"` : 'the organization has no phone number to call from');
+  if (!(await accountOfNumber(number))) throw fail('the Twilio account the number is in is not set up, or no longer lets us in', 503);
   const [agent] = await sql`select id, data ->> 'kind' as kind from agents where id = ${String(agentId || '')} and org_id = ${orgId}`;
   if (!agent) throw fail('the AI Agent no longer exists, or is not this organization\'s');
   if (agent.kind === 'analyzer') throw fail('a recording analyzer does not make calls');

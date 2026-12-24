@@ -3253,19 +3253,24 @@ const findPhoneNumber = async (ctx, ref) => {
 };
 
 def('list_phone_numbers', 'List phone numbers', R,
-  'The organization\'s phone numbers and which AI Chatbot answers each. A number is one the platform\'s Twilio account holds; the organization\'s admin adds it (add_phone_number) and picks the chatbot.',
+  'The organization\'s phone numbers, which AI Chatbot answers each, and where each comes from: "8Legs" (the platform\'s Twilio account; the platform\'s admin gives and takes it back) or "own" (the organization\'s own Twilio account, which its admin connects on the Connections screen and adds numbers from: add_phone_number). The organization\'s admin picks the chatbot for either.',
   input(),
   async (ctx) => {
     const d = await phoneNumbersOf(ctx);
+    const twilio = d.twilio ? (d.twilio.connected ? { connected: true, account: d.twilio.sid, name: d.twilio.name || undefined } : { connected: false }) : undefined;
     if (!(d.numbers || []).length) {
-      return d.canAdd ? 'The organization has no phone numbers yet. add_phone_number adds one the platform\'s Twilio account holds.'
-        : 'The organization has no phone numbers yet. The organization\'s admin adds them.';
+      if (!d.canManage) return 'The organization has no phone numbers yet. Its admin adds them, or 8Legs gives it some.';
+      return d.canAdd ? 'The organization has no phone numbers yet. list_twilio_numbers shows the ones in its own Twilio account, and add_phone_number adds one; 8Legs can also give it numbers of its own.'
+        : 'The organization has no phone numbers yet. Its admin can connect its own Twilio account on the Connections screen (Phone numbers) and add its numbers, or 8Legs can give it numbers of its own.';
     }
-    return json({
+    return json(drop({
       you_can_change_them: !!d.canManage,
-      you_can_add_and_remove_numbers: !!d.canAdd,
-      numbers: d.numbers.map(n => drop({ id: n.id, number: n.number, label: n.label || undefined, answered_by: n.agentName || '(nobody: calls are turned away)' })),
-    });
+      own_twilio_account: twilio,
+      numbers: d.numbers.map(n => drop({
+        id: n.id, number: n.number, label: n.label || undefined, from: n.from === 'own' ? 'own Twilio account' : '8Legs',
+        answered_by: n.agentName || '(nobody: calls are turned away)',
+      })),
+    }));
   });
 
 def('set_phone_number', 'Choose who answers a phone number', W,
@@ -3291,8 +3296,17 @@ def('set_phone_number', 'Choose who answers a phone number', W,
     return `${n.number} is now ${done.join(' and ')}.`;
   });
 
+def('list_twilio_numbers', 'Numbers in the organization\'s Twilio account', R,
+  'The numbers in the organization\'s own Twilio account (connected by its admin on the Connections screen), and which are added here already. add_phone_number adds one. The organization\'s admin.',
+  input(),
+  async (ctx) => {
+    const { numbers = [] } = await ctx.call('GET', 'phone/numbers', { query: { available: '1' } });
+    if (!numbers.length) return 'The organization\'s Twilio account has no numbers. Buy one in Twilio first.';
+    return json(numbers.map(n => drop({ number: n.number, name: n.name && n.name !== n.number ? n.name : undefined, added: n.added || undefined, takes_calls: n.voice ? undefined : false })));
+  });
+
 def('add_phone_number', 'Add a phone number', W,
-  'Adds a number the platform\'s Twilio account holds to the organization, and Twilio sends its calls here at once. Nobody answers it (callers hear a busy tone) until set_phone_number picks the AI Chatbot. The organization\'s admin.',
+  'Adds a number from the organization\'s own Twilio account (list_twilio_numbers), and Twilio sends its calls here at once: its Voice URL in Twilio is set to 8Legs. Nobody answers it (callers hear a busy tone) until set_phone_number picks the AI Chatbot. The organization\'s admin, once its Twilio account is connected on the Connections screen (its token is not taken here). Numbers from 8Legs\'s own account are given by the platform\'s admin, not added.',
   input({
     number: S('The number in full, with its country code, e.g. +972 4 376 7977'),
     label: S('A short label, e.g. "Haifa branch"'),
@@ -3303,12 +3317,20 @@ def('add_phone_number', 'Add a phone number', W,
   });
 
 def('remove_phone_number', 'Remove a phone number', D,
-  'Takes one of the organization\'s phone numbers away: Twilio stops sending its calls here at once, and callers no longer reach any chatbot on it. Its past calls stay in Interactions. The same people who add numbers (add_phone_number). Ask the person first.',
+  'Takes one of the organization\'s own-Twilio-account numbers away: Twilio stops sending its calls here at once, and callers no longer reach any chatbot on it (it stays in the Twilio account). A number from 8Legs is taken back only by the platform\'s admin. Its past calls stay in Interactions. The organization\'s admin. Ask the person first.',
   input({ number: S('The number (as dialled, or its last digits), its label, or its id') }, ['number']),
   async (ctx, a) => {
     const n = await findPhoneNumber(ctx, a.number);
     await ctx.call('POST', 'phone/numbers', { body: { op: 'remove', id: n.id } });
     return `Removed ${n.number}: its calls no longer come here.`;
+  });
+
+def('disconnect_twilio_account', 'Disconnect the organization\'s Twilio account', D,
+  'Disconnects the organization\'s own Twilio account: the token kept for it is deleted, and every number added from it leaves with it (calls to them stop coming here at once). Numbers from 8Legs stay. Connecting it again is done on the Connections screen. The organization\'s admin. Ask the person first.',
+  input(),
+  async (ctx) => {
+    const { removed = 0 } = await ctx.call('POST', 'phone/numbers', { body: { op: 'disconnect' } });
+    return removed ? `Disconnected. ${removed === 1 ? 'Its number' : `Its ${removed} numbers`} left with it.` : 'Disconnected.';
   });
 
 def('list_phone_calls', 'Recent phone calls', R,

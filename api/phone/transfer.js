@@ -1,9 +1,11 @@
 import { appBaseUrl } from '../_agentRunner.js';
 import { logError } from '../_errorLog.js';
 import {
-  twilioAccount, fromTwilio, streamPass, streamTwiml, transferTwiml, transferActionUrl, hangupTwiml, e164, sipUser,
+  streamPass, streamTwiml, transferTwiml, transferActionUrl, hangupTwiml, e164, sipUser,
 } from '../_twilio.js';
 import { numberByE164 } from '../_phoneNumbers.js';
+import { owns } from '../_twilioAccounts.js';
+import { signedBy } from './_webhook.js';
 
 /**
  * A call the agent passed on (transfer_call, api/_phoneCall.js), once the
@@ -21,15 +23,8 @@ import { numberByE164 } from '../_phoneNumbers.js';
  *         the transfer did not go through (api/phone/stream.js, `resume`).
  *
  * Twilio signs the address with its query, so the destination in it is ours.
+ * It is signed with the token of the account the number is in.
  */
-
-function fields(req) {
-  const b = req.body;
-  if (b && typeof b === 'object' && !Buffer.isBuffer(b)) {
-    return Object.fromEntries(Object.entries(b).map(([k, v]) => [k, Array.isArray(v) ? String(v[0]) : String(v ?? '')]));
-  }
-  return Object.fromEntries(new URLSearchParams(Buffer.isBuffer(b) ? b.toString('utf8') : String(b || '')));
-}
 
 const xml = (res, body) => {
   res.statusCode = 200;
@@ -40,16 +35,10 @@ const xml = (res, body) => {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
-  const account = twilioAccount();
-  if (!account) return res.status(503).json({ error: 'Phone calls are not set up.' });
-
-  const p = fields(req);
+  const got = await signedBy(req);
+  if (!got) return res.status(403).json({ error: 'forbidden' });
+  const { p, account } = got;
   const base = appBaseUrl(req);
-  const host = req.headers.host ? `https://${req.headers.host}` : base;
-  const urls = [...new Set([`${base}${req.url}`, `${host}${req.url}`])];
-  if (!fromTwilio(account.token, req.headers['x-twilio-signature'], urls, p) || p.AccountSid !== account.sid) {
-    return res.status(403).json({ error: 'forbidden' });
-  }
 
   const q = new URL(req.url, 'http://x').searchParams;
   const status = String(p.DialCallStatus || '');
@@ -74,7 +63,7 @@ export default async function handler(req, res) {
   /* Nobody answered, the line was busy, or it could not be dialled: the agent takes the call back. */
   try {
     const row = to ? await numberByE164(to) : null;
-    if (!row || !row.agent_id) return xml(res, hangupTwiml());
+    if (!row || !row.agent_id || !owns(account, row)) return xml(res, hangupTwiml());
     const why = status === 'busy' ? 'busy' : status === 'no-answer' ? 'no-answer' : 'failed';
     if (why === 'failed') {
       await logError({ agentId: row.agent_id, source: 'phone', message: `A call could not be transferred to ${name || 'its destination'} (${q.get('num') || ''}).`, context: { callSid, status } });

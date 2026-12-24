@@ -587,6 +587,8 @@ await call(appHandler, 'PUT', { id: APP }, { fetch: null }, session);
     if (t.startsWith('select t.id, c.created_at from call_campaign_targets')) return p[0] === ORG
       ? placed.filter(x => x.campaign_settings.automation.via && x.campaign_settings.automation.via.appId === p[1] && (!p[2] || x.phone === p[2])).map(x => ({ id: x.id })) : [];
     if (t.startsWith('select number from phone_numbers where org_id')) return [{ number: '+972521111111' }];
+    /* The organization's number, in the platform's Twilio account, which this probe has not set up. */
+    if (t.startsWith('select * from phone_numbers where org_id')) return p[0] === ORG ? [{ id: 'num-1', org_id: ORG, number: '+972521111111', twilio_account_id: null }] : [];
     if (t.startsWith('select t.*, c.agent_id')) return p[1] === ORG ? placed.filter(x => x.id === p[0]) : [];
     if (t.startsWith('select * from call_campaign_targets where id')) return placed.filter(x => x.id === p[0]);
     if (t.startsWith('select messages from chat_sessions')) return [{ messages: [{ role: 'assistant', content: 'שלום דנה' }, { role: 'user', content: 'כן' }] }];

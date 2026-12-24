@@ -7,26 +7,17 @@ import { openingFor } from './_convVars.js';
 import { runStartTools, startTools } from './_startTools.js';
 
 /*
- * Phone numbers (migrations/049-phone-numbers.sql): each one the platform's
- * Twilio account holds, given to an organization, and pointed by it at one of
- * its chatbots. The numbers page is api/phone/numbers.js; a call to a number
+ * Phone numbers (migrations/049-phone-numbers.sql): each one in the platform's
+ * Twilio account (given to an organization by the platform admin) or in the
+ * organization's own (migrations/073-org-twilio-accounts.sql,
+ * api/_twilioAccounts.js), and pointed by the organization at one of its
+ * chatbots. The numbers page is api/phone/numbers.js; a call to a number
  * comes in at api/phone/twilio.js and talks in api/phone/stream.js.
  */
 
 export async function numberByE164(number) {
   const [row] = await sql`select * from phone_numbers where number = ${number}`;
   return row || null;
-}
-
-/**
- * Who adds numbers to an organization (and removes them): the platform admin,
- * and the admin of any organization, one that signed itself up too. A number
- * is one the platform's Twilio account holds; the first organization to add
- * it has it.
- */
-export async function mayAddNumbers(me) {
-  if (!me || !me.orgId) return false;
-  return !!me.isPlatformAdmin || me.orgRole === 'admin';
 }
 
 export async function numberById(id) {

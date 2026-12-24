@@ -26,7 +26,14 @@ process.env.APP_URL = 'https://8legs.example';
 const NUMBER = { id: 'num-1', org_id: 'org-1', number: '+97243767977', provider: 'twilio', provider_sid: `PN${'b'.repeat(32)}`, agent_id: 'agent-1', label: '' };
 let numberRow = NUMBER;
 const AGENT = { data: { name: 'Maya', openingMessage: 'שלום, כאן מאיה', voice: { gender: 'female' } }, user_id: 'u1', org_id: 'org-1' };
-globalThis.__db = (text) => {
+/* An organization's own Twilio account, and a number in it (api/_twilioAccounts.js). */
+const OWN_SID = `AC${'d'.repeat(32)}`;
+const OWN_TOKEN = 'org-own-auth-token-0000000000000';
+const OWN_ACCOUNT = { id: 'ta-1', org_id: 'org-1', account_sid: OWN_SID, auth_token: seal(OWN_TOKEN), name: 'Acme' };
+const OWN_NUMBER = { ...NUMBER, id: 'num-2', number: '+12025550100', provider_sid: `PN${'e'.repeat(32)}`, twilio_account_id: 'ta-1' };
+globalThis.__db = (text, params = []) => {
+  if (/from org_twilio_accounts where account_sid =/.test(text)) return params[0] === OWN_SID ? [OWN_ACCOUNT] : [];
+  if (/from org_twilio_accounts where id =/.test(text)) return params[0] === OWN_ACCOUNT.id ? [OWN_ACCOUNT] : [];
   if (/select \* from platform_billing/.test(text)) return [{ openrouter_key: seal('sk-or-v1-PLATFORM'), default_model: 'anthropic/claude-haiku-5.5', monthly_ceiling_usd: '50' }];
   if (/left join org_model_keys k on k.org_id = o.id/.test(text)) return [{ model_source: 'platform', platform_enabled: true, provider: null, api_key: null, default_model: null }];
   if (/from phone_numbers where number =/.test(text)) return numberRow ? [numberRow] : [];
@@ -173,16 +180,6 @@ await check('the chatbot is told the SIP headers in a section of its own, and no
     runTurn: async ({ extraPrompt }) => { without = extraPrompt; return { text: '', tools: [] }; },
   });
   assert.doesNotMatch(without, /## This call/);
-});
-
-await check('who adds numbers: any organization\'s admin, and the platform admin', async () => {
-  const { mayAddNumbers } = await import('../api/_phoneNumbers.js');
-  const admin = { orgId: 'org-1', orgRole: 'admin', isPlatformAdmin: false };
-  assert.equal(await mayAddNumbers(admin), true, 'the organization\'s admin');
-  assert.equal(await mayAddNumbers({ ...admin, orgRole: 'member' }), false, 'not a member of it');
-  assert.equal(await mayAddNumbers({ ...admin, orgRole: 'member', isPlatformAdmin: true }), true, 'the platform admin, anywhere');
-  assert.equal(await mayAddNumbers({ ...admin, orgId: null }), false);
-  assert.equal(await mayAddNumbers(null), false);
 });
 
 await check('numbers as E.164', () => {
@@ -697,7 +694,7 @@ await check('with download=1 a recording is the whole file, an attachment under 
   const realFetch = globalThis.fetch;
   const asked = [];
   const FILE = Buffer.from('ID3-the-whole-recording');
-  globalThis.__db = (text, params) => (/select recording from phone_calls/.test(text) ? [{ recording: { sid: `RE${'6'.repeat(32)}` } }] : before(text, params));
+  globalThis.__db = (text, params) => (/select recording, twilio_account_id from phone_calls/.test(text) ? [{ recording: { sid: `RE${'6'.repeat(32)}` }, twilio_account_id: null }] : before(text, params));
   globalThis.fetch = async (url, opts = {}) => {
     asked.push({ url: String(url), range: (opts.headers || {}).Range });
     /* Twilio may answer with a redirect to where the file is kept: followed here, not by the browser. */
@@ -727,6 +724,44 @@ await check('with download=1 a recording is the whole file, an attachment under 
   }
 });
 
+
+await check('a call through an organization\'s own Twilio account has its recording read from there, and none once that account is gone', async () => {
+  const { default: handler, audioUrl } = await import('../api/phone/calls.js');
+  const id = `call:+972501234567:CA${'3'.repeat(32)}`;
+  const q = Object.fromEntries(new URL(audioUrl(id), 'https://x').searchParams);
+  const before = globalThis.__db;
+  const realFetch = globalThis.fetch;
+  let account = 'ta-1';
+  const asked = [];
+  globalThis.__db = (text, params) => (/select recording, twilio_account_id from phone_calls/.test(text) ? [{ recording: { sid: `RE${'7'.repeat(32)}` }, twilio_account_id: account }] : before(text, params));
+  globalThis.fetch = async (url, opts = {}) => {
+    asked.push({ url: String(url), auth: (opts.headers || {}).Authorization });
+    return new Response(null, { status: 302, headers: { Location: 'https://media.twilio.test/RE7.mp3' } });
+  };
+  const res = () => {
+    const r = { code: 0, headers: {} };
+    r.status = (c) => { r.code = c; return r; };
+    r.json = (b) => { r.body = b; return r; };
+    r.setHeader = (k, v) => { r.headers[k.toLowerCase()] = v; };
+    r.redirect = (c, to) => { r.code = c; r.location = to; return r; };
+    return r;
+  };
+  try {
+    const r1 = res();
+    await handler({ method: 'GET', query: q, headers: {} }, r1);
+    assert.equal(r1.code, 302, JSON.stringify(r1.body));
+    assert.ok(asked[0].url.includes(`/Accounts/${OWN_SID}/Recordings/`), asked[0].url);
+    assert.equal(asked[0].auth, `Basic ${Buffer.from(`${OWN_SID}:${OWN_TOKEN}`).toString('base64')}`);
+    account = 'ta-gone';
+    const r2 = res();
+    await handler({ method: 'GET', query: q, headers: {} }, r2);
+    assert.equal(r2.code, 404);
+    assert.equal(asked.length, 1, 'Twilio is not asked with no account to ask through');
+  } finally {
+    globalThis.__db = before;
+    globalThis.fetch = realFetch;
+  }
+});
 await check('what of an answer was heard: whole clauses, then the words of the one cut short', () => {
   const says = [{ seq: 0, text: 'one two', said: true }, { seq: 1, text: 'three four five six', said: true }];
   const spans = new Map([[0, { start: 0, end: 1000, secs: 1 }], [1, { start: 1000, end: 3000, secs: 2 }]]);
@@ -802,6 +837,62 @@ await check('a number that points at no chatbot turns the call away', async () =
     await incoming(signed(callForm), res);
     assert.match(res.body, /<Reject/);
   } finally { numberRow = NUMBER; }
+});
+
+/* ── a number in an organization's own Twilio account ── */
+const ownForm = { CallSid: 'CA8', AccountSid: OWN_SID, From: '+972501234567', To: OWN_NUMBER.number, Direction: 'inbound' };
+const signedWith = (token, form) => ({
+  method: 'POST', url: '/api/phone/twilio', body: form,
+  headers: { host: '8legs.example', 'x-twilio-signature': tw.twilioSignature(token, 'https://8legs.example/api/phone/twilio', form) },
+});
+
+await check('a call to a number in an organization\'s own Twilio account, signed by that account, is connected with a pass its token signed', async () => {
+  numberRow = OWN_NUMBER;
+  try {
+    const res = fakeRes();
+    await incoming(signedWith(OWN_TOKEN, ownForm), res);
+    assert.equal(res.statusCode, 200);
+    assert.doesNotMatch(res.body, /<Reject/);
+    const pass = /name="pass" value="([^"]+)"/.exec(res.body)[1];
+    assert.equal(tw.checkPass(OWN_TOKEN, pass, { callSid: 'CA8', from: '+972501234567' }), 'num-2');
+    assert.equal(tw.checkPass(TOKEN, pass, { callSid: 'CA8', from: '+972501234567' }), null, 'not one the platform\'s token signed');
+  } finally { numberRow = NUMBER; }
+});
+
+await check('a number called through a Twilio account it is not in is turned away, either way round', async () => {
+  numberRow = OWN_NUMBER;
+  try {
+    const res = fakeRes();
+    await incoming(signedWith(TOKEN, { ...ownForm, AccountSid: SID }), res);
+    assert.match(res.body, /<Reject/, 'the platform\'s account calling an organization\'s number');
+  } finally { numberRow = NUMBER; }
+  const res2 = fakeRes();
+  await incoming(signedWith(OWN_TOKEN, { ...callForm, AccountSid: OWN_SID }), res2);
+  assert.match(res2.body, /<Reject/, 'an organization\'s account calling the platform\'s number');
+  const res3 = fakeRes();
+  await incoming(signedWith(TOKEN, { ...ownForm }), res3);
+  assert.equal(res3.statusCode, 403, 'the organization\'s account named, the platform\'s token used');
+});
+
+await check('a stream pass an organization signs with its own token does not open a number in another account', async () => {
+  const { default: server } = await import('../api/phone/stream.js');
+  const { WebSocket } = await import('ws');
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  try {
+    /* The organization knows its token, so it can sign a pass: for the platform's number num-1, it is no good. */
+    const pass = tw.streamPass(OWN_TOKEN, { callSid: 'CA9', numberId: 'num-1', from: '+972501234567' });
+    const closed = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/phone/stream`);
+      ws.on('open', () => ws.send(JSON.stringify({ event: 'start', streamSid: 'MZ1', start: { accountSid: OWN_SID, callSid: 'CA9', customParameters: { pass, from: '+972501234567' } } })));
+      ws.on('close', (code) => resolve(code));
+      ws.on('error', reject);
+      setTimeout(() => reject(new Error('the stream stayed open')), 3000);
+    });
+    assert.equal(closed, 1008);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
 });
 
 /* ── the stream ── */

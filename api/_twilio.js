@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 
 /**
- * Phone calls through Twilio: the platform's own Twilio account
- * (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN) holds the numbers, and each number
- * sends its calls to api/phone/twilio.js, which hands the call's audio to
- * api/phone/stream.js over a Media Stream.
+ * Phone calls through Twilio: a number is in the platform's own Twilio account
+ * (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN) or in an organization's own
+ * (api/_twilioAccounts.js), and each number sends its calls to
+ * api/phone/twilio.js, which hands the call's audio to api/phone/stream.js
+ * over a Media Stream. Every function here takes the account it works in.
  *
  * Here: the account, checking that a request came from Twilio, the short-lived
  * pass a call's stream connects with, the few REST calls the numbers page
@@ -203,9 +204,27 @@ async function rest(account, path, { method = 'GET', form = null, fetchImpl = fe
   if (!r.ok) {
     const err = new Error(r.status === 401 ? 'Twilio did not accept the account\'s SID and token.' : `Twilio answered ${r.status}: ${data.message || ''}`.trim());
     err.status = r.status === 401 ? 503 : 502;
+    err.twilioStatus = r.status;
     throw err;
   }
   return data;
+}
+
+/** The account itself, which its SID and token open: `{ name, status }` (status 'active', 'suspended' or 'closed'). */
+export async function accountInfo(account, { fetchImpl } = {}) {
+  const a = await rest(account, '.json', { fetchImpl });
+  return { name: String(a.friendly_name || '').slice(0, 120), status: String(a.status || '') };
+}
+
+const MAX_LISTED = 1000;
+
+/** Every number the account holds (at most a thousand): `[{ sid, number, name, voice, voiceUrl }]`. */
+export async function listNumbers(account, { fetchImpl } = {}) {
+  const data = await rest(account, `/IncomingPhoneNumbers.json?PageSize=${MAX_LISTED}`, { fetchImpl });
+  return (data.incoming_phone_numbers || []).map((n) => ({
+    sid: n.sid, number: n.phone_number, name: n.friendly_name || '',
+    voice: !(n.capabilities && n.capabilities.voice === false), voiceUrl: n.voice_url || '',
+  }));
 }
 
 /** The number as the account holds it: `{ sid, number, name, voice }`, or null when the account does not have it. */

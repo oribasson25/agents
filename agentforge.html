@@ -15284,6 +15284,7 @@ npm run migrate            # run it`}</Block>
 
   const apiPhoneNumbers = () => appsCall('/api/phone/numbers', {}, 'load the phone numbers');
   const apiPhoneNumbersDo = (body, what) => appsCall('/api/phone/numbers', { method: 'POST', body: JSON.stringify(body) }, what);
+  const apiPhoneAvailable = () => appsCall('/api/phone/numbers?available=1', {}, 'load the numbers in your Twilio account');
   const apiPhoneCalls = () => appsCall('/api/phone/calls', {}, 'load the calls');
   const apiPhoneCall = (id) => appsCall(`/api/phone/calls?${new URLSearchParams({ id })}`, {}, 'load the call');
 
@@ -15449,10 +15450,13 @@ npm run migrate            # run it`}</Block>
   }
 
   /**
-   * Phone numbers: each one the platform's Twilio account holds, and the
-   * chatbot that answers calls to it, with the voice and settings of its Voice
-   * call tab. The organization's admin adds and removes numbers (adding one
-   * points it at this installation in Twilio) and picks the chatbot.
+   * Phone numbers, and the chatbot that answers calls to each, with the voice
+   * and settings of its Voice call tab. A number is one 8Legs gave the
+   * organization (from the platform's Twilio account; only the platform admin
+   * takes it back, in Admin › Phone numbers), or one from the organization's
+   * own Twilio account, which its admin connects here and adds and removes
+   * numbers from (adding one points it at this installation in Twilio). The
+   * organization's admin picks the chatbot for either.
    */
   function PhoneNumbersSection() {
     const [data, setData] = useState(null);
@@ -15465,6 +15469,11 @@ npm run migrate            # run it`}</Block>
     const [confirm, setConfirm] = useState(null);
     const [calls, setCalls] = useState([]);
     const [watching, setWatching] = useState(null);
+    const [connecting, setConnecting] = useState(false);
+    const [sid, setSid] = useState('');
+    const [token, setToken] = useState('');
+    const [dropping, setDropping] = useState(false);
+    const [avail, setAvail] = useState(null);   // the numbers in the organization's own Twilio account, or { error }
 
     const load = useCallback(() => apiPhoneNumbers().then(setData).catch(err => { setData({ numbers: [] }); setError(err.message); }), []);
     useEffect(() => { load(); }, [load]);
@@ -15497,26 +15506,27 @@ npm run migrate            # run it`}</Block>
       catch (err) { setError(err.message); }
       finally { setBusy(false); }
     }
+    /* Adding: the numbers in their own Twilio account, the first free one picked. */
+    function openAdding() {
+      setAdding(true); setError(''); setAvail(null); setNumber(''); setLabel('');
+      apiPhoneAvailable()
+        .then(d => { const list = d.numbers || []; setAvail({ numbers: list }); const free = list.find(n => !n.added && n.voice); setNumber(free ? free.number : ''); })
+        .catch(err => setAvail({ numbers: [], error: err.message }));
+    }
 
     if (!data) return null;
-    const { numbers = [], canManage, canAdd, platformAdmin, ready } = data;
-    if (!numbers.length && !canAdd) return null;
+    const { numbers = [], canManage, twilio } = data;
+    /* Members see the numbers there are; the admin always sees the section, to connect a Twilio account. */
+    if (!numbers.length && !canManage) return null;
 
     return (
       <div style={{ marginTop: 30 }}>
         <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{L('Phone numbers', 'מספרי טלפון')}</div>
         <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.6 }}>
-          {L('A call to a number is answered by the agent picked here, in the voice and with the settings of its Voice call tab. While a call is on you can watch it live here; calls are also kept in Interactions.',
-             'לשיחה למספר עונה הסוכן שנבחר כאן, בקול ובהגדרות של הלשונית "שיחה קולית" שלו. בזמן שיחה אפשר לצפות בה כאן בשידור חי, והשיחות נשמרות גם ב-Interactions.')}
+          {L('A call to a number is answered by the agent picked here, in the voice and with the settings of its Voice call tab. A number comes from 8Legs, or from your own Twilio account. While a call is on you can watch it live here; calls are also kept in Interactions.',
+             'לשיחה למספר עונה הסוכן שנבחר כאן, בקול ובהגדרות של הלשונית "שיחה קולית" שלו. מספר מגיע מ-8Legs או מחשבון ה-Twilio שלכם. בזמן שיחה אפשר לצפות בה כאן בשידור חי, והשיחות נשמרות גם ב-Interactions.')}
         </div>
         {error && <div dir="auto" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12, lineHeight: 1.6 }}>{error}</div>}
-        {canAdd && !ready && (
-          <div style={{ color: 'var(--warning)', fontSize: 13, marginBottom: 12, lineHeight: 1.6 }}>
-            {platformAdmin
-              ? L('Twilio is not set up on the server yet: set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN, then deploy.', 'Twilio עוד לא מוגדר בשרת: מגדירים את TWILIO_ACCOUNT_SID ואת TWILIO_AUTH_TOKEN ומעלים גרסה.')
-              : L('Phone numbers cannot be added yet: the platform\'s Twilio account is not set up.', 'עוד אי אפשר להוסיף מספרים: חשבון ה-Twilio של הפלטפורמה לא מוגדר.')}
-          </div>
-        )}
 
         {numbers.length > 0 && (
           <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', overflow: 'hidden', marginBottom: 14 }}>
@@ -15524,7 +15534,10 @@ npm run migrate            # run it`}</Block>
               <div key={n.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderTop: i ? '1px solid var(--border)' : 'none', flexWrap: 'wrap' }}>
                 <span style={tileStyle(34, 10)}>{ConnIcons.phone}</span>
                 <div style={{ minWidth: 0, flex: '1 1 200px' }}>
-                  <div dir="ltr" style={{ fontWeight: 700, fontSize: 14, textAlign: 'start', unicodeBidi: 'isolate' }}>{n.number}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span dir="ltr" style={{ fontWeight: 700, fontSize: 14, unicodeBidi: 'isolate' }}>{n.number}</span>
+                    <Chip tone="neutral" style={{ padding: '1px 8px', fontSize: 11 }}>{n.from === 'own' ? L('Your Twilio', 'ה-Twilio שלכם') : L('From 8Legs', 'מ-8Legs')}</Chip>
+                  </div>
                   <div dir="auto" style={{ fontSize: 12, color: n.agentId ? 'var(--text-muted)' : 'var(--warning)', marginTop: 2 }}>
                     {n.label ? <span>{n.label} · </span> : null}
                     {n.agentId ? L(`Answered by ${n.agentName || 'an agent'}`, `עונה: ${n.agentName || 'סוכן'}`) : L('No agent answers yet: calls get a busy tone', 'עוד אין סוכן שעונה: המתקשרים שומעים צליל תפוס')}
@@ -15551,31 +15564,100 @@ npm run migrate            # run it`}</Block>
                     {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </select>
                 )}
-                {canAdd && <Btn size="sm" danger disabled={busy} onClick={() => setConfirm(n)}>{L('Remove', 'הסר')}</Btn>}
+                {canManage && n.from === 'own' && <Btn size="sm" danger disabled={busy} onClick={() => setConfirm(n)}>{L('Remove', 'הסר')}</Btn>}
               </div>
             ))}
           </div>
         )}
 
-        {canAdd && (adding ? (
-          <div style={{ padding: 16, border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <AutoField label={L('Number', 'מספר')} hint={L('A number the platform\'s Twilio account holds, with its country code. Its calls are sent here as soon as it is added.', 'מספר שנמצא בחשבון ה-Twilio של הפלטפורמה, עם קידומת המדינה. השיחות אליו מגיעות לכאן מרגע שמוסיפים אותו.')}>
-              <input value={number} dir="ltr" inputMode="tel" onChange={e => setNumber(e.target.value)} placeholder="+972 4 376 7977" style={{ maxWidth: 260, fontSize: 13 }} />
-            </AutoField>
-            <AutoField label={L('Name', 'שם')} hint={L('For you, e.g. "Haifa line"', 'בשבילך, למשל "קו חיפה"')}>
-              <input value={label} dir="auto" onChange={e => setLabel(e.target.value)} placeholder={L('optional', 'לא חובה')} style={{ maxWidth: 260, fontSize: 13 }} />
-            </AutoField>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <Btn variant="primary" disabled={busy || !number.trim() || !ready}
-                onClick={() => run({ op: 'add', number: number.trim(), label: label.trim() }, 'add the number', () => { setAdding(false); setNumber(''); setLabel(''); })}>
-                {L('Add the number', 'הוסף את המספר')}
-              </Btn>
-              <Btn onClick={() => setAdding(false)}>{L('Cancel', 'ביטול')}</Btn>
-            </div>
+        {canManage && (
+          <div data-twilio-account style={{ padding: 16, border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {twilio && twilio.connected ? (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <span style={tileStyle(34, 10)}>{ConnIcons.phone}</span>
+                  <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>{L('Your Twilio account', 'חשבון ה-Twilio שלכם')}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                      <span dir="ltr" style={{ unicodeBidi: 'isolate', fontFamily: MONO }}>{twilio.sid}</span>
+                      {twilio.name ? <span dir="auto"> · {twilio.name}</span> : null}
+                    </div>
+                  </div>
+                  {!adding && <Btn icon={ConnIcons.phone} disabled={busy} onClick={openAdding}>{L('Add a number from it', 'הוספת מספר ממנו')}</Btn>}
+                  <Btn size="sm" danger disabled={busy} onClick={() => setDropping(true)}>{L('Disconnect', 'ניתוק')}</Btn>
+                </div>
+                {adding && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                    <AutoField label={L('Number', 'מספר')}
+                      hint={L('From the numbers in your Twilio account. Its calls come here from the moment it is added: its Voice URL in Twilio is set to 8Legs.',
+                              'מתוך המספרים שבחשבון ה-Twilio שלכם. השיחות אליו מגיעות לכאן מרגע שמוסיפים אותו: ה-Voice URL שלו ב-Twilio מכוון ל-8Legs.')}>
+                      {avail === null ? (
+                        <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{L('Loading your Twilio numbers…', 'טוען את המספרים מה-Twilio שלכם…')}</div>
+                      ) : avail.error ? (
+                        <>
+                          <div dir="auto" style={{ fontSize: 12, color: 'var(--warning)', marginBottom: 6 }}>{avail.error}</div>
+                          <input value={number} dir="ltr" inputMode="tel" onChange={e => setNumber(e.target.value)} placeholder="+972 4 376 7977" style={{ display: 'block', width: '100%', maxWidth: 260, marginTop: 6, fontSize: 13 }} />
+                        </>
+                      ) : avail.numbers.filter(n => !n.added).length ? (
+                        <select value={number} onChange={e => setNumber(e.target.value)} style={{ display: 'block', width: '100%', maxWidth: 320, marginTop: 6, fontSize: 13 }}>
+                          {avail.numbers.filter(n => !n.added).map(n => (
+                            <option key={n.number} value={n.number} disabled={!n.voice}>{n.number}{n.name && n.name !== n.number ? ` · ${n.name}` : ''}{n.voice ? '' : L(' (no calls)', ' (בלי שיחות)')}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                          {avail.numbers.length
+                            ? L('Every number in your Twilio account is here already. Buy another in Twilio to add it.', 'כל המספרים שבחשבון ה-Twilio שלכם כבר כאן. כדי להוסיף עוד, קונים מספר ב-Twilio.')
+                            : L('Your Twilio account has no numbers yet. Buy one in Twilio, then add it here.', 'בחשבון ה-Twilio שלכם עוד אין מספרים. קונים מספר ב-Twilio ואז מוסיפים אותו כאן.')}
+                        </div>
+                      )}
+                    </AutoField>
+                    <AutoField label={L('Name', 'שם')} hint={L('For you, e.g. "Haifa line"', 'בשבילך, למשל "קו חיפה"')}>
+                      <input value={label} dir="auto" onChange={e => setLabel(e.target.value)} placeholder={L('optional', 'לא חובה')} style={{ display: 'block', width: '100%', maxWidth: 260, marginTop: 6, fontSize: 13 }} />
+                    </AutoField>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <Btn variant="primary" disabled={busy || !number.trim()}
+                        onClick={() => run({ op: 'add', number: number.trim(), label: label.trim() }, 'add the number', () => { setAdding(false); setNumber(''); setLabel(''); })}>
+                        {L('Add the number', 'הוסף את המספר')}
+                      </Btn>
+                      <Btn onClick={() => setAdding(false)}>{L('Cancel', 'ביטול')}</Btn>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : connecting ? (
+              <>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{L('Connect your Twilio account', 'חיבור חשבון ה-Twilio שלכם')}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                  {L('Both are on your Twilio account\'s home page, under Account Info. The token is kept encrypted and is not shown again.',
+                     'שניהם מופיעים בעמוד הבית של חשבון ה-Twilio שלכם, תחת Account Info. הטוקן נשמר מוצפן ולא מוצג שוב.')}
+                </div>
+                <AutoField label="Account SID">
+                  <input data-twilio-sid value={sid} dir="ltr" autoComplete="off" spellCheck={false} onChange={e => setSid(e.target.value)} placeholder="AC…" style={{ display: 'block', width: '100%', maxWidth: 360, marginTop: 6, fontSize: 13, fontFamily: MONO }} />
+                </AutoField>
+                <AutoField label="Auth Token">
+                  <input data-twilio-token value={token} dir="ltr" type="password" autoComplete="new-password" onChange={e => setToken(e.target.value)} style={{ display: 'block', width: '100%', maxWidth: 360, marginTop: 6, fontSize: 13, fontFamily: MONO }} />
+                </AutoField>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <Btn variant="primary" disabled={busy || !sid.trim() || !token.trim()}
+                    onClick={() => run({ op: 'connect', accountSid: sid.trim(), authToken: token.trim() }, 'connect the Twilio account', () => { setConnecting(false); setSid(''); setToken(''); })}>
+                    {busy ? L('Checking with Twilio…', 'בודק מול Twilio…') : L('Connect', 'חיבור')}
+                  </Btn>
+                  <Btn onClick={() => { setConnecting(false); setSid(''); setToken(''); }}>{L('Cancel', 'ביטול')}</Btn>
+                </div>
+              </>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <span style={tileStyle(34, 10)}>{ConnIcons.phone}</span>
+                <div style={{ minWidth: 0, flex: '1 1 260px', fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                  {L('Have your own Twilio account? Connect it to add its numbers here; Twilio bills you for them and their calls. 8Legs can also give you numbers of its own.',
+                     'יש לכם חשבון Twilio משלכם? חברו אותו כדי להוסיף כאן את המספרים שלו; Twilio מחייב אתכם עליהם ועל השיחות. 8Legs יכולה גם לתת לכם מספרים משלה.')}
+                </div>
+                <Btn icon={ConnIcons.phone} onClick={() => { setConnecting(true); setError(''); }}>{L('Connect your Twilio account', 'חיבור חשבון Twilio')}</Btn>
+              </div>
+            )}
           </div>
-        ) : (
-          <Btn icon={ConnIcons.phone} onClick={() => { setAdding(true); setError(''); }}>{L('Add a phone number', 'הוספת מספר טלפון')}</Btn>
-        ))}
+        )}
 
         {calls.length > 0 && (
           <div style={{ marginTop: 22 }}>
@@ -15604,10 +15686,23 @@ npm run migrate            # run it`}</Block>
         {confirm && (
           <ConfirmDialog busy={busy}
             title={L(`Remove ${confirm.number}?`, `להסיר את ${confirm.number}?`)}
-            body={L('Calls to it stop coming here. The number stays in the Twilio account, and can be added again.', 'שיחות אליו יפסיקו להגיע לכאן. המספר נשאר בחשבון ה-Twilio ואפשר להוסיף אותו שוב.')}
+            body={L('Calls to it stop coming here. The number stays in your Twilio account, and can be added again.', 'שיחות אליו יפסיקו להגיע לכאן. המספר נשאר בחשבון ה-Twilio שלכם ואפשר להוסיף אותו שוב.')}
             onCancel={() => setConfirm(null)}
             onConfirm={() => run({ op: 'remove', id: confirm.id }, 'remove the number', () => setConfirm(null)).finally(() => setConfirm(null))} />
         )}
+        {dropping && (() => {
+          const mine = numbers.filter(n => n.from === 'own').length;
+          return (
+            <ConfirmDialog busy={busy} confirmLabel={L('Disconnect', 'ניתוק')}
+              title={L('Disconnect your Twilio account?', 'לנתק את חשבון ה-Twilio שלכם?')}
+              body={mine
+                ? L(`Its ${mine === 1 ? 'number leaves' : `${mine} numbers leave`} with it: calls to ${mine === 1 ? 'it' : 'them'} stop coming here. Numbers from 8Legs stay.`,
+                    `${mine === 1 ? 'המספר שלו יוצא' : `כל ${mine} המספרים שלו יוצאים`} איתו: שיחות ${mine === 1 ? 'אליו' : 'אליהם'} יפסיקו להגיע לכאן. מספרים מ-8Legs נשארים.`)
+                : L('The token kept here is deleted. You can connect it again any time.', 'הטוקן השמור כאן נמחק. אפשר לחבר אותו שוב בכל זמן.')}
+              onCancel={() => setDropping(false)}
+              onConfirm={() => run({ op: 'disconnect' }, 'disconnect the Twilio account', () => { setDropping(false); setAdding(false); }).finally(() => setDropping(false))} />
+          );
+        })()}
       </div>
     );
   }
@@ -34212,6 +34307,8 @@ npm run migrate            # run it`}</Block>
   const apiListOrgs = () => orgCall('/api/admin/orgs', {}, 'load the organizations');
   const apiCreateOrg = (body) => orgCall('/api/admin/orgs', { method: 'POST', body: JSON.stringify(body) }, 'create the organization');
   const apiDeleteOrg = (id, confirm) => orgCall(`/api/admin/orgs/${seg(id)}?confirm=${encodeURIComponent(confirm)}`, { method: 'DELETE' }, 'delete the organization');
+  const apiAdminPhones = () => orgCall('/api/admin/phone-numbers', {}, 'load the phone numbers');
+  const apiAdminPhonesDo = (body, what) => orgCall('/api/admin/phone-numbers', { method: 'POST', body: JSON.stringify(body) }, what);
 
   const LEVEL_LABEL = () => ({ none: L('No access', 'אין גישה'), view: L('View', 'צפייה'), edit: L('Edit', 'עריכה') });
   const KIND_LABEL = () => ({ agent: 'AI Agents', table: L('Tables', 'טבלאות'), app: 'Apps', automation: 'Automations' });
@@ -34583,6 +34680,7 @@ npm run migrate            # run it`}</Block>
      costs (usage), how it is set up (platform), and what was said. */
   const ADMIN_TABS = [
     { id: 'orgs', label: 'Organizations' },
+    { id: 'phones', label: 'Phone numbers' },
     { id: 'users', label: 'Users' },
     { id: 'usage', label: 'Usage' },
     { id: 'platform', label: 'Platform' },
@@ -35960,6 +36058,127 @@ npm run migrate            # run it`}</Block>
     );
   }
 
+  /**
+   * Admin › Phone numbers: every number in the platform's Twilio account, and
+   * the organization each is given to (api/admin/phone-numbers.js). Giving one
+   * puts it in that organization's Phone numbers at once; moving it takes it
+   * from the one that had it, whose chatbot stops answering it. Organizations'
+   * own Twilio accounts are theirs, and only counted at the end.
+   */
+  function AdminPhoneNumbersPanel() {
+    const [data, setData] = useState(null);
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState('');
+    const [asking, setAsking] = useState(null);   // { n, orgId }: a move, or taking it back ('')
+    const load = useCallback(() => apiAdminPhones().then(setData).catch(e => setError(e.message)), []);
+    useEffect(() => { load(); }, [load]);
+
+    async function act(body, key, what) {
+      setBusy(key); setError('');
+      try { await apiAdminPhonesDo(body, what); await load(); }
+      catch (e) { setError(e.message); }
+      finally { setBusy(''); }
+    }
+    function choose(n, orgId) {
+      if (orgId === (n.orgId || '')) return;
+      /* Taking it from an organization, or moving it to another, is asked first. */
+      if (n.orgId) { setAsking({ n, orgId }); return; }
+      act({ op: 'give', number: n.number, orgId }, n.number, 'give the number');
+    }
+
+    if (!data) return error ? <div dir="auto" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>
+      : <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{L('Loading…', 'טוען…')}</div>;
+    const orgName = (id) => (data.orgs.find(o => o.id === id) || {}).name || '';
+    const given = data.numbers.filter(n => n.orgId).length;
+
+    return (
+      <div dir={uiDir()}>
+        <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 14, lineHeight: 1.6, maxWidth: 760 }}>
+          {L('Every number in the platform\'s Twilio account. Give one to an organization and it shows in its Phone numbers at once; its admin picks the agent that answers it, and cannot remove it. Organizations can also connect their own Twilio account and add its numbers themselves.',
+             'כל המספרים בחשבון ה-Twilio של הפלטפורמה. מספר שמשייכים לארגון מופיע מיד אצלו במספרי הטלפון; האדמין שלו בוחר איזה סוכן עונה, ולא יכול להסיר אותו. ארגונים יכולים גם לחבר חשבון Twilio משלהם ולהוסיף ממנו מספרים בעצמם.')}
+        </div>
+        {!data.ready && (
+          <div style={{ color: 'var(--warning)', fontSize: 13, marginBottom: 12, lineHeight: 1.6 }}>
+            {L('Twilio is not set up on the server yet: set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN, then deploy.', 'Twilio עוד לא מוגדר בשרת: מגדירים את TWILIO_ACCOUNT_SID ואת TWILIO_AUTH_TOKEN ומעלים גרסה.')}
+          </div>
+        )}
+        {data.error && <div dir="auto" style={{ color: 'var(--warning)', fontSize: 13, marginBottom: 12 }}>{L('Twilio\'s list could not be read: ', 'לא הצלחתי לקרוא את הרשימה מ-Twilio: ')}{data.error}</div>}
+        {error && <div dir="auto" style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 12, lineHeight: 1.6 }}>{error}</div>}
+        {data.ready && (
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
+            {countOf(data.numbers.length, ['number', 'numbers'], ['מספר', 'מספרים'])} · {L(`${given} given`, `${given} משויכים`)}
+          </div>
+        )}
+        {data.ready && !data.numbers.length && !data.error && (
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+            {L('The platform\'s Twilio account has no numbers yet. Buy one in Twilio, and it shows here.', 'בחשבון ה-Twilio של הפלטפורמה עוד אין מספרים. קונים מספר ב-Twilio והוא מופיע כאן.')}
+          </div>
+        )}
+        {data.numbers.length > 0 && (
+          <div data-admin-phones style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', overflow: 'hidden', marginBottom: 24 }}>
+            {data.numbers.map((n, i) => (
+              <div key={n.number} data-admin-phone={n.number} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderTop: i ? '1px solid var(--border)' : 'none', flexWrap: 'wrap' }}>
+                <span style={tileStyle(34, 10)}>{ConnIcons.phone}</span>
+                <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span dir="ltr" style={{ fontWeight: 700, fontSize: 14, unicodeBidi: 'isolate' }}>{n.number}</span>
+                    {n.name && n.name !== n.number && <span dir="auto" style={{ fontSize: 12, color: 'var(--text-muted)' }}>{n.name}</span>}
+                  </div>
+                  <div style={{ fontSize: 12, marginTop: 2, color: !n.inTwilio || !n.voice ? 'var(--warning)' : 'var(--text-muted)' }}>
+                    {!n.inTwilio ? L('No longer in the Twilio account: calls to it do not reach the platform.', 'כבר לא בחשבון ה-Twilio: שיחות אליו לא מגיעות לפלטפורמה.')
+                      : !n.voice ? L('This number cannot take calls.', 'המספר הזה לא מקבל שיחות.')
+                        : !n.orgId ? L('Not given to an organization', 'לא משויך לארגון')
+                          : n.agentName ? L(`${n.label ? `${n.label} · ` : ''}Answered by ${n.agentName}`, `${n.label ? `${n.label} · ` : ''}עונה: ${n.agentName}`)
+                            : L(`${n.label ? `${n.label} · ` : ''}No agent picked yet`, `${n.label ? `${n.label} · ` : ''}עוד לא נבחר סוכן`)}
+                  </div>
+                </div>
+                <select value={n.orgId || ''} disabled={!!busy || (!n.voice && !n.orgId) || !data.ready} aria-label={L('Which organization has it', 'לאיזה ארגון הוא משויך')}
+                  onChange={e => choose(n, e.target.value)} style={{ maxWidth: 260, fontSize: 13 }}>
+                  <option value="">{L('Not given', 'לא משויך')}</option>
+                  {data.orgs.map(o => <option key={o.id} value={o.id}>{o.name}{o.kind === 'personal' ? L(' (personal)', ' (אישי)') : ''}</option>)}
+                </select>
+                {busy === n.number && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{L('Saving…', 'שומר…')}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {data.own.length > 0 && (
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{L('Organizations\' own Twilio accounts', 'חשבונות Twilio של הארגונים עצמם')}</div>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', overflow: 'hidden' }}>
+              {data.own.map((o, i) => (
+                <div key={o.orgId} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderTop: i ? '1px solid var(--border)' : 'none', fontSize: 13, flexWrap: 'wrap' }}>
+                  <span dir="auto" style={{ fontWeight: 600, flex: '1 1 160px', minWidth: 0 }}>{o.orgName}</span>
+                  <span dir="ltr" style={{ fontFamily: MONO, color: 'var(--text-muted)', unicodeBidi: 'isolate' }}>{o.sid}</span>
+                  <span style={{ color: 'var(--text-muted)' }}>{countOf(o.numbers, ['number', 'numbers'], ['מספר', 'מספרים'])}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {asking && (
+          <ConfirmDialog busy={!!busy}
+            confirmLabel={asking.orgId ? L('Move it', 'העברה') : L('Take it back', 'החזרה')}
+            title={asking.orgId
+              ? L(`Move ${asking.n.number} to ${orgName(asking.orgId)}?`, `להעביר את ${asking.n.number} ל-${orgName(asking.orgId)}?`)
+              : L(`Take ${asking.n.number} back from ${asking.n.orgName}?`, `להחזיר את ${asking.n.number} מ-${asking.n.orgName}?`)}
+            body={asking.orgId
+              ? L(`${asking.n.orgName} loses it, and its agent stops answering it. ${orgName(asking.orgId)} picks the agent that answers it from now on.`,
+                  `${asking.n.orgName} מאבד אותו, והסוכן שלו מפסיק לענות לו. מעכשיו ${orgName(asking.orgId)} בוחר איזה סוכן עונה.`)
+              : L('Calls to it stop coming here. The number stays in the platform\'s Twilio account, and can be given again.', 'שיחות אליו יפסיקו להגיע לכאן. המספר נשאר בחשבון ה-Twilio של הפלטפורמה ואפשר לשייך אותו שוב.')}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => {
+              const { n, orgId } = asking;
+              setAsking(null);
+              act(orgId ? { op: 'give', number: n.number, orgId } : { op: 'take', id: n.id }, n.number, orgId ? 'move the number' : 'take the number back');
+            }} />
+        )}
+      </div>
+    );
+  }
+
   function AdminView({ onSelectUser, myAgents }) {
     const [tab, setTabState] = useState(adminTabMemory);
     const setTab = (t) => { adminTabMemory = t; setTabState(t); };
@@ -35970,6 +36189,7 @@ npm run migrate            # run it`}</Block>
           subtitle="Every organization on the platform, its people, its money and the models it runs on." />
         <PageTabs value={tab} onChange={setTab} items={ADMIN_TABS} />
         {tab === 'orgs' && <OrganizationsPanel onOpenUsage={() => setTab('usage')} />}
+        {tab === 'phones' && <AdminPhoneNumbersPanel />}
         {tab === 'users' && <AdminUsersPanel onSelectUser={onSelectUser} />}
         {tab === 'usage' && <BillingPanel part="usage" />}
         {tab === 'platform' && <BillingPanel part="platform" />}

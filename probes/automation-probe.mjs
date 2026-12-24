@@ -994,6 +994,8 @@ await check('one call asked for directly (an app\'s button, place_call): only wh
     const t = String(text).replace(/\s+/g, ' ').trim();
     if (t.startsWith('select t.id from call_campaign_targets t join call_campaigns c')) return busy;
     if (t.startsWith('select number from phone_numbers where org_id')) return [{ number: '+972521111111' }];
+    /* The organization's number, in the platform's Twilio account, which this probe has not set up. */
+    if (t.startsWith('select * from phone_numbers where org_id')) return [{ id: 'num-1', org_id: 'o1', number: '+972521111111', twilio_account_id: null }];
     throw new Error('unrouted: ' + t.slice(0, 80));
   };
   try {
