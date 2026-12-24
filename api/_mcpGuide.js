@@ -628,6 +628,9 @@ The guide below is the one the CLI writes into a pulled folder. Here:
 - Write the whole page yourself (HTML, CSS, JS in the files). Keep it
   self-contained: the page is sandboxed and reaches the platform only through
   \`legs\`.
+- Make it accessible from the start (Israeli law, IS 5568 / WCAG 2.1 AA): the
+  page's \`lang\` and \`dir\`, labels on fields, real buttons, a visible focus,
+  4.5:1 text, live regions for replies. "Accessible to everyone" below has the list.
 - An app can do anything these tools do: with \`"api"\` in app.json,
   \`legs.api('tool_name', { …args })\` runs one of the tools you have here (the
   same names and arguments, the same answers) — create a chatbot, start a call

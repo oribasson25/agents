@@ -3135,7 +3135,7 @@ def('get_video_call_code', 'Video call code', R,
     const height = Math.max(420, Math.min(1000, Number(a.height) || 620));
     const base = String(ctx.baseUrl || '').replace(/['"<>\\\s`]/g, '');
     const url = `${base}/video/${encodeURIComponent(String(bot.id))}${accent ? `?accent=${encodeURIComponent(accent)}` : ''}`;
-    const iframe = `<iframe src="${url}" width="100%" height="${height}" style="border:none;border-radius:16px;max-width:520px" allow="camera; microphone; display-capture; autoplay; fullscreen" allowfullscreen></iframe>`;
+    const iframe = `<iframe src="${url}" title="Video call" width="100%" height="${height}" style="border:none;border-radius:16px;max-width:520px" allow="camera; microphone; display-capture; autoplay; fullscreen" allowfullscreen></iframe>`;
     const state = !v.enabled
       ? 'Video calls are OFF for this chatbot: the page says they are not available. Switch them on with update_chatbot video_enabled: true, then publish_chatbot.'
       : `Video calls are on (${v.camera && v.screen ? 'camera and screen' : v.screen ? 'screen' : 'camera'}, up to ${v.minutes} minutes). Visitors get the published version.`;
@@ -3172,19 +3172,28 @@ def('get_widget_code', 'Website widget code', R,
     const url = `${base}/api/widget/${agentPath}?${params}`;
     const commentName = String(bot.name || '').replace(/[\r\n]+/g, ' ').replace(/-{2,}/g, '-').replace(/[<>]/g, '');
     const icon = avatarSvg(markColor(bot.avatar), 32);
-    const iframe = `<iframe src="${url}" width="100%" height="${height}px" frameborder="0" style="border-radius:${radius}px;border:none;" sandbox="allow-scripts allow-forms"></iframe>`;
+    /* The snippet's words for a screen reader, in the chatbot's language. The
+       title keeps only letters, digits and spaces: it goes inside quotes in the
+       customer's page and inside a script there. */
+    const chatTitle = String(bot.name || '').replace(/[^\p{L}\p{N} .-]/gu, '').trim().slice(0, 60) || 'Chat';
+    const hebSnippet = /[\u0590-\u05FF]/.test(String(bot.name || '') + ' ' + String(bot.openingMessage || ''));
+    const openLabel = hebSnippet ? 'פתיחת שיחה' : 'Chat with us';
+    const closeLabel = hebSnippet ? 'סגירת השיחה' : 'Close the chat';
+    const iframe = `<iframe src="${url}" title="${chatTitle}" width="100%" height="${height}px" frameborder="0" style="border-radius:${radius}px;border:none;" sandbox="allow-scripts allow-forms"></iframe>`;
     const floating = `<!-- ${commentName} Chat Widget -->
 <style>
   #_agentbtn{position:fixed;bottom:24px;right:24px;width:56px;height:56px;border-radius:50%;background:${accent};border:none;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.25);font-size:26px;display:flex;align-items:center;justify-content:center;z-index:9998;transition:transform .2s}
   #_agentbtn:hover{transform:scale(1.08)}
+  #_agentbtn:focus-visible{outline:3px solid #0d0f14;outline-offset:3px;box-shadow:0 0 0 6px #ffffff}
+  @media(prefers-reduced-motion:reduce){#_agentbtn{transition:none}#_agentbtn:hover{transform:none}}
   #_agentpanel{position:fixed;bottom:92px;right:24px;width:380px;height:${height}px;border-radius:${radius}px;box-shadow:0 8px 32px rgba(0,0,0,0.22);overflow:hidden;z-index:9997;display:none;border:none}
   #_agentpanel iframe{width:100%;height:100%;border:none;display:block}
   @media(max-width:440px){#_agentpanel{width:calc(100vw - 32px);right:16px;bottom:84px}}
 </style>
-<button id="_agentbtn" onclick="_agentToggle()" title="Chat with us">
-  <span id="_agentbtnicon">${icon}</span>
+<button id="_agentbtn" type="button" onclick="_agentToggle()" aria-label="${openLabel}" aria-expanded="false" aria-controls="_agentpanel">
+  <span id="_agentbtnicon" aria-hidden="true">${icon}</span>
 </button>
-<div id="_agentpanel"></div>
+<div id="_agentpanel" role="region" aria-label="${chatTitle}"></div>
 <script>
   var _agentOpen=false,_agentLoaded=false,_agentIcon='${icon.replace(/'/g, "\\'")}',_baseUrl='${base}';
   fetch(_baseUrl+'/api/widget/${agentPath}/meta?_t='+Date.now()).then(function(r){return r.json()}).then(function(d){if(d.avatarHtml){_agentIcon=d.avatarHtml;if(!_agentOpen)document.getElementById('_agentbtnicon').innerHTML=d.avatarHtml}}).catch(function(){});
@@ -3192,10 +3201,12 @@ def('get_widget_code', 'Website widget code', R,
     _agentOpen=!_agentOpen;
     var p=document.getElementById('_agentpanel');
     var i=document.getElementById('_agentbtnicon');
+    var b=document.getElementById('_agentbtn');
     if(_agentOpen){
-      if(!_agentLoaded){p.innerHTML='<iframe src="${url}" allow="microphone" sandbox="allow-scripts allow-forms"></iframe>';_agentLoaded=true}
-      p.style.display='block';i.innerHTML='✕';
-    }else{p.style.display='none';i.innerHTML=_agentIcon}
+      if(!_agentLoaded){p.innerHTML='<iframe src="${url}" title="${chatTitle}" allow="microphone" sandbox="allow-scripts allow-forms"></iframe>';_agentLoaded=true}
+      p.style.display='block';i.innerHTML='✕';b.setAttribute('aria-expanded','true');b.setAttribute('aria-label','${closeLabel}');
+      var f=p.querySelector('iframe');if(f)f.focus();
+    }else{p.style.display='none';i.innerHTML=_agentIcon;b.setAttribute('aria-expanded','false');b.setAttribute('aria-label','${openLabel}')}
   }
 </script>`;
     return `The widget talks to the live version of "${bot.name}".\n\nPage address: ${url}\n\nInline, where it should appear on the page:\n${iframe}\n\nA floating button, pasted before </body> on every page:\n${floating}`;

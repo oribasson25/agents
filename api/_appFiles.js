@@ -456,6 +456,32 @@ reads only the calls it placed.
   (e.g. a demo that shows its own call). Choose it only for an app whose
   calls may be read by whoever has its link.
 
+## Accessible to everyone
+
+Israeli law (IS 5568) and most others ask that a page work for people who use a
+screen reader, the keyboard alone, large text or high contrast (WCAG 2.1 AA).
+Build every page that way from the start:
+
+- \`<html lang="he" dir="rtl">\` (or the page's own language), a \`<title>\`,
+  one \`<h1>\`, and \`<main>\` around the content.
+- Every field has a \`<label>\` (or \`aria-label\`); a placeholder is not one.
+- Things you click are \`<button>\` or \`<a href>\`, never a bare \`<div>\`;
+  a button with only an icon has an \`aria-label\`. Tab reaches each, Enter
+  presses it, and focus shows (\`:focus-visible { outline: 2px solid … }\`;
+  never \`outline: none\` without one).
+- Text stands 4.5:1 against what is behind it (3:1 for large text, icons and
+  edges). The brand amber #EF9F27 is a fill: text on it is near-black, and
+  amber text on white is the darker #9a5b04.
+- Colour is never the only sign: a state has a word or an icon too.
+- A message that appears by itself (a reply, an error, "saved") goes into an
+  \`aria-live="polite"\` region (\`role="status"\`, or \`role="log"\` for a chat).
+- Text can grow to 200% without cutting anything off: sizes in \`rem\`, no
+  fixed heights on text.
+- Movement stops for people who ask: \`@media (prefers-reduced-motion: reduce)\`,
+  and a video that plays by itself has a pause button.
+- A popup is a \`<dialog>\` opened with \`showModal()\` (Escape closes it and
+  focus comes back).
+
 ## Rules
 
 - **Never change \`id\`.** It is how the platform matches this folder to the app.

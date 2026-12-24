@@ -91,10 +91,12 @@ await check('the page runs sandboxed, and frames anywhere without the invalid AL
 });
 
 await check('a colour in the address is used only when it is a colour', async () => {
-  const r = await call(widgetPage, { query: { agentId: 'agent-A', accent: 'red;}</style><script>x()</script>', titleColor: '#123abc', title: '"><img src=x onerror=y()>' } });
+  /* #0b0b14 reads on the default accent (4.5:1), so it is kept as it is; a
+     title colour that does not read gives way to white or ink (api/_contrast.js). */
+  const r = await call(widgetPage, { query: { agentId: 'agent-A', accent: 'red;}</style><script>x()</script>', titleColor: '#0b0b14', title: '"><img src=x onerror=y()>' } });
   assert.ok(!r.body.includes('x()</script>'));
   assert.ok(r.body.includes('#6c63ff'), 'the default accent instead');
-  assert.ok(r.body.includes('color:#123abc'));
+  assert.ok(r.body.includes('color:#0b0b14'));
   assert.ok(!r.body.includes('<img src=x'), 'the title is text');
 });
 

@@ -1,0 +1,240 @@
+<!doctype html>
+<!--
+  The accessibility statement (הצהרת נגישות), which Israeli law asks every
+  service on the web to publish: what was made accessible, what is not yet,
+  and how to reach us. vercel.json serves it at /accessibility. It opens in
+  English; ?lang=he (what the menu and the Hebrew pages link to) opens it in
+  Hebrew, and the button at the top switches.
+
+  Keep it true: when a screen changes how it works with a keyboard or a
+  screen reader, or a limitation below is fixed, change this page and the
+  date at the top in both languages.
+-->
+<html lang="en" dir="ltr" data-lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accessibility statement — 8Legs.ai</title>
+<meta name="description" content="How 8Legs.ai is made accessible, what is not accessible yet, and how to reach us about it.">
+<script>
+  (function () {
+    var r = document.documentElement;
+    if (/[?&]lang=he\b/.test(location.search)) {
+      r.setAttribute('data-lang', 'he'); r.setAttribute('lang', 'he'); r.setAttribute('dir', 'rtl');
+      document.title = 'הצהרת נגישות — 8Legs.ai';
+    }
+    try { if (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) r.setAttribute('data-theme', 'dark'); } catch (e) { /* light, then */ }
+  })();
+</script>
+<script src="/a11y/a11y.js"></script>
+<style>
+  :root {
+    --bg: #f2f4f8; --card: #ffffff; --panel: #f6f8fb;
+    --text: #0d0f14; --text-2: #445068; --muted: #5c6780;
+    --border: #d8dde8; --primary: #EF9F27;
+  }
+  :root[data-theme="dark"] {
+    --bg: #12151b; --card: #1d222b; --panel: #222832;
+    --text: #eef1f6; --text-2: #a8b3c7; --muted: #8692a8;
+    --border: #313947;
+  }
+  :root[data-lang="en"] .he, :root[data-lang="he"] .en { display: none !important; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Heebo', Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; line-height: 1.7;
+  }
+  :root[data-lang="he"] body { font-family: 'Heebo', -apple-system, 'Segoe UI', Arial, sans-serif; }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 40px 20px 88px; }
+  a { color: var(--text); text-decoration: none; border-bottom: 1px solid var(--primary); }
+  a:hover { border-bottom-color: var(--text); }
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; border-radius: 4px; }
+  main:focus { outline: none; }
+  header.mast { display: flex; align-items: center; gap: 18px; margin-bottom: 36px; }
+  .logo { font-size: calc(20px * var(--a11y-fs, 1)); font-weight: 800; letter-spacing: -0.7px; direction: ltr; border: 0; }
+  .logo em { font-style: normal; color: var(--primary); }
+  .mast button {
+    display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 4px;
+    font: inherit; font-size: calc(14px * var(--a11y-fs, 1)); font-weight: 600; color: var(--text-2);
+    background: none; border: 0; cursor: pointer;
+  }
+  .mast button:hover { color: var(--text); }
+  .mast .a11y-open { margin-inline-start: auto; }
+  .mast svg { width: 18px; height: 18px; }
+  .eyebrow { font-size: calc(12px * var(--a11y-fs, 1)); font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: var(--muted); }
+  :root[data-lang="he"] .eyebrow { letter-spacing: .02em; font-size: calc(14px * var(--a11y-fs, 1)); }
+  h1 { font-size: calc(clamp(28px, 5vw, 38px) * var(--a11y-fs, 1)); font-weight: 800; letter-spacing: -1px; margin: 6px 0 12px; line-height: 1.2; overflow-wrap: break-word; }
+  :root[data-lang="he"] h1 { letter-spacing: 0; }
+  .lede { font-size: calc(17px * var(--a11y-fs, 1)); color: var(--text-2); margin: 0 0 8px; }
+  .stamp { font-size: calc(13.5px * var(--a11y-fs, 1)); color: var(--muted); margin-bottom: 30px; }
+  h2 { font-size: calc(20px * var(--a11y-fs, 1)); font-weight: 750; letter-spacing: -.3px; margin: 40px 0 10px; padding-top: 22px; border-top: 1px solid var(--border); }
+  :root[data-lang="he"] h2 { letter-spacing: 0; }
+  p { margin: 0 0 12px; color: var(--text-2); font-size: calc(16px * var(--a11y-fs, 1)); }
+  ul { margin: 0 0 14px; padding-inline-start: 22px; color: var(--text-2); font-size: calc(16px * var(--a11y-fs, 1)); }
+  li { margin-bottom: 7px; }
+  strong { color: var(--text); font-weight: 700; }
+  kbd { font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: .9em; padding: 0 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--text); }
+  footer { margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--border); font-size: calc(14px * var(--a11y-fs, 1)); color: var(--muted); display: flex; gap: 16px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<a class="a11y-skip" href="#main"><span class="en">Skip to content</span><span class="he">דלג לתוכן</span></a>
+<div class="wrap">
+
+  <header class="mast">
+    <a class="logo" href="/"><span role="img" aria-label="8Legs.ai">8Legs<em>.ai</em></span></a>
+    <button class="a11y-open" type="button" data-a11y-open>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="7" r="1.4" fill="currentColor" stroke="none"/><path d="M7.5 9.6l4.5 1 4.5-1"/><path d="M12 10.6v3.6"/><path d="M12 14.2l-2.5 4.3"/><path d="M12 14.2l2.5 4.3"/></svg>
+      <span class="en">Accessibility</span><span class="he">נגישות</span>
+    </button>
+    <button type="button" data-action="lang"><span class="en" lang="he">עברית</span><span class="he" lang="en">English</span></button>
+  </header>
+
+  <main id="main" tabindex="-1">
+
+    <!-- ───────────── English ───────────── -->
+    <div class="en">
+      <div class="eyebrow">8Legs.ai</div>
+      <h1>Accessibility statement</h1>
+      <p class="lede">We want everyone to be able to use 8Legs, including people with disabilities: to read
+      about it, sign up, build AI agents and use what they build. This page says what we did for that,
+      what does not work well enough yet, and how to reach us.</p>
+      <p class="stamp">Last updated 24 December 2026.</p>
+
+      <h2>The standard we work to</h2>
+      <p>The site follows the Equal Rights for Persons with Disabilities (Service Accessibility
+      Adjustments) Regulations, 2013, which ask for Israeli Standard <strong>IS 5568</strong> at level
+      <strong>AA</strong>. IS 5568 is based on the international guidelines WCAG; we build to
+      <strong>WCAG 2.1 level AA</strong>, which covers it.</p>
+      <p>This statement covers www.8legs.world: the home page, the page phones get, the privacy policy,
+      the terms of service, this page, the 8Legs app (<a href="/app">/app</a>), and the chat window and
+      video-call page that our customers put on their own websites.</p>
+
+      <h2>What we did</h2>
+      <ul>
+        <li><strong>An accessibility menu</strong>, behind the <strong>Accessibility</strong> button at the top of every
+        page and in the app's side menu: text size up to 200%, high contrast, underlined links, a more
+        readable font, stopping animations and videos, a clear mark where the keyboard is, and a large
+        cursor. Your choices are kept in your browser and apply on every page.</li>
+        <li><strong>Keyboard:</strong> everything can be reached and used with the keyboard, the focus is always
+        visible, and a "Skip to content" link is the first thing on each page. Windows that open keep
+        the keyboard inside them, close with <kbd>Esc</kbd>, and return you to where you were. In the app,
+        a card in a list opens from its title with <kbd>Enter</kbd>.</li>
+        <li><strong>Screen readers:</strong> each page says its language, has headings and regions to move between,
+        and gives every picture, video and button a name. In the chat window on our customers' sites, new
+        messages are read out as they arrive.</li>
+        <li><strong>Contrast:</strong> text stands at least 4.5:1 against its background (large text 3:1), and so
+        does the mark of keyboard focus.</li>
+        <li><strong>Motion:</strong> every video has its own pause button, and nothing moves by itself when your
+        device asks for reduced motion or the menu stops animations.</li>
+        <li><strong>Zoom and device settings:</strong> the pages work with the browser zoomed to 200%, and follow
+        the device's settings for reduced motion and more contrast.</li>
+        <li><strong>Checks:</strong> every page is checked automatically with axe-core, and by hand with the
+        keyboard alone, in English and in Hebrew.</li>
+      </ul>
+
+      <h2>What is not fully accessible yet</h2>
+      <ul>
+        <li>Arranging an automation's steps on its canvas is done by dragging with a mouse. The same
+        automation can be built by asking the app's assistant for it in words.</li>
+        <li>The code editor (for tools and apps) has its own screen-reader mode: press
+        <kbd>Alt</kbd>+<kbd>F1</kbd> (<kbd>Option</kbd>+<kbd>F1</kbd> on a Mac) inside it for help, and
+        <kbd>Ctrl</kbd>+<kbd>M</kbd> so that <kbd>Tab</kbd> moves on instead of typing a tab.</li>
+        <li>The pictures of the app on the home page are drawn to show how it looks; what each one shows
+        is described in words for screen readers. The videos there have no sound.</li>
+        <li>Apps, documents and websites that our customers build with 8Legs are their own content. We
+        give them accessible building blocks, but what they publish is up to them.</li>
+      </ul>
+      <p>If something here does not work for you, tell us and we will fix it or find another way to get
+      you what you need.</p>
+
+      <h2>Contact us about accessibility</h2>
+      <p>Write to <a href="mailto:oribasson25@gmail.com?subject=Accessibility%20on%208Legs">oribasson25@gmail.com</a>,
+      or use <strong>Report an accessibility problem</strong> in the accessibility menu. Please say which page you
+      were on, what you were trying to do, and what you use (browser, screen reader, device).</p>
+    </div>
+
+    <!-- ───────────── עברית ───────────── -->
+    <div class="he">
+      <div class="eyebrow">8Legs.ai</div>
+      <h1>הצהרת נגישות</h1>
+      <p class="lede">אנחנו רוצים שכל אחד ואחת יוכלו להשתמש ב-8Legs, גם אנשים עם מוגבלות: לקרוא עליה,
+      להירשם, לבנות סוכני AI ולהשתמש במה שבנו. בעמוד הזה כתוב מה עשינו לשם כך, מה עדיין לא עובד מספיק
+      טוב, ואיך פונים אלינו.</p>
+      <p class="stamp">עודכן לאחרונה ב-24 בדצמבר 2026.</p>
+
+      <h2>התקן שלפיו אנחנו עובדים</h2>
+      <p>האתר פועל לפי תקנות שוויון זכויות לאנשים עם מוגבלות (התאמות נגישות לשירות), התשע"ג-2013,
+      שמחייבות עמידה ב<strong>תקן הישראלי 5568</strong> ברמה <strong>AA</strong>. ת"י 5568 מבוסס על
+      ההנחיות הבינלאומיות WCAG; אנחנו בונים לפי <strong>WCAG 2.1 ברמה AA</strong>, שמכסה אותו.</p>
+      <p>ההצהרה חלה על www.8legs.world: דף הבית, הדף שמקבלים בטלפון, מדיניות הפרטיות, תנאי השימוש, הדף
+      הזה, אפליקציית 8Legs (<a href="/app">/app</a>), וחלון הצ'אט ודף שיחת הווידאו שהלקוחות שלנו
+      מטמיעים באתרים שלהם.</p>
+
+      <h2>מה עשינו</h2>
+      <ul>
+        <li><strong>תפריט נגישות</strong> מאחורי כפתור <strong>נגישות</strong> בראש כל דף ובתפריט הצדדי של
+        האפליקציה: הגדלת טקסט עד 200%, ניגודיות גבוהה, קו תחת קישורים, גופן קריא יותר, עצירת אנימציות
+        וסרטונים, סימון בולט של מקום המקלדת וסמן עכבר גדול. הבחירות נשמרות בדפדפן וחלות על כל הדפים.</li>
+        <li><strong>מקלדת:</strong> אפשר להגיע לכל דבר ולהפעיל אותו במקלדת, הפוקוס תמיד נראה, והקישור "דלג
+        לתוכן" הוא הדבר הראשון בכל דף. חלונות שנפתחים שומרים את המקלדת בתוכם, נסגרים
+        ב-<kbd>Esc</kbd> ומחזירים למקום שבו הייתם. באפליקציה, כרטיס ברשימה נפתח מהכותרת שלו ב-<kbd>Enter</kbd>.</li>
+        <li><strong>קוראי מסך:</strong> כל דף מציין את השפה שלו, יש בו כותרות ואזורים לניווט, ולכל תמונה,
+        סרטון וכפתור יש שם. בחלון הצ'אט באתרים של הלקוחות שלנו, הודעות חדשות מוקראות כשהן מגיעות.</li>
+        <li><strong>ניגודיות:</strong> הטקסט עומד ביחס של 4.5:1 לפחות מול הרקע (טקסט גדול 3:1), וכך גם סימון
+        הפוקוס של המקלדת.</li>
+        <li><strong>תנועה:</strong> לכל סרטון יש כפתור השהיה משלו, ושום דבר לא זז מעצמו כשהמכשיר מבקש להפחית
+        תנועה או כשהתפריט עוצר אנימציות.</li>
+        <li><strong>הגדלה והגדרות המכשיר:</strong> הדפים עובדים עם הגדלת הדפדפן עד 200%, ומכבדים את הגדרות
+        המכשיר להפחתת תנועה ולניגודיות מוגברת.</li>
+        <li><strong>בדיקות:</strong> כל דף נבדק אוטומטית ב-axe-core, וידנית במקלדת בלבד, באנגלית ובעברית.</li>
+      </ul>
+
+      <h2>מה עדיין לא נגיש במלואו</h2>
+      <ul>
+        <li>סידור השלבים של אוטומציה על הקנבס נעשה בגרירה עם עכבר. את אותה אוטומציה אפשר לבנות גם בבקשה
+        במילים מהעוזר של האפליקציה.</li>
+        <li>לעורך הקוד (של כלים ואפליקציות) יש מצב קורא מסך משלו: לחצו בתוכו
+        <kbd>Alt</kbd>+<kbd>F1</kbd> (<kbd>Option</kbd>+<kbd>F1</kbd> במק) לעזרה, ו-<kbd>Ctrl</kbd>+<kbd>M</kbd>
+        כדי ש-<kbd>Tab</kbd> יעבור הלאה במקום להקליד טאב.</li>
+        <li>התמונות של האפליקציה בדף הבית מצוירות כדי להראות איך היא נראית; מה שכל אחת מראה מתואר במילים
+        לקוראי מסך. לסרטונים שם אין קול.</li>
+        <li>אפליקציות, מסמכים ואתרים שהלקוחות שלנו בונים ב-8Legs הם התוכן שלהם. אנחנו נותנים להם אבני בניין
+        נגישות, אבל מה שהם מפרסמים באחריותם.</li>
+      </ul>
+      <p>אם משהו כאן לא עובד בשבילכם, ספרו לנו ונתקן אותו או נמצא דרך אחרת לתת לכם את מה שאתם צריכים.</p>
+
+      <h2>פנייה בנושא נגישות</h2>
+      <p>כתבו ל-<a href="mailto:oribasson25@gmail.com?subject=%D7%A0%D7%92%D7%99%D7%A9%D7%95%D7%AA%20%D7%91-8Legs">oribasson25@gmail.com</a>,
+      או בחרו <strong>דיווח על בעיית נגישות</strong> בתפריט הנגישות. ציינו באיזה דף הייתם, מה ניסיתם לעשות,
+      ובמה אתם משתמשים (דפדפן, קורא מסך, מכשיר).</p>
+    </div>
+
+  </main>
+
+  <footer>
+    <a href="/" data-home>8Legs.ai</a>
+    <a href="/privacy" lang="en">Privacy Policy</a>
+    <a href="/terms" lang="en">Terms of Service</a>
+    <span>&copy; 2026 8Legs.ai</span>
+  </footer>
+
+</div>
+<script>
+  (function () {
+    var root = document.documentElement;
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-action="lang"]');
+      if (!b) return;
+      var he = root.getAttribute('data-lang') !== 'he';
+      root.setAttribute('data-lang', he ? 'he' : 'en');
+      root.setAttribute('lang', he ? 'he' : 'en');
+      root.setAttribute('dir', he ? 'rtl' : 'ltr');
+      document.title = he ? 'הצהרת נגישות — 8Legs.ai' : 'Accessibility statement — 8Legs.ai';
+      try { history.replaceState(null, '', location.pathname + (he ? '?lang=he' : '')); } catch (x) { /* fine */ }
+    });
+  })();
+</script>
+</body>
+</html>

@@ -222,7 +222,8 @@ const marked = render('Sidebar with unseen changes', React.createElement(probe.S
 for (const needle of ['Changed through MCP since you last looked: bobi, Leads bot and 1 more', 'Changed through CLI since you last looked: 1 change', '2 unread answers']) {
   if (marked && !marked.includes(needle)) { console.log(`✗ the sidebar's dots do not say: ${needle}`); failed++; }
 }
-if (marked && (marked.match(/role="img"/g) || []).length !== 3) { console.log('✗ the sidebar does not show exactly one dot per marked section'); failed++; }
+/* A dot is role="img" with its note as a title (the logo is role="img" too, with no title). */
+if (marked && (marked.match(/role="img" title="/g) || []).length !== 3) { console.log('✗ the sidebar does not show exactly one dot per marked section'); failed++; }
 if (probe.sectionMarkNote({ changes: 0 }) !== '' || probe.sectionMarkNote({ unread: 0 }) !== '' || probe.sectionMarkNote(undefined) !== '') { console.log('✗ an empty mark still gets a dot'); failed++; }
 const tabs = render('MobileBottomNav with a mark', React.createElement(probe.MobileBottomNav, { active: 'home', onNav() {}, marks: { agents: { changes: 1, names: ['bobi'], via: 'mcp' } } }));
 if (tabs && !tabs.includes('Changed through MCP since you last looked: bobi')) { console.log('✗ the phone\'s AI Chatbots tab has no dot'); failed++; }

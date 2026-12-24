@@ -300,7 +300,7 @@
       ]
     },
     {
-      "source": "/(privacy|terms|privacy\\.html|terms\\.html|presentation\\.html)",
+      "source": "/(privacy|terms|accessibility|privacy\\.html|terms\\.html|accessibility\\.html|presentation\\.html)",
       "headers": [
         {
           "key": "Content-Security-Policy",
@@ -467,6 +467,10 @@
     {
       "source": "/terms",
       "destination": "/terms.html"
+    },
+    {
+      "source": "/accessibility",
+      "destination": "/accessibility.html"
     },
     {
       "source": "/",

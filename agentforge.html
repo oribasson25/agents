@@ -37,6 +37,8 @@
       if (density === 'comfortable') document.documentElement.setAttribute('data-density', 'comfortable');
     })();
   </script>
+  <!-- The accessibility menu and the visitor's choices (text size, contrast…), before the first paint. -->
+  <script src="/a11y/a11y.js"></script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='8 18 104 104'%3E%3Cstyle%3E.h%7Bfill:%232B1A06;stroke:%232B1A06%7D%40media (prefers-color-scheme:dark)%7B.h%7Bfill:%23F2F4F8;stroke:%23F2F4F8%7D%7D%3C/style%3E%3Cpath d='M50,56 C40,40 28,38 20,48' fill='none' stroke='%23EF9F27' stroke-width='6' stroke-linecap='round'/%3E%3Cpath d='M48,64 C36,54 22,56 15,66' fill='none' stroke='%23EF9F27' stroke-width='6' stroke-linecap='round'/%3E%3Cpath d='M48,72 C36,70 24,76 19,86' fill='none' stroke='%23EF9F27' stroke-width='6' stroke-linecap='round'/%3E%3Cpath d='M51,80 C44,86 36,94 33,102' fill='none' stroke='%23EF9F27' stroke-width='6' stroke-linecap='round'/%3E%3Cpath d='M70,56 C80,40 92,38 100,48' fill='none' stroke='%23EF9F27' stroke-width='6' stroke-linecap='round'/%3E%3Cpath d='M72,64 C84,54 98,56 105,66' fill='none' stroke='%23EF9F27' stroke-width='6' stroke-linecap='round'/%3E%3Cpath d='M72,72 C84,70 96,76 101,86' fill='none' stroke='%23EF9F27' stroke-width='6' stroke-linecap='round'/%3E%3Cpath d='M69,80 C76,86 84,94 87,102' fill='none' stroke='%23EF9F27' stroke-width='6' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='48' r='4.4' fill='%23EF9F27'/%3E%3Ccircle cx='15' cy='66' r='4.4' fill='%23EF9F27'/%3E%3Ccircle cx='19' cy='86' r='4.4' fill='%23EF9F27'/%3E%3Ccircle cx='33' cy='102' r='4.4' fill='%23EF9F27'/%3E%3Ccircle cx='100' cy='48' r='4.4' fill='%23EF9F27'/%3E%3Ccircle cx='105' cy='66' r='4.4' fill='%23EF9F27'/%3E%3Ccircle cx='101' cy='86' r='4.4' fill='%23EF9F27'/%3E%3Ccircle cx='87' cy='102' r='4.4' fill='%23EF9F27'/%3E%3Ccircle cx='60' cy='66' r='25' fill='%23EF9F27'/%3E%3Cellipse cx='51' cy='60' rx='7.5' ry='9' fill='%23fff'/%3E%3Cellipse cx='69' cy='60' rx='7.5' ry='9' fill='%23fff'/%3E%3Ccircle cx='47.8' cy='58.5' r='4.2' fill='%232B1A06'/%3E%3Ccircle cx='72.2' cy='58.5' r='4.2' fill='%232B1A06'/%3E%3Cpath d='M52,71 Q60,82 68,71 Z' fill='%232B1A06'/%3E%3Cellipse cx='60' cy='75.4' rx='3.6' ry='2' fill='%23D85A30'/%3E%3Cg class='h'%3E%3Cpath d='M32,64 A28,28 0 0 1 88,64' fill='none' stroke-width='4.5' stroke-linecap='round'/%3E%3Crect x='27' y='56' width='10' height='17' rx='4' stroke='none'/%3E%3Crect x='83' y='56' width='10' height='17' rx='4' stroke='none'/%3E%3Cpath d='M32,72 Q34,86 46,84' fill='none' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='48.5' cy='83.5' r='3.6' stroke='none'/%3E%3C/g%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -89,7 +91,7 @@
     ol,ul,menu{list-style:none;margin:0;padding:0}
     dialog{padding:0}
     textarea{resize:vertical}
-    input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}
+    input::placeholder,textarea::placeholder{opacity:1;color:#5c6780}
     button,[role="button"]{cursor:pointer}
     :disabled{cursor:default}
     img,svg,video,canvas,audio,iframe,embed,object{display:block;vertical-align:middle}
@@ -119,12 +121,14 @@
       --tint: rgba(13,15,20,0.05);
       --tint-on: rgba(13,15,20,0.08);
       --danger-dim: rgba(220,38,38,0.08);
-      --success: #16a34a;
-      --warning: #b45309;
-      --danger: #dc2626;
-      --teal: #0d9488;
+      /* Each of these is also text (a state, a pill, a message), so each
+         stands 4.5:1 on the light surfaces, tinted pills included (WCAG 1.4.3). */
+      --success: #137a3a;
+      --warning: #a14a07;
+      --danger: #c81e1e;
+      --teal: #0f766e;
       --teal-dim: rgba(13,148,136,0.10);
-      --violet: #6d5ce0;
+      --violet: #5b4bd0;
       --violet-dim: rgba(109,92,224,0.10);
       /* Page navigation is amber; a selection *inside* a page is the inverse
          surface — a dark chip with light ink. */
@@ -132,9 +136,14 @@
       --sel-ink: #ffffff;
       --text: #0d0f14;
       --text-2: #445068;
-      --text-muted: #8a97b0;
+      --text-muted: #5c6780;      /* 4.5:1 or more on every light surface (WCAG 1.4.3) */
       --border: #d8dde8;
-      --border-focus: #EF9F27;
+      --border-focus: #b86e06;    /* amber that stands 3:1 on white, for focus (WCAG 1.4.11) */
+      --focus-ring: #b86e06;
+      /* The brand amber is a fill and an icon colour. As text it is this darker
+         amber (4.5:1, WCAG 1.4.3); as a control's state (a checkbox) this one (3:1). */
+      --primary-text: #9a5b04;
+      --primary-ui: #b86e06;
       --r-sm: 8px;
       --r-md: 12px;
       --r-lg: 16px;
@@ -191,9 +200,12 @@
       --sel-ink: #0f1116;
       --text: #e9ebf1;
       --text-2: #a9b2c4;
-      --text-muted: #7a859b;
+      --text-muted: #8490a6;      /* 4.5:1 or more on every dark surface */
       --border: #272c37;
       --border-focus: #EF9F27;
+      --focus-ring: #EF9F27;
+      --primary-text: #EF9F27;
+      --primary-ui: #EF9F27;
       --shadow: 0 6px 24px rgba(0,0,0,0.34);
       --shadow-lg: 0 14px 48px rgba(0,0,0,0.55);
       --line: #272c37;
@@ -207,7 +219,7 @@
     }
     /* Placeholder text dimmer than a typed value, and a selection in the brand's amber. */
     :root[data-theme="dark"] input::placeholder,
-    :root[data-theme="dark"] textarea::placeholder { color: #5d6779; }
+    :root[data-theme="dark"] textarea::placeholder { color: #8490a6; }
     :root[data-theme="dark"] ::selection { background: rgba(239,159,39,0.32); }
 
     /* Switching themes cross-fades instead of snapping. A browser with View
@@ -228,9 +240,9 @@
      * subtree is divided by --ui-zoom to keep filling the screen. Change the
      * one number below to rescale the entire app.
      */
-    :root { --ui-zoom: 0.72; }
+    :root { --ui-zoom: calc(0.72 * var(--a11y-fs, 1)); }   /* × the accessibility menu's text size (a11y/a11y.js) */
     /* Settings › Appearance › Density › Comfortable: the same app, drawn larger. */
-    :root[data-density="comfortable"] { --ui-zoom: 0.85; }
+    :root[data-density="comfortable"] { --ui-zoom: calc(0.85 * var(--a11y-fs, 1)); }
     html { height: 100%; }
     body {
       background: var(--bg-app);
@@ -581,7 +593,7 @@
       padding: 0;
       height: 6px;
       cursor: pointer;
-      accent-color: var(--primary);
+      accent-color: var(--primary-ui);
     }
     input[type="color"] { padding: 2px; height: 36px; cursor: pointer; }
     select option { background: var(--bg-input); }
@@ -610,7 +622,7 @@
     }
     .btn:hover:not(:disabled) { background: var(--tint); color: var(--text); opacity: 1; }
     .btn.on { background: var(--tint-on); color: var(--text); }
-    .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
     .btn:disabled { opacity: 0.45; cursor: default; }
     .btn.sm { padding: 7px 9px; font-size: 12.5px; }
     .btn .btn-icon { display: flex; align-items: center; }
@@ -625,8 +637,17 @@
     /* A card lifts over its neighbours while its ⋯ menu is open: each card is a
        stacking context of its own once its fade-in has run. */
     .item-card:has([data-menu-open]) { z-index: 30; }
+    .item-card:has([data-card-open]:focus-visible) { border-color: var(--focus-ring) !important; }
     .item-card:focus-visible, .crumb-link:focus-visible, .nav-item:focus-visible {
-      outline: 2px solid var(--primary); outline-offset: 2px;
+      outline: 2px solid var(--focus-ring); outline-offset: 2px;
+    }
+    /* Everything else the keyboard reaches shows where it is too (WCAG 2.4.7),
+       in amber dark enough to stand 3:1 on the light surfaces. :where() keeps
+       it below any element's own focus style. */
+    :where(a[href], button, summary, select, [role="button"], [role="switch"], [role="tab"], [role="radio"],
+      [role="checkbox"], [role="menuitem"], [role="option"], [tabindex]:not([tabindex="-1"]),
+      input[type="checkbox"], input[type="radio"], input[type="range"]):focus-visible {
+      outline: 2px solid var(--focus-ring); outline-offset: 2px;
     }
     kbd.kbd {
       font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 6px; border-radius: 6px;
@@ -998,6 +1019,7 @@
     agents: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>,
     plusCircle: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>,
     docs: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>,
+    access: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="7" r="1.4" fill="currentColor" stroke="none"/><path d="M7.5 9.6l4.5 1 4.5-1"/><path d="M12 10.6v3.6"/><path d="M12 14.2l-2.5 4.3"/><path d="M12 14.2l2.5 4.3"/></svg>,
     settings: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>,
     admin: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>,
     interactions: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>,
@@ -1236,6 +1258,8 @@
     // The bidi rule for Hebrew is a stylesheet's job, and this is how it hears
     // about the language.
     try { document.documentElement.setAttribute('data-ui-lang', UI_LANG); } catch (e) { /* no DOM */ }
+    /* …and screen readers, which read the page in the voice of <html lang> (WCAG 3.1.1). */
+    try { document.documentElement.setAttribute('lang', UI_LANG); } catch (e) { /* no DOM */ }
   }
 
   /* ── the interface's language ──
@@ -1250,6 +1274,37 @@
   /** L('Delete', 'מחק') — the English first, because that is the default. */
   function L(en, he) { return UI_LANG === 'he' ? he : en; }
   function uiDir() { return UI_LANG === 'he' ? 'rtl' : 'ltr'; }
+
+  /* ── accessibility ──
+     Something clickable that is not a <button> (a card, a list row, a table
+     row) also works from the keyboard: Tab reaches it, Enter or Space presses
+     it, and a screen reader hears what it is. Spread it where onClick was:
+       <div {...pressable(() => open(x))}>      a button
+       <tr {...pressable(fn, { row: true })}>   a row keeps its role
+       { expanded, pressed, checked, label }    its state, for a screen reader
+     A null handler gives nothing: the element is not clickable then. */
+  function pressable(fn, opts) {
+    if (!fn) return {};
+    const o = opts || {};
+    const p = {
+      tabIndex: 0,
+      onClick: fn,
+      onKeyDown: (e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(e); }
+      },
+    };
+    if (!o.row) p.role = 'button';
+    if (o.checked !== undefined) { p.role = 'switch'; p['aria-checked'] = !!o.checked; }
+    if (o.pressed !== undefined) p['aria-pressed'] = !!o.pressed;
+    if (o.expanded !== undefined) p['aria-expanded'] = !!o.expanded;
+    if (o.label) p['aria-label'] = o.label;
+    return p;
+  }
+  /* Every .m-dialog is a modal dialog to the keyboard and to screen readers:
+     a name, focus inside, Tab kept in, Escape closes it as a click outside
+     does, focus back where it was (a11y/a11y.js). */
+  try { if (window.A11Y && window.A11Y.dialogs) window.A11Y.dialogs('.m-dialog'); } catch (e) { /* the menu did not load: dialogs work as before */ }
 
   /* The manual (manual/index.js, served beside this page): the Documentation
      screen and the assistant's how_to_in_the_app read it, as the MCP server
@@ -2348,7 +2403,7 @@
   }
 
   /** A native select wearing the same pill as everything else on the toolbar. */
-  function SelectPill({ value, onChange, options, icon, placeholder, width = 168 }) {
+  function SelectPill({ value, onChange, options, icon, placeholder, label, width = 168 }) {
     const [hot, setHot] = useState(false);
     const on = value !== '' && value != null;
     return (
@@ -2362,7 +2417,7 @@
           transition: 'border-color 0.16s',
         }}>
         {icon && <span style={{ color: on ? 'var(--primary)' : 'var(--text-muted)', display: 'flex', flexShrink: 0 }}>{icon}</span>}
-        <select value={value} onChange={e => onChange(e.target.value)}
+        <select value={value} onChange={e => onChange(e.target.value)} aria-label={label || placeholder}
           style={{
             appearance: 'none', WebkitAppearance: 'none', background: 'transparent', border: 'none',
             outline: 'none', color: on ? 'var(--text)' : 'var(--text-2)', fontSize: 13, fontWeight: 500,
@@ -2388,7 +2443,7 @@
   const CHIP_TONES = {
     neutral: ['var(--bg-hover)', 'var(--text-2)', 'var(--border)'],
     skills:  ['var(--violet-dim)', 'var(--violet)', 'rgba(155,140,250,0.22)'],
-    tools:   ['var(--primary-dim)', 'var(--primary)', 'rgba(239,159,39,0.22)'],
+    tools:   ['var(--primary-dim)', 'var(--primary-text)', 'rgba(239,159,39,0.22)'],
     live:    ['rgba(34,197,94,0.12)', 'var(--success)', 'rgba(34,197,94,0.3)'],
     draft:   ['rgba(245,158,11,0.12)', 'var(--warning)', 'rgba(245,158,11,0.32)'],
     teal:    ['var(--teal-dim)', 'var(--teal)', 'rgba(20,184,166,0.22)'],
@@ -2674,8 +2729,7 @@
     const [hot, setHot] = useState(false);
     return (
       <div className={`item-card ${className || 'fade-in'}`} data-tour={dataTour}
-        role="button" tabIndex={0} onClick={onOpen}
-        onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onOpen && onOpen(); } }}
+        onClick={onOpen}
         onMouseEnter={() => setHot(true)} onMouseLeave={() => setHot(false)}
         style={{
           position: 'relative', display: 'flex', flexDirection: 'column', minWidth: 0, cursor: 'pointer',
@@ -2689,7 +2743,11 @@
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
             {icon}
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div dir="auto" style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.01em', lineHeight: 1.35, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</div>
+              {/* The keyboard's way in: Tab reaches the title, Enter or Space opens
+                  the card (its click reaches the card's own onClick). */}
+              <div dir="auto" role="button" tabIndex={0} data-card-open
+                onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onOpen && onOpen(); } }}
+                style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.01em', lineHeight: 1.35, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', borderRadius: 4 }}>{title}</div>
               {sub && (
                 <div dir={subMono ? 'ltr' : 'auto'} style={{
                   fontSize: 13, color: subMono ? 'var(--text-muted)' : 'var(--text-2)', marginTop: 3,
@@ -2876,7 +2934,7 @@ function markSvgString(color, size = 30) {
     function renderInlineChips(text) {
       const parts = text.split(/(@\w+|#\w+)/g);
       return parts.map((part, i) => {
-        if (part.match(/^@\w+$/)) return <span key={i} style={{ background: 'rgba(239,159,39,0.2)', color: 'var(--primary)', borderRadius: 4, padding: '1px 5px', fontSize: 12, fontWeight: 600 }}>{part}</span>;
+        if (part.match(/^@\w+$/)) return <span key={i} style={{ background: 'rgba(239,159,39,0.2)', color: 'var(--primary-text)', borderRadius: 4, padding: '1px 5px', fontSize: 12, fontWeight: 600 }}>{part}</span>;
         if (part.match(/^#\w+$/)) return <span key={i} style={{ background: 'rgba(20,184,166,0.2)', color: 'var(--teal)', borderRadius: 4, padding: '1px 5px', fontSize: 12, fontWeight: 600 }}>{part}</span>;
         return part;
       });
@@ -2922,10 +2980,10 @@ function markSvgString(color, size = 30) {
                 {section.title ? (
                   <>
                     <div
-                      onClick={() => toggleSection(section.key)}
+                      {...pressable(() => toggleSection(section.key), { expanded: !collapsed.has(section.key) })}
                       style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 2px', borderRadius: 'var(--r-sm)', cursor: 'pointer', marginBottom: 2 }}
                     >
-                      <span style={{ color: 'var(--text-muted)', fontSize: 11, width: 12, display: 'inline-flex', justifyContent: 'center' }}>{collapsed.has(section.key) ? '▸' : '▾'}</span>
+                      <span aria-hidden="true" style={{ color: 'var(--text-muted)', fontSize: 11, width: 12, display: 'inline-flex', justifyContent: 'center' }}>{collapsed.has(section.key) ? '▸' : '▾'}</span>
                       <span style={{ fontWeight: 700, color: 'var(--text)', fontSize: 14 }}>{section.title}</span>
                     </div>
                     {!collapsed.has(section.key) && (
@@ -3086,7 +3144,7 @@ function markSvgString(color, size = 30) {
         ))}
         {parameters.length > 0 && (
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, background: 'var(--bg-hover)', borderRadius: 'var(--r-sm)', padding: '6px 10px' }}>
-            In Python: <span style={{ color: 'var(--primary)', fontFamily: 'monospace' }}>def run(**kwargs)</span> →{' '}
+            In Python: <span style={{ color: 'var(--primary-text)', fontFamily: 'monospace' }}>def run(**kwargs)</span> →{' '}
             {parameters.map(p => <span key={p.name} style={{ color: 'var(--teal)', fontFamily: 'monospace', marginRight: 8 }}>{p.name} = kwargs.get("{p.name}")</span>)}
           </div>
         )}
@@ -3242,7 +3300,7 @@ function markSvgString(color, size = 30) {
                     <div style={{ fontSize: 11, color: 'var(--text-2)', marginTop: 2 }}>{r.desc}</div>
                   </div>
                   <div
-                    onClick={() => onUpdate({ ...agent, dlp: { ...dlp, [r.key]: !dlp[r.key] } })}
+                    {...pressable(() => onUpdate({ ...agent, dlp: { ...dlp, [r.key]: !dlp[r.key] } }), { checked: !!dlp[r.key], label: r.label })}
                     style={{ width: 40, height: 22, borderRadius: 11, background: dlp[r.key] ? 'var(--primary)' : 'var(--bg-input)', border: '1px solid var(--border)', cursor: 'pointer', position: 'relative', transition: 'background 0.2s', flexShrink: 0 }}>
                     <div style={{ position: 'absolute', top: 2, left: dlp[r.key] ? 20 : 2, width: 16, height: 16, borderRadius: '50%', background: '#fff', transition: 'left 0.2s', boxShadow: '0 1px 3px rgba(0,0,0,0.3)' }} />
                   </div>
@@ -3443,7 +3501,7 @@ function markSvgString(color, size = 30) {
                 <input value={selected.description} onChange={e => patch({ description: e.target.value })} dir="auto" placeholder="When should the AI Agent use this skill?" />
               </div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.6, background: 'var(--bg-hover)', borderRadius: 'var(--r-sm)', padding: '8px 10px' }}>
-                The AI Agent reads the description to decide when to invoke this skill. Type <span style={{ color: 'var(--teal)' }}>#{(selected.name || 'SkillName').replace(/\s+/g, '')}</span> in chat to force-switch, and <span style={{ color: 'var(--primary)' }}>@toolName</span> in the prompt to call a tool.
+                The AI Agent reads the description to decide when to invoke this skill. Type <span style={{ color: 'var(--teal)' }}>#{(selected.name || 'SkillName').replace(/\s+/g, '')}</span> in chat to force-switch, and <span style={{ color: 'var(--primary-text)' }}>@toolName</span> in the prompt to call a tool.
               </div>
             </div>
 
@@ -5533,7 +5591,7 @@ function markSvgString(color, size = 30) {
     return (
       <div style={{ display: 'inline-flex', flexDirection: 'column', maxWidth: '100%', gap: 2 }}>
         <div
-          onClick={hasToggle ? () => setOpen(o => !o) : undefined}
+          {...pressable(hasToggle ? () => setOpen(o => !o) : null, { expanded: open })}
           style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: hasToggle ? 'pointer' : 'default', userSelect: 'none' }}>
           <span style={{ display: 'flex', color: 'var(--text-muted)' }}>{React.cloneElement(isSkill ? Icons.target : Icons.tool, { width: 11, height: 11 })}</span>
           <span style={{ fontSize: 12, fontFamily: 'monospace', color: isSkill ? 'var(--teal)' : 'var(--text-2)' }}>{name}</span>
@@ -7140,7 +7198,14 @@ function markSvgString(color, size = 30) {
     const safeRadius = Math.max(0, Math.min(64, Number(radius) || 0));
     const safeHeight = Math.max(200, Math.min(2000, Number(widgetHeight) || 500));
     const widgetUrl = `${baseUrl}/api/widget/${agentPath}?${params}`;
-    const iframeTag = `<iframe src="${widgetUrl}" width="100%" height="${safeHeight}px" frameborder="0" style="border-radius:${safeRadius}px;border:none;" sandbox="allow-scripts allow-forms"></iframe>`;
+    /* The snippet's words for a screen reader, in the chatbot's language. The
+       title keeps only letters, digits and spaces: it goes inside quotes in the
+       customer's page and inside a script there. */
+    const chatTitle = String(agent.name || '').replace(/[^\p{L}\p{N} .-]/gu, '').trim().slice(0, 60) || 'Chat';
+    const hebSnippet = /[\u0590-\u05FF]/.test(String(agent.name || '') + ' ' + String(agent.openingMessage || ''));
+    const openLabel = hebSnippet ? 'פתיחת שיחה' : 'Chat with us';
+    const closeLabel = hebSnippet ? 'סגירת השיחה' : 'Close the chat';
+    const iframeTag = `<iframe src="${widgetUrl}" title="${chatTitle}" width="100%" height="${safeHeight}px" frameborder="0" style="border-radius:${safeRadius}px;border:none;" sandbox="allow-scripts allow-forms"></iframe>`;
 
     /* The floating button wears the mark, in this AI Chatbot's colour, so the
        snippet somebody pastes into their site matches what they see here. */
@@ -7149,14 +7214,16 @@ function markSvgString(color, size = 30) {
 <style>
   #_agentbtn{position:fixed;bottom:24px;right:24px;width:56px;height:56px;border-radius:50%;background:${safeAccent};border:none;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.25);font-size:26px;display:flex;align-items:center;justify-content:center;z-index:9998;transition:transform .2s}
   #_agentbtn:hover{transform:scale(1.08)}
+  #_agentbtn:focus-visible{outline:3px solid #0d0f14;outline-offset:3px;box-shadow:0 0 0 6px #ffffff}
+  @media(prefers-reduced-motion:reduce){#_agentbtn{transition:none}#_agentbtn:hover{transform:none}}
   #_agentpanel{position:fixed;bottom:92px;right:24px;width:380px;height:${safeHeight}px;border-radius:${safeRadius}px;box-shadow:0 8px 32px rgba(0,0,0,0.22);overflow:hidden;z-index:9997;display:none;border:none}
   #_agentpanel iframe{width:100%;height:100%;border:none;display:block}
   @media(max-width:440px){#_agentpanel{width:calc(100vw - 32px);right:16px;bottom:84px}}
 </style>
-<button id="_agentbtn" onclick="_agentToggle()" title="Chat with us">
-  <span id="_agentbtnicon">${btnIconHtml}</span>
+<button id="_agentbtn" type="button" onclick="_agentToggle()" aria-label="${openLabel}" aria-expanded="false" aria-controls="_agentpanel">
+  <span id="_agentbtnicon" aria-hidden="true">${btnIconHtml}</span>
 </button>
-<div id="_agentpanel"></div>
+<div id="_agentpanel" role="region" aria-label="${chatTitle}"></div>
 <script>
   var _agentOpen=false,_agentLoaded=false,_agentIcon='${btnIconHtml.replace(/'/g, "\\'")}',_baseUrl='${baseUrl}';
   fetch(_baseUrl+'/api/widget/${agentPath}/meta?_t='+Date.now()).then(function(r){return r.json()}).then(function(d){if(d.avatarHtml){_agentIcon=d.avatarHtml;if(!_agentOpen)document.getElementById('_agentbtnicon').innerHTML=d.avatarHtml}}).catch(function(){});
@@ -7164,10 +7231,12 @@ function markSvgString(color, size = 30) {
     _agentOpen=!_agentOpen;
     var p=document.getElementById('_agentpanel');
     var i=document.getElementById('_agentbtnicon');
+    var b=document.getElementById('_agentbtn');
     if(_agentOpen){
-      if(!_agentLoaded){p.innerHTML='<iframe src="${widgetUrl}" allow="microphone" sandbox="allow-scripts allow-forms"></iframe>';_agentLoaded=true}
-      p.style.display='block';i.innerHTML='✕';
-    }else{p.style.display='none';i.innerHTML=_agentIcon}
+      if(!_agentLoaded){p.innerHTML='<iframe src="${widgetUrl}" title="${chatTitle}" allow="microphone" sandbox="allow-scripts allow-forms"></iframe>';_agentLoaded=true}
+      p.style.display='block';i.innerHTML='✕';b.setAttribute('aria-expanded','true');b.setAttribute('aria-label','${closeLabel}');
+      var f=p.querySelector('iframe');if(f)f.focus();
+    }else{p.style.display='none';i.innerHTML=_agentIcon;b.setAttribute('aria-expanded','false');b.setAttribute('aria-label','${openLabel}')}
   }
 <\/script>`;
 
@@ -7946,7 +8015,7 @@ function markSvgString(color, size = 30) {
               <div style={{ position: 'absolute', top: fullScreen ? 53 : 73, right: 0, width: fullScreen ? '100%' : 420, bottom: 0, background: 'var(--bg-app)', zIndex: 10, display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--border)' }}>
                 <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   {viewingSession
-                    ? <><button onClick={() => viewSession(null)} style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Back</button>
+                    ? <><button onClick={() => viewSession(null)} style={{ background: 'none', border: 'none', color: 'var(--primary-text)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Back</button>
                         <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{viewingSession.startedAt.toLocaleDateString()} {viewingSession.startedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></>
                     : <><span style={{ fontWeight: 600, fontSize: 14 }}>Previous conversations</span>
                         <span style={{ fontSize: 12, color: historyError ? 'var(--danger)' : 'var(--text-muted)' }}>
@@ -7996,7 +8065,7 @@ function markSvgString(color, size = 30) {
                           const preview = contentText(s.first_user_message).slice(0, 60) || '—';
                           const d = new Date(s.started_at);
                           return (
-                            <div key={s.id} onClick={() => viewSession(s)} style={{ padding: '10px 12px', borderRadius: 'var(--r-md)', background: 'var(--bg-card)', cursor: 'pointer', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}
+                            <div key={s.id} {...pressable(() => viewSession(s))} style={{ padding: '10px 12px', borderRadius: 'var(--r-md)', background: 'var(--bg-card)', cursor: 'pointer', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}
                               onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
                               onMouseLeave={e => e.currentTarget.style.background = 'var(--bg-card)'}>
                               <div style={{ flex: 1, minWidth: 0 }}>
@@ -8931,7 +9000,7 @@ function markSvgString(color, size = 30) {
           {job.seconds ? <span>{callAt(job.seconds * 1000)}</span> : null}
           {job.externalId && <span dir="ltr" style={{ fontFamily: MONO }}>{job.externalId}</span>}
           {job.costUsd ? <span title={L('Transcription and analysis', 'תמלול וניתוח')}>${job.costUsd.toFixed(3)}</span> : null}
-          {job.conversation && <a href={`#conversation/${job.conversation.ref}`} style={{ color: 'var(--primary)' }}>{L('Open in Interactions', 'לפתוח ב-Interactions')}</a>}
+          {job.conversation && <a href={`#conversation/${job.conversation.ref}`} style={{ color: 'var(--primary-text)' }}>{L('Open in Interactions', 'לפתוח ב-Interactions')}</a>}
         </div>
         {job.error && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--danger)', fontSize: 12.5 }}>
@@ -8961,7 +9030,7 @@ function markSvgString(color, size = 30) {
                   style={{ background: 'none', border: 'none', padding: 0, width: 44, flexShrink: 0, textAlign: 'start', fontSize: 11.5, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', cursor: rec && rec.url ? 'pointer' : 'default' }}>
                   {Number.isFinite(t.start) ? callAt(t.start * 1000) : ''}
                 </button>
-                <span style={{ width: 62, flexShrink: 0, fontSize: 12, fontWeight: 650, color: t.speaker === 'agent' ? 'var(--primary)' : 'var(--text-2)' }}>
+                <span style={{ width: 62, flexShrink: 0, fontSize: 12, fontWeight: 650, color: t.speaker === 'agent' ? 'var(--primary-text)' : 'var(--text-2)' }}>
                   {t.speaker === 'agent' ? L('Agent', 'נציג') : L('Customer', 'לקוח')}
                 </span>
                 <span dir="auto" style={{ flex: 1, minWidth: 0, lineHeight: 1.55 }}>{t.text}</span>
@@ -9287,7 +9356,7 @@ function markSvgString(color, size = 30) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {sessions.map(s => {
               return (
-                <div key={s.id} onClick={() => setOpen(s)}
+                <div key={s.id} {...pressable(() => setOpen(s))}
                   style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 14px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', cursor: 'pointer' }}
                   onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)'; }}
                   onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; }}>
@@ -9333,7 +9402,7 @@ function markSvgString(color, size = 30) {
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 9, marginBottom: 9 }}>
         <span style={{
           width: 20, height: 20, borderRadius: '50%', flexShrink: 0, alignSelf: 'center',
-          background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.3)', color: 'var(--primary)',
+          background: 'var(--primary-dim)', border: '1px solid rgba(239,159,39,0.3)', color: 'var(--primary-text)',
           fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}>{n}</span>
         <div>
@@ -9692,7 +9761,7 @@ function markSvgString(color, size = 30) {
           padding: '6px 10px', paddingInlineStart: 30, borderRadius: 8, cursor: 'pointer',
           fontSize: 12, fontFamily: item.mono ? MONO : 'inherit',
           background: item.active ? 'var(--primary-dim)' : 'transparent',
-          color: item.active ? 'var(--primary)' : 'var(--text-2)',
+          color: item.active ? 'var(--primary-text)' : 'var(--text-2)',
           fontWeight: item.active ? 700 : 500,
         }}
         onMouseEnter={e => { if (!item.active) e.currentTarget.style.background = 'var(--bg-hover)'; }}
@@ -11490,7 +11559,7 @@ function markSvgString(color, size = 30) {
     const pageUrl = `${baseUrl}/video/${encodeURIComponent(String(agent.id || ''))}${safeAccent ? `?accent=${encodeURIComponent(safeAccent)}` : ''}`;
     const safeHeight = Math.max(420, Math.min(1000, Number(height) || 620));
     /* Pasted into someone else's site: only the URL (encoded) and numbers go in. */
-    const iframeTag = `<iframe src="${pageUrl}" width="100%" height="${safeHeight}" style="border:none;border-radius:16px;max-width:520px" allow="camera; microphone; display-capture; autoplay; fullscreen" allowfullscreen></iframe>`;
+    const iframeTag = `<iframe src="${pageUrl}" title="Video call" width="100%" height="${safeHeight}" style="border:none;border-radius:16px;max-width:520px" allow="camera; microphone; display-capture; autoplay; fullscreen" allowfullscreen></iframe>`;
     const copy = (text, key) => navigator.clipboard.writeText(text).then(() => { setCopied(key); setTimeout(() => setCopied(''), 2000); }).catch(() => {});
 
     const sec = (first) => (stacked
@@ -11951,8 +12020,7 @@ function markSvgString(color, size = 30) {
     const about = analyzer ? L('Recording analyzer', 'מנתח הקלטות') : agentSummary(agent);
     return (
       <div className={`item-card ${isNew ? 'card-highlight fade-in' : 'fade-in'}`}
-        role="button" tabIndex={0} onClick={onEdit}
-        onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onEdit(); } }}
+        onClick={onEdit}
         onMouseEnter={() => setHot(true)} onMouseLeave={() => setHot(false)}
         style={{
           position: 'relative', display: 'flex', alignItems: 'center', gap: 14, padding: '10px 14px 10px 16px', cursor: 'pointer',
@@ -11962,7 +12030,9 @@ function markSvgString(color, size = 30) {
         }}>
         <AvatarDisplay value={agent.avatar} size={34} />
         <div style={{ flex: '1 1 240px', minWidth: 0 }}>
-          <div dir="auto" style={{ fontWeight: 650, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{agent.name}</div>
+          <div dir="auto" role="button" tabIndex={0} data-card-open
+            onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onEdit(); } }}
+            style={{ fontWeight: 650, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', borderRadius: 4 }}>{agent.name}</div>
           {about && <div dir="auto" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{about}</div>}
         </div>
         <StatusDot on={agentReady(agent)} size={6} />
@@ -12010,7 +12080,7 @@ function markSvgString(color, size = 30) {
   function docsOrigin() { return /^https?:/.test(window.location.origin || '') ? window.location.origin : 'https://www.8legs.world'; }
 
   const DOC_CODE = { background: 'var(--bg-hover)', color: 'var(--teal)', padding: '1px 6px', borderRadius: 4, fontSize: '0.92em', fontFamily: MONO };
-  const DOC_LINK = { color: 'var(--primary)', fontWeight: 600, textDecoration: 'none', cursor: 'pointer' };
+  const DOC_LINK = { color: 'var(--primary-text)', fontWeight: 600, textDecoration: 'none', cursor: 'pointer' };
 
   /** The words on a button or a field, as the interface reads them. */
   function DocLabel({ en, he }) {
@@ -12071,7 +12141,7 @@ function markSvgString(color, size = 30) {
           <ol key={k} start={first} style={{ listStyle: 'none', padding: 0, margin: '0 0 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
             {r.items.map((it, ii) => (
               <li key={ii} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14, color: 'var(--text-2)', lineHeight: 1.65 }}>
-                <span aria-hidden="true" style={{ flexShrink: 0, width: 22, height: 22, marginTop: 1, borderRadius: 999, background: 'var(--primary-dim)', color: 'var(--primary)', fontSize: 12, fontWeight: 750, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{first + ii}</span>
+                <span aria-hidden="true" style={{ flexShrink: 0, width: 22, height: 22, marginTop: 1, borderRadius: 999, background: 'var(--primary-dim)', color: 'var(--primary-text)', fontSize: 12, fontWeight: 750, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{first + ii}</span>
                 <div style={{ flex: 1, minWidth: 0 }}>{docInline(it.text, onLink, `${k}.${ii}`)}{sub(it, ii)}</div>
               </li>
             ))}
@@ -12136,7 +12206,7 @@ function markSvgString(color, size = 30) {
         const careful = kind === 'careful';
         out.push(
           <div key={k} style={{ background: careful ? 'rgba(245,158,11,0.08)' : 'var(--primary-dim)', border: `1px solid ${careful ? 'rgba(245,158,11,0.3)' : 'rgba(239,159,39,0.25)'}`, borderRadius: 'var(--r-md)', padding: '10px 14px', margin: '0 0 12px', fontSize: 13.5, color: 'var(--text-2)', lineHeight: 1.65 }}>
-            {kind && <span style={{ color: careful ? '#f59e0b' : 'var(--primary)', fontWeight: 700 }}>{careful ? 'Careful: ' : 'Tip: '}</span>}
+            {kind && <span style={{ color: careful ? 'var(--warning)' : 'var(--primary-text)', fontWeight: 700 }}>{careful ? 'Careful: ' : 'Tip: '}</span>}
             {docInline(text.replace(/\n/g, ' '), onLink, k)}
           </div>);
         continue;
@@ -12244,7 +12314,7 @@ function markSvgString(color, size = 30) {
                   style={{
                     display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', borderRadius: 'var(--r-sm)', fontSize: 13,
                     background: on ? 'rgba(239,159,39,0.10)' : 'transparent',
-                    color: on ? 'var(--primary)' : 'var(--text-2)', fontWeight: on ? 600 : 400,
+                    color: on ? 'var(--primary-text)' : 'var(--text-2)', fontWeight: on ? 600 : 400,
                     borderLeft: `3px solid ${on ? 'var(--primary)' : 'transparent'}`,
                   }}
                   onMouseEnter={e => { if (!on) e.currentTarget.style.background = 'var(--bg-hover)'; }}
@@ -12617,8 +12687,8 @@ function markSvgString(color, size = 30) {
                               }}
                               dir="auto" style={{ height: 30, fontSize: 13, padding: '0 8px' }} />
                           ) : (
-                            <div dir="auto" tabIndex={0}
-                              onClick={() => { if (readOnly) return; setEditing({ rowId: row.id, key: c.key }); setDraft(String(row.data[c.key] ?? '')); }}
+                            <div dir="auto"
+                              {...pressable(() => { if (readOnly) return; setEditing({ rowId: row.id, key: c.key }); setDraft(String(row.data[c.key] ?? '')); })}
                               style={{ minHeight: 24, display: 'flex', alignItems: 'center', padding: '2px 6px', margin: '-2px -6px', borderRadius: 6, cursor: readOnly ? 'default' : 'text', fontFamily: c.type === 'number' || c.type === 'date' ? MONO : 'inherit' }}
                               onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-hover)'; }}
                               onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
@@ -12643,7 +12713,7 @@ function markSvgString(color, size = 30) {
           </div>
 
           {!readOnly && (
-          <button onClick={addRow} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--border)', color: 'var(--primary)', fontWeight: 650, fontSize: 13, width: '100%', background: 'transparent', flexShrink: 0 }}
+          <button onClick={addRow} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--border)', color: 'var(--primary-text)', fontWeight: 650, fontSize: 13, width: '100%', background: 'transparent', flexShrink: 0 }}
             onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-panel)'}
             onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
             {Icons.plus} {L('Add row', 'הוסף שורה')}
@@ -13256,7 +13326,7 @@ function markSvgString(color, size = 30) {
           <button onClick={() => setPicking(true)} title={L('Insert a value from an earlier step', 'הוספת ערך מצעד קודם')} style={{
             position: 'absolute', top: 5, insetInlineEnd: 5, width: 26, height: 26, borderRadius: 7, display: 'flex',
             alignItems: 'center', justifyContent: 'center', background: 'var(--bg-card)', border: '1px solid var(--border)',
-            color: 'var(--primary)', cursor: 'pointer',
+            color: 'var(--primary-text)', cursor: 'pointer',
           }}>{AutoIcons.vars}</button>
         )}
         {picking && <AutoVarPicker onPick={insert} onClose={() => setPicking(false)} />}
@@ -13318,7 +13388,7 @@ function markSvgString(color, size = 30) {
           </div>
         ))}
         <button onClick={() => onChange([...list, toggle ? { key: '', value: '', on: true } : { key: '', value: '' }])} style={{
-          alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, padding: '4px 2px', cursor: 'pointer',
+          alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary-text)', fontSize: 12, fontWeight: 650, padding: '4px 2px', cursor: 'pointer',
         }}>+ {addLabel || L('Add', 'הוסף')}</button>
       </div>
     );
@@ -13434,7 +13504,7 @@ function markSvgString(color, size = 30) {
       { id: 'body', label: `${L('Body', 'גוף')}${c.bodyType !== 'none' ? ' •' : ''}` },
       { id: 'more', label: L('Options', 'אפשרויות') },
     ];
-    const methodColor = { GET: 'var(--success)', POST: 'var(--primary)', PUT: '#2563eb', PATCH: 'var(--violet)', DELETE: 'var(--danger)' }[c.method] || 'var(--text-2)';
+    const methodColor = { GET: 'var(--success)', POST: 'var(--primary-text)', PUT: '#2563eb', PATCH: 'var(--violet)', DELETE: 'var(--danger)' }[c.method] || 'var(--text-2)';
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div dir="ltr" style={{ display: 'flex', gap: 6 }}>
@@ -13455,7 +13525,7 @@ function markSvgString(color, size = 30) {
               borderBottom: `2px solid ${tab === t.id ? 'var(--primary)' : 'transparent'}`, marginBottom: -1,
             }}>{t.label}</button>
           ))}
-          <button onClick={() => setCurl('')} style={{ marginInlineStart: 'auto', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer', padding: '6px 4px' }}>
+          <button onClick={() => setCurl('')} style={{ marginInlineStart: 'auto', background: 'transparent', color: 'var(--primary-text)', fontSize: 12, fontWeight: 650, cursor: 'pointer', padding: '6px 4px' }}>
             {L('Import cURL', 'ייבוא cURL')}
           </button>
         </div>
@@ -13591,7 +13661,7 @@ function markSvgString(color, size = 30) {
                 </div>
               </div>
             ))}
-            <button onClick={() => set({ conditions: [...conditions, { left: '', op: 'eq', right: '' }] })} style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>
+            <button onClick={() => set({ conditions: [...conditions, { left: '', op: 'eq', right: '' }] })} style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary-text)', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>
               + {L('Add a condition', 'הוסף תנאי')}
             </button>
           </div>
@@ -13713,7 +13783,7 @@ function markSvgString(color, size = 30) {
                     <button onClick={() => set({ cases: cases.filter((_, idx) => idx !== i) })} style={{ background: 'transparent', color: 'var(--text-muted)', fontSize: 13, cursor: 'pointer', padding: '0 4px' }}>✕</button>
                   </div>
                 ))}
-                <button onClick={() => set({ cases: [...cases, { id: nextId(), value: '' }] })} style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>+ {L('Add a case', 'הוסף מקרה')}</button>
+                <button onClick={() => set({ cases: [...cases, { id: nextId(), value: '' }] })} style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary-text)', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>+ {L('Add a case', 'הוסף מקרה')}</button>
               </div>
             </AutoField>
           </div>
@@ -13763,7 +13833,7 @@ function markSvgString(color, size = 30) {
                 ))}
                 {branches.length < 10 && (
                   <button onClick={() => set({ branches: [...branches, { id: nextId(), name: L(`Branch ${branches.length + 1}`, `ענף ${branches.length + 1}`) }] })}
-                    style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>+ {L('Add a branch', 'הוסף ענף')}</button>
+                    style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary-text)', fontSize: 12, fontWeight: 650, cursor: 'pointer' }}>+ {L('Add a branch', 'הוסף ענף')}</button>
                 )}
               </div>
             </AutoField>
@@ -14849,7 +14919,7 @@ function markSvgString(color, size = 30) {
                       {(data.numbers || []).length
                         ? L('Every linked number is already connected.', 'כל המספרים המקושרים כבר מחוברים.')
                         : L('There is no linked WhatsApp number yet. Link one under WhatsApp agent — by scanning a QR code with the phone — and it will appear here.', 'עוד אין מספר וואטסאפ מקושר. מקשרים מספר תחת WhatsApp agent, בסריקת קוד QR מהטלפון, והוא יופיע כאן.')}
-                      {onOpenJarvis && <span> <button onClick={onOpenJarvis} style={{ background: 'transparent', color: 'var(--primary)', fontWeight: 650, cursor: 'pointer', fontSize: 13 }}>{L('Open WhatsApp agent', 'פתח את WhatsApp agent')}</button></span>}
+                      {onOpenJarvis && <span> <button onClick={onOpenJarvis} style={{ background: 'transparent', color: 'var(--primary-text)', fontWeight: 650, cursor: 'pointer', fontSize: 13 }}>{L('Open WhatsApp agent', 'פתח את WhatsApp agent')}</button></span>}
                     </div>
                   ) : (
                     <AutoField label={L('Which number', 'איזה מספר')} hint={L('Automations will be able to send from it — at most 120 messages an hour, one at a time. Its agent and Jarvis keep working as they do.', 'אוטומציות יוכלו לשלוח ממנו: עד 120 הודעות בשעה, אחת אחרי השנייה. הסוכן וה-Jarvis שלו ממשיכים לעבוד כרגיל.')}>
@@ -15230,7 +15300,7 @@ function markSvgString(color, size = 30) {
                 )}
               </div>
             ))}
-            <button onClick={() => put([...actions, { do: 'click', selector: '' }])} style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, padding: '4px 2px', cursor: 'pointer' }}>
+            <button onClick={() => put([...actions, { do: 'click', selector: '' }])} style={{ alignSelf: 'flex-start', background: 'transparent', color: 'var(--primary-text)', fontSize: 12, fontWeight: 650, padding: '4px 2px', cursor: 'pointer' }}>
               + {L('Add an action', 'הוסף פעולה')}
             </button>
           </div>
@@ -15265,7 +15335,7 @@ function markSvgString(color, size = 30) {
           <AutoRows rows={c.variables} onChange={v => set({ variables: v })} keyPlaceholder={L('variable', 'משתנה')} valuePlaceholder="{{trigger.row.car_type}}" addLabel={L('Add a variable', 'הוסף משתנה')} />
           {missing.length > 0 && (
             <button onClick={() => set({ variables: [...rows, ...missing.map((v) => ({ key: v, value: '' }))] })}
-              style={{ background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer', marginTop: 4, textAlign: 'start' }}>
+              style={{ background: 'transparent', color: 'var(--primary-text)', fontSize: 12, fontWeight: 650, cursor: 'pointer', marginTop: 4, textAlign: 'start' }}>
               + {L('Add the agent\'s variables: ', 'הוסף את המשתנים של הסוכן: ')}{missing.map((v, i) => <React.Fragment key={v}>{i ? ', ' : ''}<bdi>{v}</bdi></React.Fragment>)}
             </button>
           )}
@@ -15413,7 +15483,7 @@ function markSvgString(color, size = 30) {
                 <AutoRows rows={c.fields} onChange={v => set({ fields: v })} keyPlaceholder={L('column', 'עמודה')} addLabel={L('Add a value', 'הוסף ערך')} />
                 {t && (t.columns || []).some(col => !(c.fields || []).some(f => f.key === col.name)) && (
                   <button onClick={() => set({ fields: [...(c.fields || []).filter(f => f.key), ...(t.columns || []).filter(col => !(c.fields || []).some(f => f.key === col.name)).map(col => ({ key: col.name, value: '' }))] })}
-                    style={{ background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer', marginTop: 4 }}>
+                    style={{ background: 'transparent', color: 'var(--primary-text)', fontSize: 12, fontWeight: 650, cursor: 'pointer', marginTop: 4 }}>
                     + {L('Add every column', 'הוסף את כל העמודות')}
                   </button>
                 )}
@@ -15686,7 +15756,7 @@ function markSvgString(color, size = 30) {
               <AutoRows rows={rows} onChange={v => set({ params: v })} keyPlaceholder="phone" valuePlaceholder="{{trigger.from}}" addLabel={L('Add a parameter', 'הוסף פרמטר')} />
               {missing.length > 0 && (
                 <button onClick={() => set({ params: [...rows.filter(r => r && (r.key || r.value)), ...missing.map(n => ({ key: n, value: '' }))] })}
-                  style={{ background: 'transparent', color: 'var(--primary)', fontSize: 12, fontWeight: 650, cursor: 'pointer', marginTop: 4, textAlign: 'start' }}>
+                  style={{ background: 'transparent', color: 'var(--primary-text)', fontSize: 12, fontWeight: 650, cursor: 'pointer', marginTop: 4, textAlign: 'start' }}>
                   + {L('Add what the query uses: ', 'הוסף את מה שהשאילתה משתמשת בו: ')}<bdi dir="ltr">{missing.map(n => `:${n}`).join(', ')}</bdi>
                 </button>
               )}
@@ -16491,7 +16561,7 @@ function markSvgString(color, size = 30) {
           const isOpen = open === i;
           return (
             <div key={i} style={{ border: `1px solid ${r.status === 'failed' ? 'rgba(220,38,38,0.35)' : 'var(--border)'}`, borderRadius: 'var(--r-md)', background: 'var(--bg-card)', overflow: 'hidden' }}>
-              <div onClick={() => setOpen(isOpen ? null : i)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', cursor: 'pointer' }}>
+              <div {...pressable(() => setOpen(isOpen ? null : i), { expanded: isOpen })} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', cursor: 'pointer' }}>
                 <span style={tileStyle(24, 7)}>{m.icon}</span>
                 <span dir="auto" style={{ fontWeight: 650, fontSize: 13, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name || m.label}</span>
                 {r.iteration !== null && r.iteration !== undefined && <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>#{r.iteration + 1}</span>}
@@ -16593,7 +16663,7 @@ function markSvgString(color, size = 30) {
           : (
             <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', background: 'var(--bg-card)', overflow: 'hidden' }}>
               {runs.map((r, i) => (
-                <div key={r.id} onClick={() => setOpenId(r.id)} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '11px 14px', cursor: 'pointer', borderTop: i ? '1px solid var(--border)' : 'none', fontSize: 13 }}
+                <div key={r.id} {...pressable(() => setOpenId(r.id))} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '11px 14px', cursor: 'pointer', borderTop: i ? '1px solid var(--border)' : 'none', fontSize: 13 }}
                   onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-panel)'; }} onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
                   <span style={{ flex: '0 0 96px' }}><AutoStatusChip status={r.status} /></span>
                   <span style={{ flex: '0 0 130px', color: 'var(--text-2)' }}>{autoWhen(r.started_at)}</span>
@@ -16676,7 +16746,7 @@ function markSvgString(color, size = 30) {
                 <span style={{ color: 'var(--text-muted)' }}>{v.source}</span>
                 <span dir="auto" style={{ flex: 1, minWidth: 0, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.message}</span>
                 {v.active ? <span style={{ color: 'var(--success)', fontWeight: 650 }}>{L('Live', 'חי')}</span>
-                  : !readOnly && <button onClick={() => setConfirm({ kind: 'version', v })} style={{ background: 'transparent', color: 'var(--primary)', fontWeight: 650, fontSize: 12, cursor: 'pointer' }}>{L('Put back', 'החזר')}</button>}
+                  : !readOnly && <button onClick={() => setConfirm({ kind: 'version', v })} style={{ background: 'transparent', color: 'var(--primary-text)', fontWeight: 650, fontSize: 12, cursor: 'pointer' }}>{L('Put back', 'החזר')}</button>}
               </div>
             ))}
         </div>
@@ -17173,7 +17243,7 @@ function markSvgString(color, size = 30) {
                     : <AutoCanvas def={def} others={others} selected={selected} onSelect={setSelected} onChange={update} marks={marks} readOnly={readOnly} onAskStep={setAsk} onAddTrigger={addTrigger} />}
                   {run && (
                     <div dir={uiDir()} style={{ borderTop: '1px solid var(--border)', background: 'var(--bg-card)', maxHeight: runOpen ? '42%' : 44, display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '0 14px', height: 44, flexShrink: 0, cursor: 'pointer' }} onClick={() => setRunOpen(!runOpen)}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '0 14px', height: 44, flexShrink: 0, cursor: 'pointer' }} {...pressable(() => setRunOpen(!runOpen), { expanded: runOpen })}>
                         <span style={{ fontWeight: 700, fontSize: 13 }}>{run.mode === 'test' ? L('Last test', 'בדיקה אחרונה') : L('Run', 'ריצה')}</span>
                         <AutoStatusChip status={run.status} />
                         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{(run.steps || []).length} {L('steps', 'צעדים')}{run.finished_at ? ` · ${autoDuration(run)}` : ''}</span>
@@ -17967,7 +18037,7 @@ function markSvgString(color, size = 30) {
                 background: p === active ? 'var(--sel)' : 'var(--bg-card)', color: p === active ? 'var(--sel-ink)' : 'var(--text-2)',
                 border: `1px solid ${p === active ? 'transparent' : 'var(--border)'}`,
               }}>
-                {p}{p === draft.entry && <span style={{ color: 'var(--primary)', fontSize: 11 }}>entry</span>}
+                {p}{p === draft.entry && <span style={{ color: 'var(--primary-text)', fontSize: 11 }}>entry</span>}
               </button>
             ))}
           </div>
@@ -17990,14 +18060,14 @@ function markSvgString(color, size = 30) {
       <div style={{ display: 'flex', gap: 14, flex: 1, minHeight: 460, flexWrap: 'wrap' }}>
         <div style={{ width: 230, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {paths.map(p => (
-            <div key={p} onClick={() => setCurrent(p)} dir="ltr" style={{
+            <div key={p} {...pressable(() => setCurrent(p))} dir="ltr" style={{
               display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px', borderRadius: 'var(--r-sm)', cursor: 'pointer',
               fontFamily: MONO, fontSize: 12, background: p === active ? 'var(--bg-hover)' : 'transparent',
               color: p === active ? 'var(--text)' : 'var(--text-2)',
             }}>
               <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p}</span>
               {p === draft.entry
-                ? <span title={L('The page that opens first', 'הדף שנפתח ראשון')} style={{ color: 'var(--primary)', fontSize: 11 }}>entry</span>
+                ? <span title={L('The page that opens first', 'הדף שנפתח ראשון')} style={{ color: 'var(--primary-text)', fontSize: 11 }}>entry</span>
                 : <button title={L('Delete file', 'מחק קובץ')} onClick={e => { e.stopPropagation(); removeFile(p); }}
                     style={{ background: 'transparent', color: 'var(--text-muted)', fontSize: 12, padding: '0 2px' }}>✕</button>}
             </div>
@@ -19114,7 +19184,7 @@ function markSvgString(color, size = 30) {
      script: a <script src> to it never ran (HTML is not JavaScript), and with
      nosniff on /api the browser now refuses it outright. */
   function apWidgetTag(agentId) {
-    return `<iframe src="${window.location.origin}/api/widget/${encodeURIComponent(String(agentId || ''))}" width="100%" height="500px" frameborder="0" style="border:none;border-radius:16px;" sandbox="allow-scripts allow-forms"></iframe>`;
+    return `<iframe src="${window.location.origin}/api/widget/${encodeURIComponent(String(agentId || ''))}" title="Chat" width="100%" height="500px" frameborder="0" style="border:none;border-radius:16px;" sandbox="allow-scripts allow-forms"></iframe>`;
   }
 
   /** Forward and back, which swap over in Hebrew. */
@@ -19761,7 +19831,7 @@ function markSvgString(color, size = 30) {
                     return (
                       <ApCard key={src.k} on={on}>
                         <div onClick={() => { const n = { ...w.sources }; if (n[src.k]) delete n[src.k]; else n[src.k] = true; set({ sources: n }); }}
-                          role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.click(); }}
+                          role="button" tabIndex={0} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                           style={{ display: 'flex', gap: 13, alignItems: 'center', cursor: 'pointer' }}>
                           <ApTick on={on} />
                           <div style={{ flexGrow: 1 }}>
@@ -19882,7 +19952,7 @@ function markSvgString(color, size = 30) {
                       typing does not switch the ability off. */}
                   <ApCard on={!!w.abilities.web}>
                     <div onClick={() => set({ abilities: { ...w.abilities, web: !w.abilities.web } })}
-                      role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.click(); }}
+                      role="button" tabIndex={0} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                       style={{ display: 'flex', gap: 14, alignItems: 'center', cursor: 'pointer' }}>
                       <div style={{ flexShrink: 0, width: 38, height: 38, borderRadius: 11, background: 'var(--bg-input)', color: 'var(--text-2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M2 12h20" /><path d="M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20Z" /></svg>
@@ -19907,7 +19977,7 @@ function markSvgString(color, size = 30) {
                       directly, and changing it re-opens detection. */}
                   <ApCard on={!!w.abilities.external}>
                     <div onClick={() => set({ abilities: { ...w.abilities, external: !w.abilities.external }, toolsChecked: false })}
-                      role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.click(); }}
+                      role="button" tabIndex={0} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click(); } }}
                       style={{ display: 'flex', gap: 14, alignItems: 'center', cursor: 'pointer' }}>
                       <div style={{ flexShrink: 0, width: 38, height: 38, borderRadius: 11, background: 'var(--bg-input)', color: 'var(--text-2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{Icons.code}</div>
                       <div style={{ flexGrow: 1 }}>
@@ -19956,7 +20026,7 @@ function markSvgString(color, size = 30) {
                       {[{ k: 'creditCard', label: L('Credit card numbers', 'מספרי כרטיס אשראי') }, { k: 'israeliId', label: L('ID numbers', 'מספרי תעודת זהות') }].map(d => (
                         <button key={d.k} onClick={() => set({ dlp: { ...w.dlp, [d.k]: !w.dlp[d.k] } })}
                           style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '7px 13px', borderRadius: 99, fontSize: 13, fontWeight: 600,
-                            background: w.dlp[d.k] ? 'var(--primary-dim)' : 'var(--bg-card)', color: w.dlp[d.k] ? 'var(--primary)' : 'var(--text-2)',
+                            background: w.dlp[d.k] ? 'var(--primary-dim)' : 'var(--bg-card)', color: w.dlp[d.k] ? 'var(--primary-text)' : 'var(--text-2)',
                             border: `1px solid ${w.dlp[d.k] ? 'rgba(239,159,39,0.35)' : 'var(--border)'}` }}>
                           <ApTick on={!!w.dlp[d.k]} />{d.label}
                         </button>
@@ -20536,7 +20606,7 @@ function markSvgString(color, size = 30) {
   }
 
   /* ── Markdown, the little the agents write: no HTML ever reaches the page ── */
-  const psaLinkStyle = { color: 'var(--primary)', textDecoration: 'underline', textUnderlineOffset: 2, wordBreak: 'break-word' };
+  const psaLinkStyle = { color: 'var(--primary-text)', textDecoration: 'underline', textUnderlineOffset: 2, wordBreak: 'break-word' };
   const PSA_INLINE = /(\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"\]])|\*([^*\s][^*]*?)\*)/g;
 
   function psaInline(text, keyBase = 'i') {
@@ -20685,7 +20755,7 @@ function markSvgString(color, size = 30) {
       if (!working && m.answer) {
         after = (
           <div style={{ marginTop: 5 }}>
-            <button onClick={() => setOpen(v => !v)} style={{ background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary)' }}>
+            <button onClick={() => setOpen(v => !v)} style={{ background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary-text)' }}>
               {open ? L('Hide the answer', 'הסתר את התשובה') : L(`Show ${to.name}'s answer`, `הצג את התשובה של ${to.name}`)}
             </button>
             {onOpenAgent && to.id && (
@@ -20706,7 +20776,7 @@ function markSvgString(color, size = 30) {
       verb = L('Hired', 'גייס');
       detail = `${msg.content}${m.role ? ` — ${m.role}` : ''}`;
       if (onOpenAgent && m.agentId) after = (
-        <button onClick={() => onOpenAgent(m.agentId)} style={{ marginTop: 4, background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary)' }}>{L('Meet them →', 'להכיר ←')}</button>
+        <button onClick={() => onOpenAgent(m.agentId)} style={{ marginTop: 4, background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary-text)' }}>{L('Meet them →', 'להכיר ←')}</button>
       );
     } else if (m.kind === 'update') {
       icon = 'edit'; verb = L('Updated', 'עדכן');
@@ -20817,7 +20887,7 @@ function markSvgString(color, size = 30) {
             background: 'var(--bg-card)', border: '1px solid var(--border)', fontFamily: m.action === 'platform' ? MONO : undefined,
             maxHeight: open || !long ? 'none' : 150, overflow: 'hidden' }}>{text}</div>
         )}
-        {long && <button onClick={() => setOpen(v => !v)} style={{ alignSelf: 'flex-start', background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary)' }}>{open ? L('Show less', 'הצג פחות') : L('Show all', 'הצג הכל')}</button>}
+        {long && <button onClick={() => setOpen(v => !v)} style={{ alignSelf: 'flex-start', background: 'transparent', padding: 0, fontSize: 12, fontWeight: 650, color: 'var(--primary-text)' }}>{open ? L('Show less', 'הצג פחות') : L('Show all', 'הצג הכל')}</button>}
         {m.status === 'failed' && m.result && <div dir="auto" style={{ fontSize: 12.5, color: 'var(--danger)' }}>{m.result}</div>}
         {pending && message && strangers.length > 0 && (
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-2)', cursor: 'pointer' }}>
@@ -21056,7 +21126,7 @@ function markSvgString(color, size = 30) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 <span dir="auto" style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.02em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{agent.name}</span>
                 {!agent.parentId && <PsaTag tone="amber">{L('Chief', 'ראש הצוות')}</PsaTag>}
-                {active && <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 650 }}>{L('working…', 'עובד…')}</span>}
+                {active && <span style={{ fontSize: 12, color: 'var(--primary-text)', fontWeight: 650 }}>{L('working…', 'עובד…')}</span>}
               </div>
               <div dir="auto" style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {[agent.role, manager && L(`reports to ${manager.name}`, `כפוף ${psaHe('ל', manager.name)}`), reports.length && countOf(reports.length, ['report', 'reports'], ['כפוף', 'כפופים'])].filter(Boolean).join(' · ')}
@@ -22382,7 +22452,7 @@ function markSvgString(color, size = 30) {
           const bad = e.kind === 'error' || e.kind === 'cut' || (e.kind === 'recording' && e.error);
           const quiet = e.kind === 'sound' && !e.kept;
           return (
-            <div key={i} onClick={canSeek ? () => onSeek(e.from ?? e.at) : undefined}
+            <div key={i} {...pressable(canSeek ? () => onSeek(e.from ?? e.at) : null)}
               style={{ display: 'flex', gap: 12, alignItems: 'baseline', padding: '6px 4px', borderTop: i ? '1px solid var(--border)' : 'none', cursor: canSeek ? 'pointer' : 'default', opacity: quiet ? 0.7 : 1 }}>
               <span dir="ltr" style={{ fontFamily: MONO, fontSize: 11.5, color: 'var(--text-muted)', width: 52, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{callAt(e.at, true)}</span>
               <div style={{ minWidth: 0, flex: 1 }}>
@@ -22995,7 +23065,7 @@ function markSvgString(color, size = 30) {
       ...(session.ref ? [[L('ID', 'מזהה'), (
         <button type="button" data-conversation-ref onClick={() => copy('ref')} title={L('Click to copy the ID', 'לחיצה מעתיקה את המזהה')}
           style={{ fontFamily: MONO, fontSize: 11.5, padding: '1px 7px', borderRadius: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5,
-                   color: copied === 'ref' ? 'var(--primary)' : 'var(--text)', background: 'var(--bg-input)', border: '1px solid var(--border)' }}>
+                   color: copied === 'ref' ? 'var(--primary-text)' : 'var(--text)', background: 'var(--bg-input)', border: '1px solid var(--border)' }}>
           <bdi dir="ltr">{copied === 'ref' ? L('Copied', 'הועתק') : session.ref}</bdi>
           {iconAt(copied === 'ref' ? Icons.check : Icons.copy, 11)}
         </button>
@@ -23375,7 +23445,7 @@ function markSvgString(color, size = 30) {
               <tbody>
                 {!data && <tr><td colSpan={7} style={{ ...td, color: 'var(--text-muted)', textAlign: 'center', padding: 28 }}>{L('Loading…', 'טוען…')}</td></tr>}
                 {issues.map((i) => (
-                  <tr key={i.id} onClick={() => setOpenId(i.id)} style={{ borderTop: '1px solid var(--border)', cursor: 'pointer' }}
+                  <tr key={i.id} {...pressable(() => setOpenId(i.id), { row: true })} style={{ borderTop: '1px solid var(--border)', cursor: 'pointer' }}
                     onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-hover)'; }}
                     onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}>
                     <td style={{ ...td, fontFamily: MONO, fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>{i.key}</td>
@@ -24544,7 +24614,7 @@ function markSvgString(color, size = 30) {
     const open = () => window.dispatchEvent(new CustomEvent('platform:nav', { detail: { nav: 'studio' } }));
     const shown = recent && recent.length ? recent : null;
     return (
-      <div role="button" tabIndex={0} onClick={open} onKeyDown={e => { if (e.key === 'Enter') open(); }} className="studio-home-card"
+      <div role="button" tabIndex={0} onClick={open} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }} className="studio-home-card"
         style={{ position: 'absolute', left: 22, top: 18, width: 300, padding: 12, borderRadius: 16, background: 'var(--bg-card)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-lg)', cursor: 'pointer', zIndex: 3, transform: 'scale(.72)', transformOrigin: '0 0' }}>
         <div dir="ltr" style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
           <div style={tileStyle(38, 11, 'on')}>{StudioIcons.clapper(19)}</div>
@@ -24819,7 +24889,7 @@ function markSvgString(color, size = 30) {
     }, []);
     const status = { planned: L('Planned', 'מתוכנן'), making: L('Making…', 'בהכנה…'), failed: L('Failed', 'נכשל'), draft: L('Draft', 'טיוטה') }[c.status];
     return (
-      <div ref={ref} style={{ ...studioCard, padding: 9, cursor: 'pointer', position: 'relative' }} onClick={() => onOpen(c.id)} className="studio-card">
+      <div ref={ref} style={{ ...studioCard, padding: 9, cursor: 'pointer', position: 'relative' }} {...pressable(() => onOpen(c.id))} className="studio-card">
         <StudioThumb c={c} width={w} />
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 3px 2px' }}>
           <span style={{ color: 'var(--text-muted)', display: 'flex' }}>{studioKind(c.kind).icon(14)}</span>
@@ -25685,7 +25755,7 @@ function markSvgString(color, size = 30) {
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
           <div style={{ width: 196, flexShrink: 0, borderInlineEnd: '1px solid var(--border)', background: 'var(--bg-card)', overflowY: 'auto', padding: '12px 12px 20px' }}>
             {slides.map((s, i) => (
-              <div key={s.id} data-slide={s.id} onClick={() => setSelId(s.id)} style={{ display: 'flex', gap: 7, marginBottom: 10, cursor: 'pointer' }}>
+              <div key={s.id} data-slide={s.id} {...pressable(() => setSelId(s.id), { pressed: s.id === selId })} style={{ display: 'flex', gap: 7, marginBottom: 10, cursor: 'pointer' }}>
                 <span style={{ fontSize: 11, fontWeight: 700, color: s.id === selId ? 'var(--text)' : 'var(--text-muted)', width: 14, paddingTop: 2, textAlign: 'center' }}>{i + 1}</span>
                 <div style={{ borderRadius: 7, overflow: 'hidden', outline: `2px solid ${s.id === selId ? 'var(--primary)' : 'transparent'}`, outlineOffset: 2, boxShadow: '0 0 0 1px var(--border)' }}>
                   <StudioSlide slide={s} theme={doc.theme} assets={assets} width={150} />
@@ -26071,7 +26141,7 @@ function markSvgString(color, size = 30) {
         )}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
           {kits.map(k => (
-            <div key={k.id} onClick={() => setEditing({ kit: k, logoUrls: k.logoUrls })} className="studio-card" style={{ ...studioCard, padding: 16, cursor: 'pointer' }}>
+            <div key={k.id} {...pressable(() => setEditing({ kit: k, logoUrls: k.logoUrls }))} className="studio-card" style={{ ...studioCard, padding: 16, cursor: 'pointer' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
                 {k.logos && k.logos[0] && k.logoUrls[k.logos[0].assetId]
                   ? <img src={k.logoUrls[k.logos[0].assetId]} alt="" style={{ height: 30, maxWidth: 90, objectFit: 'contain' }} />
@@ -26359,7 +26429,7 @@ function markSvgString(color, size = 30) {
         )}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }}>
           {skills.map(s => (
-            <div key={s.id} onClick={() => open(s)} className="studio-card" style={{ ...studioCard, padding: 16, cursor: 'pointer', display: 'grid', gap: 8, alignContent: 'start' }}>
+            <div key={s.id} {...pressable(() => open(s))} className="studio-card" style={{ ...studioCard, padding: 16, cursor: 'pointer', display: 'grid', gap: 8, alignContent: 'start' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={tileStyle(30, 9)}>{loadingId === s.id ? <StudioSpin size={13} /> : StudioIcons.skill(15)}</div>
                 <div dir="auto" style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 750, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
@@ -29199,7 +29269,7 @@ function markSvgString(color, size = 30) {
           <thead><tr>{cols.map((c) => <th key={c} style={{ textAlign: 'start', padding: '0 10px 7px 0', whiteSpace: 'nowrap' }}><Eyebrow>{(TABLE_COLUMN[c] || (() => c))()}</Eyebrow></th>)}</tr></thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id} onClick={() => open(r)} style={{ borderTop: '1px solid var(--border)', cursor: widget.source === 'runs' ? 'default' : 'pointer' }}>
+              <tr key={r.id} {...pressable(() => open(r), { row: true })} style={{ borderTop: '1px solid var(--border)', cursor: widget.source === 'runs' ? 'default' : 'pointer' }}>
                 {cols.map((c) => (
                   <td key={c} style={{ padding: '8px 10px 8px 0', color: 'var(--text-2)', maxWidth: c === 'summary' || c === 'title' ? 320 : 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cell(c, r[c])}</td>
                 ))}
@@ -29769,7 +29839,7 @@ function markSvgString(color, size = 30) {
       const chip = (label, on, onClick) => (
         <button key={label} onClick={onClick}
           style={{ flexShrink: 0, height: 34, padding: '0 12px', borderRadius: 999, fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap',
-                   background: on ? 'var(--primary-dim)' : 'var(--bg-card)', color: on ? 'var(--primary)' : 'var(--text-2)',
+                   background: on ? 'var(--primary-dim)' : 'var(--bg-card)', color: on ? 'var(--primary-text)' : 'var(--text-2)',
                    border: `1px solid ${on ? 'rgba(239,159,39,0.35)' : 'var(--border)'}` }}>{label}</button>
       );
       const agentName = filters.agentId ? (agentOptions.find(o => o.id === filters.agentId) || {}).name : '';
@@ -29955,12 +30025,12 @@ function markSvgString(color, size = 30) {
     const colHead = (key, label) => {
       const active = sort.sort === key;
       return (
-        <th style={th}>
+        <th style={th} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
           <button onClick={() => setSort(sx => ({ sort: key, dir: sx.sort === key && sx.dir === 'desc' ? 'asc' : 'desc' }))}
             title={`Sort by ${label.toLowerCase()}`}
-            style={{ background: 'transparent', padding: 0, display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: active ? 'var(--primary)' : 'var(--text-muted)' }}>
+            style={{ background: 'transparent', padding: 0, display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: active ? 'var(--primary-text)' : 'var(--text-muted)' }}>
             <Eyebrow style={{ color: 'inherit' }}>{label}</Eyebrow>
-            <span style={{ opacity: active ? 1 : 0.25, fontSize: 11 }}>{active && sort.dir === 'asc' ? '↑' : '↓'}</span>
+            <span aria-hidden="true" style={{ opacity: active ? 1 : 0.25, fontSize: 11 }}>{active && sort.dir === 'asc' ? '↑' : '↓'}</span>
           </button>
         </th>
       );
@@ -30061,7 +30131,7 @@ function markSvgString(color, size = 30) {
                     const started = new Date(sx.started_at);
                     return (
                       <tr key={sx.id} data-session-row={sx.id}
-                        onClick={() => setOpenSession(sx)}
+                        {...pressable(() => setOpenSession(sx), { row: true })}
                         style={{ borderTop: '1px solid var(--border)', cursor: 'pointer', background: sx.id === openId ? 'var(--bg-hover)' : 'transparent', boxShadow: sx.id === openId ? 'inset 3px 0 0 var(--primary)' : 'none' }}
                         onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
                         onMouseLeave={e => e.currentTarget.style.background = sx.id === openId ? 'var(--bg-hover)' : 'transparent'}
@@ -32113,7 +32183,7 @@ function markSvgString(color, size = 30) {
   /* ─────────────────── ASSISTANT HISTORY ─────────────────── */
   const ASSISTANT_KINDS = {
     platform: { label: L('Platform', 'מערכת · Platform'), short: 'Platform', tone: 'skills', color: 'var(--violet)' },
-    tool:     { label: L('Tool', 'כלי · Tool'),          short: 'Tool',     tone: 'tools',  color: 'var(--primary)' },
+    tool:     { label: L('Tool', 'כלי · Tool'),          short: 'Tool',     tone: 'tools',  color: 'var(--primary-text)' },
     skill:    { label: L('Skill', 'סקיל · Skill'),       short: 'Skill',    tone: 'teal',   color: 'var(--teal)' },
   };
 
@@ -32300,7 +32370,7 @@ function markSvgString(color, size = 30) {
                   const meta = ASSISTANT_KINDS[sx.kind] || { short: sx.kind, tone: 'neutral' };
                   const when = new Date(sx.updated_at);
                   return (
-                    <tr key={sx.id} onClick={() => setOpen(sx)}
+                    <tr key={sx.id} {...pressable(() => setOpen(sx), { row: true })}
                       style={{ borderTop: '1px solid var(--border)', cursor: 'pointer' }}
                       onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
                       onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
@@ -32342,8 +32412,9 @@ function markSvgString(color, size = 30) {
   /** The logo lock-up: the mark in its badge, then the wordmark. */
   function BrandMark({ mark = 34, text = 19 }) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-        {/* Just the spider: no tile behind it. Its headset takes the text colour. */}
+      <div className="logo" role="img" aria-label="8Legs.ai" style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+        {/* Just the spider: no tile behind it. Its headset takes the text colour.
+            A logo: read as one name, and free of the contrast rule (WCAG 1.4.3). */}
         <svg viewBox={MASCOT_VIEWBOX} width={mark} height={mark} aria-hidden="true" style={{ flexShrink: 0, display: 'block', color: 'var(--text)' }}>{mascotMarkPaths('#EF9F27')}</svg>
         <div style={{ fontSize: text, fontWeight: 800, letterSpacing: '-0.03em' }}>
           <span style={{ color: 'var(--text)' }}>8Legs</span><span style={{ color: 'var(--primary)' }}>.ai</span>
@@ -32502,6 +32573,8 @@ function markSvgString(color, size = 30) {
       admin:        { label: 'Admin',                           icon: Icons.admin },
       docs:         { label: 'Documentation',                   icon: Icons.docs },
       settings:     { label: 'Settings',                        icon: Icons.settings },
+      /* Not a screen: it opens the accessibility menu (a11y/a11y.js), in the interface's language. */
+      a11y:         { label: L('Accessibility', 'נגישות'),      icon: Icons.access, menu: true },
     };
     /* Home and your own AI team on top, then four short groups: what you
        build, where it meets people, what came of it (the conversations,
@@ -32530,7 +32603,7 @@ function markSvgString(color, size = 30) {
       const item = ITEMS[id];
       const active = activeNav === id;
       return (
-        <button key={id} className="nav-item" onClick={() => onNav(id)} data-tour={`nav-${id}`} aria-current={active ? 'page' : undefined} title={item.title || undefined}
+        <button key={id} className="nav-item" onClick={() => { if (!item.menu) onNav(id); }} data-a11y-open={item.menu ? '' : undefined} data-tour={`nav-${id}`} aria-current={active ? 'page' : undefined} title={item.title || undefined}
           style={{
             display: 'flex', alignItems: 'center', gap: 11, height: 37, padding: '0 12px',
             borderRadius: 10, flexShrink: 0, width: '100%',
@@ -32545,7 +32618,7 @@ function markSvgString(color, size = 30) {
           onMouseEnter={e => { if (!active) { e.currentTarget.style.background = 'var(--bg-hover)'; e.currentTarget.style.color = 'var(--text)'; }}}
           onMouseLeave={e => { if (!active) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-2)'; }}}
         >
-          <span style={{ display: 'flex', alignItems: 'center', color: active ? 'var(--primary)' : 'inherit', opacity: active ? 1 : 0.8 }}>{item.icon}</span>
+          <span style={{ display: 'flex', alignItems: 'center', color: active ? 'var(--primary-text)' : 'inherit', opacity: active ? 1 : 0.8 }}>{item.icon}</span>
           <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
           <MarkDot note={sectionMarkNote(marks && marks[id])} />
         </button>
@@ -32563,6 +32636,9 @@ function markSvgString(color, size = 30) {
         width: 238, flexShrink: 0, background: 'var(--bg-sidebar)',
         borderInlineEnd: '1px solid var(--border)', display: 'flex', flexDirection: 'column',
         height: 'calc(100vh / var(--ui-zoom))',
+        /* With large text (the accessibility menu) or a short window it is taller
+           than the screen: it scrolls rather than hide what is at its foot. */
+        overflowY: 'auto', overscrollBehavior: 'contain',
       }}>
         <div style={{ padding: '17px 20px 14px' }}>
           <BrandMark />
@@ -32633,6 +32709,7 @@ function markSvgString(color, size = 30) {
         <div style={{ padding: '10px 12px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 2 }}>
           {navItem('docs')}
           {navItem('settings')}
+          {navItem('a11y')}
         </div>
 
         {user && (
@@ -32913,6 +32990,10 @@ function markSvgString(color, size = 30) {
             <div style={{ marginTop: 32, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14, fontSize: 11, color: 'rgba(20,22,28,0.45)', letterSpacing: '0.04em' }}>
               <a href="/privacy" target="_blank" rel="noreferrer" style={{ color: 'rgba(20,22,28,0.6)', textDecoration: 'none', borderBottom: '1px solid rgba(20,22,28,0.2)' }}>Privacy</a>
               <a href="/terms" target="_blank" rel="noreferrer" style={{ color: 'rgba(20,22,28,0.6)', textDecoration: 'none', borderBottom: '1px solid rgba(20,22,28,0.2)' }}>Terms</a>
+              <a href={uiHe() ? '/accessibility?lang=he' : '/accessibility'} target="_blank" rel="noreferrer" style={{ color: 'rgba(20,22,28,0.6)', textDecoration: 'none', borderBottom: '1px solid rgba(20,22,28,0.2)' }}>{L('Accessibility statement', 'הצהרת נגישות')}</a>
+              <button type="button" data-a11y-open style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: 0, background: 'none', font: 'inherit', letterSpacing: 'inherit', color: 'rgba(20,22,28,0.6)', borderBottom: '1px solid rgba(20,22,28,0.2)' }}>
+                {React.cloneElement(Icons.access, { width: 13, height: 13 })}{L('Accessibility', 'נגישות')}
+              </button>
             </div>
           </div>
         </div>
@@ -33094,7 +33175,7 @@ function markSvgString(color, size = 30) {
                 const preview = userMsgs[0]?.content?.slice(0, 80) || '—';
                 return (
                   <div key={s.id}
-                    onClick={() => setOpenSession(s)}
+                    {...pressable(() => setOpenSession(s))}
                     style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '14px 18px', cursor: 'pointer', borderBottom: i < data.sessions.length - 1 ? '1px solid var(--border)' : 'none' }}
                     onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
                     onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
@@ -34181,7 +34262,7 @@ function markSvgString(color, size = 30) {
       <button type="button" data-limit onClick={() => { setDraft(limit === null ? '' : String(limit)); setEditing(true); }}
         style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, textAlign: 'start' }}>
         {limit === null
-          ? <span style={{ color: 'var(--primary)', fontWeight: 700 }}>{L('Set a limit', 'הגדרת מגבלה')}</span>
+          ? <span style={{ color: 'var(--primary-text)', fontWeight: 700 }}>{L('Set a limit', 'הגדרת מגבלה')}</span>
           : <span style={{ color: over ? 'var(--danger)' : 'var(--text-2)', fontWeight: 600 }}>
               <span dir="ltr">{usdMoney(limit)}</span>{L(' / month', ' לחודש')}{over ? L(' · reached', ' · הגיע') : ''}
             </span>}
@@ -34281,7 +34362,7 @@ function markSvgString(color, size = 30) {
                   </div>}
               {items.length > busyItems.length && (
                 <div style={{ padding: '4px 18px 14px' }}>
-                  <button type="button" onClick={() => setEverything(v => !v)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--primary)', fontWeight: 700, fontSize: 12, fontFamily: 'inherit' }}>
+                  <button type="button" onClick={() => setEverything(v => !v)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--primary-text)', fontWeight: 700, fontSize: 12, fontFamily: 'inherit' }}>
                     {everything ? L('Only what was used', 'רק מה שהשתמש') : L(`Everything in the organization (${items.length})`, `כל מה שבארגון (${items.length})`)}
                   </button>
                 </div>
@@ -34512,7 +34593,7 @@ function markSvgString(color, size = 30) {
                         <td style={{ ...td, minWidth: 130 }}>
                           <button type="button" data-org-money={o.id} onClick={() => setMoneyFor(o.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'start', color: 'inherit' }}>
                             <span style={{ display: 'block', fontWeight: 700, color: o.source ? 'var(--text)' : 'var(--warning)' }}>{SOURCE_LABEL()[o.source || 'none']}</span>
-                            <span style={{ display: 'block', fontSize: 12, fontWeight: 700, color: o.platformEnabled ? 'var(--success)' : 'var(--primary)', marginTop: 2 }}>
+                            <span style={{ display: 'block', fontSize: 12, fontWeight: 700, color: o.platformEnabled ? 'var(--success)' : 'var(--primary-text)', marginTop: 2 }}>
                               {o.platformEnabled ? L('Tokens on', 'טוקנים פעילים') : L('Turn tokens on', 'הפעלת טוקנים')}
                             </span>
                           </button>
@@ -35121,7 +35202,7 @@ function markSvgString(color, size = 30) {
             </thead>
             <tbody>
               {shown.map(u => (
-                <tr key={u.id} data-user-row={u.username} onClick={() => onSelectUser(u)} style={{ borderTop: '1px solid var(--border)', cursor: 'pointer' }}
+                <tr key={u.id} data-user-row={u.username} {...pressable(() => onSelectUser(u), { row: true })} style={{ borderTop: '1px solid var(--border)', cursor: 'pointer' }}
                   onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-panel)'; }}
                   onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}>
                   <td style={td}>
@@ -37901,7 +37982,7 @@ function markSvgString(color, size = 30) {
                     <span style={{ width: 16, height: 16, borderRadius: '50%', flexShrink: 0, boxSizing: 'border-box',
                                    background: 'var(--bg-card)', border: on ? '5px solid var(--primary)' : '1.5px solid var(--text-muted)' }} />
                     <span style={{ fontSize: 13, fontWeight: on ? 700 : 600, color: on ? 'var(--text)' : 'var(--text-2)' }}>{o.label}</span>
-                    <span style={{ marginInlineStart: 'auto', display: 'flex', color: on ? 'var(--primary)' : 'var(--text-muted)' }}>{o.icon}</span>
+                    <span style={{ marginInlineStart: 'auto', display: 'flex', color: on ? 'var(--primary-text)' : 'var(--text-muted)' }}>{o.icon}</span>
                   </div>
                 </button>
               );
@@ -37929,6 +38010,18 @@ function markSvgString(color, size = 30) {
               ]} />
             </div>
           )}
+          <div data-a11y-setting style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 650 }}>{L('Accessibility', 'נגישות')}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.55 }}>
+                {L('Larger text, high contrast, underlined links, a readable font, no animations, a clear keyboard focus and a large cursor. Remembered on this browser, on every page of 8Legs.',
+                   'טקסט גדול יותר, ניגודיות גבוהה, קו תחת קישורים, גופן קריא, בלי אנימציות, סימון בולט של המקלדת וסמן גדול. נזכר בדפדפן הזה, בכל הדפים של 8Legs.')}
+              </div>
+            </div>
+            <button type="button" className="btn" data-a11y-open>
+              <span className="btn-icon">{Icons.access}</span>{L('Accessibility options', 'אפשרויות נגישות')}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -38540,7 +38633,7 @@ function markSvgString(color, size = 30) {
             const on = active === it.id;
             return (
               <button key={it.id} onClick={() => onNav(it.id)}
-                style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, paddingTop: 9, background: 'transparent', color: on ? 'var(--primary)' : 'var(--text-2)' }}>
+                style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, paddingTop: 9, background: 'transparent', color: on ? 'var(--primary-text)' : 'var(--text-2)' }}>
                 <span style={{ position: 'relative', display: 'flex' }}>
                   <span style={{ display: 'flex', transform: 'scale(1.2)', transformOrigin: 'center' }}>{it.icon}</span>
                   <MarkDot note={sectionMarkNote(marks[it.id])} style={{ position: 'absolute', top: -3, insetInlineEnd: -6, boxShadow: '0 0 0 2px var(--bg-sidebar)' }} />
@@ -38829,7 +38922,7 @@ function markSvgString(color, size = 30) {
             <div><label style={M_FIELD_LABEL}>Name</label><input value={selected.name} onChange={e => patch({ name: e.target.value })} dir="auto" placeholder="e.g. Code Reviewer" /></div>
             <div><label style={M_FIELD_LABEL}>Description</label><input value={selected.description} onChange={e => patch({ description: e.target.value })} dir="auto" placeholder="When should the AI Agent use this skill?" /></div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6, background: 'var(--bg-hover)', borderRadius: 'var(--r-sm)', padding: '9px 11px' }}>
-              The AI Agent reads the description to decide when to switch. In chat, <span style={{ color: 'var(--teal)' }}>#{(selected.name || 'SkillName').replace(/\s+/g, '')}</span> forces it; in a prompt, <span style={{ color: 'var(--primary)' }}>@toolName</span> calls a tool.
+              The AI Agent reads the description to decide when to switch. In chat, <span style={{ color: 'var(--teal)' }}>#{(selected.name || 'SkillName').replace(/\s+/g, '')}</span> forces it; in a prompt, <span style={{ color: 'var(--primary-text)' }}>@toolName</span> calls a tool.
             </div>
           </div>
         )}
@@ -39358,7 +39451,8 @@ function markSvgString(color, size = 30) {
     return (
       <MobilePageContext.Provider value={setPage}>
       <div className="m-root m-app" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg-app)' }}>
-        <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>{screen}</div>
+        <a href="#app-main" className="a11y-skip" onClick={e => { e.preventDefault(); const m = document.getElementById('app-main'); if (m) m.focus(); }}>{L('Skip to content', 'דלג לתוכן')}</a>
+        <div id="app-main" role="main" tabIndex={-1} style={{ flex: 1, minHeight: 0, position: 'relative', outline: 'none' }}>{screen}</div>
         {/* Above the tab bar rather than at the top, where a phone's notch sits. */}
         {!inEditor && !page && nav !== 'settings' && <ModelSetupBanner compact settings={settings} onOpenModels={() => go('settings')} />}
         {!inEditor && !page && <MobileBottomNav active={navActive} onNav={go} marks={marks} />}
@@ -40088,11 +40182,14 @@ function markSvgString(color, size = 30) {
 
     return (
       <React.Fragment>
+      {/* The keyboard's first stop: past the sidebar, straight to the screen (WCAG 2.4.1).
+          No hash change: the app's own routes live in the hash. */}
+      <a href="#app-main" className="a11y-skip" onClick={e => { e.preventDefault(); const m = document.getElementById('app-main'); if (m) m.focus(); }}>{L('Skip to content', 'דלג לתוכן')}</a>
       <div style={{ display: 'flex', height: 'calc(100vh / var(--ui-zoom))', overflow: 'hidden' }}>
         <Sidebar activeNav={nav} onNav={handleNav} user={user} onLogout={onLogout} settings={settings}
           recents={recents} activeSessionId={homeSessionId} onPickRecent={pickRecent}
           onNewChat={newHomeChat} language={assistantLanguage} marks={marks} />
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg-app)' }}>
+        <div id="app-main" role="main" tabIndex={-1} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', outline: 'none' }}>
         <Crumbs trail={trail} onSearch={() => setPaletteOpen(true)}
           onAssistant={nav === 'home' ? null : () => window.dispatchEvent(new Event('assistant:toggle'))}
           assistantOpen={assistantOpen} />

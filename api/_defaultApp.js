@@ -85,7 +85,8 @@ const INDEX_HTML = `<!doctype html>
       <nav id="bots" class="bots" aria-label="AI Agents"></nav>
     </header>
 
-    <main id="thread" class="thread" aria-live="polite"></main>
+    <main id="thread" class="thread"></main>
+    <div id="status" class="sr" role="status" aria-live="polite"></div>
 
     <section id="empty" class="empty" hidden>
       <h1 id="empty-title"></h1>
@@ -93,6 +94,7 @@ const INDEX_HTML = `<!doctype html>
     </section>
 
     <form id="composer" class="composer" hidden>
+      <label for="input" id="input-label" class="sr"></label>
       <textarea id="input" rows="1" dir="auto" autocomplete="off"></textarea>
       <button id="send" type="submit"></button>
     </form>
@@ -116,12 +118,14 @@ const APP_JS = `/*
 const HE = /^he|^iw/i.test(navigator.language || '');
 const T = HE ? {
   dir: 'rtl', title: 'צ׳אט', placeholder: 'כתבו הודעה…', send: 'שליחה',
+  label: 'ההודעה שלך', me: 'אני', typing: 'כותב…',
   emptyTitle: 'עוד אין כאן AI Agent',
   emptyText: 'קשרו AI Agent לאפליקציה בלשונית "AI Agents & Tables" שלה, והוא יופיע כאן.',
   gone: 'לא ניתן לטעון את ה-AI Agents של האפליקציה.',
   hello: 'שלום! במה אפשר לעזור?',
 } : {
   dir: 'ltr', title: 'Chat', placeholder: 'Write a message…', send: 'Send',
+  label: 'Your message', me: 'You', typing: 'is typing…',
   emptyTitle: 'No AI Agent here yet',
   emptyText: 'Link one to this app on its "AI Agents & Tables" tab, and it shows up here.',
   gone: 'The AI Agents of this app could not be loaded.',
@@ -135,7 +139,10 @@ const title = legs.app.name && legs.app.name !== 'Chat' ? legs.app.name : T.titl
 $('title').textContent = title;
 document.title = title;
 $('input').placeholder = T.placeholder;
+$('input-label').textContent = T.label;
 $('send').textContent = T.send;
+/* A screen reader hears each reply once, from here, not the whole thread again. */
+const say = (text) => { $('status').textContent = ''; setTimeout(() => { $('status').textContent = text; }, 50); };
 
 /* One conversation per chatbot, kept while the page is open, so switching
    tabs and back does not lose what was said. */
@@ -144,26 +151,34 @@ const talks = new Map();
 let current = null;
 let busy = false;
 
-function bubble(who, text) {
+function bubble(who, text, name) {
   const el = document.createElement('div');
   el.className = 'msg ' + who;
   el.dir = 'auto';
-  el.textContent = text;
+  /* Who said it, for a screen reader: the bubbles' sides say it to the eye. */
+  if (name) {
+    const sr = document.createElement('span');
+    sr.className = 'sr';
+    sr.textContent = name + ': ';
+    el.appendChild(sr);
+  }
+  el.appendChild(document.createTextNode(text));
   return el;
 }
+const botName = (alias) => (bots.find(b => b.alias === alias) || {}).name || '';
 
 function render() {
   const thread = $('thread');
   thread.replaceChildren(...talks.get(current).items);
   thread.scrollTop = thread.scrollHeight;
-  for (const b of $('bots').children) b.setAttribute('aria-selected', String(b.dataset.alias === current));
+  for (const b of $('bots').children) b.setAttribute('aria-pressed', String(b.dataset.alias === current));
 }
 
 function pick(alias) {
   if (!talks.has(alias)) {
     const bot = bots.find(b => b.alias === alias);
     talks.set(alias, { chat: legs.agent(alias).chat(),
-                       items: [bubble('bot', bot.openingMessage || T.hello)] });
+                       items: [bubble('bot', bot.openingMessage || T.hello, bot.name)] });
   }
   current = alias;
   render();
@@ -189,7 +204,6 @@ async function start() {
     tab.className = 'bot';
     tab.dir = 'auto';
     tab.dataset.alias = bot.alias;
-    tab.setAttribute('role', 'tab');
     tab.textContent = bot.name;
     tab.addEventListener('click', () => pick(bot.alias));
     $('bots').appendChild(tab);
@@ -211,17 +225,21 @@ async function send() {
   busy = true;
   $('send').disabled = true;
 
-  talk.items.push(bubble('me', text));
+  talk.items.push(bubble('me', text, T.me));
   const typing = bubble('bot typing', '');
   typing.innerHTML = '<span></span><span></span><span></span>';
+  typing.setAttribute('aria-hidden', 'true');
+  say(botName(alias) + ' ' + T.typing);
   talk.items.push(typing);
   if (current === alias) render();
 
   try {
     const reply = await talk.chat.send(text);
-    talk.items.splice(talk.items.indexOf(typing), 1, bubble('bot', reply));
+    talk.items.splice(talk.items.indexOf(typing), 1, bubble('bot', reply, botName(alias)));
+    say(botName(alias) + ': ' + reply);
   } catch (err) {
     talk.items.splice(talk.items.indexOf(typing), 1, bubble('error', err.message));
+    say(err.message);
   } finally {
     busy = false;
     $('send').disabled = false;
@@ -245,7 +263,7 @@ start();
 `;
 
 const STYLE_CSS = `:root {
-  --bg: #f7f7f5; --panel: #ffffff; --text: #16181d; --muted: #6b7280; --line: #e6e4df;
+  --bg: #f7f7f5; --panel: #ffffff; --text: #16181d; --muted: #5f6672; --line: #e6e4df;
   --accent: #ef9f27; --accent-ink: #1a1206; --bot: #ffffff; --me: #ef9f27; --me-ink: #1a1206;
   --error-bg: #fdecec; --error-ink: #b42318;
   color-scheme: light;
@@ -276,7 +294,11 @@ body { background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, -ap
   font: inherit; font-size: 13.5px; font-weight: 600; transition: background .15s, color .15s, border-color .15s;
 }
 .bot:hover { color: var(--text); }
-.bot[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.bot[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+/* Where the keyboard is, always visible (WCAG 2.4.7). */
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+/* Read by screen readers, not shown. */
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 .thread { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
 .msg { max-width: 82%; padding: 10px 14px; border-radius: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -295,9 +317,10 @@ body { background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, -ap
 .composer[hidden] { display: none; }
 .composer textarea {
   flex: 1; resize: none; max-height: 160px; padding: 11px 14px; border-radius: 14px;
-  border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; outline: none;
+  border: 1px solid var(--muted); background: var(--panel); color: var(--text); font: inherit;
 }
-.composer textarea:focus { border-color: var(--accent); }
+.composer textarea::placeholder { color: var(--muted); opacity: 1; }
+.composer textarea:focus { border-color: var(--text); }
 .composer button {
   padding: 11px 18px; border-radius: 14px; border: 0; cursor: pointer;
   background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 700;
