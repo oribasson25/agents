@@ -741,11 +741,46 @@ async function outlineOf({ agentId, skills, everything }) {
   return lines.join('\n');
 }
 
+/* When a request for a question's vector that has not answered gets another beside it. */
+export const QUESTION_BACKUPS_MS = [400, 1000, 2500];
+
 const late = Symbol('late');
 const wait = (promise, ms) => {
   let timer;
   return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(late), ms); })]).finally(() => clearTimeout(timer));
 };
+
+/*
+ * The vector of a question. A slow request gets another beside it (`backups`,
+ * firstOf in api/_llm.js), and what a question was turned into is kept for a
+ * few minutes, the request still on its way included: a chatbot that searches
+ * again for what came late picks up that same answer.
+ */
+const VECTOR_TTL_MS = 5 * 60_000;
+const VECTORS_KEPT = 500;
+const QUESTION_TIMEOUT_MS = 12_000;
+const vectorsOf = new WeakMap();   // embed -> Map(org and text -> { at, vector: Promise<{ model, vector } | null> })
+async function questionVectors({ embed, cfg, texts, meta, backups }) {
+  if (!vectorsOf.has(embed)) vectorsOf.set(embed, new Map());
+  const kept = vectorsOf.get(embed);
+  const key = (t) => crypto.createHash('sha256').update(`${cfg.orgId || meta.orgId || meta.userId || ''}\n${t}`).digest('base64');
+  const now = Date.now();
+  const missing = [...new Set(texts)].filter((t) => { const k = kept.get(key(t)); return !k || now - k.at > VECTOR_TTL_MS; });
+  if (missing.length) {
+    const asked = embed({ cfg, texts: missing, meta, backups, later: afterwards, signal: AbortSignal.timeout(QUESTION_TIMEOUT_MS) });
+    missing.forEach((t, i) => {
+      const vector = asked.then((out) => (out && out.vectors[i] ? { model: out.model, vector: out.vectors[i] } : null));
+      const entry = { at: now, vector };
+      const drop = () => { if (kept.get(key(t)) === entry) kept.delete(key(t)); };
+      vector.then((v) => { if (!v) drop(); }, drop);
+      kept.delete(key(t));
+      kept.set(key(t), entry);
+    });
+    for (const k of kept.keys()) { if (kept.size <= VECTORS_KEPT) break; kept.delete(k); }
+  }
+  const all = await Promise.all(texts.map((t) => (kept.get(key(t)) || { vector: null }).vector));
+  return all.every(Boolean) ? all : null;
+}
 
 /**
  * What a chatbot's knowledge says about a message.
@@ -763,19 +798,23 @@ const wait = (promise, ms) => {
  * narrows it to the documents of the whole chatbot and of those skills;
  * `everything` searches them all, as every channel does. `waitMs` is how long
  * the search by meaning may hold up an answer: past it the words decide (a
- * caller on the phone hears the wait). `whole: false` searches even a small
+ * caller on the phone hears the wait). Where the words found next to nothing
+ * there is nothing to decide with, and it may take `waitMoreMs`. `late: true`
+ * says it did not come even so, or failed: nothing found is then not an answer.
+ * `backups`: when a slow request for the vector gets another beside it.
+ * `whole: false` searches even a small
  * knowledge base (the screen that tries a question). `wide` is how much the
  * passages may come to with the text around them (0: the pieces alone, as the
  * screen shows them). Never throws.
  */
-export async function searchKnowledge({ agentId, query, history = [], skillIds = [], everything = true, limit = 7, maxChars = PASSAGE_CHARS, waitMs = 2500, whole = true, cfg = null, meta = {}, embed = embedTexts, outline = true, wide = WIDE_CHARS }) {
+export async function searchKnowledge({ agentId, query, history = [], skillIds = [], everything = true, limit = 7, maxChars = PASSAGE_CHARS, waitMs = 2500, waitMoreMs = 6000, backups = QUESTION_BACKUPS_MS, whole = true, cfg = null, meta = {}, embed = embedTexts, outline = true, wide = WIDE_CHARS }) {
   const nothing = { mode: 'none', passages: [], documents: 0 };
   const text = String(query || '').trim();
   if (!agentId || !text) return nothing;
   const skills = everything ? [] : (skillIds || []).filter(Boolean);
   try {
     return await withIndex(
-      () => searchIndex({ agentId, text, history, skills, everything, limit, maxChars, waitMs, whole, cfg, meta, embed, outline, wide, nothing }),
+      () => searchIndex({ agentId, text, history, skills, everything, limit, maxChars, waitMs, waitMoreMs, backups, whole, cfg, meta, embed, outline, wide, nothing }),
       async () => {
         const [has] = await sql`select count(*)::int as n from documents where agent_id = ${agentId} and parent_id is null`;
         if (!has || !has.n) return nothing;
@@ -792,7 +831,7 @@ export async function searchKnowledge({ agentId, query, history = [], skillIds =
 
 const shape = (r) => ({ id: r.id, document_id: r.doc_id, title: r.title, heading: r.heading || '', content: r.content, score: Math.round(Number(r.score) * 10000) / 10000, found: r.found || {}, ...(r.from !== undefined ? { pieces: [r.from, r.to] } : {}) });
 
-async function searchIndex({ agentId, text, history, skills, everything, limit, maxChars, waitMs, whole, cfg, meta, embed, outline, wide, nothing }) {
+async function searchIndex({ agentId, text, history, skills, everything, limit, maxChars, waitMs, waitMoreMs, backups, whole, cfg, meta, embed, outline, wide, nothing }) {
   const [size] = await sql`
     select count(*)::int as docs, coalesce(sum(length(content)), 0)::int as chars, (count(*) filter (where index_version is null))::int as bare
     from documents
@@ -813,19 +852,28 @@ async function searchIndex({ agentId, text, history, skills, everything, limit, 
   /* By meaning, meanwhile. A failure (no money, no model, the provider down) leaves the words to decide. */
   const meaning = (async () => {
     if (!cfg) return [];
-    const out = await embed({ cfg, texts: queries.map((q) => q.text), meta: { orgId: cfg.orgId || null, source: 'knowledge', itemType: 'agent', itemId: agentId, ...meta } });
-    if (!out) return [];
-    return Promise.all(queries.map(async (q, i) => ({ rows: await byMeaning({ agentId, vector: out.vectors[i], model: out.model, skills, everything }), weight: q.weight * 1.15, how: 'meaning' })));
-  })().catch((err) => { if (!missingSchema(err)) console.warn('[knowledge] search by meaning:', err.message); return []; });
+    const vectors = await questionVectors({ embed, cfg, texts: queries.map((q) => q.text), backups, meta: { orgId: cfg.orgId || null, source: 'knowledge', itemType: 'agent', itemId: agentId, ...meta } });
+    if (!vectors) return [];
+    return Promise.all(queries.map(async (q, i) => ({ rows: await byMeaning({ agentId, vector: vectors[i].vector, model: vectors[i].model, skills, everything }), weight: q.weight * 1.15, how: 'meaning' })));
+  })().catch((err) => { if (!missingSchema(err)) console.warn('[knowledge] search by meaning:', err.message); return missingSchema(err) ? [] : late; });
 
   const [words, old, topics] = await Promise.all([
     Promise.all(queries.map((q) => byWords({ agentId, text: q.text, skills, everything }))),
     size.bare ? byOldWords({ agentId, text, skills, everything, unindexedOnly: true }) : [],
     outline ? outlineOf({ agentId, skills, everything }) : '',
   ]);
-  /* Every word of the question in one passage: waiting longer for the rest would change little. */
-  const patience = words[0].sure ? Math.min(waitMs, 400) : waitMs;
+  /* Every word of the question in one passage: waiting longer for the rest would change little.
+     Next to none of them anywhere: the meaning is all there is to go by. */
+  const strong = old.length > 0 || words.some((w) => w.rows[0] && w.rows[0].share >= 0.5);
+  const patience = words[0].sure ? Math.min(waitMs, 400) : strong ? waitMs : Math.max(waitMs, waitMoreMs);
   const close = await wait(meaning, Math.max(1, patience - (Date.now() - started)));
+  const missed = close === late && !words[0].sure;
+  if (close === late) {
+    /* It goes on after the answer, so that its cost is settled and the next search for the same finds it ready. */
+    const waited = Date.now() - started;
+    if (missed && waited >= patience) console.warn(`[knowledge] the search by meaning was late (waited ${waited} ms); ${strong ? 'the words decided' : 'the words had found next to nothing'}`);
+    await afterwards(meaning.then(() => { if (missed && waited >= patience) console.warn(`[knowledge] a late search by meaning ended after ${Date.now() - started} ms`); }));
+  }
   const lists = [
     ...words.map((w, i) => ({ rows: w.rows, weight: queries[i].weight, how: 'words' })),
     ...(close === late ? [] : close),
@@ -833,7 +881,7 @@ async function searchIndex({ agentId, text, history, skills, everything, limit, 
   ];
   const best = choose(fuse(lists), { limit, maxChars });
   const chosen = wide ? await widen(best, { agentId, maxChars: Math.max(maxChars, wide) }) : best;
-  return { mode: 'search', documents: size.docs, passages: chosen.map(shape), ...(topics ? { outline: topics } : {}), ...(close === late ? { late: true } : {}) };
+  return { mode: 'search', documents: size.docs, passages: chosen.map(shape), ...(topics ? { outline: topics } : {}), ...(missed ? { late: true } : {}) };
 }
 
 /** The passages alone, for callers that lay them out themselves (WhatsApp groups). */
@@ -868,6 +916,8 @@ export const KNOWLEDGE_TOOL = {
 };
 const MAX_QUERIES = 3;
 
+const UNFINISHED = 'The search did not finish in time. That does not mean the documents lack the answer: search once more with the same queries. If it does not finish again, say you could not check this right now, not that the information does not exist.';
+
 /** The searches a call of search_knowledge asks for, however the model wrote them. */
 export function askedFor(input) {
   const given = input && (input.queries !== undefined ? input.queries : input.query);
@@ -889,6 +939,7 @@ export async function searchAgain(base, input) {
   const some = queries.length > 1 ? { limit: 4, maxChars: 3200, wide: Math.round((base.wide || WIDE_CHARS) * (queries.length > 2 ? 0.45 : 0.6)) } : {};
   const results = await Promise.all(queries.map((query) => searchKnowledge({ ...base, query, outline: false, ...some })));
   const passages = [];
+  const unfinished = results.some((r) => r.late);
   for (let i = 0; i < 7; i++) {
     for (const { passages: found } of results) {
       const p = found[i];
@@ -899,7 +950,8 @@ export async function searchAgain(base, input) {
   }
   return {
     passages,
-    text: passages.length ? passagesText(passages) : 'Nothing in the documents matched. Try once with other words, or say you do not have this information.',
+    ...(unfinished ? { late: true } : {}),
+    text: passages.length ? passagesText(passages) : unfinished ? UNFINISHED : 'Nothing in the documents matched. Try once with other words, or say you do not have this information.',
   };
 }
 
@@ -919,7 +971,9 @@ export function knowledgeBlock(found, { canSearch = false } = {}) {
       ? 'Everything in this organization\'s documents:'
       : passages.length
         ? 'The passages of this organization\'s documents that fit the person\'s last message best, best first. Some may be beside the point.'
-        : 'Nothing in this organization\'s documents matched the person\'s last message.',
+        : found.late
+          ? `The search of this organization's documents did not finish in time, so it is not known yet whether they answer the person's last message.${canSearch ? ` Call ${KNOWLEDGE_TOOL.name} before you answer anything about the organization.` : ' Say you could not check this right now, not that the information does not exist.'}`
+          : 'Nothing in this organization\'s documents matched the person\'s last message.',
     'How to use it:',
     '- Facts about the organization (prices, hours, terms, what it offers) come only from here, from your instructions and from your tools. Never guess one, and never fill a gap with what is usual elsewhere.',
     '- People do not use the documents\' words. Work out which rule covers their situation (an age, a date, a number of people, a reason) and answer for it, with the condition that applies to them.',
@@ -990,10 +1044,13 @@ export async function knowledgeConfig(agentId) {
   return resolveApiConfig(row && row.user_id ? await getUserSettings(row.user_id) : null, null);
 }
 
+/* Loaded with this file, not in the middle of the first answer: it takes a tenth of a second and more. */
+const vercel = import('@vercel/functions').catch(() => ({}));
+
 /** Runs what may outlast the answer: Vercel keeps the function for it. */
 export async function afterwards(work) {
   try {
-    const { waitUntil } = await import('@vercel/functions');
+    const { waitUntil } = await vercel;
     waitUntil(work);
   } catch { /* not inside a Vercel request: it runs on its own */ }
 }

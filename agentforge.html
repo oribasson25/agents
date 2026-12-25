@@ -6976,7 +6976,12 @@ function markSvgString(color, size = 30) {
           <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>{L('Shows the pieces the search finds, best first. The AI Agent also reads the text around them. The answer itself is in the test chat.', 'מציג את הקטעים שהחיפוש מוצא, הטוב ביותר ראשון. ה-AI Agent קורא גם את הטקסט שסביבם. את התשובה עצמה רואים בשיחת הבדיקה.')}</div>
         </div>
         {error && <KbNotice onClose={() => setError('')}>{error}</KbNotice>}
-        {out && !out.chunks.length && (
+        {out && out.late && (
+          <KbNotice onClose={() => setOut({ ...out, late: false, unsure: !out.chunks.length })}>{out.chunks.length
+            ? L('The search by meaning did not finish in time, so these were found by words alone. Look again for the full result.', 'החיפוש לפי משמעות לא הספיק לסיים, ולכן אלה תוצאות לפי מילים בלבד. אפשר לחפש שוב כדי לקבל את התוצאה המלאה.')
+            : L('The search did not finish in time. The answer may well be in the documents: look again.', 'החיפוש לא הספיק לסיים. ייתכן שהתשובה כן נמצאת במסמכים, כדאי לחפש שוב.')}</KbNotice>
+        )}
+        {out && !out.chunks.length && !out.late && !out.unsure && (
           <EmptyState icon={Icons.search} title={out.documents ? L('Nothing in the documents answers this', 'אין במסמכים תשובה לזה') : L('There are no documents yet', 'עדיין אין מסמכים')}
             subtitle={out.documents ? L('The AI Agent will say it does not know. A document about it fixes that.', 'ה-AI Agent יגיד שהוא לא יודע. מסמך בנושא פותר את זה.') : ''} />
         )}

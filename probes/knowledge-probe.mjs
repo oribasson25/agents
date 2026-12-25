@@ -25,6 +25,7 @@ globalThis.__db = (strings, ...rest) => {
   if (t.startsWith('select count(*)::int as n from documents')) return Promise.resolve([{ n: db.docs.length }]);
   if (t.startsWith('select id, title, content from documents')) return Promise.resolve(db.docs);
   if (/with q as/.test(t)) return Promise.resolve(db.chunks);
+  if (/join knowledge_vectors v on v\.key = c\.vector_key and v\.model/.test(t)) return Promise.resolve(db.near || []);
   if (/ts_rank/.test(t)) return Promise.resolve(db.oldRows);
   return Promise.resolve([]);
 };
@@ -91,6 +92,56 @@ ok(K.joinPieces('| א | ב |\n|---|---|\n| 1 | 2 |', '| א | ב |\n|---|---|\n| 
 db.chunks = [];
 found = await K.searchKnowledge({ agentId: 'a', query: 'משהו אחר לגמרי' });
 ok(found.mode === 'search' && !found.passages.length && /Nothing in this organization/.test(K.knowledgeBlock(found, { canSearch: true })), 'with nothing found, it is told so');
+
+/* ── a slow search by meaning ── */
+const after = (ms, v) => new Promise((res, rej) => setTimeout(() => (v instanceof Error ? rej(v) : res(v)), ms));
+const vectorIn = (ms) => { const e = async ({ texts }) => { e.asked += 1; await after(ms); return { model: 'm', vectors: texts.map(() => [0.1]) }; }; e.asked = 0; return e; };
+const near = { ...piece(7), content: 'המחירים מופיעים באפליקציה.' };
+delete near.matched;
+db.near = [near];
+const ask = { agentId: 'a', cfg: { orgId: 'o' }, outline: false, wide: 0 };
+let slow = vectorIn(120);
+found = await K.searchKnowledge({ ...ask, embed: slow, query: 'זה יקר לי מדי?', waitMs: 40, waitMoreMs: 400 });
+ok(found.passages.length === 1 && 'meaning' in found.passages[0].found && !found.late, 'where the words found nothing, the search by meaning is waited for longer', JSON.stringify(found));
+db.chunks = [{ ...piece(0), matched: 2 }];
+slow = vectorIn(120);
+found = await K.searchKnowledge({ ...ask, embed: slow, query: 'העברת מנוי לחבר בסניף', waitMs: 40, waitMoreMs: 400 });
+ok(found.late && found.passages.length === 1 && !('meaning' in found.passages[0].found), 'where they found something, only as long as before', JSON.stringify(found));
+db.chunks = [];
+slow = vectorIn(150);
+found = await K.searchKnowledge({ ...ask, embed: slow, query: 'זה יעלה לי הרבה?', waitMs: 20, waitMoreMs: 40 });
+const unsure = K.knowledgeBlock(found, { canSearch: true });
+ok(found.late && !found.passages.length && /did not finish in time/.test(unsure) && !/Nothing in this organization/.test(unsure) && /Call search_knowledge/.test(unsure), 'a search that did not finish is not told as "nothing there"', unsure.slice(0, 500));
+ok(/right now/.test(K.knowledgeBlock(found)), 'nor to a chatbot that cannot search again');
+const redo = await K.searchAgain({ ...ask, embed: slow, waitMs: 20, waitMoreMs: 400 }, { queries: ['זה יעלה לי הרבה?'] });
+ok(redo.passages.length === 1 && slow.asked === 1, 'and searching again for the same picks up the answer that was on its way', `${slow.asked} ${JSON.stringify(redo)}`);
+slow = vectorIn(150);
+const twice = await K.searchAgain({ ...ask, embed: slow, waitMs: 10, waitMoreMs: 20 }, { queries: ['כמה כסף זה?'] });
+ok(twice.late && /search once more/.test(twice.text), 'search_knowledge says so too', JSON.stringify(twice));
+const broken = async () => { throw new Error('provider down'); };
+found = await K.searchKnowledge({ ...ask, embed: broken, query: 'זה יקר?' });
+ok(found.late && !found.passages.length, 'a search by meaning that failed does not say the documents are silent', JSON.stringify(found));
+found = await K.searchKnowledge({ ...ask, embed: async () => null, query: 'זה יקר?' });
+ok(!found.late, 'an organization with no search by meaning is not told it was late');
+
+const { firstOf } = await import('../api/_llm.js');
+const tries = [];
+const stuck = (i, stop) => { tries.push({ i, stop }); return i === 0 ? new Promise(() => {}) : after(10, `try ${i}`); };
+let t0 = Date.now();
+let first = await firstOf(stuck, { backups: [30, 200] });
+ok(first.value === 'try 1' && first.sent === 2 && Date.now() - t0 < 150 && tries[0].stop.aborted, 'a request that hangs gets another beside it, and is dropped once that one answered', JSON.stringify(first));
+first = await firstOf(() => after(5, 'quick'), { backups: [40] });
+await after(60);
+ok(first.sent === 1, 'a quick one is sent once');
+t0 = Date.now();
+first = await firstOf((i) => after(1, i ? 'second' : new Error('no')), { backups: [5000] });
+ok(first.value === 'second' && Date.now() - t0 < 500, 'one that fails brings the next forward');
+ok(await firstOf(() => after(1, new Error('all down')), { backups: [5, 10] }).then(() => false, (e) => e.message === 'all down'), 'when all fail, so does it');
+const awake = setTimeout(() => {}, 1000);   // a timeout signal alone does not keep Node running
+ok(await firstOf(() => new Promise(() => {}), { backups: [5], signal: AbortSignal.timeout(40) }).then(() => false, () => true), 'and it ends when its time is up');
+clearTimeout(awake);
+
+db.near = [];
 db.chars = 3000;
 found = await K.searchKnowledge({ agentId: 'a', query: 'שלום' });
 ok(found.mode === 'whole' && found.passages.length === 1 && !K.offersSearch(found, []), 'a small knowledge base is handed over whole');

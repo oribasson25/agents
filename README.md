@@ -104,7 +104,16 @@ was found, the same on every channel and in the test chat (`POST /api/agents/:id
 passage that was found is handed over with the text around it, and the document the question is about
 whole when it is short, up to 12,000 characters in all (7,000 on a call). The chatbot also gets a
 short outline of what the documents cover, and `search_knowledge` to look again with up to three
-queries at once. Up to 8,000 characters in all, documents are handed over whole. Until `065` has
+queries at once. Up to 8,000 characters in all, documents are handed over whole.
+
+A question's vector usually comes back within a second, but now and then a request for one hangs. So
+one that has not answered in 0.4 s (0.25 s on a call) gets another beside it, on the provider that
+answers soonest, and the first answer counts. An answer waits for it 2.5 s at most (0.7 s on a call),
+or 6 s (1.8 s) when the words found next to nothing. If it is late even so, the chatbot is told that
+the search did not finish, not that the documents say nothing. The logs count these:
+`[knowledge] the search by meaning was late`.
+
+Until `065` has
 run, everything falls back to the index before it.
 
 **Releasing it:** merge, then `npm run migrate`. The cron then indexes the existing documents, a few

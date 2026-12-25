@@ -1775,9 +1775,11 @@ def('search_knowledge', 'Search a chatbot\'s knowledge', R,
   async (ctx, a) => {
     const { bot, data } = await editable(ctx, a.chatbot);
     const skillId = a.skill ? pick(data.skills || [], a.skill, `skill of "${bot.name}"`).id : undefined;
-    const { chunks = [] } = await ctx.call('POST', `agents/${seg(bot.id)}/retrieve`, { body: { query: String(a.query), skill_id: skillId, only_skill: !!skillId, try: true } });
+    const { chunks = [], late = false } = await ctx.call('POST', `agents/${seg(bot.id)}/retrieve`, { body: { query: String(a.query), skill_id: skillId, only_skill: !!skillId, try: true } });
+    if (!chunks.length && late) return 'The search by meaning did not finish in time, and no word matched. This does not say the documents lack the answer: search again.';
     if (!chunks.length) return 'Nothing matched. The documents probably do not answer this: add what is missing with add_knowledge.';
-    return untrusted('knowledge search', chunks.map((c, i) => `#${i + 1} ${[c.title, c.heading].filter(Boolean).join(' › ')}${c.found ? ` (found by ${Object.keys(c.found).join(' and ') || 'words'})` : ''}\n${clip(c.content, 1500)}`).join('\n\n'));
+    return untrusted('knowledge search', chunks.map((c, i) => `#${i + 1} ${[c.title, c.heading].filter(Boolean).join(' › ')}${c.found ? ` (found by ${Object.keys(c.found).join(' and ') || 'words'})` : ''}\n${clip(c.content, 1500)}`).join('\n\n'))
+      + (late ? '\nThe search by meaning did not finish in time: these were found by words alone. Search again for the full result.' : '');
   });
 
 /* ── tables ── */

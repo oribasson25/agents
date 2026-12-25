@@ -11,6 +11,7 @@ import { searchKnowledge, knowledgeConfig, knowledgeBlock, passagesText, searchA
  *   block     the knowledge section of the prompt, as every channel writes it
  *   tool      search_knowledge's definition when the chatbot is to have it, else null
  *   text      the passages, as a chatbot reads them
+ *   late      the search by meaning did not come in time: these are what the words found
  *
  * POST { search: { queries } } → { text, chunks }: what search_knowledge
  * answers when the chatbot calls it.
@@ -37,7 +38,7 @@ export default async function handler(req, res) {
 
   if (b.search && typeof b.search === 'object') {
     const again = await searchAgain({ agentId: id, cfg: await knowledgeConfig(id), meta: { userId: user.userId } }, b.search);
-    return res.json({ chunks: again.passages, text: again.text });
+    return res.json({ chunks: again.passages, text: again.text, late: !!again.late });
   }
 
   const query = typeof b.query === 'string' ? b.query.trim().slice(0, 4000) : '';
@@ -54,7 +55,7 @@ export default async function handler(req, res) {
   const names = (Array.isArray(b.tools) ? b.tools : []).filter((n) => typeof n === 'string').map((name) => ({ name }));
   const canSearch = offersSearch(found, names);
   return res.json({
-    chunks: found.passages, mode: found.mode, documents: found.documents,
+    chunks: found.passages, mode: found.mode, documents: found.documents, late: !!found.late,
     block: knowledgeBlock(found, { canSearch }), tool: canSearch ? KNOWLEDGE_TOOL : null, text: passagesText(found.passages),
   });
 }

@@ -848,12 +848,62 @@ export async function embedModelOf(orgId) {
 }
 
 /**
+ * The first of several tries to succeed. Most requests for a vector answer in
+ * a quarter of a second to a second; now and then one hangs for many seconds,
+ * while another sent beside it answers at once. So a try that is slow gets
+ * another next to it after each of `backups` (ms from the start), and the
+ * rest are dropped once one has answered. A try that fails brings the next one
+ * forward. `attempt(i, signal)`; resolves to `{ value, sent }`.
+ */
+export function firstOf(attempt, { backups = [], signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const total = backups.length + 1;
+    const stops = [];
+    const timers = [];
+    let failed = 0;
+    let over = false;
+    const end = (settle) => {
+      if (over) return;
+      over = true;
+      timers.forEach(clearTimeout);
+      if (signal) signal.removeEventListener('abort', aborted);
+      settle();
+      stops.forEach((c) => c.abort());
+    };
+    const aborted = () => end(() => reject(signal.reason));
+    const send = () => {
+      if (over || stops.length >= total) return;
+      const i = stops.length;
+      const stop = new AbortController();
+      stops.push(stop);
+      Promise.resolve().then(() => attempt(i, stop.signal)).then(
+        (value) => end(() => resolve({ value, sent: stops.length })),
+        (err) => {
+          if (over) return;
+          failed += 1;
+          if (failed >= total) end(() => reject(err)); else if (failed === stops.length) send();
+        },
+      );
+    };
+    if (signal && signal.aborted) return aborted();
+    if (signal) signal.addEventListener('abort', aborted, { once: true });
+    send();
+    backups.forEach((ms, i) => timers.push(setTimeout(() => { if (stops.length === i + 1) send(); }, ms)));
+  });
+}
+
+/**
  * Turns texts into vectors, held, settled and counted like any other call.
- * Returns `{ model, vectors }`, in the order of `texts`, or null when the
+ * Returns `{ model, vectors, sent }`, in the order of `texts`, or null when the
  * organization's calls reach no embedding model. Throws when the call is
  * refused or fails: the caller searches by words instead.
+ *
+ * For a question someone waits on: `backups` sends it again beside a slow try
+ * (firstOf), and `later` is given the settling of the call to finish, so that
+ * the vectors do not wait for it. Every try sent is counted, at the price of
+ * the one that answered: a dropped one may be charged all the same.
  */
-export async function embedTexts({ cfg, texts, meta = {}, signal, fetchImpl = fetch }) {
+export async function embedTexts({ cfg, texts, meta = {}, signal, fetchImpl = fetch, backups = [], later = null }) {
   const input = (texts || []).map((t) => String(t || '').slice(0, 24000) || ' ');
   if (!input.length) return { model: null, vectors: [] };
   const orgId = await orgFor(cfg, meta);
@@ -864,36 +914,43 @@ export async function embedTexts({ cfg, texts, meta = {}, signal, fetchImpl = fe
   const p = own ? { ceiling: 0, publicPct: 0, key: '' } : await platform();
   /* Hebrew runs to about two characters a token. */
   const guess = input.reduce((n0, t) => n0 + t.length, 0) / 2;
-  const est = round6(Math.max(guess * EMBED_USD_PER_M[model] / 1e6, 0.000001));
+  const est = round6(Math.max(guess * (backups.length + 1) * EMBED_USD_PER_M[model] / 1e6, 0.000001));
   const hold = await reserve({ p, orgId, meta, est, own });
 
-  let r;
-  let data;
-  try {
-    const request = own ? { model, input, dimensions: EMBED_DIMENSIONS, encoding_format: 'float' } : withZdr({ model, input, encoding_format: 'float' });
-    r = await fetchImpl(own ? `${OPENAI_BASE}/embeddings` : `${OPENROUTER_BASE}/embeddings`, {
+  const attempt = async (i, stop) => {
+    const request = own
+      ? { model, input, dimensions: EMBED_DIMENSIONS, encoding_format: 'float' }
+      /* Another try beside a slow one asks for the provider that answers soonest, not for the same one again. */
+      : withZdr({ model, input, encoding_format: 'float', ...(i ? { provider: { sort: 'latency' } } : {}) });
+    const r = await fetchImpl(own ? `${OPENAI_BASE}/embeddings` : `${OPENROUTER_BASE}/embeddings`, {
       method: 'POST',
       headers: own ? { 'Content-Type': 'application/json', Authorization: `Bearer ${route.key}` } : orHeaders(p.key),
       body: JSON.stringify(request),
-      signal: signal || AbortSignal.timeout(30_000),
+      signal: stop,
     });
-    data = await r.json().catch(() => ({}));
+    const data = await r.json().catch(() => ({}));
+    const rows = r.ok && data && !data.error && Array.isArray(data.data) ? data.data : null;
+    const vectors = rows ? input.map((_, at) => (rows.find((x) => x.index === at) || rows[at] || {}).embedding) : null;
+    if (!vectors || vectors.some((v) => !Array.isArray(v) || v.length !== EMBED_DIMENSIONS)) {
+      const said = (data && data.error && (data.error.message || data.error.code)) || (rows ? 'the vectors are not the size asked for' : `HTTP ${r.status}`);
+      throw Object.assign(new Error(`The embedding model answered: ${String(said).slice(0, 300)}`), { code: 'EMBED_FAILED', status: r.status });
+    }
+    return { vectors, usage: data.usage || {} };
+  };
+
+  let out;
+  try {
+    out = await firstOf(attempt, { backups, signal: signal || AbortSignal.timeout(30_000) });
   } catch (err) {
     await release(hold);
     throw err;
   }
-  const rows = r.ok && data && !data.error && Array.isArray(data.data) ? data.data : null;
-  const vectors = rows ? input.map((_, i) => (rows.find((x) => x.index === i) || rows[i] || {}).embedding) : null;
-  if (!vectors || vectors.some((v) => !Array.isArray(v) || v.length !== EMBED_DIMENSIONS)) {
-    await release(hold);
-    const said = (data && data.error && (data.error.message || data.error.code)) || (rows ? 'the vectors are not the size asked for' : `HTTP ${r.status}`);
-    throw Object.assign(new Error(`The embedding model answered: ${String(said).slice(0, 300)}`), { code: 'EMBED_FAILED', status: r.status });
-  }
-  const usage = data.usage || {};
-  const tokens = Number(usage.prompt_tokens || usage.total_tokens) || Math.ceil(guess);
-  const cost = !own && money(usage.cost) !== null ? money(usage.cost) : round6(tokens * EMBED_USD_PER_M[model] / 1e6);
-  await recordCall({ orgId, meta, model, usage: { prompt_tokens: tokens }, hold, via: own ? 'openai' : 'openrouter', known: cost, fetchImpl });
-  return { model, vectors };
+  const { value: { vectors, usage }, sent } = out;
+  const tokens = (Number(usage.prompt_tokens || usage.total_tokens) || Math.ceil(guess)) * sent;
+  const cost = !own && money(usage.cost) !== null ? Number((money(usage.cost) * sent).toFixed(12)) : round6(tokens * EMBED_USD_PER_M[model] / 1e6);
+  const settled = recordCall({ orgId, meta, model, usage: { prompt_tokens: tokens }, hold, via: own ? 'openai' : 'openrouter', known: cost, fetchImpl });
+  if (later) later(settled); else await settled;
+  return { model, vectors, sent };
 }
 
 /* ─────────────────── streamed calls (voice) ─────────────────── */
