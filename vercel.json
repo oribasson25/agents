@@ -51,6 +51,10 @@
     {
       "path": "/api/cron/jobs",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/meetings",
+      "schedule": "* * * * *"
     }
   ],
   "functions": {
@@ -300,7 +304,7 @@
       ]
     },
     {
-      "source": "/(privacy|terms|privacy\\.html|terms\\.html|presentation\\.html)",
+      "source": "/(privacy|terms|accessibility|privacy\\.html|terms\\.html|accessibility\\.html|presentation\\.html)",
       "headers": [
         {
           "key": "Content-Security-Policy",
@@ -437,6 +441,10 @@
       "destination": "/api/video/:agentId"
     },
     {
+      "source": "/m/:code",
+      "destination": "/api/meet/:code"
+    },
+    {
       "source": "/.well-known/oauth-protected-resource",
       "destination": "/api/oauth/metadata?doc=resource"
     },
@@ -467,6 +475,10 @@
     {
       "source": "/terms",
       "destination": "/terms.html"
+    },
+    {
+      "source": "/accessibility",
+      "destination": "/accessibility.html"
     },
     {
       "source": "/",

@@ -549,7 +549,9 @@
   var BARS = 56;
   var heights = new Float32Array(BARS);
   var level = 0, t0 = performance.now();
-  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var reducedOs = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /* Still bars with reduced motion, or when the accessibility menu (a11y/a11y.js) stops animations. */
+  function reduced() { return window.A11Y ? window.A11Y.still() : reducedOs; }
   var css = getComputedStyle(root);
   var AMBER = (css.getPropertyValue('--primary') || '#EF9F27').trim();
   var INK = (css.getPropertyValue('--text') || '#0d0f14').trim();
@@ -583,7 +585,7 @@
       if (state.who === 'thinking') want = 0.12 + 0.18 * Math.max(0, Math.sin(time * 5 - i * 0.35));
       else want = idle + level * wobble * 1.15;
       want = Math.min(1, want * env + 0.03);
-      if (reduced) want = 0.08 + level * 0.6 * env;
+      if (reduced()) want = 0.08 + level * 0.6 * env;
       heights[i] += (want - heights[i]) * 0.35;
       var h = Math.max(bw, heights[i] * (s.h - 4));
       cx.fillStyle = state.who === 'agent' ? AMBER : state.who === 'user' ? INK : state.who === 'thinking' ? AMBER : MUTED;

@@ -1,24 +1,39 @@
-import crypto from 'node:crypto';
 import { checkAuthOrToken } from '../_auth.js';
 import { sql } from '../_db.js';
 import { member, isOrgAdmin } from '../_access.js';
 import { appBaseUrl } from '../_agentRunner.js';
-import { twilioAccount, findNumber, pointNumber, e164 } from '../_twilio.js';
+import { listNumbers } from '../_twilio.js';
 import { numberById } from '../_phoneNumbers.js';
+import {
+  orgAccountRow, orgAccount, connectOrgAccount, disconnectOrgAccount, addNumber, releaseNumber, maskedSid,
+} from '../_twilioAccounts.js';
 
 /**
- * The organization's phone numbers, and which chatbot answers each.
+ * The organization's phone numbers, and which chatbot answers each. A number
+ * comes from one of two places (api/_twilioAccounts.js):
+ *   - 'platform': the platform's Twilio account; the platform admin gives it
+ *     to the organization and takes it back (api/admin/phone-numbers.js);
+ *   - 'own': the organization's own Twilio account, which its admin connects
+ *     here and adds numbers from.
  *
- *   GET   everyone in the organization: { numbers: [{ id, number, label, agentId, agentName }],
- *         canManage, canAdd, ready }
- *   POST  { op: 'add', number, label? }    the platform admin: a number the platform's Twilio
- *                                          account holds joins this organization, and Twilio is
- *                                          told to send its calls here
- *         { op: 'assign', id, agentId }    the organization's admin: which chatbot answers it
- *                                          (null: none, and calls are turned away)
- *         { op: 'rename', id, label }      the organization's admin
- *         { op: 'remove', id }             the platform admin: the number leaves, and Twilio
- *                                          stops sending its calls here
+ *   GET   everyone in the organization:
+ *         { numbers: [{ id, number, label, agentId, agentName, from: 'platform'|'own' }],
+ *           canManage, canAdd, twilio: { connected, sid, name } | null }
+ *         (twilio, for the organization's admin only: its own account, the SID masked)
+ *   GET ?available=1   the organization's admin: the numbers in its own Twilio account,
+ *         { numbers: [{ number, name, voice, added }] }
+ *   POST  the organization's admin:
+ *         { op: 'connect', accountSid, authToken }   connects its own Twilio account (or a new
+ *                                                    token for it); tried on Twilio first
+ *         { op: 'disconnect' }             its numbers leave with it
+ *         { op: 'add', number, label? }    a number in its own account joins the organization,
+ *                                          and Twilio is told to send its calls here
+ *         { op: 'remove', id }             one of its own account's numbers leaves, and Twilio
+ *                                          stops sending its calls here (a number the platform
+ *                                          gave is taken back only by the platform admin)
+ *         { op: 'assign', id, agentId }    which chatbot answers it (null: none, calls are
+ *                                          turned away), any number of the organization's
+ *         { op: 'rename', id, label }
  */
 
 const MAX_LABEL = 60;
@@ -26,12 +41,15 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 
 async function list(orgId) {
   const rows = await sql`
-    select p.id, p.number, p.label, p.agent_id, a.data->>'name' as agent_name
+    select p.id, p.number, p.label, p.agent_id, p.twilio_account_id, a.data->>'name' as agent_name
     from phone_numbers p left join agents a on a.id = p.agent_id
     where p.org_id = ${orgId}
     order by p.created_at
   `;
-  return rows.map((r) => ({ id: r.id, number: r.number, label: r.label || '', agentId: r.agent_id || null, agentName: r.agent_name || '' }));
+  return rows.map((r) => ({
+    id: r.id, number: r.number, label: r.label || '', agentId: r.agent_id || null, agentName: r.agent_name || '',
+    from: r.twilio_account_id ? 'own' : 'platform',
+  }));
 }
 
 async function ownNumber(me, id) {
@@ -40,29 +58,22 @@ async function ownNumber(me, id) {
   return row;
 }
 
-async function add(req, me, b) {
-  const account = twilioAccount();
-  if (!account) throw fail(503, 'Phone calls are not set up: TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are missing on the server.');
-  const number = e164(b.number);
-  if (!number) throw fail(400, 'Write the number in full, with its country code, like +972 4 376 7977.');
-  const [taken] = await sql`select org_id from phone_numbers where number = ${number}`;
-  if (taken) throw fail(409, taken.org_id === me.orgId ? 'This number is already here.' : 'This number already belongs to another organization.');
-  const found = await findNumber(account, number);
-  if (!found) throw fail(404, 'The platform\'s Twilio account does not have this number. Buy it in Twilio first.');
-  if (!found.voice) throw fail(400, 'This number cannot take calls.');
-  const id = crypto.randomUUID();
-  const label = typeof b.label === 'string' ? b.label.trim().slice(0, MAX_LABEL) : '';
-  await sql`
-    insert into phone_numbers (id, org_id, number, provider, provider_sid, label, created_by)
-    values (${id}, ${me.orgId}, ${number}, 'twilio', ${found.sid}, ${label}, ${me.userId || null})
-  `;
-  try {
-    await pointNumber(account, found.sid, `${appBaseUrl(req)}/api/phone/twilio`);
-  } catch (err) {
-    await sql`delete from phone_numbers where id = ${id}`;
-    throw err;
-  }
-  return { id };
+async function connected(me) {
+  const account = await orgAccount(me.orgId);
+  if (account) return account;
+  throw fail(409, (await orgAccountRow(me.orgId))
+    ? 'Twilio no longer lets us into your account with the token kept here. Connect it again with its Auth Token.'
+    : 'Connect your Twilio account first.');
+}
+
+async function available(me) {
+  const account = await connected(me);
+  const [numbers, here] = await Promise.all([
+    listNumbers(account),
+    sql`select number from phone_numbers where twilio_account_id = ${account.id}`,
+  ]);
+  const added = new Set(here.map((r) => r.number));
+  return { numbers: numbers.map((n) => ({ number: n.number, name: n.name, voice: n.voice, added: added.has(n.number) })) };
 }
 
 async function assign(me, b) {
@@ -88,10 +99,8 @@ async function rename(me, b) {
 
 async function remove(me, b) {
   const row = await ownNumber(me, b.id);
-  const account = twilioAccount();
-  /* Twilio stops sending its calls here; a number already gone from the account is fine to drop. */
-  if (account && row.provider_sid) await pointNumber(account, row.provider_sid, '').catch((err) => { if (err.status !== 502 || !/404/.test(err.message)) throw err; });
-  await sql`delete from phone_numbers where id = ${row.id}`;
+  if (!row.twilio_account_id) throw fail(403, 'This number was given to the organization by 8Legs: only the platform\'s admin takes it back.');
+  await releaseNumber(row);
   return { ok: true };
 }
 
@@ -104,19 +113,37 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      return res.json({ numbers: await list(me.orgId), canManage: admin, canAdd: !!me.isPlatformAdmin, ready: !!twilioAccount() });
+      if (req.query && req.query.available) {
+        if (!admin) return res.status(403).json({ error: 'Only the organization\'s admin sees its Twilio account.' });
+        return res.json(await available(me));
+      }
+      const own = admin ? await orgAccountRow(me.orgId) : null;
+      return res.json({
+        numbers: await list(me.orgId),
+        canManage: admin,
+        canAdd: !!own,
+        twilio: admin ? (own ? { connected: true, sid: maskedSid(own.account_sid), name: own.name || '' } : { connected: false }) : null,
+      });
     }
     if (req.method !== 'POST') return res.status(405).end();
     const b = req.body || {};
-    if (b.op === 'add' || b.op === 'remove') {
-      if (!me.isPlatformAdmin) return res.status(403).json({ error: 'Only the platform\'s admin adds and removes phone numbers.' });
-      return res.json(b.op === 'add' ? await add(req, me, b) : await remove(me, b));
+    if (!['connect', 'disconnect', 'add', 'remove', 'assign', 'rename'].includes(b.op)) {
+      return res.status(400).json({ error: 'op must be connect, disconnect, add, remove, assign or rename' });
     }
-    if (b.op === 'assign' || b.op === 'rename') {
-      if (!admin) return res.status(403).json({ error: 'Only the organization\'s admin chooses which agent answers a number.' });
-      return res.json(b.op === 'assign' ? await assign(me, b) : await rename(me, b));
+    if (!admin) return res.status(403).json({ error: 'Only the organization\'s admin changes its phone numbers.' });
+    if (b.op === 'connect') {
+      const done = await connectOrgAccount({ orgId: me.orgId, userId: me.userId || null, accountSid: b.accountSid, authToken: b.authToken });
+      return res.json({ connected: true, sid: maskedSid(done.sid), name: done.name });
     }
-    return res.status(400).json({ error: 'op must be add, assign, rename or remove' });
+    if (b.op === 'disconnect') return res.json(await disconnectOrgAccount(me.orgId));
+    if (b.op === 'add') {
+      const account = await connected(me);
+      const label = typeof b.label === 'string' ? b.label.trim().slice(0, MAX_LABEL) : '';
+      const done = await addNumber({ account, orgId: me.orgId, number: b.number, label, userId: me.userId || null, webhook: `${appBaseUrl(req)}/api/phone/twilio` });
+      return res.json({ id: done.id });
+    }
+    if (b.op === 'remove') return res.json(await remove(me, b));
+    return res.json(b.op === 'assign' ? await assign(me, b) : await rename(me, b));
   } catch (err) {
     if (!err.status) console.error('[phone numbers] error:', err.message);
     return res.status(err.status || 500).json({ error: err.status ? err.message : 'Something went wrong. Please try again.' });

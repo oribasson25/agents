@@ -248,9 +248,12 @@ check('a CORS preflight is answered and exposes WWW-Authenticate', r.statusCode 
 
 r = await mcp(DANA, 'resources/list');
 const resources = r.payload.result.resources;
-check('the guides are resources', resources.length >= 5 && resources.every(x => x.uri.startsWith('8legs://guide/')));
+check('the guides are resources', resources.filter(x => x.uri.startsWith('8legs://guide/')).length >= 5 && resources.every(x => /^8legs:\/\/(guide|manual)\//.test(x.uri)));
 r = await mcp(DANA, 'resources/read', { uri: '8legs://guide/automations' });
 check('and read back as markdown', /automation\.json|trigger/.test(r.payload.result.contents[0].text) && r.payload.result.contents[0].mimeType === 'text/markdown');
+check('so is the manual, a screen at a time', resources.some(x => x.uri === '8legs://manual/tables'));
+r = await mcp(DANA, 'resources/read', { uri: '8legs://manual/tables' });
+check('and a screen reads back with its steps', /\n1\. /.test(r.payload.result.contents[0].text) && /\/app#tables/.test(r.payload.result.contents[0].text), JSON.stringify(r.payload).slice(0, 300));
 
 /* ── the catalogue ──────────────────────────────────────────────────────── */
 
@@ -882,7 +885,9 @@ db.users[0].must_change_password = false;
     }
     if (method === 'DELETE' && path === 'chat-sessions') return ok({ ok: true });
     if (path === 'phone/numbers') {
-      if (method === 'GET') return ok({ canManage: true, numbers: [{ id: 5, number: '+97235551234', label: 'Haifa', agentId: 'b1', agentName: 'Front desk' }] });
+      if (method === 'GET' && opts.query && opts.query.available) return ok({ numbers: [{ number: '+12025550100', name: 'DC office', voice: true, added: true }, { number: '+12025550101', name: '', voice: true, added: false }] });
+      if (method === 'GET') return ok({ canManage: true, canAdd: true, twilio: { connected: true, sid: 'AC…bbbb', name: 'Acme Twilio' }, numbers: [{ id: 5, number: '+97235551234', label: 'Haifa', agentId: 'b1', agentName: 'Front desk', from: 'platform' }, { id: 6, number: '+12025550100', label: '', agentId: null, agentName: '', from: 'own' }] });
+      if (opts.body && opts.body.op === 'disconnect') return ok({ removed: 1 });
       return ok({ ok: true });
     }
     if (method === 'GET' && path === 'phone/calls' && opts.query && opts.query.id) return ok({ call: {
@@ -1010,6 +1015,22 @@ db.users[0].must_change_password = false;
   const assigns = f.calls.filter(c => c.method === 'POST' && c.path === 'phone/numbers');
   check('set_phone_number finds a number by how it is dialled, and sets who answers and its label',
     assigns.some(c => c.body.op === 'assign' && c.body.id === '5' && c.body.agentId === null) && assigns.some(c => c.body.op === 'rename' && c.body.label === 'Haifa branch'), JSON.stringify(assigns));
+  o = await run('list_phone_numbers');
+  check('list_phone_numbers says where each number comes from, and the organization\'s own Twilio account, masked',
+    /"from": "8Legs"/.test(o.text) && /"from": "own Twilio account"/.test(o.text) && /"account": "AC…bbbb"/.test(o.text), o.text);
+  o = await run('list_twilio_numbers');
+  check('list_twilio_numbers lists the numbers in the organization\'s own Twilio account, and which are added',
+    lastCall('GET', 'phone/numbers').query.available === '1' && /"\+12025550101"/.test(o.text) && /"added": true/.test(o.text), o.text);
+  o = await run('add_phone_number', { number: '+972 4 376 7977', label: 'Haifa' });
+  check('add_phone_number adds a number with its label, and says nobody answers it yet',
+    lastCall('POST', 'phone/numbers').body.op === 'add' && lastCall('POST', 'phone/numbers').body.number === '+972 4 376 7977'
+      && lastCall('POST', 'phone/numbers').body.label === 'Haifa' && /set_phone_number/.test(o.text), o.text);
+  o = await run('remove_phone_number', { number: '03-555-1234' });
+  check('remove_phone_number finds a number by how it is dialled and removes it',
+    lastCall('POST', 'phone/numbers').body.op === 'remove' && lastCall('POST', 'phone/numbers').body.id === '5', JSON.stringify(lastCall('POST', 'phone/numbers').body));
+  o = await run('disconnect_twilio_account');
+  check('disconnect_twilio_account disconnects it and says how many numbers left with it',
+    lastCall('POST', 'phone/numbers').body.op === 'disconnect' && /Its number left/.test(o.text), o.text);
   o = await run('list_phone_calls');
   check('list_phone_calls shows live calls', /"live": true/.test(o.text) && /"state": "speaking"/.test(o.text), o.text);
   o = await run('get_phone_call', { call_id: 'c9' });
@@ -1062,9 +1083,9 @@ db.users[0].must_change_password = false;
   const refused = await psaApi('POST', 'psa/p1/approve', { body: { id: 'ap1', decision: 'approve' } });
   check('nor can one reach their endpoints through the platform', refused.status === 403);
   check('a personal agent asks the person before changes that real users meet at once',
-    ['duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch', 'set_whatsapp_enabled', 'set_phone_number', 'update_connection', 'set_spending_limit', 'disconnect_whatsapp', 'delete_chatbot_branch', 'delete_conversation', 'delete_connection']
+    ['duplicate_chatbot', 'set_branch_traffic', 'merge_chatbot_branch', 'set_whatsapp_enabled', 'set_phone_number', 'add_phone_number', 'remove_phone_number', 'disconnect_twilio_account', 'update_connection', 'set_spending_limit', 'disconnect_whatsapp', 'delete_chatbot_branch', 'delete_conversation', 'delete_connection']
       .every(n => reach.platformNeedsApproval(M.toolByName.get(n))));
-  check('but reads without asking', ['list_chatbot_branches', 'compare_chatbot_branch', 'get_whatsapp_status', 'list_voices', 'get_widget_code', 'get_video_call_code', 'list_phone_numbers', 'list_phone_calls', 'get_phone_call']
+  check('but reads without asking', ['list_chatbot_branches', 'compare_chatbot_branch', 'get_whatsapp_status', 'list_voices', 'get_widget_code', 'get_video_call_code', 'list_phone_numbers', 'list_twilio_numbers', 'list_phone_calls', 'get_phone_call']
     .every(n => M.toolByName.get(n).annotations.readOnlyHint === true && !reach.platformNeedsApproval(M.toolByName.get(n))));
   check('every new endpoint is routed for MCP', ['agents/b1/whatsapp', 'voice', 'phone/numbers', 'phone/calls', 'connections/cn1', 'psa', 'psa/tasks', 'psa/memory', 'psa/p1', 'psa/p1/chat'].every(p => !!route(p)));
   check('and psa/tasks is not read as an agent called "tasks"', !('id' in route('psa/tasks').params) && !('id' in route('psa/memory').params));

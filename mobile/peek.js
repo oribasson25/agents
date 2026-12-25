@@ -23,7 +23,9 @@
 */
 (function () {
   if (!document.body || document.querySelector('.peek-stage')) return;
-  var still = !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /* Reduced motion, or the accessibility menu's "stop animations" (a11y/a11y.js). */
+  var still = (window.A11Y && window.A11Y.still()) ||
+    (!!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   var INK = '#2B1A06';        /* the face, as in the app */
   var AMBER = '#EF9F27';
@@ -242,4 +244,13 @@
   window.addEventListener('resize', onScroll);
   want = stepNow();
   go();
+
+  /* "Stop animations" chosen while it plays: it leaves, and stays away until the next visit. */
+  if (window.A11Y) window.A11Y.on(function (s) {
+    if (!s.motion) return;
+    clearTimeout(moodTimer);
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', onScroll);
+    peek.classList.add('is-away');
+  });
 })();

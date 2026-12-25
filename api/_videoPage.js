@@ -1,4 +1,5 @@
 import { avatarSvg, markColor } from './_mark.js';
+import { readablePair } from './_contrast.js';
 
 /*
  * The page of a chatbot's video call (api/video/[agentId].js), as the server
@@ -142,6 +143,8 @@ export function videoPage({ agentId, setup, query = {}, nonce }) {
   const name = String(setup.base.name || '').trim().slice(0, 80) || (lang === 'he' ? 'הסוכן' : 'The agent');
   const mark = markColor(setup.base.avatar);
   const accent = hexColor(query.accent, mark);
+  /* The start button's words on the accent read 4.5:1 or better (api/_contrast.js). */
+  const go = readablePair(accent, '#111111');
   const { camera, screen } = setup.video;
   const notice = (camera && screen ? t.notice : camera ? t.noticeCamera : t.noticeScreen).replace('{name}', name);
   const config = {
@@ -172,6 +175,7 @@ html,body{height:100%}
 body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,'Segoe UI',Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit;border:none;background:none;cursor:pointer}
 button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 #stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000}
 #view{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none}
 #view.on{display:block}
@@ -206,7 +210,7 @@ body.showing #sees{display:flex}
 #intro .face{width:120px;height:120px}
 #intro .nm{font-weight:700;font-size:19px}
 #intro p{font-size:13.5px;color:var(--muted);max-width:340px;line-height:1.55}
-#go{background:var(--accent);color:#111;font-weight:700;font-size:15px;padding:12px 22px;border-radius:999px}
+#go{background:${go.bg};color:${go.fg};font-weight:700;font-size:15px;padding:12px 22px;border-radius:999px}
 #msg{font-size:13px;color:#ffb4b6;max-width:340px;line-height:1.5;min-height:1em}
 body.live #intro{display:none}
 body:not(.live) #bar{display:none}
@@ -215,7 +219,7 @@ body:not(.live) #bar{display:none}
 </style>
 </head>
 <body>
-<div id="stage">
+<main id="stage">
   <video id="view" playsinline muted autoplay></video>
   <div id="big" class="agent">
     <div class="face">${avatarSvg(mark, 108)}</div>
@@ -232,9 +236,9 @@ body:not(.live) #bar{display:none}
     <button id="go" type="button">${he(t.start)}</button>
     <div id="msg" role="status"></div>
   </div>
-</div>
+</main>
 <div id="bar">
-  <div id="status"><span id="statusText"></span><span id="clock"></span></div>
+  <div id="status"><span id="statusText" role="status"></span><span id="clock"></span></div>
   <div id="controls">
     <button class="ctl" id="micBtn" type="button" title="${he(t.mic)}" aria-label="${he(t.mic)}" aria-pressed="false">${icon(ICON.mic)}</button>
     <button class="ctl" id="camBtn" type="button" title="${he(t.camera)}" aria-label="${he(t.camera)}" aria-pressed="false"${camera ? '' : ' hidden'}>${icon(ICON.camera)}</button>

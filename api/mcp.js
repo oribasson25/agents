@@ -3,6 +3,7 @@ import { rateLimit } from './_throttle.js';
 import { platformApi } from './_mcpDispatch.js';
 import { toolContext, toolByName, listedTools, ToolError } from './_mcpTools.js';
 import { SERVER_INSTRUCTIONS, GUIDES } from './_mcpGuide.js';
+import { SECTIONS as MANUAL } from '../manual/index.js';
 
 /**
  * The MCP server: https://<host>/mcp (rewritten here by vercel.json).
@@ -30,7 +31,15 @@ const RESOURCES = Object.entries(GUIDES).map(([topic, g]) => ({
   title: g.title,
   description: `How to build on 8Legs: ${g.title.toLowerCase()}`,
   mimeType: 'text/markdown',
-}));
+})).concat(MANUAL.map((s) => ({
+  /* The Documentation screen's manual, a screen at a time: read through
+     how_to_in_the_app, so the buttons are in the person's own language. */
+  uri: `8legs://manual/${s.id}`,
+  name: `manual-${s.id}`,
+  title: `Manual: ${s.title}`,
+  description: `How to do it by hand in 8Legs: ${s.title}`,
+  mimeType: 'text/markdown',
+})));
 
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -132,7 +141,11 @@ export async function answer(m, ctx, caller) {
       case 'resources/read': {
         const r = RESOURCES.find(x => x.uri === params.uri);
         if (!r) return rpcError(id, -32002, 'Resource not found', { uri: params.uri });
-        return rpcResult(id, { contents: [{ uri: r.uri, mimeType: r.mimeType, text: GUIDES[r.uri.split('/').pop()].text }] });
+        const key = r.uri.split('/').pop();
+        const text = r.uri.startsWith('8legs://manual/')
+          ? await toolByName.get('how_to_in_the_app').run(ctx, { section: key })
+          : GUIDES[key].text;
+        return rpcResult(id, { contents: [{ uri: r.uri, mimeType: r.mimeType, text }] });
       }
       case 'prompts/list':
         return rpcResult(id, { prompts: [] });

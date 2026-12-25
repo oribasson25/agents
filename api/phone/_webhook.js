@@ -1,7 +1,8 @@
 import { appBaseUrl } from '../_agentRunner.js';
 import { fromTwilio } from '../_twilio.js';
+import { accountBySid } from '../_twilioAccounts.js';
 
-/* What the webhooks of the calls a campaign places share (api/phone/outbound.js, api/phone/status.js). */
+/* What Twilio's webhooks share (api/phone/twilio.js, transfer.js, outbound.js, status.js). */
 
 export function fields(req) {
   const b = req.body;
@@ -26,4 +27,16 @@ export function signed(req, account) {
   const urls = [...new Set([`${base}${req.url}`, `${host}${req.url}`])];
   if (!fromTwilio(account.token, req.headers['x-twilio-signature'], urls, p) || p.AccountSid !== account.sid) return null;
   return p;
+}
+
+/**
+ * `{ p, account }`: the request's form fields and the Twilio account that
+ * signed it, the platform's or an organization's own (the one its AccountSid
+ * names); null when no account we know of signed it. What the request is
+ * about must then be in that account (owns, api/_twilioAccounts.js).
+ */
+export async function signedBy(req) {
+  const account = await accountBySid(fields(req).AccountSid);
+  const p = account ? signed(req, account) : null;
+  return p ? { p, account } : null;
 }

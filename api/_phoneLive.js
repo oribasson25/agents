@@ -12,17 +12,19 @@ const MAX_LINES = 300;
 const EVENTS_MS = 5000;        // the call's log is written this often while it goes, and at the end
 
 /**
- * Starts the call's record and returns `{ changed(call), end(call) }`:
+ * Starts the call's record and returns `{ changed(call), end(call) }`
+ * (`twilioAccountId`: the organization's own Twilio account the call went
+ * through, null for the platform's; its recording is read from there):
  * `changed` writes the call's lines and state soon (writes are in order, never
  * two at once), `end` writes them one last time as ended. A failed write is
  * logged and the next one tries again; the call itself never waits on these.
  * The call's log, its recording and what it ran on go along every few seconds
  * and at the end.
  */
-export function liveCall({ id, orgId, numberId, agentId, number, caller, callSid = '' }, { db = sql, now = Date.now, log = console.warn, every = EVERY_MS, beatMs = BEAT_MS, eventsMs = EVENTS_MS } = {}) {
+export function liveCall({ id, orgId, numberId, agentId, number, caller, callSid = '', twilioAccountId = null }, { db = sql, now = Date.now, log = console.warn, every = EVERY_MS, beatMs = BEAT_MS, eventsMs = EVENTS_MS } = {}) {
   let chain = Promise.resolve().then(() => db`
-    insert into phone_calls (id, org_id, number_id, agent_id, number, caller, call_sid)
-    values (${id}, ${orgId}, ${numberId || null}, ${agentId || null}, ${number || ''}, ${caller || ''}, ${callSid || null})
+    insert into phone_calls (id, org_id, number_id, agent_id, number, caller, call_sid, twilio_account_id)
+    values (${id}, ${orgId}, ${numberId || null}, ${agentId || null}, ${number || ''}, ${caller || ''}, ${callSid || null}, ${twilioAccountId || null})
     on conflict (id) do nothing
   `).catch((err) => log('[phone] could not start the call\'s record:', err.message));
   let last = -Infinity;

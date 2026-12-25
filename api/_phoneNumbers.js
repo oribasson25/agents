@@ -7,9 +7,11 @@ import { openingFor } from './_convVars.js';
 import { runStartTools, startTools } from './_startTools.js';
 
 /*
- * Phone numbers (migrations/049-phone-numbers.sql): each one the platform's
- * Twilio account holds, given to an organization, and pointed by it at one of
- * its chatbots. The numbers page is api/phone/numbers.js; a call to a number
+ * Phone numbers (migrations/049-phone-numbers.sql): each one in the platform's
+ * Twilio account (given to an organization by the platform admin) or in the
+ * organization's own (migrations/073-org-twilio-accounts.sql,
+ * api/_twilioAccounts.js), and pointed by the organization at one of its
+ * chatbots. The numbers page is api/phone/numbers.js; a call to a number
  * comes in at api/phone/twilio.js and talks in api/phone/stream.js.
  */
 

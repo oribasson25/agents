@@ -3,7 +3,8 @@ import { WebSocketServer } from 'ws';
 import { waitUntil } from '@vercel/functions';
 import { PhoneCall, sipPrompt } from '../_phoneCall.js';
 import { liveCall, callSoFar } from '../_phoneLive.js';
-import { twilioAccount, checkPass, redirectCall, transferTwiml, transferActionUrl, startRecording, cleanSipHeaders } from '../_twilio.js';
+import { checkPass, redirectCall, transferTwiml, transferActionUrl, startRecording, cleanSipHeaders } from '../_twilio.js';
+import { accountBySid, owns } from '../_twilioAccounts.js';
 import { numberById, callSetup, callSessionId, takeOverSetup } from '../_phoneNumbers.js';
 import { callLinks } from '../_handoffTurn.js';
 import { keepHandoff } from '../_handoff.js';
@@ -79,7 +80,8 @@ wss.on('connection', (ws, req) => {
     const s = m.start || {};
     streamSid = String(m.streamSid || s.streamSid || '');
     const params = s.customParameters || {};
-    const account = twilioAccount();
+    /* The account the call is in (the platform's, or the organization's own): its token signed the pass. */
+    const account = await accountBySid(s.accountSid);
     const from = typeof params.from === 'string' ? params.from : '';
     /* The call's SIP headers, as the webhook passed them on: the pass vouches for them too. */
     const sip = typeof params.sip === 'string' ? params.sip : '';
@@ -93,6 +95,8 @@ wss.on('connection', (ws, req) => {
     try { headers = sip ? cleanSipHeaders(JSON.parse(sip)) : {}; } catch { headers = {}; }
     try {
       const number = await numberById(numberId);
+      /* An organization knows its own token: a pass it signed is good only for a number in its account. */
+      if (!owns(account, number)) { ws.close(1008, 'forbidden'); return; }
       outbound = target ? await outboundSetup(target, { callSid: s.callSid }) : null;
       if (target && (!outbound || outbound.number.id !== numberId)) { ws.close(1011, 'no campaign'); return; }
       const setup = outbound ? outbound.setup : await callSetup(number, { callSid: s.callSid, from });
@@ -108,7 +112,7 @@ wss.on('connection', (ws, req) => {
       const hasSip = Object.keys(headers).length > 0;
       const base = appBaseUrl(req);
       /* Written as it goes, for the Phone numbers page to show live (api/phone/calls.js). */
-      live = liveCall({ id: sessionId, orgId: number.org_id, numberId, agentId: setup.agentId, number: number.number, caller: from, callSid: s.callSid });
+      live = liveCall({ id: sessionId, orgId: number.org_id, numberId, agentId: setup.agentId, number: number.number, caller: from, callSid: s.callSid, twilioAccountId: account.id });
       const campaignInfo = outbound ? { direction: 'outbound', campaign: { id: outbound.campaign.id, name: outbound.campaign.name, target: outbound.target.id } } : {};
       /* The chatbot's start tools run now, while the greeting is said (a call back from a transfer gets what they returned the first time). */
       const begun = startTools(setup.agent).length

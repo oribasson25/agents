@@ -1,7 +1,9 @@
 import { logError } from '../_errorLog.js';
-import { twilioAccount, redirectCall, hangupTwiml } from '../_twilio.js';
-import { answeredBy, callEnded } from '../_campaigns.js';
-import { signed } from './_webhook.js';
+import { redirectCall, hangupTwiml } from '../_twilio.js';
+import { answeredBy, callEnded, targetWithCampaign } from '../_campaigns.js';
+import { numberById } from '../_phoneNumbers.js';
+import { owns } from '../_twilioAccounts.js';
+import { signedBy } from './_webhook.js';
 
 /**
  * What became of a call a campaign placed (api/_campaigns.js), from Twilio:
@@ -14,18 +16,21 @@ import { signed } from './_webhook.js';
  *     The call is over: a call with a conversation was already finished by
  *     the stream; anything else is tried again later, or given up.
  *
- * Both are signed by Twilio. Twilio only needs a 200 back.
+ * Both are signed by Twilio, by the account the campaign's number is in.
+ * Twilio only needs a 200 back.
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end();
-  const account = twilioAccount();
-  if (!account) return res.status(503).json({ error: 'Phone calls are not set up.' });
-  const p = signed(req, account);
-  if (!p) return res.status(403).json({ error: 'forbidden' });
+  const got = await signedBy(req);
+  if (!got) return res.status(403).json({ error: 'forbidden' });
+  const { p, account } = got;
 
   const targetId = String((req.query && req.query.t) || '');
   const callSid = String(p.CallSid || '');
   try {
+    /* Only a call placed through this account: a campaign's number's. */
+    const t = await targetWithCampaign(targetId);
+    if (!t || !owns(account, await numberById(t.campaign.number_id))) return res.status(403).json({ error: 'forbidden' });
     if (req.query && req.query.amd) {
       const machine = await answeredBy(targetId, callSid, p.AnsweredBy || '');
       if (machine) await redirectCall(account, callSid, hangupTwiml()).catch((err) => console.warn('[phone] could not hang up on a machine:', err.message));

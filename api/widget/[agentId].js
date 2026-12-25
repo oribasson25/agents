@@ -1,5 +1,6 @@
 import { sql } from '../_db.js';
 import { avatarSvg, markColor } from '../_mark.js';
+import { readablePair } from '../_contrast.js';
 import { openingFor } from '../_convVars.js';
 
 function he(s) {
@@ -49,6 +50,11 @@ export default async function handler(req, res) {
   const [row] = await sql`select data from agents where id = ${agentId}`;
   if (!row) return res.status(404).send('Agent not found');
 
+  /* Words on the accent colour read 4.5:1 or better (api/_contrast.js): the
+     customer's colours when they do, white or ink, or a darker accent, when not. */
+  const head = readablePair(accent, titleColor);
+  const mine = readablePair(accent, '#ffffff');
+
   const agent = row.data || {};
   const titleStr   = titleParam || String(agent.name || '') || 'Agent';
   /* An AI Chatbot wears the platform's mark in its own colour — the same
@@ -62,21 +68,31 @@ export default async function handler(req, res) {
   /* Whether opening the chat starts tools (api/_startTools.js): only then does the page say it opened. */
   const startsTools = (Array.isArray(agent.tools) ? agent.tools : []).some((t) => t && t.onStart && t.onStart.on === true);
 
+  /* The page speaks the chatbot's language (from its opening words and name),
+     so a screen reader reads it in the right voice; each message also says its
+     own. The layout keeps its sides in either language (no dir on <html>). */
+  const heb = /[\u0590-\u05FF]/.test(openingStr + ' ' + titleStr + ' ' + placeholder);
+  const W = heb
+    ? { lang: 'he', label: 'הודעה', send: 'שליחה', log: 'השיחה', me: 'אני: ', typing: 'כותב…', now: 'עכשיו עם ', failed: 'נכשל' }
+    : { lang: 'en', label: 'Message', send: 'Send', log: 'Conversation', me: 'You: ', typing: 'is typing…', now: 'Now with ', failed: 'Failed' };
+
   const jsChatUrl = js(`/api/widget/${encodeURIComponent(agentId)}/chat`);
   const jsOpening = js(openingStr);
   const jsDlp     = js(dlp);
+  const jsWords   = js({ me: W.me, typing: W.typing, now: W.now, name: titleStr });
 
   const html = `<!DOCTYPE html>
-<html>
+<html lang="${W.lang}">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${he(titleStr)}</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#0f1117;color:#f0f0f5;font-family:'Segoe UI',Arial,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
-#header{background:${he(accent)};padding:12px 16px;display:flex;align-items:center;gap:10px}
+#header{background:${he(head.bg)};padding:12px 16px;display:flex;align-items:center;gap:10px}
 #header .av{font-size:22px}
-#header .nm{font-weight:700;color:${he(titleColor)};font-size:15px}
+#header .nm{font-weight:700;color:${he(head.fg)};font-size:15px;margin:0}
 #messages{flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px}
 #messages::-webkit-scrollbar{width:4px}
 #messages::-webkit-scrollbar-thumb{background:#2a2d3e;border-radius:2px}
@@ -84,19 +100,23 @@ body{background:#0f1117;color:#f0f0f5;font-family:'Segoe UI',Arial,sans-serif;he
 .bubble-wrap.user{align-items:flex-end}
 .bubble-wrap.agent,.bubble-wrap.error{align-items:flex-start}
 .bubble{max-width:80%;padding:10px 14px;font-size:14px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
-.bubble.user{background:${he(accent)};color:#fff;border-radius:18px 18px 4px 18px}
+.bubble.user{background:${he(mine.bg)};color:${he(mine.fg)};border-radius:18px 18px 4px 18px}
 .bubble.agent{background:#1e2130;color:#f0f0f5;border-radius:18px 18px 18px 4px}
-.bubble.error{background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);color:#ef4444;border-radius:18px 18px 18px 4px}
-.meta{font-size:11px;color:#5c6380;padding:2px 4px}
-.meta.err{color:#ef4444}
+.bubble.error{background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);color:#f87171;border-radius:18px 18px 18px 4px}
+.meta{font-size:11px;color:#8b91a8;padding:2px 4px}
+.meta.err{color:#f87171}
 .typing{display:flex;gap:5px;padding:12px 16px;background:#1e2130;border-radius:18px 18px 18px 4px;width:fit-content}
 .dot{width:8px;height:8px;background:#9ca3af;border-radius:50%;animation:pd 1.2s infinite ease-in-out}
 .dot:nth-child(2){animation-delay:.15s}.dot:nth-child(3){animation-delay:.3s}
 @keyframes pd{0%,80%,100%{opacity:.3;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.dot{animation:none;opacity:.7}}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 #inputbar{padding:10px 12px;background:#1e2130;border-top:1px solid #2a2d3e;display:flex;gap:8px}
-textarea{flex:1;background:#252837;color:#f0f0f5;border:1px solid #2a2d3e;border-radius:12px;padding:8px 12px;font-family:inherit;font-size:13px;outline:none;resize:none}
-textarea:focus{border-color:${he(accent)}}
-button{background:${he(accent)};color:#fff;border:none;padding:0 14px;border-radius:12px;font-size:18px;cursor:pointer;font-weight:700}
+textarea{flex:1;background:#252837;color:#f0f0f5;border:1px solid #737a96;border-radius:12px;padding:8px 12px;font-family:inherit;font-size:14px;outline:none;resize:none}
+textarea::placeholder{color:#9aa0b8;opacity:1}
+textarea:focus{border-color:${he(mine.bg)};outline:2px solid #f0f0f5;outline-offset:1px}
+button{background:${he(mine.bg)};color:${he(mine.fg)};border:none;padding:0 14px;min-width:44px;border-radius:12px;font-size:18px;cursor:pointer;font-weight:700}
+button:focus-visible{outline:2px solid #f0f0f5;outline-offset:2px}
 button:disabled{opacity:.4;cursor:not-allowed}
 .dlp-notice{font-size:11px;color:#f59e0b;display:flex;align-items:center;gap:4px;padding:2px 4px}
 .handoff{align-self:center;display:flex;align-items:center;gap:6px;font-size:12px;color:#9ca3af;padding:4px 10px;border:1px solid #2a2d3e;border-radius:999px}
@@ -106,14 +126,17 @@ button:disabled{opacity:.4;cursor:not-allowed}
 </style>
 </head>
 <body>
-<div id="header"><span class="av" id="hav">${avatarHtml}</span><span class="nm" id="hnm">${he(titleStr)}</span></div>
-<div id="messages"></div>
+<header id="header"><span class="av" id="hav" aria-hidden="true">${avatarHtml}</span><h1 class="nm" id="hnm">${he(titleStr)}</h1></header>
+<main id="messages" role="log" aria-live="polite" aria-label="${W.log}"></main>
+<div id="status" class="sr" role="status"></div>
 <div id="inputbar">
-  <textarea id="inp" placeholder="${he(placeholder)}" rows="1" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMsg()}"></textarea>
-  <button onclick="sendMsg()">&#x27A4;</button>
+  <label for="inp" class="sr">${W.label}</label>
+  <textarea id="inp" dir="auto" placeholder="${he(placeholder)}" rows="1" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMsg()}"></textarea>
+  <button type="button" onclick="sendMsg()" aria-label="${W.send}"><span aria-hidden="true">&#x27A4;</span></button>
 </div>
 <script>
 var CHAT_URL=${jsChatUrl};
+var WORDS=${jsWords};
 var DLP=${jsDlp};
 var chatHistory=[];
 var pending=false;
@@ -134,8 +157,11 @@ function addMsg(role,content,ts,dt,dlpMasked){
   wrap.className='bubble-wrap '+role;
   var b=document.createElement('div');
   b.className='bubble '+role;
-  b.textContent=content;
   b.dir=isHeb(content)?'rtl':'ltr';
+  b.lang=isHeb(content)?'he':'en';
+  /* Who said it, for a screen reader: the log reads each new message out. */
+  if(role!=='error'){var who=document.createElement('span');who.className='sr';who.textContent=role==='user'?WORDS.me:(document.getElementById('hnm').textContent+': ');b.appendChild(who)}
+  b.appendChild(document.createTextNode(content));
   wrap.appendChild(b);
   if(role==='user'&&dlpMasked){
     var n=document.createElement('div');
@@ -146,6 +172,7 @@ function addMsg(role,content,ts,dt,dlpMasked){
   if(role==='agent'||role==='error'){
     var m=document.createElement('div');
     m.className='meta'+(role==='error'?' err':'');
+    m.setAttribute('aria-hidden','true');
     m.textContent=role==='error'?('\\u26A0 Failed after '+dt+'   \\u2022   \\uD83D\\uDD50 '+fmt(ts)):(dt?('\\u23F1 '+dt+'   \\u2022   \\uD83D\\uDD50 '+fmt(ts)):('\\uD83D\\uDD50 '+fmt(ts)));
     wrap.appendChild(m);
   }
@@ -153,17 +180,19 @@ function addMsg(role,content,ts,dt,dlpMasked){
   msgs.scrollTop=msgs.scrollHeight;
 }
 function showTyping(){
-  var d=document.createElement('div');d.id='typing';d.className='typing';
+  document.getElementById('status').textContent=document.getElementById('hnm').textContent+' '+WORDS.typing;
+  var d=document.createElement('div');d.id='typing';d.className='typing';d.setAttribute('aria-hidden','true');
   d.innerHTML='<div class="dot"></div><div class="dot"></div><div class="dot"></div>';
   msgs.appendChild(d);msgs.scrollTop=msgs.scrollHeight;
 }
-function hideTyping(){var d=document.getElementById('typing');if(d)d.remove()}
+function hideTyping(){var d=document.getElementById('typing');if(d)d.remove();document.getElementById('status').textContent=''}
 /* Another chatbot took the conversation over: a line where it came in, and the header becomes its own. avatarHtml is the platform's mark, drawn by the server in a hex colour. */
 function passedTo(a){
   var row=document.createElement('div');row.className='handoff';
-  var av=document.createElement('span');av.className='av';av.innerHTML=a.avatarHtml||'';
+  var av=document.createElement('span');av.className='av';av.setAttribute('aria-hidden','true');av.innerHTML=a.avatarHtml||'';
+  var sr=document.createElement('span');sr.className='sr';sr.textContent=WORDS.now;
   var nm=document.createElement('span');nm.textContent=a.name||'';
-  row.appendChild(av);row.appendChild(nm);msgs.appendChild(row);
+  row.appendChild(av);row.appendChild(sr);row.appendChild(nm);msgs.appendChild(row);
   document.getElementById('hav').innerHTML=a.avatarHtml||'';
   document.getElementById('hnm').textContent=a.name||'';
 }
